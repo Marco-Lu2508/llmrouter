@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · {{ site }}{% endblock %}
+{% block content %}
+<div style="text-align:center;padding:80px 0">
+  <div style="font-size:64px;font-weight:700;letter-spacing:-2px;color:var(--acc)">{{ request.scope.get('status', '') or '404' }}</div>
+  <h1>{{ title }}</h1>
+  <p class="fg2">{{ text }}</p>
+  <p class="row" style="justify-content:center;margin-top:20px"><a class="btn" href="/">Startseite</a><a class="btn pri" href="/models">Zu den Modellen</a></p>
+</div>
+{% endblock %}

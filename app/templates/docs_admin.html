@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Admin-Anleitung · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav docnav" data-spy aria-label="Admin-Anleitung">
+    <div class="grp">Einrichtung</div>
+    <a href="#provider">{{ icon('server') }} Anbieter</a>
+    <a href="#azure">{{ icon('microsoft') }} Azure / Foundry</a>
+    <a href="#vertex">{{ icon('google') }} Vertex</a>
+    <a href="#bedrock">{{ icon('amazon') }} Bedrock</a>
+    <a href="#sso">{{ icon('key') }} SSO: OIDC, LDAP, SCIM</a>
+    <div class="grp">Organisation</div>
+    <a href="#abteilungen">{{ icon('building') }} Abteilungen &amp; OU</a>
+    <a href="#rollen">{{ icon('shield') }} Rollen</a>
+    <a href="#regeln">{{ icon('list') }} Modell-Regeln</a>
+    <a href="#residenz">{{ icon('lock') }} Datenresidenz</a>
+    <a href="#keys">{{ icon('key') }} Key-Regel</a>
+    <a href="#budget">{{ icon('dollar') }} Budgets &amp; Kosten</a>
+    <div class="grp">Betrieb</div>
+    <a href="#gebuehren">{{ icon('dollar') }} Tool-Gebühren</a>
+    <a href="#background">{{ icon('clock') }} Background &amp; Realtime</a>
+    <a href="#vektoren">{{ icon('layers') }} Vector Stores &amp; Dateien</a>
+    <a href="/docs" class="mut">{{ icon('book') }} Zur Nutzer-Doku</a>
+  </nav>
+  <article class="prose" style="min-width:0;max-width:820px">
+    <section class="msec" id="provider">
+      <h1>Admin-Anleitung</h1>
+      <p class="lead">Schritt für Schritt für die Einrichtung von {{ site }}: Anbieter, Anmeldung (SSO), Abteilungen und Rollen, Modell-Regeln, Datenresidenz, Budgets und Gebühren. Diese Seite sehen nur Admins.</p>
+      <h2 style="margin-top:24px">Anbieter einrichten</h2>
+      <ol class="fg2" style="line-height:1.7">
+        <li>Unter <a class="link" href="/admin/providers">Admin → Provider</a> einen Anbieter anlegen: Name, Typ und Base-URL wählen, API-Key eintragen (wird verschlüsselt gespeichert und nie wieder angezeigt).</li>
+        <li>Typen: <b>OpenAI-kompatibel</b> (jeder kompatible Endpunkt), <b>Anthropic Messages</b> (native Claude-API), <b>OpenRouter</b> (echte Anbieter dahinter, eigener Abgleich unter <i>Anbieter &amp; Abgleich</i>), <b>Bedrock</b>, <b>Kiro</b>, <b>Azure / Microsoft Foundry</b>.</li>
+        <li>Mit <i>Modelle holen</i> die Modelle des Anbieters übernehmen und unter <a class="link" href="/admin/models">Admin → Modelle</a> freischalten und Preise prüfen.</li>
+        <li>Spezialfälle: <i>immer zuerst</i> (Abo mit festen Kosten – kommt vor allen anderen, auch gegen Client-Vorgaben) und <i>bei gleichem Preis bevorzugen</i> (Tie-Breaker) sind je Anbieter einstellbar. Private Anbieter (nur ein Nutzer, ohne Abrechnung) sind möglich.</li>
+      </ol>
+    </section>
+
+    <section class="msec" id="azure"><h2>Azure / Microsoft Foundry</h2>
+      <ul class="fg2 small">
+        <li>Typ <code>azure</code> wählen. <b>Base-URL = Resource-Host ohne Pfad</b>, z. B. <code>https://meine-resource.services.ai.azure.com</code> oder <code>https://meine-resource.openai.azure.com</code> – kein Pfad anhängen; {{ site }} baut die Pfade selbst.</li>
+        <li>Zwei Auth-Arten: <b>API-Key</b> (reiner Key im Key-Feld) oder <b>Microsoft Entra ID</b> (Tenant-ID, Client-ID, Client-Secret als App mit Berechtigungen auf der Resource; optional Subscription-ID, Resource-Group und Account-Name für den ARM-Import).</li>
+        <li>Der <b>Dialekt steht je Route</b> (<code>routes.upstream_api</code>): <code>azure-openai</code> (Chat/Embeddings über <code>/openai/v1</code>), <code>azure-responses</code> (Responses-API), <code>azure-anthropic</code> (Claude über <code>/anthropic/v1/messages</code>). Der Import setzt <code>azure-openai</code> bzw. <code>azure-anthropic</code> bzw. <code>azure-batch-openai</code> automatisch; von Hand angelegte Routen brauchen den Marker bzw. den passenden Typ.</li>
+        <li><b><code>model</code> ist der Deployment-Name</b> (frei gewählt, nicht die Modell-ID). Beim Import aus den Deployments (ARM) wird er automatisch übernommen.</li>
+        <li><b>Preise</b> kommen aus der öffentlichen <b>Azure Retail Prices API</b>: kein Preis gefunden = kein Import (nie 0 $). PTU-Tarife und Claude in Foundry werden nicht automatisch bepreist – diese Modelle ggf. von Hand mit Preis pflegen.</li>
+        <li>Region und Geo der Resource unter <i>Resource-Region</i> bzw. <i>Geo (Datenresidenz)</i> pflegen – daraus wird die Datenresidenz abgeleitet.</li>
+      </ul></section>
+
+    <section class="msec" id="vertex"><h2>Vertex (Google)</h2>
+      <p class="fg2 small">Vertex wird per Kommandozeile eingerichtet. Das Service-Account-JSON kommt über stdin; der Key wird verschlüsselt gespeichert und nie ausgegeben:</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>llmrouter vertex-setup &lt;gcp-projekt&gt; [global|eu|us|&lt;region&gt;] [owner_user_id|-] &lt; service-account.json</code></pre></div>
+      <ul class="fg2 small">
+        <li>Region <code>global</code> (Standard), <code>eu</code>, <code>us</code> oder eine konkrete Google-Region (z. B. <code>europe-west3</code>). Je Einrichtung werden die drei Zugänge angelegt bzw. aktualisiert und Region/Geo gesetzt.</li>
+        <li>Optional dritter Parameter: numerische <code>owner_user_id</code> = privater Anbieter (nur dieser Nutzer), <code>-</code> (Standard) = für alle.</li>
+        <li>Aufpreis: <b>Non-global-Endpunkte</b> (<code>eu</code>/<code>us</code>/Einzelregion) kosten für Google-eigene Modelle (Gemini 3+) <b>+10&nbsp;%</b> gegenüber global – der Router bepreist das automatisch mit. Partner- und Open-Modelle bleiben ohne Aufschlag.</li>
+      </ul></section>
+
+    <section class="msec" id="bedrock"><h2>Bedrock</h2>
+      <ul class="fg2 small">
+        <li>Typ <code>bedrock</code> mit API-Key anlegen und Modelle importieren. Routen mit Profil-Prefix <code>eu.</code> laufen über EU-Profile, <code>global.</code> über globale Profile – die Geo der Route folgt dem Prefix.</li>
+        <li>Checkbox <b>„Globale Profile importieren (global.*)“</b> im Anbieter-Formular: Standard <b>aus</b> = nur EU-Profile werden importiert. Technik dahinter: Extra-Header <code>x-lr-import-global: 1</code> wird beim Import auf <code>1</code> gesetzt bzw. entfernt.</li>
+        <li>Globale Profile verarbeiten Daten weltweit – nur aktivieren, wenn das zur Datenresidenz passt.</li>
+      </ul></section>
+
+    <section class="msec" id="sso"><h2>SSO: OIDC, LDAP/AD und SCIM</h2>
+      <h3 style="margin-top:14px">OIDC-Anbieter</h3>
+      <ol class="fg2 small" style="line-height:1.7">
+        <li>Unter <i>Admin → Anmeldung &amp; SSO</i> einen neuen Anbieter anlegen und eine Vorlage wählen: <b>Microsoft Entra ID</b>, <b>Keycloak</b>, <b>Authentik</b>, <b>Google</b>, Okta oder allgemein OpenID Connect.</li>
+        <li>Issuer, Client-ID und Client-Secret eintragen. Die Seite zeigt die <b>Redirect-URI</b> für die App-Registrierung (<code>&lt;öffentliche-url&gt;/auth/oidc/&lt;slug&gt;/callback</code>) – im IdP exakt so hinterlegen.</li>
+        <li>Claims anpassen (Gruppen-Claim, Abteilungs-Claim, E-Mail-Claim). Entra: Gruppen-Claim auf Sicherheitsgruppen (Objekt-IDs) stellen; bei vielen Gruppen schaltet der Router den Gruppen-Überlauf über Microsoft Graph automatisch um (Berechtigung <code>GroupMember.Read.All</code> in der App vergeben).</li>
+        <li>Test-Login durchführen und Gruppen-Zuordnungen prüfen (siehe Abteilungen).</li>
+      </ol>
+      <h3 style="margin-top:14px">LDAP / Active Directory</h3>
+      <ul class="fg2 small">
+        <li>Vorlage wählen (Active Directory, OpenLDAP, Authentik-LDAP). Nur <code>ldaps://</code> oder StartTLS verwenden; unverschlüsseltes LDAP nur auf localhost bzw. mit ausdrücklichem Haken im vertrauten Netz.</li>
+        <li><b>Bind-Konto:</b> Bind-DN und Bind-Passwort eines Service-Nutzers mit Leserechten eintragen – damit werden Nutzer gesucht und Gruppen aufgelöst; die Anmeldung bindet danach mit dem Nutzer-Passwort. Ohne Bind-Konto greift die Bind-Vorlage (z. B. <code>{u}@firma.local</code>).</li>
+        <li>Basis-DN, Gruppen-Basis-DN und Nutzer-Filter setzen (z. B. <code>(&amp;(objectClass=user)(sAMAccountName={u}))</code>). Verschachtelte AD-Gruppen aktivieren, wenn nötig; bei AD auch „Konto gesperrt erkennen“.</li>
+        <li>Regelmäßigen Abgleich einschalten (Intervall in Minuten): Nicht mehr gefundene Nutzer werden gesperrt (Offboarding); bei mehr als 30 % Sperrungen greift eine Schutzschwelle.</li>
+      </ul>
+      <h3 style="margin-top:14px">SCIM</h3>
+      <ul class="fg2 small">
+        <li>Im IdP-Formular ein <b>SCIM-Token</b> erzeugen (Klartext wird genau einmal angezeigt – im IdP hinterlegen und Verwahrung sichern). Tenant-URL: <code>&lt;öffentliche-url&gt;/scim/v2/&lt;slug&gt;</code>.</li>
+        <li>Im IdP (z. B. Entra/Autentik) Tenant-URL und Token eintragen. Token drehen oder entfernen geht jederzeit im selben Formular – entfernte Tokens geben sofort 401.</li>
+      </ul></section>
+
+    <section class="msec" id="abteilungen"><h2>Abteilungen und Gruppen-Zuordnungen</h2>
+      <p class="fg2 small">Abteilungen sind hierarchisch (Eltern/Unterabteilungen, Kostenstelle, Budget). Mitglieder kommen auf vier Wegen – <b>Vorrang: explizite Zuordnung &gt; OU-Automatik &gt; Attribut</b>; eine manuell gesetzte Abteilung bleibt immer (Automatik überschreibt sie nie):</p>
+      <ol class="fg2 small" style="line-height:1.7">
+        <li><b>Manuell:</b> unter <i>Admin → Organisation</i> Nutzer per Auswahl oder E-Mail einer Abteilung zuordnen.</li>
+        <li><b>Aus Attribut:</b> Abteilungs-Attribut im IdP (OIDC <code>dept_claim</code>, LDAP <code>attr_dept</code>) – der Wert wird zur Abteilung (ggf. automatisch neu angelegt).</li>
+        <li><b>Aus der OU:</b> Option <b>„Abteilung aus der OU übernehmen“</b> (<code>dept_from_ou</code>) im IdP aktivieren plus optional <b>OU-Wurzel</b> (<code>ou_root</code>, z. B. <code>OU=Firma,DC=firma,DC=local</code>). Die OU-Kette wird zur Abteilungshierarchie; nur OUs unterhalb der Wurzel zählen (leer = alle Ebenen). DN-Quelle: LDAP aus dem Eintrag (<code>entryDN</code>), OIDC über den konfigurierten <b>DN-Claim</b> (<code>dn_claim</code>, z. B. Keycloak-LDAP-Mapper „ldap_entry_dn“, Authentik „distinguishedName“), Entra hybrid über <b>Microsoft Graph</b> (<code>graph_dn</code>, <code>onPremisesDistinguishedName</code>).</li>
+        <li><b>Gruppen-Zuordnungen:</b> unter <i>Admin → Organisation</i> je IdP-Gruppe Ziel (Abteilungspfad, Rolle, optional Team) und Priorität vergeben. Zuordnungen können auch <b>OU-DNs</b> enthalten (voller Gruppen-DN oder CN – beides wird gespeichert) – damit lassen sich ganze OUs per Gruppe steuern. Die zuletzt gesehenen Gruppen werden zum Anklicken angeboten.</li>
+      </ol>
+      <p class="fg2 small">Bei mehreren passenden Zuordnungen gilt für die Abteilung die höchste Priorität, für die Rolle die höchste Rolle. Admin- und Finanzen-Rollen aus Gruppen gelten nur für den IdP, für den die Zuordnung angelegt ist – ein zweiter, schwächerer IdP kann so keine Admins erzeugen.</p></section>
+
+    <section class="msec" id="rollen"><h2>Rollen</h2>
+      <ul class="fg2 small">
+        <li><b>Abteilungsleitung</b> (<code>manager</code>): sieht und verwaltet nur die eigene Abteilung inkl. Unterabteilungen – Budgets nur lesend, Key-Sperre unter <code>/org</code> möglich, keine fremden Abteilungen.</li>
+        <li><b>Finanzen</b> (<code>finance</code>): sieht alle Kosten, setzt Budgets und exportiert CSV je Kostenstelle – aber kein volles Admin-Recht.</li>
+        <li><b>Viewer</b> (<code>viewer</code>): nur Leserecht auf die zugewiesene Abteilung.</li>
+        <li>Rollen kommen aus Gruppen-Zuordnungen oder manuell (Quelle „manuell“ bleibt von IdP-Abgleichen unberührt). Der letzte aktive Admin bleibt immer Admin.</li>
+      </ul></section>
+
+    <section class="msec" id="regeln"><h2>Modell-Regeln</h2>
+      <ul class="fg2 small">
+        <li>Feldern: <code>departments.allowed_models</code> (nur diese Modelle), <code>departments.blocked_models</code> (alle außer diese), <code>departments.allowed_tiers</code> (Service-Tiers wie <code>fast</code>/<code>flex</code>; Standard immer erlaubt), <code>users.blocked_models</code> (Sperren pro Nutzer).</li>
+        <li><b>Muster:</b> exakt (<code>anthropic/claude-sonnet-5.5</code>) oder Präfix mit <code>*</code> am Ende (<code>anthropic/*</code>). Ein Muster pro Zeile oder Komma-getrennt.</li>
+        <li><b>Vererbung:</b> Regeln gelten die Abteilungskette hinauf (Unterabteilung erbt von der Ober-Abteilung). Freigabe-Listen werden geschnitten: Ist an mehreren Ebenen oder beim Nutzer eine Freigabeliste gesetzt, muss das Modell <b>jede</b> nicht-leere Liste erfüllen. Tier-Listen werden ebenfalls geschnitten (Admins ausgenommen).</li>
+        <li><b>Sperren schlagen Freigaben:</b> Passt ein Sperr-Muster (Nutzer, Abteilung oder Ober-Abteilung), ist das Modell gesperrt – auch wenn eine Freigabe es erlaubt. Ergebnis ist ein <code>403</code> mit Grund (z. B. „für deine Abteilung gesperrt“).</li>
+        <li>Setzen unter <i>Admin → Organisation</i> je Abteilung bzw. im Nutzer-Formular. Änderungen wirken sofort (Abteilungs-Regeln werden gecacht und beim Speichern ungültig gemacht).</li>
+      </ul></section>
+
+    <section class="msec" id="residenz"><h2>Datenresidenz („nur EU“)</h2>
+      <ul class="fg2 small">
+        <li>Pflicht setzen an: <b>pro Key</b> (<code>api_keys.required_geo</code>), <b>pro Nutzer</b> (<code>users.required_geo</code>), <b>pro Abteilung</b> (<code>departments.required_geo</code>, wird auf Unterabteilungen vererbt) oder <b>global</b> als Einstellung (<code>default_required_geo</code> unter <i>Admin → Einstellungen</i>). Werte wie <code>eu</code>, <code>us</code>, <code>uk</code> …; <code>global</code> ist keine Einschränkung.</li>
+        <li>Die wirksame Pflicht ist die strengste gesetzte Geo (Key &gt; Nutzer &gt; Abteilungskette &gt; globale Einstellung). Widersprechen sich zwei Pflichten (z. B. Key <code>eu</code>, Abteilung <code>us</code>), erfüllt sie <b>kein</b> Anbieter – der Request endet mit einem Fehler, statt still in eine fremde Region zu laufen. Fehler: <code>404</code> mit Code <code>no_endpoints</code>.</li>
+        <li>Anbieter-Geo: <code>providers.geo</code> (normalisierte Jurisdiktion) bzw. <code>providers.region</code> (wörtliche Region, z. B. <code>eu-central-1</code>, <code>swedencentral</code>). Routen können abweichen (<code>routes.geo</code>: Bedrock-Profile <code>eu.</code>/<code>global.</code>, Azure-Deployment-Typen). <b>Unbekannte Geo erfüllt nie eine Pflicht</b> (fail-closed): „nur EU“&nbsp;✗ global, ✗ UK, ✗ unbekannt.</li>
+        <li><b>Geo-Hosts:</b> Einstellung <code>geo_hosts</code> (eine Zeile je Eintrag <code>hostname = geo</code>, z. B. <code>eu.llm.example.org = eu</code>). Anfragen über den EU-Host laufen nur über EU-Anbieter – auch für Nutzer ohne Pflicht; ein Global-Host lockert <b>keine</b> Pflicht von Key/Nutzer/Abteilung. Alternativ je Request verschärfen über <code>provider.data_residency</code>/<code>provider.region</code> oder das Suffix <code>:eu</code> am Modell.</li>
+        <li><b>Reverse Proxy:</b> Damit der Geo-Host hinter dem Proxy erkannt wird, muss der Proxy den Host durchreichen (<code>Host</code>) oder <code>X-Forwarded-Host</code> setzen <b>und</b> das Proxy-Secret mitschicken (<code>LR_PROXY_SECRET</code>, Header <code>X-LR-Proxy</code>). Ohne nachgewiesenen Proxy wird <code>X-Forwarded-Host</code> ignoriert – nur der <code>Host</code>-Header des direkten Anschlusses zählt.</li>
+      </ul></section>
+
+    <section class="msec" id="keys"><h2>Key-Regel (wer darf Keys anlegen)</h2>
+      <ul class="fg2 small">
+        <li>Global: <b>Nutzer dürfen selbst Keys anlegen</b> (<code>keys_self_service</code> unter <i>Admin → Einstellungen</i>; „Nein“ = nur Admins) und <b>max. Keys pro Nutzer</b> (<code>max_keys_per_user</code>, leer = unbegrenzt; zählt alle Keys des Nutzers, Admins unbegrenzt).</li>
+        <li>Je Abteilung überschreibbar: <code>departments.keys_self_service</code> (erlauben/verbieten/erben – die nächste gesetzte Ebene in der Kette gewinnt) und <code>departments.max_keys_per_user</code> (kleinstes gesetztes Maximum in der Kette gilt).</li>
+        <li>Nutzer dürfen beim Anlegen nur eine Geo-Pflicht setzen, die ihre eigene nicht lockert (nur verschärfen oder gleich).</li>
+      </ul></section>
+
+    <section class="msec" id="budget"><h2>Budgets, Kostenstellen und CSV</h2>
+      <ul class="fg2 small">
+        <li>Abteilungen haben eine <b>Kostenstelle</b> und Monats-Budgets (Kosten bzw. Tokens, optionale Warnschwelle). Abteilungsleitungen sehen nur ihren Bereich unter <code>/org</code>, Finanzen alles; Budgets setzen dürfen nur Admin/Finanzen bzw. die Leitung für ihre Abteilung (lesen für alle mit Bereichsrecht).</li>
+        <li>Kostenansicht <code>/org</code>: Abteilungskennzahlen (12 Monate), Mitglieder, Top-Modelle, eigene Keys mit Sperr-Toggle durch die Leitung. Einzelauswertung pro Person ist zentral abschaltbar (Einstellung <code>org_user_detail</code>) – dann gibt es keine Personenseiten, nur Summen.</li>
+        <li><b>Datenschutz-Modus:</b> Abteilungen unter einer Mindestgröße (Einstellung <code>org_min_group</code>, Standard 3 Personen) zeigen keine Zahlen, damit Summen keine Einzelpersonen verraten. Admin/Finanzen bleiben ausgenommen.</li>
+        <li><b>CSV-Export</b> über <code>/org/export.csv</code> (Semikolon, UTF-8-BOM für Excel DE): Kosten je Abteilung/Kostenstelle/Nutzer/Modell für den eigenen Bereich – Abteilungsleitungen nur ihre Abteilung, Finanzen/Admin alles. Ohne Einzelauswertung nur aggregiert.</li>
+        <li>Abrechnungsmodus je Instanz unter <i>Admin → Einstellungen</i>: nachträglich (Monatsrechnung), Vorkasse (Monat vorher freigeben, sonst 402) oder <b>Kostenstellen</b> (keine Rechnungen, nur Budgets).</li>
+      </ul></section>
+
+    <section class="msec" id="gebuehren"><h2>Tool-Gebühren</h2>
+      <p class="fg2 small">Eiserne Regel: Der Betreiber zahlt nie mehr an den Anbieter, als er dem Nutzer berechnet. Jede Gebühr kommt <b>aus der Antwort des Anbieters</b> (Usage/Output-Items), nie aus dem Request. Lässt sich eine Gebühr nicht sicher zählen, bleibt das Tool gesperrt (400 mit Feldname) statt zu schätzen. Tabelle mit Doc-URLs: <code>src/core/fees.rs</code>.</p>
+      <div class="tbl-card tbl" style="margin:10px 0"><table>
+        <thead><tr><th style="width:220px">Familie / Tool</th><th>Freigeschaltet (Gebühr aus Antwort)</th><th>Gesperrt (400)</th></tr></thead><tbody>
+        <tr><td><b>OpenAI Responses</b> (native Route)</td><td><code>web_search</code> ($10 / 1.000 Calls; Preview-Variante ohne Reasoning $25 / 1.000), <code>code_interpreter</code> und Hosted-Shell-Container (20-min-Session je Container: 1 GB $0,03 / 4 GB $0,12 / 16 GB $0,48 / 64 GB $1,92; volle Session konservativ gebucht), <code>image_generation</code> (Bild-Tokens zu Bildraten; ohne Token-Zahlen Fallback 8.000 Out-Tokens je Bild), Remote-<code>mcp</code> (nur Tokens, keine Zusatzgebühr)</td><td><code>file_search</code> (Vector Stores fehlen, Speicher-Abrechnung offen), <code>computer_use_preview</code>/<code>computer</code> (Gebühr unbelegt), <code>conversation</code>, <code>prompt</code> (gespeicherte Objekte). Auf Azure: alle Gebühren-Tools 400 (keine belegten Sätze)</td></tr>
+        <tr><td><b>Anthropic direkt</b> (echte Claude-API)</td><td>Server-Tools <code>web_search</code> ($10 / 1.000), <code>code_execution</code> ($0,05/Std. je Container, mind. 5 min; ohne Web-Tool im Request), <code>web_fetch</code> (keine Zusatzgebühr, nur Tokens), Advisor- und Compaction-Iterationen (Token-Kosten der Iterationen, aus <code>usage.iterations</code>), <code>inference_geo: "us"</code> (1,1× auf alle Token-Preise, nur Claude ≥ 4.6)</td><td><code>container</code> (Skills/Container-Konfiguration – keine Abrechnung im Router; Code-Execution ohne Skills geht über das Tool). Auf Vertex-Google-managed läuft nur Web-Suche; auf Bedrock/Azure-Foundry/fremden Anthropic-kompatiblen Anbietern alles Gebührenpflichtige 400</td></tr>
+        <tr><td><b>Anthropic-Feld <code>compaction</code></b></td><td>Mit Beta <code>compact-2026-09-04</code> (<code>anthropic-beta</code>-Header), ohne <code>context_management</code> im selben Request – Iterationen werden über <code>usage.iterations</code> gebucht</td><td>Ohne Beta gibt es 400 (sonst würde die Verdichtung ohne Buchung still entfallen) bzw. mit <code>context_management</code> kombiniert (400). <code>context_management</code>-Edits (<code>clear_*</code>/<code>compact_*</code> bei Token-Schwelle) sind dagegen nur Hinweise und fallen auf Routen ohne Beta-Transport weg</td></tr>
+        <tr><td><b>MCP-Connector</b> (<code>mcp_servers</code>, Anthropic-native Route)</td><td>Nativ erlaubt (Client führt aus, keine Zusatzgebühr belegt – nur Tokens)</td><td>Bei Übersetzung ins OpenAI-Format 400 (<code>mcp_servers</code> lässt sich nicht abbilden und würde sonst still entfallen)</td></tr>
+      </tbody></table></div></section>
+
+    <section class="msec" id="background"><h2>Background-Jobs und Realtime</h2>
+      <ul class="fg2 small">
+        <li><b>Background (Responses):</b> <code>"background": true</code> wird an OpenAI/Azure durchgereicht (der Router baut Background nicht nach). Fenster <code>background_options.completion_window</code>: <code>soonest</code> (Faktor 1,0), <code>2h</code> (0,7), <code>8h</code> (0,6). Gebucht wird erst beim terminalen Stand aus dem finalen <code>usage</code> – genau einmal (atomarer Claim, auch über Neustarts hinweg als DB-Job). Start nur mit <code>background_options</code> zusammen mit <code>background: true</code>; auf Azure nur ohne Fenster und mit <code>store: true</code> (sonst 400).</li>
+        <li><b>Abbrechen:</b> <code>POST /v1/responses/{id}/cancel</code> – nur eigene IDs (fremde IDs geben 404), dann Upstream-Cancel; terminale Jobs werden einmalig gebucht.</li>
+        <li><b>Stream-Resume:</b> laufenden Background-Stream per <code>GET /v1/responses/{id}?stream=true</code> (optional <code>starting_after</code>) als SSE fortsetzen – nur Ersteller. Hintergrund-Poller holt den Stand sonst selbst und bucht terminal.</li>
+        <li><b>Persistent Reasoning:</b> <code>reasoning.experimental.persistent</code> (nur <code>deadline: "24h"</code>, nie mit <code>reasoning.effort</code>) <b>nur mit <code>background: true</code> und nur Modell <code>gpt-6.3-astra</code></b> (sonst 400). Uhr-Tool <code>tools[].clock</code> braucht Persistent Reasoning auf demselben Modell.</li>
+        <li><b>Realtime-Minuten:</b> GPT-Live aktiv $0,05 / Standby $0,02 je Minute, Translate $0,034 je Minute, Live-Transcribe $0,017 je Minute – Sitzungszeit wird serverseitig gemessen und auf angefangene Sekunden aufgerundet; ohne belegte Preise kein Realtime-Start (400).</li>
+      </ul></section>
+
+    <section class="msec" id="vektoren"><h2>Vector Stores &amp; Dateien</h2>
+      <p class="fg2 small">Alles wird nur durchgereicht, wo der Anbieter es selbst kann (sonst 400), und gehört dem Nutzer, der es angelegt hat – fremde IDs ergeben 404 und gehen nie an den Anbieter.</p>
+      <ul class="fg2 small">
+        <li><b>Vector Stores &amp; Containers (OpenAI):</b> nur über eine OpenAI-Route direkt (Azure: 400), nur mit eigenen Dateien aus <code>/v1/files</code>. Speicher <b>$0,10 pro GB und Tag</b> (stündlich aus <code>usage_bytes</code>, aufgerundet, ohne das Freikontingent, das bei OpenAI pro Organisation gilt); beim Löschen wird der Rest gebucht.</li>
+        <li><b>Nutzer löschen:</b> Hat ein Nutzer noch offene Vector Stores, merkt der Router sie zum Aufräumen vor (stündlicher Job) und lässt den Nutzer erst danach löschen – sonst liefe der Speicher bei OpenAI unberechnet weiter. Ein Store gilt erst als geschlossen, wenn OpenAI das Löschen bestätigt.</li>
+        <li><b>file_search:</b> nur mit eigenen <code>vector_store_ids</code>, $2,50 je 1.000 Aufrufe. <b>Container:</b> Erstellung bucht die Session-Gebühr nach <code>memory_limit</code> (1/4/16/64 GB), Wiederverwendung im selben 20-Minuten-Zeitraum zählt nicht doppelt.</li>
+        <li><b>Dateien zu OpenAI (Datei-Brücke):</b> <code>/v1/files</code> speichert lokal; erst bei Nutzung in nativen Responses, Vector Stores oder Containern lädt der Router die Datei zum gewählten (datenresidenz-geprüften) OpenAI-Konto hoch und übersetzt die IDs. Löschen entfernt auch die Kopien bei OpenAI (bei Fehlern stündlich neu versucht); Nutzer mit offenen Kopien lassen sich erst danach löschen. Rohe Anbieter-Datei-IDs, Datei-IDs im Chat-Format und in Batch-Zeilen werden abgelehnt (Inline-Inhalte gehen).</li>
+        <li><b>Conversations (OpenAI):</b> <code>conversation</code> in <code>/v1/responses</code> nur mit eigener ID und über dasselbe OpenAI-Konto.</li>
+        <li><b>Batch für <code>/v1/responses</code>:</b> Rabatt nur auf Tokens, Tool-Gebühren voll; nicht zählbare Gebühren → Zeile abgelehnt.</li>
+        <li><b>Anthropic Files:</b> <code>/v1/files</code> mit <code>anthropic-version</code>-Header bzw. <code>x-api-key</code> (sonst OpenAI-Files-API) – nur Anthropic direkt; <code>source.type: "file"</code> in Messages nur mit eigener Datei und über dasselbe Konto.</li>
+      </ul></section>
+  </article>
+</div>
+{% endblock %}

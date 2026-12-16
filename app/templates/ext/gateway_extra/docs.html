@@ -1,0 +1,39 @@
+    <section class="msec" id="gateway"><h2>Guardrails, MCP &amp; Realtime</h2>
+
+      <h3 id="moderation">Moderation</h3>
+      <p class="fg2"><code>POST {{ base_url }}/api/v1/moderations</code> (auch <code>/v1/moderations</code>) im OpenAI-Format. <code>input</code> ist ein String, eine Liste von Strings oder eine Liste von Teilen (<code>{"type":"text"}</code>, <code>{"type":"image_url"}</code>); <code>model</code> ist standardmäßig <code>omni-moderation-latest</code>. Kostenlos – die Anfrage erscheint in deiner Aktivität mit <code>$0</code>. Ist beim Admin kein OpenAI-Zugang eingerichtet, kommt <code>503</code>.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/moderations \
+  -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
+  -d '{"input": "Text, der geprüft werden soll"}'</code></pre></div>
+
+      <h3 id="guardrails">Guardrails</h3>
+      <p class="fg2">Prüfen jeden Request, bevor er zum Anbieter geht. Einstellbar unter <a class="link" href="/settings/guardrails">Einstellungen → Guardrails</a> für deinen Account und pro Key.</p>
+      <div class="tbl-card"><table><tbody>
+        <tr><td style="width:220px"><b>Sensible Daten</b></td><td>E-Mail, Telefon, IBAN (Prüfziffer), Kreditkarte (Luhn-Prüfung), IPv4/IPv6, API-Keys/Secrets (<code>sk-…</code>, <code>AKIA…</code>, <code>ghp_…</code>, private Schlüssel …) – je Kategorie <i>maskieren</i> oder <i>blockieren</i></td></tr>
+        <tr><td><b>Maskieren</b></td><td><code>[EMAIL]</code>, <code>[TELEFON]</code>, <code>[IBAN]</code>, <code>[KARTE]</code>, <code>[IP]</code>, <code>[SECRET]</code> – der Anbieter sieht nur den Platzhalter</td></tr>
+        <tr><td><b>Moderation</b></td><td>Text wird intern (kostenlos) moderiert, markierte Inhalte werden blockiert</td></tr>
+        <tr><td><b>Gesperrte Begriffe</b></td><td>Liste, Groß-/Kleinschreibung egal, ganze Wörter</td></tr>
+        <tr><td><b>Max. Eingabe</b></td><td>Höchstzahl Zeichen über alle Texte des Requests</td></tr>
+        <tr><td><b>Reihenfolge</b></td><td>Global (Admin) → Account → Key. Admin-Vorgaben überschreiben; deine eigenen Einstellungen können nur verschärfen, nie lockern.</td></tr>
+        <tr><td><b>Geprüft wird</b></td><td>Chat (<code>messages</code>), Anthropic (<code>system</code>, Inhaltsblöcke inkl. <code>tool_result</code>), Responses (<code>input</code>, <code>instructions</code>). Bilder, Audio, Dateien und Denkblöcke bleiben unverändert.</td></tr>
+        <tr><td><b>Blockiert</b></td><td><code>400</code> mit <code>type: "guardrail"</code> – kostet nichts. Ist die Moderation nicht erreichbar: <code>503</code>.</td></tr>
+      </tbody></table></div>
+
+      <h3 id="mcp">MCP-Gateway</h3>
+      <p class="fg2">MCP-Server, die der Admin freigibt, erreichst du unter <code>{{ base_url }}/mcp/&lt;name&gt;</code> (Streamable HTTP: <code>POST</code>, <code>GET</code> für SSE, <code>DELETE</code> beendet die Session) mit <code>Authorization: Bearer sk-lr-…</code>. Der Zugang zum eigentlichen Server bleibt beim Admin, dein Key geht nicht dorthin. Fertige Konfigurationen für Claude Code, OpenCode und Cursor: <a class="link" href="/settings/mcp">Einstellungen → MCP-Server</a>. Gespeichert werden nur Methode, Status und Dauer.</p>
+
+      <h3 id="realtime">Realtime (WebSocket)</h3>
+      <p class="fg2"><code>wss://{{ base_url.split('://', 1)[-1] }}/v1/realtime?model=openai/gpt-realtime</code> – OpenAI-Realtime-Protokoll (GA). Anmeldung per Header <code>Authorization: Bearer sk-lr-…</code> oder im Browser über das Subprotokoll <code>openai-insecure-api-key.&lt;key&gt;</code>. Nur Modelle mit Realtime-Preisliste; abgerechnet wird jede Antwort (<code>response.done</code>) nach Text-, Audio-, Bild- und Cache-Tokens. Eingabe-Transkription ist abgeschaltet, eine Verbindung dauert höchstens 60 Minuten, bei erreichtem Limit wird nach der laufenden Antwort getrennt.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>import json, os, websockets, asyncio
+async def main():
+    async with websockets.connect("wss://{{ base_url.split('://', 1)[-1] }}/v1/realtime?model=openai/gpt-realtime",
+            additional_headers={"Authorization": "Bearer " + os.environ["{{ key_env() }}"]}) as ws:
+        await ws.send(json.dumps({"type": "response.create", "response": {"output_modalities": ["text"], "instructions": "Sag hallo"}}))
+        async for m in ws:
+            ev = json.loads(m); print(ev["type"])
+            if ev["type"] == "response.done": break
+asyncio.run(main())</code></pre></div>
+
+      <h3 id="passthrough">Pass-through (nur Admins)</h3>
+      <p class="fg2"><code>{{ base_url }}/passthrough/&lt;provider&gt;/&lt;pfad&gt;</code> reicht beliebige Requests (Methode, Query, Body, Streaming) mit dem hinterlegten Provider-Key an <code>&lt;Base-URL des Providers&gt;/&lt;pfad&gt;</code> weiter. Nur mit dem Key eines Admins, weil die Nutzung nicht abgerechnet wird; jeder Aufruf steht im Audit-Log (ohne Inhalte).</p>
+    </section>

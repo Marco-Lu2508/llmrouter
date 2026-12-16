@@ -1,0 +1,408 @@
+//! Auth + Pipeline (`authenticate`, `handle`, Modell-Fallback, Antwort-Cache, Embedding für semantische Suche).
+use serde_json::{Value, json};
+
+use super::attempt::{Call, handle_routes};
+use super::hooks;
+use super::prepare::{log_reject, prepare};
+use super::stream::replay_stream;
+use super::tools::drop_hosted_tools;
+use super::util::{Reply, Rq, Rsp, err, now, pystr, raw_key, truthy};
+use crate::core;
+use crate::db::{self, Row, RowExt};
+use crate::state::AppState;
+use crate::{autorouter, presets, rcache};
+
+pub const MAX_BODY: usize = 32_000_000; // Bilder als base64 brauchen Platz
+pub const MAX_MODELS: usize = 5; // `models`-Fallback: höchstens so viele Modelle nacheinander
+/// API-Key prüfen: zentrale Prüfung (`core::gate`) je nach Eingangsklasse.
+pub fn authenticate(rq: &Rq, fmt: &str) -> Result<(Row, Row), Rsp> {
+    authenticate_use(rq, fmt, core::gate::Use::Infer, false)
+}
+
+/// Wie `authenticate`, aber mit expliziter Eingangsklasse statt Pfad-Erkennung.
+pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool) -> Result<(Row, Row), Rsp> {
+    let Some((key, user)) = core::key::lookup_key(&raw_key(rq)) else {
+        return Err(err(fmt, 401, "Ungültiger API-Key", Some("invalid_api_key")));
+    };
+    core::gate::gate(&key, &user, u, None, track_rpm).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;
+    core::key::touch_key(key.i64("id"));
+    Ok((key, user))
+}
+
+/// JSON-Body lesen (Größenlimit wird vom Aufrufer über `to_bytes` begrenzt).
+pub fn parse_body(raw: &[u8], fmt: &str) -> Result<Value, Rsp> {
+    if raw.len() > MAX_BODY {
+        return Err(err(fmt, 413, &format!("Request zu groß (max. {} MB)", MAX_BODY / 1_000_000), None));
+    }
+    serde_json::from_slice(raw).map_err(|_| err(fmt, 400, "Body ist kein gültiges JSON", None))
+}
+
+/// Guardrails (PII maskieren/blocken, Wortlisten) → (Body, Fehler).
+async fn guard(st: &AppState, in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value) -> Result<Value, Rsp> {
+    let (body, ge) = hooks::check_input(st, user, key, body, in_fmt, endpoint).await;
+    if let Some(ge) = ge {
+        let status = if ge.status != 0 { ge.status } else { 400 };
+        log_reject(user, Some(key), &body.get("model").map(pystr).unwrap_or_default(), status, &format!("Guardrail: {}", ge.message), &body);
+        return Err(err(in_fmt, status as u16, &ge.message, Some(ge.kind.as_deref().unwrap_or("guardrail"))));
+    }
+    Ok(body)
+}
+
+/// Vor der Modellwahl: Presets (@preset/…), Auto-Router (router/auto).
+async fn pre_route(in_fmt: &str, endpoint: &str, user: &Row, body: Value) -> Result<Value, Rsp> {
+    if endpoint == "embeddings" {
+        return Ok(body);
+    }
+    let (mut body, why) = presets::apply(body, Some(user), in_fmt, endpoint);
+    if let Some(why) = why {
+        return Err(err(in_fmt, if why.contains("gibt es nicht") { 404 } else { 400 }, &why, Some("preset_not_found")));
+    }
+    if autorouter::wants(&body) {
+        let prof = core::stats::request_profile(None, Some(&body), endpoint, None);
+        let (slug, reason, alts) = autorouter::choose(&body, Some(user), endpoint, prof.prompt);
+        let Some(slug) = slug else { return Err(err(in_fmt, 404, &format!("Auto-Router: {reason}"), Some("no_endpoints"))) };
+        body["model"] = json!(slug);
+        body["_lr_auto"] = json!(reason);
+        if !truthy(body.get("models")) {
+            body["models"] = json!(alts);
+        }
+    }
+    Ok(body)
+}
+
+/// `model` + `models` (OpenRouter-Modell-Fallback), ohne Doppelte. Gesperrte Modelle (Nutzer-/Abteilungs-Regeln)
+/// werden entfernt; `user=None` → unverändert. Aufrufer meldet 403, wenn nichts übrig bleibt.
+pub fn model_candidates(body: &Value) -> Vec<String> {
+    let mut out = vec![body.get("model").map(pystr).unwrap_or_default()];
+    if let Some(Value::Array(ms)) = body.get("models") {
+        for m in ms {
+            if let Some(s) = m.as_str().map(str::trim).filter(|s| !s.is_empty())
+                && !out.iter().any(|o| o == s)
+            {
+                out.push(s.to_string());
+            }
+        }
+    }
+    out.truncate(MAX_MODELS);
+    out
+}
+
+/// Wie OpenRouter: bei Ausfall, Überlast, zu langem Kontext, Moderation oder fehlendem Anbieter → nächstes Modell.
+pub fn model_fallback_ok(resp: &Rsp) -> bool {
+    let st = resp.status();
+    let txt = match resp {
+        Rsp::Json(r) => r.body.to_string(),
+        Rsp::Stream(_) => String::new(),
+    };
+    if [408, 429, 500, 502, 503, 504, 529].contains(&st) {
+        return !txt.contains(&format!("{}:", crate::brand::site_name())); // eigene Limits → kein Modellwechsel
+    }
+    if [400, 403, 404, 413].contains(&st) {
+        return ["context_length_exceeded", "Prompt zu lang", "model_not_found", "no_endpoints", "moderation", "flagged", "nicht verfügbar", "unsupported_input", "kein Anbieter"]
+            .iter()
+            .any(|x| txt.contains(x));
+    }
+    false
+}
+
+/// Chat/Messages/Embeddings durch die ganze Pipeline. `body` = schon geparster Body, `api_label` = Format für usage.api_format.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, auth: Option<(Row, Row)>, body: Option<Value>, raw: Option<&[u8]>, api_label: Option<&str>) -> Rsp {
+    let (key, user) = match auth {
+        Some(a) => a,
+        None => match authenticate(rq, in_fmt) {
+            Ok(a) => a,
+            Err(e) => return e,
+        },
+    };
+    let mut body = match body {
+        Some(b) => b,
+        None => match parse_body(raw.unwrap_or(b""), in_fmt) {
+            Ok(b) => b,
+            Err(e) => return e,
+        },
+    };
+    // Presets laufen vor der Modellwahl; ein Preset auf ein gesperrtes Modell → 403 (direkte Anfragen prüft prepare).
+    // Geo-Host (ent-pol): Host als interne Info in den Body legen (prepare filtert damit; wird vor dem Upstream entfernt).
+    // Immer überschreiben: ein vom Client mitgeschicktes `_lr_host` zählt nie.
+    if let Some(o) = body.as_object_mut() {
+        o.remove("_lr_host");
+        let h = super::prepare::request_host_of(&rq.headers);
+        if !h.is_empty() {
+            o.insert("_lr_host".to_string(), serde_json::json!(h));
+        }
+    }
+    let is_preset = body.get("model").and_then(Value::as_str).is_some_and(|s| s.contains("@preset/"))
+        || body.get("preset").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    if is_preset
+        && let Some(mn) = body.get("model").and_then(Value::as_str).filter(|s| !s.is_empty())
+        && let Some((mrow, _)) = core::models::resolve_model(mn)
+        && let Err(d) = core::models::model_rule(Some(&user), mrow.str("slug")) {
+            return err(in_fmt, 403, &d.message, None);
+        }
+    if body.is_object() && !truthy(body.get("model")) && body.get("models").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        body["model"] = body["models"][0].clone(); // OpenRouter: nur `models` angegeben
+    }
+    if !body.is_object() || !(truthy(body.get("model")) || truthy(body.get("preset"))) {
+        return err(in_fmt, 400, "Feld 'model' fehlt", None);
+    }
+    // ent-fees: Gebührenträchtige Anthropic-Server-Tools werden jetzt aus der Antwort gezählt.
+    // Die Routen-Prüfung (belegte Sätze je Familie) macht build_upstream (ant_reject_reasons) —
+    // hier kein pauschaler 400 mehr, sonst käme kein Request mit diesen Tools je durch.
+    let mut dropped: Vec<String> = Vec::new();
+    if endpoint == "chat" {
+        let (b, d, why) = drop_hosted_tools(&body, in_fmt);
+        if let Some(w) = why {
+            return err(in_fmt, 400, &w, Some("invalid_request_error"));
+        }
+        body = b;
+        dropped = d;
+    }
+    let mut resp = handle_body(state, rq, in_fmt, endpoint, &key, &user, body, api_label).await;
+    if !dropped.is_empty() {
+        resp.set_header("x-llmrouter-dropped-tools", &dropped.join(","));
+    }
+    resp
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value, api_label: Option<&str>) -> Rsp {
+    let body = match pre_route(in_fmt, endpoint, user, body).await {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    let mut body = match guard(state, in_fmt, endpoint, key, user, body).await {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    if in_fmt == "anthropic" && !rq.header("anthropic-beta").is_empty() {
+        body["_lr_betas"] = json!(rq.header("anthropic-beta")); // welche Betas ankommen, entscheidet build_upstream
+    }
+    let rc = rcache::wanted(&rq.headers, &body, endpoint);
+    let want_stream = truthy(body.get("stream"));
+    let mut rkeys: Option<(String, String, String)> = None;
+    let mut emb: Option<Vec<f64>> = None;
+    if let Some(rc) = &rc {
+        let ks = rcache::keys(user.i64("id"), in_fmt, &body);
+        let (mut hit, mut how, t0) = (None, "exakt".to_string(), now());
+        if rc.read {
+            hit = rcache::get_exact(&ks.0);
+            if hit.is_none() && rc.semantic && !ks.2.trim().is_empty() {
+                emb = embed(state, rq, key, user, &ks.2).await;
+                if let Some(e) = &emb {
+                    let (h, score) = rcache::find_similar(&ks.1, e, rc.threshold);
+                    hit = h;
+                    how = format!("ähnlich {score:.3}");
+                }
+            }
+        }
+        if let Some(hit) = hit {
+            // Kandidat 3: Treffer nur, wenn die Geo der gecachten Route zur Pflicht/Host des
+            // aktuellen Requests passt – sonst kein Treffer (normaler Weg mit Geo-Filter in prepare).
+            // Alt-Einträge ohne `_lr_geo`: bei eigener Pflicht kein Treffer (fail-closed).
+            let hit_geo: Option<String> = serde_json::from_str::<Value>(hit.str("response")).ok()
+                .and_then(|v| v.get("_lr_geo").and_then(Value::as_str).map(str::to_string));
+            let req_host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
+            let (eff_geo, eff_conflict) = super::prepare::effective_with_host(Some(user), Some(key), None, req_host);
+            let geo_ok = if eff_conflict {
+                false
+            } else if eff_geo.is_none() {
+                true
+            } else {
+                // `satisfies(None, …)` wäre true – hier explizit: Pflicht gesetzt → Route muss sie erfüllen.
+                core::geo::satisfies(eff_geo, hit_geo.as_deref())
+            };
+            if geo_ok {
+            // R4-3: Cache-Treffer darf keine Freigabe umgehen – Modell + Tier vor dem Ausspielen prüfen.
+            // (Key-ID im Hash würde den Cache pro Key zerschneiden; die Prüfung hier ist der kleinere Umbau
+            // und gilt auch gegen nachträglich entzogene Freigaben/Tiers.)
+            let hit_model = hit.str("model").to_string();
+            if !hit_model.is_empty() {
+                if let Err(d) = core::models::model_rule(Some(user), &hit_model) {
+                    return err(in_fmt, 403, &d.message, None);
+                }
+                let (ok, st, why) = core::key_state(key, Some(&hit_model), false);
+                if !ok {
+                    return err(in_fmt, st, &crate::brand::msg(&why), Some(if why.contains("Minute") { "rate_limited" } else { "limit_exceeded" }));
+                }
+                let tier_req = body.get("service_tier").and_then(Value::as_str);
+                if let Some(t) = tier_req.filter(|t| *t != "standard" && *t != "invalid")
+                    && !core::models::allowed_tiers_for(Some(user)).contains(t) {
+                        return err(in_fmt, 403, &format!("Service-Tier '{t}' ist für deinen Account nicht freigeschaltet"), None);
+                    }
+            }
+            return cache_reply(&hit, &how, in_fmt, key, user, want_stream, t0);
+            }
+        }
+        if let Some(o) = body.as_object_mut() {
+            o.shift_remove("stream_options");
+        }
+        body["stream"] = json!(false); // am Stück holen, speichern, ggf. als Stream ausspielen
+        rkeys = Some(ks);
+    }
+    core::wait_slot(Some(user), None).await;
+    let mut cands = model_candidates(&body);
+    // Fallback-Liste: gesperrte Modelle herausfiltern; bleibt keines übrig → 403.
+    {
+        let keep: Vec<String> = cands
+            .iter()
+            .filter(|s| {
+                let slug = core::models::resolve_model(s).map(|(m, _)| m.str("slug").to_string()).unwrap_or_else(|| s.to_string());
+                core::models::model_rule(Some(user), &slug).is_ok()
+            })
+            .cloned()
+            .collect();
+        if keep.is_empty() && !cands.is_empty() {
+            let first = cands[0].clone();
+            let slug = core::models::resolve_model(&first).map(|(m, _)| m.str("slug").to_string()).unwrap_or(first);
+            let msg = core::models::model_rule(Some(user), &slug)
+                .err()
+                .map(|d| d.message)
+                .unwrap_or_else(|| format!("Modell '{slug}' ist für deinen Account nicht freigegeben"));
+            return err(in_fmt, 403, &msg, None);
+        }
+        // Hauptmodell gesperrt, aber ein Fallback erlaubt → Hauptmodell auf den ersten erlaubten Eintrag setzen
+        if !keep.is_empty() && keep[0] != cands[0] {
+            body["model"] = json!(keep[0].clone());
+        }
+        cands = keep;
+    }
+    let mut last: Option<Rsp> = None;
+    for (i, slug) in cands.iter().enumerate() {
+        let mut b = body.clone();
+        if i != 0 {
+            b["model"] = json!(slug);
+        }
+        let mut pr = match prepare(in_fmt, endpoint, key, user, b) {
+            Ok(p) => p,
+            Err(e) => {
+                if i < cands.len() - 1 && model_fallback_ok(&e) {
+                    last = Some(e);
+                    continue;
+                }
+                return e;
+            }
+        };
+        if i != 0 {
+            let st = last.as_ref().map(|l| l.status().to_string()).unwrap_or_else(|| "?".into());
+            pr.decision.note = format!("Modell-Fallback: {} → {slug} ({st}) · {}", cands[0], pr.decision.note);
+            pr.decision.why = "fallback".into();
+        }
+        let call = Call { state, rq, in_fmt, endpoint, key, user, api_label };
+        let ticket = pr.ticket;
+        // Kandidat 3: Geo der voraussichtlich genutzten Route (erste nach Geo-Filter) vor dem Move merken.
+        let used_geo: Option<String> = pr.routes.first().and_then(crate::core::geo::route_geo);
+        // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
+        let mut slot = core::limits::SlotGuard::new(ticket);
+        let resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
+        // Streams geben ihre Reservierung im Stream-Wächter frei (läuft nach diesem return weiter)
+        if matches!(resp, Rsp::Stream(_)) {
+            slot.disarm();
+        }
+        drop(slot);
+        let mslug = pr.model.str("slug").to_string();
+        if let (Some(rc), Rsp::Json(r)) = (&rc, &resp)
+            && r.status < 400
+        {
+            let Some(ks) = rkeys.as_ref() else { return resp };
+            return cache_store(state, rq, r.clone(), rc, ks, emb, in_fmt, key, user, want_stream, &mslug, used_geo.as_deref()).await;
+        }
+        if matches!(resp, Rsp::Stream(_)) || resp.status() < 400 || i == cands.len() - 1 || !model_fallback_ok(&resp) {
+            return resp;
+        }
+        last = Some(resp);
+    }
+    last.unwrap_or_else(|| err(in_fmt, 502, "kein Provider erreichbar", None))
+}
+
+/// Embedding für den semantischen Cache – läuft (und kostet) wie ein normaler Embedding-Request des Nutzers.
+pub async fn embed(state: &AppState, rq: &Rq, key: &Row, user: &Row, text: &str) -> Option<Vec<f64>> {
+    let m = db::get_setting("rcache_embed_model");
+    let m = if m.is_empty() { rcache::EMBED_MODEL.to_string() } else { m };
+    let input: String = text.chars().take(8000).collect();
+    let pr = prepare("openai", "embeddings", key, user, json!({"model": m, "input": input})).ok()?;
+    let call = Call { state, rq, in_fmt: "openai", endpoint: "embeddings", key, user, api_label: None };
+    let ticket = pr.ticket;
+    let mut slot = core::limits::SlotGuard::new(ticket);
+    let r = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
+    if matches!(r, Rsp::Stream(_)) {
+        slot.disarm();
+    }
+    drop(slot);
+    match r {
+        Rsp::Json(r) if r.status < 400 => r.body["data"][0]["embedding"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()),
+        _ => None,
+    }
+}
+
+fn sse_chunks(data: &Value, in_fmt: &str) -> Vec<Vec<u8>> {
+    if in_fmt == "anthropic" { rcache::sse_anthropic(data) } else { rcache::sse_openai(data) }
+}
+
+fn cache_reply(hit: &Row, how: &str, in_fmt: &str, key: &Row, user: &Row, stream: bool, t0: f64) -> Rsp {
+    let stored: Value = serde_json::from_str(hit.str("response")).unwrap_or(Value::Null);
+    let data = rcache::fresh_ids(&stored, in_fmt);
+    let gid = data.get("id").map(pystr).unwrap_or_default();
+    let created = hit.f64("created_at");
+    let when = chrono::TimeZone::timestamp_opt(&crate::config::tz(), created as i64, 0).single().map(|d| d.format("%d.%m. %H:%M").to_string()).unwrap_or_default();
+    let mut kw = Row::new();
+    for (k, v) in [
+        ("gen_id", json!(gid)),
+        ("user_id", json!(user.i64("id"))),
+        ("key_id", json!(key.i64("id"))),
+        ("model", json!(hit.str("model"))),
+        ("provider", json!("Cache")),
+        ("status", json!(200)),
+        ("cost", json!(0)),
+        ("prompt_tokens", json!(hit.i64("prompt_tokens"))),
+        ("completion_tokens", json!(hit.i64("completion_tokens"))),
+        ("stream", json!(i64::from(stream))),
+        ("api_format", json!(in_fmt)),
+        ("latency_ms", json!(((now() - t0) * 1000.0) as i64)),
+        ("route_why", json!("rcache")),
+        ("route_note", json!(format!("Antwort-Cache ({how}) – kostenlos, gespeichert {when}"))),
+    ] {
+        kw.insert(k.into(), v);
+    }
+    core::record_usage(kw);
+    let hdr = vec![("x-llmrouter-cache".to_string(), "HIT".to_string()), ("x-generation-id".to_string(), gid)];
+    if stream {
+        return Rsp::Stream(replay_stream(sse_chunks(&data, in_fmt), &hdr));
+    }
+    Rsp::Json(Reply { status: 200, body: data, headers: hdr })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cache_store(
+    state: &AppState,
+    rq: &Rq,
+    resp: Reply,
+    rc: &rcache::Opts,
+    ks: &(String, String, String),
+    mut emb: Option<Vec<f64>>,
+    in_fmt: &str,
+    key: &Row,
+    user: &Row,
+    stream: bool,
+    slug: &str,
+    route_geo: Option<&str>,
+) -> Rsp {
+    let data = resp.body.clone();
+    if rc.write {
+        if rc.semantic && emb.is_none() && !ks.2.trim().is_empty() {
+            emb = embed(state, rq, key, user, &ks.2).await;
+        }
+        let model = data.get("model").filter(|v| truthy(Some(v))).map(pystr).unwrap_or_else(|| slug.to_string());
+        rcache::put(
+            rcache::Entry { k: &ks.0, scope: &ks.1, user_id: user.i64("id"), slug: &model, in_fmt, ttl: rc.ttl, emb: emb.as_deref(), route_geo },
+            &data,
+        );
+    }
+    let mut hdr: Vec<(String, String)> = resp.headers.iter().filter(|(k, _)| k.to_lowercase().starts_with("x-")).cloned().collect();
+    hdr.retain(|(k, _)| k != "x-llmrouter-cache");
+    hdr.push(("x-llmrouter-cache".into(), "MISS".into()));
+    if stream {
+        return Rsp::Stream(replay_stream(sse_chunks(&data, in_fmt), &hdr));
+    }
+    Rsp::Json(Reply { status: resp.status, body: data, headers: hdr })
+}

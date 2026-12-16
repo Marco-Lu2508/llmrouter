@@ -1,0 +1,73 @@
+{% extends "admin/_layout.html" %}
+{% import "ext/gateway_extra/_gm.html" as gm with context %}
+{% block atitle %}Guardrails{% endblock %}
+{% block admincontent %}
+<p class="lead" style="margin-top:0">Prüfen jede Eingabe, bevor sie an einen Anbieter geht: sensible Daten maskieren oder blockieren, Inhalte per Moderation prüfen, Begriffe sperren, Länge begrenzen. Reihenfolge: <b>Global → Nutzer → Key</b>. Deine Overrides für Nutzer/Keys überschreiben die globale Vorgabe; Nutzer selbst können sie nur <b>verschärfen</b>, nie lockern.</p>
+
+<h2>Global</h2>
+<form method="post" action="/admin/guardrails/save" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="global">
+  {{ gm.grfields(glob.cfg, inherit=False, uid='glob') }}
+  <div class="row between wrap" style="margin-top:14px;gap:8px"><div>Wirksam: {{ gm.effpills(eff) }}</div>
+    <button class="btn pri" type="submit">Speichern</button></div>
+</form>
+
+<h2>Overrides für Nutzer und Keys</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Für</th><th>Gesetzt von</th><th>Einstellungen</th><th>Geändert</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><b>{{ r.label }}</b><div class="xs mut mono">{{ r.scope }}</div></td>
+  <td>{% if r.by_admin %}<span class="pill acc">Admin</span>{% else %}<span class="pill">Nutzer (nur strenger)</span>{% endif %}</td>
+  <td class="small">{{ summary(r.cfg) }}</td>
+  <td class="small fg2">{{ r.updated_at|ago }}</td>
+  <td class="r" style="white-space:nowrap">
+    <button class="btn sm" type="button" data-open-dialog="gr-{{ loop.index }}">Bearbeiten</button>
+    <form class="inline" method="post" action="/admin/guardrails/delete" data-confirm="Override für {{ r.label }} entfernen?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}"><button class="btn sm danger" type="submit">Entfernen</button></form>
+    <dialog id="gr-{{ loop.index }}" class="dlg" style="width:min(680px,94vw);text-align:left">
+      <form method="post" action="/admin/guardrails/save">
+        <div class="dlg-h"><b>{{ r.label }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}">
+        {{ gm.grfields(r.cfg, inherit=True, uid='o' ~ loop.index) }}
+        {% if not r.by_admin %}<p class="xs mut">Vom Nutzer gesetzt. Speicherst du hier, wird daraus ein Admin-Override (überschreibt, der Nutzer kann ihn nicht mehr ändern).</p>{% endif %}
+        <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="5" class="mut">Keine Overrides – für alle gilt die globale Vorgabe.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="row" style="margin-top:12px"><button class="btn" type="button" data-open-dialog="gr-new">{{ icon('plus','s14') }} Override anlegen</button></div>
+<dialog id="gr-new" class="dlg" style="width:min(680px,94vw)">
+  <form method="post" action="/admin/guardrails/save">
+    <div class="dlg-h"><b>Override anlegen</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="new">
+    <label for="gr-target">Für</label>
+    <select id="gr-target" name="target" required>
+      <option value="">– wählen –</option>
+      <optgroup label="Nutzer">{% for x in users %}<option value="user:{{ x.id }}">{{ x.email }}</option>{% endfor %}</optgroup>
+      <optgroup label="API-Keys">{% for k in keys %}<option value="key:{{ k.id }}">{{ k.email }} – {{ k.name or k.prefix }}</option>{% endfor %}</optgroup>
+    </select>
+    <div style="margin-top:12px">{{ gm.grfields({}, inherit=True, parent=eff, uid='new') }}</div>
+    <button class="btn pri" type="submit" style="margin-top:12px">Anlegen</button>
+  </form></dialog>
+
+<h2>Moderation</h2>
+<form method="post" action="/admin/guardrails/moderation" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="small mut" style="margin-top:0">Für <code>/v1/moderations</code> und die Guardrail-Option „Moderation“. Die Moderations-API von OpenAI ist kostenlos; gebraucht wird ein aktivierter OpenAI-Provider mit Key. Ohne Provider antwortet <code>/v1/moderations</code> mit <code>503</code>, und Guardrails mit Moderation lassen keine Requests durch.</p>
+  <div class="row" style="gap:8px;align-items:flex-end">
+    <div style="flex:1"><label for="modp">Provider</label><select id="modp" name="provider">
+      <option value="">automatisch (Base-URL api.openai.com){% if mod_auto %} – jetzt: {{ mod_auto }}{% else %} – keiner gefunden{% endif %}</option>
+      {% for p in provs %}<option value="{{ p.name }}" {{ 'selected' if mod_setting == p.name }}>{{ p.label or p.name }} · {{ p.base_url }}</option>{% endfor %}
+    </select></div>
+    <button class="btn" type="submit">Speichern</button></div>
+</form>
+
+<h2>Statistik</h2>
+{{ gm.stattbl(stats) }}
+<h2>Letzte Ereignisse</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Nutzer</th><th>Key</th><th>Art</th><th>Aktion</th><th>Details</th></tr></thead><tbody>
+{% for ev in events %}<tr><td class="small">{{ ev.ts|ts }}</td><td class="small">{{ ev.email or '–' }}</td><td class="small mono">{{ ev.key_id or '–' }}</td>
+  <td>{{ kind_names.get(ev.kind, ev.kind) }}</td><td><span class="pill {{ 'bad' if ev.action == 'block' else ('acc' if ev.action == 'mask' else '') }}">{{ action_names.get(ev.action, ev.action) }}</span></td>
+  <td class="small mono mut">{{ ev.detail }}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">–</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="xs mut" style="margin-top:8px">Gespeichert werden nur Art, Aktion und Zähler (z. B. <code>email:2</code>) – nie Inhalte.</p>
+{% endblock %}

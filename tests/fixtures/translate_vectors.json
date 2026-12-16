@@ -1,0 +1,7823 @@
+{
+ "consts": {
+  "STOP_AN2OA": {
+   "end_turn": "stop",
+   "max_tokens": "length",
+   "tool_use": "tool_calls",
+   "stop_sequence": "stop",
+   "pause_turn": "stop",
+   "refusal": "content_filter"
+  },
+  "STOP_OA2AN": {
+   "stop": "end_turn",
+   "length": "max_tokens",
+   "tool_calls": "tool_use",
+   "function_call": "tool_use",
+   "content_filter": "refusal"
+  },
+  "EFFORT_BUDGET": {
+   "minimal": 1024,
+   "low": 2048,
+   "medium": 8192,
+   "high": 16000,
+   "xhigh": 32000,
+   "max": 64000
+  },
+  "EFFORTS": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "JSON_ONLY": "Antworte ausschließlich mit einem gültigen JSON-Objekt – kein Text davor oder danach, kein Markdown-Codeblock.",
+  "OR_ONLY": [
+   "provider",
+   "transforms",
+   "route",
+   "models",
+   "usage",
+   "plugins",
+   "reasoning",
+   "user_id",
+   "web_search_options"
+  ],
+  "TTL": 21600,
+  "MAX_ENTRIES": 20000,
+  "AN_FMT": "anthropic-claude-v1",
+  "GEMINI_SKIP": "skip_thought_signature_validator"
+ },
+ "cases": [
+  {
+   "name": "oa_text_simple",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Hallo"
+      }
+     ]
+    },
+    "claude-sonnet-4-5",
+    1024
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-sonnet-4-5",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hallo"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 1024
+   }
+  },
+  {
+   "name": "oa_system_and_multiturn",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": "Sei kurz."
+      },
+      {
+       "role": "user",
+       "content": "A"
+      },
+      {
+       "role": "assistant",
+       "content": "B"
+      },
+      {
+       "role": "user",
+       "content": "C"
+      }
+     ]
+    },
+    "claude-x",
+    512
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "A"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "B"
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "C"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 512,
+    "system": [
+     {
+      "type": "text",
+      "text": "Sei kurz."
+     }
+    ]
+   }
+  },
+  {
+   "name": "oa_developer_list_cache_control",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "developer",
+       "content": [
+        {
+         "type": "text",
+         "text": "Regel 1"
+        },
+        {
+         "type": "input_text",
+         "text": "Regel 2",
+         "cache_control": {
+          "type": "ephemeral"
+         }
+        },
+        {
+         "type": "text",
+         "text": ""
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "Frage",
+         "cache_control": {
+          "type": "ephemeral",
+          "ttl": "1h"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "claude-x",
+    100
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Frage",
+        "cache_control": {
+         "type": "ephemeral",
+         "ttl": "1h"
+        }
+       }
+      ]
+     }
+    ],
+    "max_tokens": 100,
+    "system": [
+     {
+      "type": "text",
+      "text": "Regel 1"
+     },
+     {
+      "type": "text",
+      "text": "Regel 2",
+      "cache_control": {
+       "type": "ephemeral"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "oa_tools_choice_required",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Wetter?"
+      }
+     ],
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "wetter",
+        "description": "Wetter",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "ort": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "zeit"
+       }
+      }
+     ],
+     "tool_choice": "required"
+    },
+    "claude-x",
+    256
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Wetter?"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 256,
+    "tools": [
+     {
+      "name": "wetter",
+      "description": "Wetter",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "ort": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     {
+      "name": "zeit",
+      "description": "",
+      "input_schema": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "any"
+    }
+   }
+  },
+  {
+   "name": "oa_tools_choice_none",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Wetter?"
+      }
+     ],
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "wetter",
+        "description": "Wetter",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "ort": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "zeit"
+       }
+      }
+     ],
+     "tool_choice": "none"
+    },
+    "claude-x",
+    256
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Wetter?"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 256,
+    "tools": [
+     {
+      "name": "wetter",
+      "description": "Wetter",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "ort": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     {
+      "name": "zeit",
+      "description": "",
+      "input_schema": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "none"
+    }
+   }
+  },
+  {
+   "name": "oa_tools_choice_fn",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Wetter?"
+      }
+     ],
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "wetter",
+        "description": "Wetter",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "ort": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "zeit"
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "wetter"
+      }
+     }
+    },
+    "claude-x",
+    256
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Wetter?"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 256,
+    "tools": [
+     {
+      "name": "wetter",
+      "description": "Wetter",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "ort": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     {
+      "name": "zeit",
+      "description": "",
+      "input_schema": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "tool",
+     "name": "wetter"
+    }
+   }
+  },
+  {
+   "name": "oa_tools_choice_auto_nonparallel",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Wetter?"
+      }
+     ],
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "wetter",
+        "description": "Wetter",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "ort": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "zeit"
+       }
+      }
+     ],
+     "tool_choice": "auto",
+     "parallel_tool_calls": false
+    },
+    "claude-x",
+    256
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Wetter?"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 256,
+    "tools": [
+     {
+      "name": "wetter",
+      "description": "Wetter",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "ort": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     {
+      "name": "zeit",
+      "description": "",
+      "input_schema": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "auto",
+     "disable_parallel_tool_use": true
+    }
+   }
+  },
+  {
+   "name": "oa_parallel_tool_results",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "Wetter Ulm und Wien"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "c1",
+         "type": "function",
+         "function": {
+          "name": "wetter",
+          "arguments": "{\"ort\": \"Ulm\"}"
+         }
+        },
+        {
+         "id": "c2",
+         "type": "function",
+         "function": {
+          "name": "wetter",
+          "arguments": "{\"ort\": \"Wien\"}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "c1",
+       "content": "12 Grad"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "c2",
+       "content": [
+        {
+         "type": "text",
+         "text": "8 Grad"
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": "Danke"
+      }
+     ]
+    },
+    "claude-x",
+    256
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Wetter Ulm und Wien"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "wetter",
+        "input": {
+         "ort": "Ulm"
+        }
+       },
+       {
+        "type": "tool_use",
+        "id": "c2",
+        "name": "wetter",
+        "input": {
+         "ort": "Wien"
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "c1",
+        "content": "12 Grad"
+       },
+       {
+        "type": "tool_result",
+        "tool_use_id": "c2",
+        "content": "8 Grad"
+       },
+       {
+        "type": "text",
+        "text": "Danke"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 256
+   }
+  },
+  {
+   "name": "oa_images_base64_and_url",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "Was ist das?"
+        },
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,QUJD"
+         }
+        },
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "https://example.org/a.png"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "claude-x",
+    64
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Was ist das?"
+       },
+       {
+        "type": "image",
+        "source": {
+         "type": "base64",
+         "media_type": "image/jpeg",
+         "data": "QUJD"
+        }
+       },
+       {
+        "type": "image",
+        "source": {
+         "type": "url",
+         "url": "https://example.org/a.png"
+        }
+       }
+      ]
+     }
+    ],
+    "max_tokens": 64
+   }
+  },
+  {
+   "name": "oa_reasoning_adaptive_47",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "reasoning": {
+      "effort": "high"
+     },
+     "temperature": 0.3,
+     "top_p": 0.9
+    },
+    "claude-opus-4-7",
+    1000
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-opus-4-7",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 1000,
+    "thinking": {
+     "type": "adaptive",
+     "display": "summarized"
+    },
+    "output_config": {
+     "effort": "high"
+    }
+   }
+  },
+  {
+   "name": "oa_reasoning_budget_enabled_old",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "reasoning": {
+      "max_tokens": 5000
+     }
+    },
+    "claude-3-5-sonnet",
+    1000
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-3-5-sonnet",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 9096,
+    "thinking": {
+     "type": "enabled",
+     "budget_tokens": 5000
+    }
+   }
+  },
+  {
+   "name": "oa_reasoning_disabled_adaptive",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "reasoning_effort": "none"
+    },
+    "claude-sonnet-4-6",
+    1000
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-sonnet-4-6",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 1000,
+    "thinking": {
+     "type": "disabled"
+    }
+   }
+  },
+  {
+   "name": "oa_stop_and_max_completion",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "stop": [
+      "A",
+      "B"
+     ],
+     "max_completion_tokens": 77,
+     "temperature": 0
+    },
+    "claude-x",
+    1000
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 77,
+    "temperature": 0,
+    "stop_sequences": [
+     "A",
+     "B"
+    ]
+   }
+  },
+  {
+   "name": "oa_stop_string",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "stop": "END"
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 10,
+    "stop_sequences": [
+     "END"
+    ]
+   }
+  },
+  {
+   "name": "oa_rf_json_schema",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+       "name": "s",
+       "schema": {
+        "type": "object",
+        "properties": {
+         "n": {
+          "type": "integer",
+          "minimum": 0,
+          "format": "color"
+         }
+        },
+        "required": [
+         "n"
+        ]
+       }
+      }
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 10,
+    "output_config": {
+     "format": {
+      "type": "json_schema",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "n": {
+         "type": "integer",
+         "description": "{minimum: 0, format: color}"
+        }
+       },
+       "required": [
+        "n"
+       ],
+       "additionalProperties": false
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "oa_rf_json_object",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "response_format": {
+      "type": "json_object"
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 10,
+    "system": [
+     {
+      "type": "text",
+      "text": "Antworte ausschließlich mit einem gültigen JSON-Objekt – kein Text davor oder danach, kein Markdown-Codeblock."
+     }
+    ]
+   }
+  },
+  {
+   "name": "oa_rf_text",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "response_format": {
+      "type": "text"
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 10
+   }
+  },
+  {
+   "name": "oa_rf_unsupported_error",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "response_format": {
+      "type": "xml"
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "error": "response_format 'xml' wird nicht unterstützt (json_schema, json_object, text)"
+  },
+  {
+   "name": "oa_rf_schema_missing_error",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "response_format": {
+      "type": "json_schema",
+      "json_schema": {}
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "error": "response_format json_schema ohne `json_schema.schema`"
+  },
+  {
+   "name": "oa_reasoning_details_restore",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      },
+      {
+       "role": "assistant",
+       "content": "ok",
+       "reasoning_details": [
+        {
+         "type": "reasoning.text",
+         "text": "Denke",
+         "signature": "SIG1",
+         "format": "anthropic-claude-v1",
+         "index": 0
+        }
+       ],
+       "tool_calls": [
+        {
+         "id": "t9",
+         "type": "function",
+         "function": {
+          "name": "f",
+          "arguments": "{bad"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "t9",
+       "content": "ok"
+      }
+     ]
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "Denke",
+        "signature": "SIG1"
+       },
+       {
+        "type": "text",
+        "text": "ok"
+       },
+       {
+        "type": "tool_use",
+        "id": "t9",
+        "name": "f",
+        "input": {
+         "_raw": "{bad"
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t9",
+        "content": "ok"
+       }
+      ]
+     }
+    ],
+    "max_tokens": 10
+   }
+  },
+  {
+   "name": "oa_stream_and_metadata",
+   "fn": "oa_to_an_request",
+   "args": [
+    {
+     "messages": [],
+     "stream": true,
+     "metadata": {
+      "user_id": 42
+     }
+    },
+    "claude-x",
+    10
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "claude-x",
+    "messages": [],
+    "max_tokens": 10,
+    "stream": true,
+    "metadata": {
+     "user_id": "42"
+    }
+   }
+  },
+  {
+   "name": "an_system_string_and_text",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "system": "Systemtext",
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "Hi"
+        }
+       ]
+      }
+     ],
+     "max_tokens": 300,
+     "temperature": 0.5
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Systemtext"
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_tokens": 300,
+    "temperature": 0.5
+   }
+  },
+  {
+   "name": "an_system_list_multi",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "system": [
+      {
+       "type": "text",
+       "text": "A"
+      },
+      {
+       "type": "text",
+       "text": "B"
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": "plain"
+      }
+     ]
+    },
+    "gpt-x",
+    "max_completion_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "system",
+      "content": "AB"
+     },
+     {
+      "role": "user",
+      "content": "plain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an_assistant_text_thinking_tools",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "w?"
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "thinking",
+         "thinking": "hm",
+         "signature": "S1"
+        },
+        {
+         "type": "redacted_thinking",
+         "data": "ENC"
+        },
+        {
+         "type": "text",
+         "text": "Ich schaue nach."
+        },
+        {
+         "type": "tool_use",
+         "id": "tu1",
+         "name": "wetter",
+         "input": {
+          "ort": "Ulm"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu1",
+         "content": [
+          {
+           "type": "text",
+           "text": "12"
+          }
+         ]
+        },
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu2",
+         "content": "Fehler",
+         "is_error": true
+        },
+        {
+         "type": "text",
+         "text": "Danke"
+        }
+       ]
+      }
+     ]
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "w?"
+     },
+     {
+      "role": "assistant",
+      "content": "Ich schaue nach.",
+      "tool_calls": [
+       {
+        "id": "tu1",
+        "type": "function",
+        "function": {
+         "name": "wetter",
+         "arguments": "{\"ort\": \"Ulm\"}"
+        }
+       }
+      ],
+      "reasoning_details": [
+       {
+        "type": "reasoning.text",
+        "text": "hm",
+        "signature": "S1",
+        "format": "anthropic-claude-v1",
+        "index": 0
+       },
+       {
+        "type": "reasoning.encrypted",
+        "data": "ENC",
+        "format": "anthropic-claude-v1",
+        "index": 1
+       }
+      ],
+      "reasoning": "hm"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "tu1",
+      "content": "12"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "tu2",
+      "content": "[Fehler] Fehler"
+     },
+     {
+      "role": "user",
+      "content": "Danke"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an_user_images_and_document",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "a"
+        },
+        {
+         "type": "image",
+         "source": {
+          "type": "base64",
+          "media_type": "image/jpeg",
+          "data": "QUJD"
+         }
+        },
+        {
+         "type": "image",
+         "source": {
+          "type": "url",
+          "url": "https://example.org/i.png"
+         }
+        },
+        {
+         "type": "document",
+         "source": {
+          "type": "base64",
+          "data": "x"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "a"
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/jpeg;base64,QUJD"
+        }
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "https://example.org/i.png"
+        }
+       },
+       {
+        "type": "text",
+        "text": "[Dokument nicht unterstützt]"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an_tool_choice_any_and_parallel_off",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "tools": [
+      {
+       "name": "w",
+       "description": "d",
+       "input_schema": {
+        "type": "object"
+       }
+      },
+      {
+       "type": "web_search_20250305",
+       "name": "web_search"
+      }
+     ],
+     "tool_choice": {
+      "type": "any",
+      "disable_parallel_tool_use": true
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "w",
+       "description": "d",
+       "parameters": {
+        "type": "object"
+       }
+      }
+     }
+    ],
+    "tool_choice": "required",
+    "parallel_tool_calls": false
+   }
+  },
+  {
+   "name": "an_tool_choice_tool_named",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "tools": [
+      {
+       "name": "w"
+      }
+     ],
+     "tool_choice": {
+      "type": "tool",
+      "name": "w"
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "w",
+       "description": "",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "w"
+     }
+    }
+   }
+  },
+  {
+   "name": "an_thinking_budget_effort_low",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "thinking": {
+      "type": "enabled",
+      "budget_tokens": 2000
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "reasoning_effort": "low"
+   }
+  },
+  {
+   "name": "an_thinking_budget_effort_high",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "thinking": {
+      "type": "enabled",
+      "budget_tokens": 20000
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "reasoning_effort": "high"
+   }
+  },
+  {
+   "name": "an_output_config_effort",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "output_config": {
+      "effort": "max"
+     },
+     "thinking": {
+      "type": "adaptive"
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "reasoning_effort": "max"
+   }
+  },
+  {
+   "name": "an_thinking_disabled",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "thinking": {
+      "type": "disabled"
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "reasoning_effort": "none"
+   }
+  },
+  {
+   "name": "an_structured_output_json_schema",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "output_config": {
+      "format": {
+       "type": "json_schema",
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "output",
+      "schema": {
+       "type": "object"
+      },
+      "strict": true
+     }
+    }
+   }
+  },
+  {
+   "name": "an_format_unsupported_error",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "output_config": {
+      "format": {
+       "type": "regex"
+      }
+     }
+    },
+    "gpt-x",
+    "max_tokens"
+   ],
+   "kwargs": {},
+   "error": "output_config.format 'regex' wird nicht unterstützt (json_schema)"
+  },
+  {
+   "name": "an_stop_sequences_truncated",
+   "fn": "an_to_oa_request",
+   "args": [
+    {
+     "messages": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ],
+     "stop_sequences": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e"
+     ],
+     "stream": true,
+     "metadata": {
+      "user_id": "u"
+     }
+    },
+    "gpt-x",
+    "max_completion_tokens"
+   ],
+   "kwargs": {},
+   "out": {
+    "model": "gpt-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ],
+    "stop": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    "stream": true
+   }
+  },
+  {
+   "name": "an_response_text_thinking_tool_cache",
+   "fn": "an_to_oa_response",
+   "args": [
+    {
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "Denke",
+       "signature": "SX"
+      },
+      {
+       "type": "text",
+       "text": "Hallo "
+      },
+      {
+       "type": "text",
+       "text": "Welt"
+      },
+      {
+       "type": "tool_use",
+       "id": "toolu_1",
+       "name": "f",
+       "input": {
+        "a": 1
+       }
+      }
+     ],
+     "stop_reason": "tool_use",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 20,
+      "cache_read_input_tokens": 5,
+      "cache_creation_input_tokens": 7,
+      "cache_creation": {
+       "ephemeral_1h_input_tokens": 2
+      }
+     }
+    },
+    "claude-x",
+    "gen-1"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "gen-1",
+    "object": "chat.completion",
+    "created": 1700000000,
+    "model": "claude-x",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "Hallo Welt",
+       "reasoning": "Denke",
+       "reasoning_details": [
+        {
+         "type": "reasoning.text",
+         "text": "Denke",
+         "signature": "SX",
+         "format": "anthropic-claude-v1",
+         "index": 0
+        }
+       ],
+       "tool_calls": [
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "f",
+          "arguments": "{\"a\": 1}"
+         }
+        }
+       ]
+      },
+      "finish_reason": "tool_calls"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 22,
+     "completion_tokens": 20,
+     "total_tokens": 42,
+     "prompt_tokens_details": {
+      "cached_tokens": 5,
+      "cache_write_tokens": 7
+     }
+    }
+   }
+  },
+  {
+   "name": "an_response_only_tool_stop_max",
+   "fn": "an_to_oa_response",
+   "args": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t",
+       "name": "g",
+       "input": {}
+      }
+     ],
+     "stop_reason": "max_tokens",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 2
+     }
+    },
+    "m",
+    "g2"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "g2",
+    "object": "chat.completion",
+    "created": 1700000000,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "t",
+         "type": "function",
+         "function": {
+          "name": "g",
+          "arguments": "{}"
+         }
+        }
+       ]
+      },
+      "finish_reason": "length"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 1,
+     "completion_tokens": 2,
+     "total_tokens": 3,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "an_response_empty_no_usage",
+   "fn": "an_to_oa_response",
+   "args": [
+    {
+     "content": []
+    },
+    "m",
+    "g3"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "g3",
+    "object": "chat.completion",
+    "created": 1700000000,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": ""
+      },
+      "finish_reason": "stop"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 0,
+     "completion_tokens": 0,
+     "total_tokens": 0,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "an_usage_sums",
+   "fn": "an_usage",
+   "args": [
+    {
+     "input_tokens": 3,
+     "cache_read_input_tokens": 4,
+     "cache_creation_input_tokens": 5,
+     "output_tokens": 6
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    12,
+    6
+   ]
+  },
+  {
+   "name": "an_usage_out_clamped",
+   "fn": "an_usage_out",
+   "args": [
+    3,
+    6,
+    4,
+    5
+   ],
+   "kwargs": {},
+   "out": {
+    "input_tokens": 0,
+    "output_tokens": 6,
+    "cache_read_input_tokens": 4,
+    "cache_creation_input_tokens": 5
+   }
+  },
+  {
+   "name": "oa_usage_out_no_write",
+   "fn": "oa_usage_out",
+   "args": [
+    10,
+    5,
+    2,
+    0
+   ],
+   "kwargs": {},
+   "out": {
+    "prompt_tokens": 10,
+    "completion_tokens": 5,
+    "total_tokens": 15,
+    "prompt_tokens_details": {
+     "cached_tokens": 2
+    }
+   }
+  },
+  {
+   "name": "cache_counts_anthropic",
+   "fn": "cache_counts",
+   "args": [
+    {
+     "cache_read_input_tokens": 9,
+     "cache_creation_input_tokens": 11,
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 4
+     }
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    9,
+    7,
+    4
+   ]
+  },
+  {
+   "name": "cache_counts_openai_details",
+   "fn": "cache_counts",
+   "args": [
+    {
+     "prompt_tokens_details": {
+      "cached_tokens": 100,
+      "cache_write_tokens": 30
+     }
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    100,
+    30,
+    0
+   ]
+  },
+  {
+   "name": "cache_counts_responses_details",
+   "fn": "cache_counts",
+   "args": [
+    {
+     "input_tokens_details": {
+      "cached_tokens": 7,
+      "cache_write_tokens": 2,
+      "cache_write_tokens_details": {
+       "ttl_12h_tokens": 1
+      }
+     }
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    7,
+    1,
+    1
+   ]
+  },
+  {
+   "name": "cache_counts_deepseek",
+   "fn": "cache_counts",
+   "args": [
+    {
+     "prompt_cache_hit_tokens": 55
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    55,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "cache_counts_none",
+   "fn": "cache_counts",
+   "args": [
+    null
+   ],
+   "kwargs": {},
+   "out": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "oa_usage_gemini_total",
+   "fn": "oa_usage",
+   "args": [
+    {
+     "prompt_tokens": 10,
+     "completion_tokens": 3,
+     "total_tokens": 25
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    10,
+    15
+   ]
+  },
+  {
+   "name": "oa_usage_reasoning_separate",
+   "fn": "oa_usage",
+   "args": [
+    {
+     "prompt_tokens": 10,
+     "completion_tokens": 3,
+     "total_tokens": 10,
+     "completion_tokens_details": {
+      "reasoning_tokens": 9
+     }
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    10,
+    12
+   ]
+  },
+  {
+   "name": "oa_usage_input_output_names",
+   "fn": "oa_usage",
+   "args": [
+    {
+     "input_tokens": 4,
+     "output_tokens": 6,
+     "total_tokens": 10
+    }
+   ],
+   "kwargs": {},
+   "out": [
+    4,
+    6
+   ]
+  },
+  {
+   "name": "oa_response_reasoning_tools_usage",
+   "fn": "oa_to_an_response",
+   "args": [
+    {
+     "choices": [
+      {
+       "index": 0,
+       "finish_reason": "tool_calls",
+       "message": {
+        "role": "assistant",
+        "content": "Text",
+        "reasoning_details": [
+         {
+          "type": "reasoning.text",
+          "text": "Denke",
+          "signature": "SIGR",
+          "format": "anthropic-claude-v1",
+          "index": 0
+         }
+        ],
+        "tool_calls": [
+         {
+          "id": "call_1",
+          "type": "function",
+          "function": {
+           "name": "w",
+           "arguments": "{\"x\": 1}"
+          }
+         },
+         {
+          "id": "call_2",
+          "type": "function",
+          "function": {
+           "name": "v",
+           "arguments": "{nicht json"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 12,
+      "completion_tokens": 4,
+      "total_tokens": 16,
+      "prompt_tokens_details": {
+       "cached_tokens": 3
+      }
+     }
+    },
+    "gpt-x",
+    "msg-1"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "msg-1",
+    "type": "message",
+    "role": "assistant",
+    "model": "gpt-x",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "Denke",
+      "signature": "SIGR"
+     },
+     {
+      "type": "text",
+      "text": "Text"
+     },
+     {
+      "type": "tool_use",
+      "id": "call_1",
+      "name": "w",
+      "input": {
+       "x": 1
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "call_2",
+      "name": "v",
+      "input": {
+       "_raw": "{nicht json"
+      }
+     }
+    ],
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 9,
+     "output_tokens": 4,
+     "cache_read_input_tokens": 3,
+     "cache_creation_input_tokens": 0
+    }
+   }
+  },
+  {
+   "name": "oa_response_length_content_parts",
+   "fn": "oa_to_an_response",
+   "args": [
+    {
+     "choices": [
+      {
+       "finish_reason": "length",
+       "message": {
+        "content": [
+         {
+          "type": "text",
+          "text": "a"
+         },
+         {
+          "type": "text",
+          "text": "b"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "gpt-x",
+    "msg-2"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "msg-2",
+    "type": "message",
+    "role": "assistant",
+    "model": "gpt-x",
+    "content": [
+     {
+      "type": "text",
+      "text": "ab"
+     }
+    ],
+    "stop_reason": "max_tokens",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cache_read_input_tokens": 0,
+     "cache_creation_input_tokens": 0
+    }
+   }
+  },
+  {
+   "name": "oa_response_content_filter_empty",
+   "fn": "oa_to_an_response",
+   "args": [
+    {
+     "choices": [
+      {
+       "finish_reason": "content_filter",
+       "message": {
+        "content": null
+       }
+      }
+     ]
+    },
+    "gpt-x",
+    "msg-3"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "msg-3",
+    "type": "message",
+    "role": "assistant",
+    "model": "gpt-x",
+    "content": [],
+    "stop_reason": "refusal",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cache_read_input_tokens": 0,
+     "cache_creation_input_tokens": 0
+    }
+   }
+  },
+  {
+   "name": "oa_response_no_choices",
+   "fn": "oa_to_an_response",
+   "args": [
+    {},
+    "m",
+    "msg-4"
+   ],
+   "kwargs": {},
+   "out": {
+    "id": "msg-4",
+    "type": "message",
+    "role": "assistant",
+    "model": "m",
+    "content": [],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cache_read_input_tokens": 0,
+     "cache_creation_input_tokens": 0
+    }
+   }
+  },
+  {
+   "name": "an_caps_47",
+   "fn": "an_caps",
+   "args": [
+    "claude-opus-4-7"
+   ],
+   "kwargs": {},
+   "out": {
+    "enabled": false,
+    "adaptive": true,
+    "disabled": true,
+    "efforts": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "between_tools": false
+   }
+  },
+  {
+   "name": "an_caps_46",
+   "fn": "an_caps",
+   "args": [
+    "claude-sonnet-4-6"
+   ],
+   "kwargs": {},
+   "out": {
+    "enabled": true,
+    "adaptive": true,
+    "disabled": true,
+    "efforts": [
+     "low",
+     "medium",
+     "high",
+     "max"
+    ],
+    "between_tools": false
+   }
+  },
+  {
+   "name": "an_caps_35",
+   "fn": "an_caps",
+   "args": [
+    "claude-3-5-sonnet-20241022"
+   ],
+   "kwargs": {},
+   "out": {
+    "enabled": true,
+    "adaptive": false,
+    "disabled": true,
+    "efforts": [],
+    "between_tools": false
+   }
+  },
+  {
+   "name": "an_caps_json_override",
+   "fn": "an_caps",
+   "args": [
+    "claude-x",
+    "{\"adaptive\": false, \"enabled\": true, \"max_output\": 64000}"
+   ],
+   "kwargs": {},
+   "out": {
+    "adaptive": false,
+    "enabled": true,
+    "max_output": 64000,
+    "between_tools": false
+   }
+  },
+  {
+   "name": "an_caps_json_invalid",
+   "fn": "an_caps",
+   "args": [
+    "claude-opus-4-7",
+    "{kaputt"
+   ],
+   "kwargs": {},
+   "out": {
+    "enabled": false,
+    "adaptive": true,
+    "disabled": true,
+    "efforts": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "between_tools": false
+   }
+  },
+  {
+   "name": "an_schema_nested",
+   "fn": "an_schema",
+   "args": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "maxLength": 3
+       },
+       "minItems": 2
+      },
+      "b": {
+       "oneOf": [
+        {
+         "type": "integer",
+         "format": "uuid"
+        }
+       ]
+      }
+     },
+     "additionalProperties": true,
+     "format": "weird"
+    }
+   ],
+   "kwargs": {},
+   "out": {
+    "type": "object",
+    "properties": {
+     "a": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "{maxLength: 3}"
+      },
+      "description": "{minItems: 2}"
+     },
+     "b": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "format": "uuid"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "description": "{format: weird}"
+   }
+  },
+  {
+   "name": "upstream_error_dict",
+   "fn": "upstream_error_message",
+   "args": [
+    {
+     "__bytes__": "{\"error\": {\"message\": \"Rate limit\"}}"
+    }
+   ],
+   "kwargs": {},
+   "out": "Rate limit"
+  },
+  {
+   "name": "upstream_error_list",
+   "fn": "upstream_error_message",
+   "args": [
+    {
+     "__bytes__": "[{\"error\": {\"type\": \"invalid_request\"}}]"
+    }
+   ],
+   "kwargs": {},
+   "out": "invalid_request"
+  },
+  {
+   "name": "upstream_error_plain",
+   "fn": "upstream_error_message",
+   "args": [
+    {
+     "__bytes__": "<html>502</html>"
+    }
+   ],
+   "kwargs": {},
+   "out": "<html>502</html>"
+  },
+  {
+   "name": "sse_dict_and_str",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": [
+    {
+     "__bytes__": "event: message_start\ndata: {\"a\":\"ä\"}\n\n"
+    },
+    {
+     "__bytes__": "data: raw\n\n"
+    }
+   ]
+  },
+  {
+   "name": "one_reasoning_field_move",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": {
+    "content": "x",
+    "reasoning": "R"
+   }
+  },
+  {
+   "name": "th_an_to_details",
+   "fn": "an_to_details",
+   "args": [
+    [
+     {
+      "type": "thinking",
+      "thinking": "a",
+      "signature": "S"
+     },
+     {
+      "type": "redacted_thinking",
+      "data": "E"
+     },
+     {
+      "type": "text",
+      "text": "x"
+     },
+     {
+      "type": "thinking",
+      "thinking": "u"
+     }
+    ]
+   ],
+   "kwargs": {},
+   "out": [
+    {
+     "type": "reasoning.text",
+     "text": "a",
+     "signature": "S",
+     "format": "anthropic-claude-v1",
+     "index": 0
+    },
+    {
+     "type": "reasoning.encrypted",
+     "data": "E",
+     "format": "anthropic-claude-v1",
+     "index": 1
+    },
+    {
+     "type": "reasoning.text",
+     "text": "u",
+     "signature": null,
+     "format": "anthropic-claude-v1",
+     "index": 3
+    }
+   ]
+  },
+  {
+   "name": "th_details_to_an_filters",
+   "fn": "details_to_an",
+   "args": [
+    [
+     {
+      "type": "reasoning.text",
+      "text": "t",
+      "signature": "s",
+      "index": 2,
+      "format": "anthropic-claude-v1"
+     },
+     {
+      "type": "reasoning.text",
+      "text": "unsigniert",
+      "index": 0
+     },
+     {
+      "type": "reasoning.encrypted",
+      "data": "D",
+      "index": 1
+     },
+     {
+      "type": "reasoning.text",
+      "text": "fremd",
+      "signature": "x",
+      "format": "openai-x",
+      "index": 3
+     }
+    ]
+   ],
+   "kwargs": {},
+   "out": [
+    {
+     "type": "redacted_thinking",
+     "data": "D"
+    },
+    {
+     "type": "thinking",
+     "thinking": "t",
+     "signature": "s"
+    }
+   ]
+  },
+  {
+   "name": "th_recorder_merge_details",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": [
+    [
+     {
+      "index": 0,
+      "type": "reasoning.text",
+      "text": "Abc",
+      "format": "anthropic-claude-v1",
+      "signature": "SG"
+     }
+    ],
+    [
+     "Ab"
+    ],
+    [
+     "tc1"
+    ],
+    {
+     "tc1": "GS"
+    }
+   ]
+  },
+  {
+   "name": "th_recall_after_save",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": {
+    "an": [
+     {
+      "type": "thinking",
+      "thinking": "Denke weiter",
+      "signature": "SIGA"
+     }
+    ],
+    "or": [],
+    "text": "",
+    "g": {}
+   }
+  },
+  {
+   "name": "th_recall_other_user",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": null
+  },
+  {
+   "name": "th_inject_an",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": {
+    "thinking": {
+     "type": "enabled",
+     "budget_tokens": 1024
+    },
+    "messages": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "Denke weiter",
+        "signature": "SIGA"
+       },
+       {
+        "type": "tool_use",
+        "id": "toolu_a",
+        "name": "w",
+        "input": {}
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "th_inject_an_disabled",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": {
+    "thinking": {
+     "type": "disabled"
+    },
+    "messages": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_a",
+        "name": "w",
+        "input": {}
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "th_inject_oa_openrouter",
+   "fn": "<lambda>",
+   "args": [],
+   "kwargs": {},
+   "out": {
+    "messages": [
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "call_x",
+        "function": {}
+       }
+      ],
+      "reasoning_details": [
+       {
+        "index": 0,
+        "type": "reasoning.text",
+        "text": "P",
+        "signature": "SP",
+        "format": "anthropic-claude-v1"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_text",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 12, \"cache_read_input_tokens\": 3}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Hallo \"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Welt\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 9}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-s"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-s",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-s",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "Hallo "
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-s",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "Welt"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-s",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "stop"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-s",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 15,
+        "completion_tokens": 9,
+        "total_tokens": 24,
+        "prompt_tokens_details": {
+         "cached_tokens": 3
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 10,
+     "pt": 15,
+     "ct": 9,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 3,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 10,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hallo \"},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Welt\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+      "data: {\"id\":\"gen-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[],\"usage\":{\"prompt_tokens\":15,\"completion_tokens\":9,\"total_tokens\":24,\"prompt_tokens_details\":{\"cached_tokens\":3}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_tool_thinking",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 5}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"Plan\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"signature_delta\", \"signature\": \"SIGS\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_q\", \"name\": \"wetter\", \"input\": {}}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"ort\\\":\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"\\\"Ulm\\\"}\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 1}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 30}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-t"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "provider": "anthropic"
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning": "Plan"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning_details": [
+           {
+            "type": "reasoning.text",
+            "text": "Plan",
+            "signature": "SIGS",
+            "format": "anthropic-claude-v1",
+            "index": 0
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "id": "toolu_q",
+            "type": "function",
+            "function": {
+             "name": "wetter",
+             "arguments": ""
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "function": {
+             "arguments": "{\"ort\":"
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "function": {
+             "arguments": "\"Ulm\"}"
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "tool_calls"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 23,
+     "pt": 5,
+     "ct": 30,
+     "got_usage": true,
+     "finish": "tool_calls",
+     "tools": 1,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 23,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Plan\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Plan\",\"signature\":\"SIGS\",\"format\":\"anthropic-claude-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"toolu_q\",\"type\":\"function\",\"function\":{\"name\":\"wetter\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"ort\\\":\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Ulm\\\"}\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-t\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_tool_reasoning",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Ich \"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"pr\\u00fcfe\", \"reasoning\": \"R1\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"w\", \"arguments\": \"{\\\"a\\\"\"}}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \": 1}\"}}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"Plan\", \"format\": \"anthropic-claude-v1\", \"index\": 0}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning_details\": [{\"type\": \"reasoning.text\", \"signature\": \"SIGO\", \"format\": \"anthropic-claude-v1\", \"index\": 0}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [], \"usage\": {\"prompt_tokens\": 40, \"completion_tokens\": 22, \"total_tokens\": 62}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-o"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-o",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "Ich "
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "prüfe"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 1,
+       "content_block": {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "w",
+        "input": {}
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": "{\"a\""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": ": 1}"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 1
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 2,
+       "content_block": {
+        "type": "thinking",
+        "thinking": "",
+        "signature": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 2,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "Plan"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 2,
+       "delta": {
+        "type": "signature_delta",
+        "signature": "SIGO"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 2
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "tool_use",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 40,
+        "output_tokens": 22,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 19,
+     "pt": 40,
+     "ct": 22,
+     "got_usage": true,
+     "finish": "tool_calls",
+     "tools": 1,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 19,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-o\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ich \"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"prüfe\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"c1\",\"name\":\"w\",\"input\":{}}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\\\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\": 1}\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"SIGO\"}}\n\n"
+     ],
+     [],
+     [],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":40,\"output_tokens\":22,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_error",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"error\": {\"message\": \"boom\"}}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-e"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-e",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "error",
+      {
+       "type": "error",
+       "error": {
+        "type": "api_error",
+        "message": "boom"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-e\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"boom\"}}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_passthrough",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"A\", \"reasoning_content\": \"RC\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"RR\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 2, \"total_tokens\": 5}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-p"
+   ],
+   "kwargs": {
+    "include_usage": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "A",
+          "reasoning": "RC"
+         }
+        }
+       ],
+       "id": "gen-p",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning": "RR"
+         },
+         "finish_reason": "stop"
+        }
+       ],
+       "id": "gen-p",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 5,
+     "pt": 3,
+     "ct": 2,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 5,
+    "groups": [
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"A\",\"reasoning\":\"RC\"}}],\"id\":\"gen-p\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"RR\"},\"finish_reason\":\"stop\"}],\"id\":\"gen-p\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_exclude_reasoning",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"B\", \"reasoning\": \"X\", \"reasoning_details\": []}}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-p2"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": true
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "B"
+         }
+        }
+       ],
+       "id": "gen-p2",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 2,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 2,
+    "groups": [
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"B\"}}],\"id\":\"gen-p2\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_passthrough",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 12, \"cache_read_input_tokens\": 3}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Hallo \"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Welt\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 9}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-pa"
+   ],
+   "kwargs": {},
+   "meter_in": {
+    "or_fee": null
+   },
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 12,
+         "cache_read_input_tokens": 3
+        },
+        "id": "gen-pa",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "Hallo "
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "Welt"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn"
+       },
+       "usage": {
+        "output_tokens": 9
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 10,
+     "pt": 15,
+     "ct": 9,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 3,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 10,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3},\"id\":\"gen-pa\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hallo \"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Welt\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_error_event",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "error",
+     "{\"type\": \"error\", \"error\": {\"type\": \"overloaded_error\", \"message\": \"voll\"}}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-pe"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "error",
+      {
+       "type": "error",
+       "error": {
+        "type": "overloaded_error",
+        "message": "voll"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [],
+     [
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"voll\"}}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_no_usage_estimate",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"abcdefgh\"}, \"finish_reason\": \"length\"}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-n"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-n",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "abcdefgh"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "max_tokens",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 2,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 8,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "length",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 8,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-n\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"abcdefgh\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":0,\"output_tokens\":2,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_error_midstream",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Teil\"}}"
+    ],
+    [
+     "error",
+     "{\"type\": \"error\", \"error\": {\"type\": \"overloaded_error\", \"message\": \"voll\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"nie\"}}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-stream"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "Teil"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "error": {
+        "message": "voll",
+        "type": "overloaded_error",
+        "code": 502
+       }
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "error"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 7,
+        "completion_tokens": 0,
+        "total_tokens": 7,
+        "prompt_tokens_details": {
+         "cached_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 4,
+     "pt": 7,
+     "ct": 0,
+     "got_usage": true,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 4,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Teil\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"error\":{\"message\":\"voll\",\"type\":\"overloaded_error\",\"code\":502}}\n\n",
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"error\"}]}\n\n",
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":0,\"total_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_no_stop_input_ends",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"abc\"}}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"max_tokens\"}, \"usage\": {\"output_tokens\": 2}}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-t_ends"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-t_ends",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t_ends",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "abc"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t_ends",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "length"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t_ends",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 7,
+        "completion_tokens": 2,
+        "total_tokens": 9,
+        "prompt_tokens_details": {
+         "cached_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 3,
+     "pt": 7,
+     "ct": 2,
+     "got_usage": true,
+     "finish": "length",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 3,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-t_ends\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-t_ends\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"abc\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-t_ends\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+      "data: {\"id\":\"gen-t_ends\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2,\"total_tokens\":9,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_skips_invalid_and_uses_event_name",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     null,
+     "kein json"
+    ],
+    [
+     "ping",
+     "{}"
+    ],
+    [
+     "message_start",
+     "{\"message\": {\"usage\": {\"input_tokens\": 3}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"index\": 0, \"content_block\": {\"type\": \"text\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Gr\\u00fc\\u00dfe \\ud83d\\ude00\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"index\": 0, \"delta\": {\"type\": \"citations_delta\"}}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"refusal\"}, \"usage\": {\"output_tokens\": 5}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-t_name"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-t_name",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t_name",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "Grüße 😀"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-t_name",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "content_filter"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 7,
+     "pt": 3,
+     "ct": 5,
+     "got_usage": true,
+     "finish": "content_filter",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 7,
+    "groups": [
+     [],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-t_name\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-t_name\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Grüße 😀\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-t_name\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_two_thinking_and_redacted",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"Erst\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"signature_delta\", \"signature\": \"S0\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"redacted_thinking\", \"data\": \"ENC1\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 1}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 2, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"text_delta\", \"text\": \"Antwort\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 2}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 4}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-dacted"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null,
+    "provider": "anthropic"
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning": "Erst"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning_details": [
+           {
+            "type": "reasoning.text",
+            "text": "Erst",
+            "signature": "S0",
+            "format": "anthropic-claude-v1",
+            "index": 0
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "reasoning_details": [
+           {
+            "type": "reasoning.encrypted",
+            "data": "ENC1",
+            "format": "anthropic-claude-v1",
+            "index": 1
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "Antwort"
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "stop"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-dacted",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "provider": "anthropic",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 7,
+        "completion_tokens": 4,
+        "total_tokens": 11,
+        "prompt_tokens_details": {
+         "cached_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 11,
+     "pt": 7,
+     "ct": 4,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 11,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Erst\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Erst\",\"signature\":\"S0\",\"format\":\"anthropic-claude-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"ENC1\",\"format\":\"anthropic-claude-v1\",\"index\":1}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Antwort\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+      "data: {\"id\":\"gen-dacted\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"provider\":\"anthropic\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":4,\"total_tokens\":11,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_parallel_tools_cache_speed",
+   "fn": "an_stream_to_oa",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 4, \"cache_read_input_tokens\": 10, \"cache_creation_input_tokens\": 6, \"speed\": \"fast\", \"estimated_cost\": 0.5}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"tool_use\", \"id\": \"t0\", \"name\": \"a\", \"input\": {}}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{}\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 3, \"content_block\": {\"type\": \"tool_use\", \"id\": \"t3\", \"name\": \"b\\u00fc\", \"input\": {}}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 3, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"x\\\":1}\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 9, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"?\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 3}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 8, \"input_tokens\": 11, \"cache_read_input_tokens\": 2}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "gpt-x",
+    "gen-_speed"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": ""
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "id": "t0",
+            "type": "function",
+            "function": {
+             "name": "a",
+             "arguments": ""
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "function": {
+             "arguments": "{}"
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 1,
+            "id": "t3",
+            "type": "function",
+            "function": {
+             "name": "bü",
+             "arguments": ""
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 1,
+            "function": {
+             "arguments": "{\"x\":1}"
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "function": {
+             "arguments": "?"
+            }
+           }
+          ]
+         },
+         "finish_reason": null
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "tool_calls"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-_speed",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 13,
+        "completion_tokens": 8,
+        "total_tokens": 21,
+        "prompt_tokens_details": {
+         "cached_tokens": 2
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 13,
+     "pt": 13,
+     "ct": 8,
+     "got_usage": true,
+     "finish": "tool_calls",
+     "tools": 2,
+     "cached": 2,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": 0.5,
+     "or_fee": null,
+     "tier": "fast"
+    },
+    "live": 13,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t0\",\"type\":\"function\",\"function\":{\"name\":\"a\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"t3\",\"type\":\"function\",\"function\":{\"name\":\"bü\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"{\\\"x\\\":1}\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"?\"}}]},\"finish_reason\":null}]}\n\n"
+     ],
+     [],
+     [],
+     [
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+      "data: {\"id\":\"gen-_speed\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":8,\"total_tokens\":21,\"prompt_tokens_details\":{\"cached_tokens\":2}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_oa_empty_stream",
+   "fn": "an_stream_to_oa",
+   "events": [],
+   "args": [
+    "gpt-x",
+    "gen-stream"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "rec": null
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "stop"
+        }
+       ]
+      }
+     ],
+     [
+      null,
+      {
+       "id": "gen-stream",
+       "object": "chat.completion.chunk",
+       "created": 1700000000,
+       "model": "gpt-x",
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "prompt_tokens_details": {
+         "cached_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [],
+     [
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+      "data: {\"id\":\"gen-stream\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-x\",\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n",
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_tool_think",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 5}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"Plan\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"signature_delta\", \"signature\": \"SIGS\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 0}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_q\", \"name\": \"wetter\", \"input\": {}}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"ort\\\":\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"\\\"Ulm\\\"}\"}}"
+    ],
+    [
+     "content_block_stop",
+     "{\"type\": \"content_block_stop\", \"index\": 1}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 30}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-_think"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 5
+        },
+        "id": "gen-_think",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "thinking",
+        "thinking": "",
+        "signature": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "Plan"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "signature_delta",
+        "signature": "SIGS"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 1,
+       "content_block": {
+        "type": "tool_use",
+        "id": "toolu_q",
+        "name": "wetter",
+        "input": {}
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": "{\"ort\":"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": "\"Ulm\"}"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 1
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "tool_use"
+       },
+       "usage": {
+        "output_tokens": 30
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 23,
+     "pt": 5,
+     "ct": 30,
+     "got_usage": true,
+     "finish": "tool_calls",
+     "tools": 1,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 23,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5},\"id\":\"gen-_think\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"SIGS\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_q\",\"name\":\"wetter\",\"input\":{}}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"ort\\\":\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Ulm\\\"}\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":30}}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_no_stop_input_ends",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"xyz\"}}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-t_ends"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 7
+        },
+        "id": "gen-t_ends",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "xyz"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 3,
+     "pt": 7,
+     "ct": 0,
+     "got_usage": true,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 3,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7},\"id\":\"gen-t_ends\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"xyz\"}}\n\n"
+     ],
+     []
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_events_after_stop_ignored",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"a\"}}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 4}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"sp\\u00e4t\"}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-gnored"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 7
+        },
+        "id": "gen-gnored",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "a"
+       }
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn"
+       },
+       "usage": {
+        "output_tokens": 4
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 7,
+     "ct": 4,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7},\"id\":\"gen-gnored\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_invalid_json_and_event_name",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     null,
+     "{kaputt"
+    ],
+    [
+     "message_start",
+     "{\"message\": {\"usage\": {\"input_tokens\": 2}}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"Hm\"}}"
+    ],
+    [
+     "ping",
+     "{\"type\": \"ping\"}"
+    ],
+    [
+     "message_stop",
+     "{}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-t_name"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "message": {
+        "usage": {
+         "input_tokens": 2
+        },
+        "id": "gen-t_name",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "index": 0,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "Hm"
+       }
+      }
+     ],
+     [
+      "ping",
+      {
+       "type": "ping"
+      }
+     ],
+     [
+      "message_stop",
+      {}
+     ]
+    ],
+    "meter": {
+     "chars": 2,
+     "pt": 2,
+     "ct": 0,
+     "got_usage": true,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 2,
+    "groups": [
+     [],
+     [],
+     [
+      "event: message_start\ndata: {\"message\":{\"usage\":{\"input_tokens\":2},\"id\":\"gen-t_name\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hm\"}}\n\n"
+     ],
+     [
+      "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_cost_scrub_or_fee",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 2, \"cost\": 0.25, \"cost_details\": {\"x\": 1}, \"is_byok\": false, \"speed\": \"fast\"}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"ok\"}}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 3, \"cost\": 0.5, \"input_tokens\": 9}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-or_fee"
+   ],
+   "kwargs": {},
+   "meter_in": {
+    "or_fee": 2.0
+   },
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 2,
+         "speed": "fast"
+        },
+        "id": "gen-or_fee",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "ok"
+       }
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn"
+       },
+       "usage": {
+        "output_tokens": 3,
+        "input_tokens": 9
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 2,
+     "pt": 9,
+     "ct": 3,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": 1.0,
+     "or_fee": 2.0,
+     "tier": "fast"
+    },
+    "live": 2,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"speed\":\"fast\"},\"id\":\"gen-or_fee\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3,\"input_tokens\":9}}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_error_midstream",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 7}}}"
+    ],
+    [
+     "content_block_start",
+     "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"a\"}}"
+    ],
+    [
+     "error",
+     "{\"type\": \"error\", \"error\": {\"type\": \"api_error\", \"message\": \"kaputt\"}}"
+    ],
+    [
+     "content_block_delta",
+     "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"nie\"}}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-stream"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "usage": {
+         "input_tokens": 7
+        },
+        "id": "gen-stream",
+        "model": "claude-x"
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "a"
+       }
+      }
+     ],
+     [
+      "error",
+      {
+       "type": "error",
+       "error": {
+        "type": "api_error",
+        "message": "kaputt"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 7,
+     "ct": 0,
+     "got_usage": true,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7},\"id\":\"gen-stream\",\"model\":\"claude-x\"}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n\n"
+     ],
+     [
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"kaputt\"}}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an_stream_to_an_message_without_object",
+   "fn": "an_stream_to_an",
+   "events": [
+    [
+     "message_start",
+     "{\"type\": \"message_start\", \"message\": null}"
+    ],
+    [
+     "message_delta",
+     "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 4}}"
+    ],
+    [
+     "message_stop",
+     "{\"type\": \"message_stop\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-object"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": null
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn"
+       },
+       "usage": {
+        "output_tokens": 4
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 4,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [],
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":null}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n"
+     ],
+     [
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_usage_chunk_dropped",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"a\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [], \"usage\": {\"prompt_tokens\": 1, \"completion_tokens\": 2}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-ropped"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "a"
+         }
+        }
+       ],
+       "id": "gen-ropped",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 1,
+     "ct": 2,
+     "got_usage": true,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}],\"id\":\"gen-ropped\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_usage_chunk_kept",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"a\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [], \"usage\": {\"prompt_tokens\": 1, \"completion_tokens\": 2}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-k_kept"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "exclude": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "a"
+         }
+        }
+       ],
+       "id": "gen-k_kept",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      {
+       "choices": [],
+       "usage": {
+        "prompt_tokens": 1,
+        "completion_tokens": 2
+       },
+       "id": "gen-k_kept",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 1,
+     "ct": 2,
+     "got_usage": true,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}],\"id\":\"gen-k_kept\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2},\"id\":\"gen-k_kept\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_error_then_continues",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"error\": {\"message\": \"x\"}}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"weiter\"}}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-tinues"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "error": {
+        "message": "x"
+       }
+      }
+     ],
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "weiter"
+         }
+        }
+       ],
+       "id": "gen-tinues",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 6,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 6,
+    "groups": [
+     [],
+     [
+      "data: {\"error\":{\"message\":\"x\"}}\n\n"
+     ],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"weiter\"}}],\"id\":\"gen-tinues\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_tools_tier_provider",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"service_tier\": \"priority\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"c1\", \"function\": {\"name\": \"fn\", \"arguments\": \"{\"}}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"}\"}}]}, \"finish_reason\": \"tool_calls\"}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"nach DONE\"}}]}"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-ovider"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": false,
+    "provider": "prov"
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "service_tier": "priority",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "id": "c1",
+            "function": {
+             "name": "fn",
+             "arguments": "{"
+            }
+           }
+          ]
+         }
+        }
+       ],
+       "id": "gen-ovider",
+       "model": "gpt-y",
+       "provider": "prov"
+      }
+     ],
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "tool_calls": [
+           {
+            "index": 0,
+            "function": {
+             "arguments": "}"
+            }
+           }
+          ]
+         },
+         "finish_reason": "tool_calls"
+        }
+       ],
+       "id": "gen-ovider",
+       "model": "gpt-y",
+       "provider": "prov"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 4,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "tool_calls",
+     "tools": 1,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": "priority"
+    },
+    "live": 4,
+    "groups": [
+     [],
+     [
+      "data: {\"service_tier\":\"priority\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\"}}]}}],\"id\":\"gen-ovider\",\"model\":\"gpt-y\",\"provider\":\"prov\"}\n\n"
+     ],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"id\":\"gen-ovider\",\"model\":\"gpt-y\",\"provider\":\"prov\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_cost_scrub_or_fee",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"hi\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 6, \"cost\": 0.5, \"cost_details\": {\"a\": 1}, \"is_byok\": true, \"prompt_tokens_details\": {\"cached_tokens\": 2}}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-or_fee"
+   ],
+   "kwargs": {
+    "include_usage": true,
+    "exclude": false
+   },
+   "meter_in": {
+    "or_fee": 1.5
+   },
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "hi"
+         }
+        }
+       ],
+       "id": "gen-or_fee",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "stop"
+        }
+       ],
+       "usage": {
+        "prompt_tokens": 5,
+        "completion_tokens": 6,
+        "prompt_tokens_details": {
+         "cached_tokens": 2
+        }
+       },
+       "id": "gen-or_fee",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 2,
+     "pt": 5,
+     "ct": 6,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 2,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": 0.75,
+     "or_fee": 1.5,
+     "tier": null
+    },
+    "live": 2,
+    "groups": [
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"id\":\"gen-or_fee\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6,\"prompt_tokens_details\":{\"cached_tokens\":2}},\"id\":\"gen-or_fee\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_invalid_json_and_no_done",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "nix"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"x\", \"reasoning_content\": \"r\"}}]}"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-o_done"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "content": "x",
+          "reasoning": "r"
+         }
+        }
+       ],
+       "id": "gen-o_done",
+       "model": "gpt-y"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 2,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 2,
+    "groups": [
+     [],
+     [],
+     [
+      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\",\"reasoning\":\"r\"}}],\"id\":\"gen-o_done\",\"model\":\"gpt-y\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_oa_error_finish_no_save",
+   "fn": "oa_stream_to_oa",
+   "events": [
+    [
+     null,
+     "{\"error\": \"text\"}"
+    ]
+   ],
+   "args": [
+    "gpt-y",
+    "gen-o_save"
+   ],
+   "kwargs": {
+    "include_usage": false,
+    "exclude": false
+   },
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      null,
+      {
+       "error": "text"
+      }
+     ],
+     [
+      null,
+      "[DONE]"
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [],
+     [
+      "data: {\"error\":\"text\"}\n\n"
+     ],
+     [
+      "data: [DONE]\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_text_usage",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hal\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"lo \\u00fc\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [], \"usage\": {\"prompt_tokens\": 9, \"completion_tokens\": 3, \"prompt_tokens_details\": {\"cached_tokens\": 4}}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-_usage"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-_usage",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "Hal"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "lo ü"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "cache_read_input_tokens": 4,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 7,
+     "pt": 9,
+     "ct": 3,
+     "got_usage": true,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 4,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 7,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-_usage\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hal\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo ü\"}}\n\n"
+     ],
+     [],
+     [],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":5,\"output_tokens\":3,\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_text_then_tool_then_text",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"A\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"c0\", \"function\": {\"name\": \"f\", \"arguments\": \"{\\\"k\\\"\"}}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \":1}\"}}, {\"index\": 1, \"id\": \"c1\", \"function\": {\"name\": \"g\"}}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"B\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"length\"}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-n_text"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-n_text",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "A"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 1,
+       "content_block": {
+        "type": "tool_use",
+        "id": "c0",
+        "name": "f",
+        "input": {}
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": "{\"k\""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "input_json_delta",
+        "partial_json": ":1}"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 1
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 2,
+       "content_block": {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "g",
+        "input": {}
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 2
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 3,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 3,
+       "delta": {
+        "type": "text_delta",
+        "text": "B"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 3
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "max_tokens",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 2,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 9,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "length",
+     "tools": 2,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 9,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-n_text\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"A\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"c0\",\"name\":\"f\",\"input\":{}}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"k\\\"\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\":1}\"}}\n\n",
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"c1\",\"name\":\"g\",\"input\":{}}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"B\"}}\n\n"
+     ],
+     [],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":0,\"output_tokens\":2,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_thinking_blocks_redacted",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"T0\", \"format\": \"anthropic-claude-v1\", \"index\": 0}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"T0b\", \"signature\": \"SG0\", \"format\": \"anthropic-claude-v1\", \"index\": 0}]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"T1\", \"format\": \"anthropic-claude-v1\", \"index\": 1}, {\"type\": \"reasoning.encrypted\", \"data\": \"ENC\", \"format\": \"anthropic-claude-v1\", \"index\": 2}, {\"type\": \"reasoning.text\", \"text\": \"fremd\", \"format\": \"openai\", \"index\": 3}, \"kein dict\"]}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Fertig\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-dacted"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-dacted",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "thinking",
+        "thinking": "",
+        "signature": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "T0"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "T0b"
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "signature_delta",
+        "signature": "SG0"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 1,
+       "content_block": {
+        "type": "thinking",
+        "thinking": "",
+        "signature": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 1,
+       "delta": {
+        "type": "thinking_delta",
+        "thinking": "T1"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 1
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 2,
+       "content_block": {
+        "type": "redacted_thinking",
+        "data": "ENC"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 2
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 3,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 3,
+       "delta": {
+        "type": "text_delta",
+        "text": "Fertig"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 3
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 6,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "stop",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 6,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-dacted\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"T0\"}}\n\n"
+     ],
+     [
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"T0b\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"SG0\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"T1\"}}\n\n",
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"ENC\"}}\n\n"
+     ],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"Fertig\"}}\n\n"
+     ],
+     [],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":0,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_error_after_text",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"A\"}}]}"
+    ],
+    [
+     null,
+     "{\"error\": {\"message\": \"mitten drin\"}}"
+    ],
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"nie\"}}]}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-r_text"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-r_text",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "A"
+       }
+      }
+     ],
+     [
+      "error",
+      {
+       "type": "error",
+       "error": {
+        "type": "api_error",
+        "message": "mitten drin"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-r_text\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"A\"}}\n\n"
+     ],
+     [
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"mitten drin\"}}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_error_plain_string",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"error\": \"nur text\"}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-string"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-string",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "error",
+      {
+       "type": "error",
+       "error": {
+        "type": "api_error",
+        "message": "nur text"
+       }
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": "error",
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-string\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"nur text\"}}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_no_done_reasoning_only",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"nachdenken\"}}]}"
+    ],
+    [
+     null,
+     "{\"service_tier\": \"flex\", \"choices\": [{\"index\": 0, \"delta\": {}}]}"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-g_only"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-g_only",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 2,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 10,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": "flex"
+    },
+    "live": 10,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-g_only\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [],
+     [],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":0,\"output_tokens\":2,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_empty_stream",
+   "fn": "oa_stream_to_an",
+   "events": [],
+   "args": [
+    "claude-x",
+    "gen-stream"
+   ],
+   "kwargs": {},
+   "meter_in": {},
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-stream",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 0,
+     "pt": 0,
+     "ct": 0,
+     "got_usage": false,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": null,
+     "or_fee": null,
+     "tier": null
+    },
+    "live": 0,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-stream\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":0,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "oa_stream_to_an_cost_scrub_or_fee",
+   "fn": "oa_stream_to_an",
+   "events": [
+    [
+     null,
+     "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"x\"}}]}"
+    ],
+    [
+     null,
+     "{\"choices\": [], \"usage\": {\"prompt_tokens\": 2, \"completion_tokens\": 2, \"cost\": 1.0}}"
+    ],
+    [
+     null,
+     "[DONE]"
+    ]
+   ],
+   "args": [
+    "claude-x",
+    "gen-or_fee"
+   ],
+   "kwargs": {},
+   "meter_in": {
+    "or_fee": 3.0
+   },
+   "out": {
+    "sse": [
+     [
+      "message_start",
+      {
+       "type": "message_start",
+       "message": {
+        "id": "gen-or_fee",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": null,
+        "stop_sequence": null,
+        "usage": {
+         "input_tokens": 0,
+         "output_tokens": 0
+        }
+       }
+      }
+     ],
+     [
+      "content_block_start",
+      {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     ],
+     [
+      "content_block_delta",
+      {
+       "type": "content_block_delta",
+       "index": 0,
+       "delta": {
+        "type": "text_delta",
+        "text": "x"
+       }
+      }
+     ],
+     [
+      "content_block_stop",
+      {
+       "type": "content_block_stop",
+       "index": 0
+      }
+     ],
+     [
+      "message_delta",
+      {
+       "type": "message_delta",
+       "delta": {
+        "stop_reason": "end_turn",
+        "stop_sequence": null
+       },
+       "usage": {
+        "input_tokens": 2,
+        "output_tokens": 2,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+       }
+      }
+     ],
+     [
+      "message_stop",
+      {
+       "type": "message_stop"
+      }
+     ]
+    ],
+    "meter": {
+     "chars": 1,
+     "pt": 2,
+     "ct": 2,
+     "got_usage": true,
+     "finish": null,
+     "tools": 0,
+     "cached": 0,
+     "cache_write": 0,
+     "cache_write_1h": 0,
+     "upstream_cost": 3.0,
+     "or_fee": 3.0,
+     "tier": null
+    },
+    "live": 1,
+    "groups": [
+     [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-or_fee\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n"
+     ],
+     [
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\n"
+     ],
+     [],
+     [
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":2,\"output_tokens\":2,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "iter_sse_chunked_crlf",
+   "fn": "iter_sse",
+   "chunks": [
+    "event: a\r\ndata: {\"x\":",
+    "1}\r\n\r\n: kommentar\n",
+    "data: zwei\ndata: zeile\n\n",
+    "event: ende\ndata: fin"
+   ],
+   "out": [
+    [
+     "a",
+     "{\"x\":1}"
+    ],
+    [
+     null,
+     "zwei\nzeile"
+    ]
+   ]
+  }
+ ]
+}

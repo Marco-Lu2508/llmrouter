@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Organisation · {{ site }}{% endblock %}
+{% block content %}
+<nav class="row wrap" style="gap:8px;margin-bottom:20px" aria-label="Organisation">
+  <a class="btn sm {{ 'pri' if path == '/org' }}" href="/org">Übersicht</a>
+  {% if me.role == 'admin' %}<a class="btn sm" href="/admin/org">Struktur verwalten</a>{% endif %}
+</nav>
+{% block orgcontent %}{% endblock %}
+{% endblock %}

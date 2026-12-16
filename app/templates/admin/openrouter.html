@@ -1,0 +1,89 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}OpenRouter – Anbieter &amp; Abgleich{% endblock %}
+{% block admincontent %}
+<p><a class="link" href="/admin/providers">← Provider</a></p>
+{% set n_on = prov|selectattr('excluded', 'equalto', false)|list|length %}
+<div class="card pad">
+  <div class="row between wrap" style="gap:12px;align-items:center">
+    <h2 style="margin:0">Zugang</h2>
+    <div class="row wrap" style="gap:8px">
+      <form method="post" action="/admin/providers/{{ p.id }}/openrouter/sync"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn pri" type="submit" {{ 'disabled' if running or not p.enabled or not p.api_key_enc }}>Jetzt abgleichen</button></form>
+      <button class="btn" type="button" data-open-dialog="pedit{{ p.id }}">Key ändern</button>
+      <form method="post" action="/admin/providers/{{ p.id }}/toggle" data-confirm="{{ 'Alle OpenRouter-Routen sofort abschalten?' if p.enabled else 'OpenRouter-Routen wieder einschalten?' }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn {{ 'danger' if p.enabled }}" type="submit">{{ 'Not-Aus' if p.enabled else 'Wieder einschalten' }}</button></form>
+    </div>
+  </div>
+  <div class="kvgrid" style="margin-top:16px">
+    <div class="k">Status</div><div>{% if p.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill bad">Not-Aus – alle OpenRouter-Routen aus</span>{% endif %}
+      {% if running %} <span class="pill warn">Abgleich läuft …</span> <a class="link small" href="/admin/providers/{{ p.id }}/openrouter">neu laden</a>{% endif %}</div>
+    <div class="k">Key</div><div><span class="mono small">{{ p.key_hint or '– kein Key –' }}</span>
+      {% if kerr %} <span class="pill bad">{{ kerr }}</span>{% elif info %} <span class="pill ok">gültig</span>{% endif %}</div>
+    {% if info %}<div class="k">Limit am Key</div><div>{% if info.limit is not none %}${{ '%.2f'|format(info.limit) }} · übrig ${{ '%.2f'|format(info.limit_remaining or 0) }}{% else %}<span class="pill warn">kein Limit gesetzt</span> <span class="xs mut">→ auf openrouter.ai/keys eins setzen</span>{% endif %}</div>
+    <div class="k">Verbraucht (Key)</div><div>${{ '%.4f'|format(info.usage or 0) }}</div>{% endif %}
+    {% if cred %}<div class="k">Guthaben</div><div>${{ '%.2f'|format((cred.total or 0) - (cred.used or 0)) }} <span class="xs mut">von ${{ '%.2f'|format(cred.total or 0) }} gekauft</span></div>{% endif %}
+    <div class="k">Gebühr</div><div>{{ ('%g'|format(fee))|replace('.', ',') }} % auf alle Preise, aufgerundet</div>
+    <div class="k">Letzter Abgleich</div><div>{% if st.ts %}<time data-localtime="{{ '%d'|format(st.ts) }}">{{ st.ts|date }}</time>{% if st.secs %} <span class="small mut">· Dauer {{ ('%g'|format(st.secs))|replace('.', ',') }} s</span>{% endif %}{% else %}noch keiner{% endif %}</div>
+    {% if st.error %}<div class="k">Fehler</div><div><span class="pill bad">{{ st.error }}</span></div>{% endif %}
+    {% if st.models %}<div class="k">Ergebnis</div><div>{{ st.models }} Modelle geprüft{% if st.models_failed %} ({{ st.models_failed }} nicht abrufbar){% endif %} ·
+      {{ st.routes }} Routen aktiv · {{ st.new_routes }} neu · {{ st.price_changes }} Preisänderungen · {{ st.off }} abgeschaltet · {{ st.new_models }} neue Modelle{% if st.tier_variants %} · {{ st.tier_variants }} Flex/Fast-Varianten{% endif %}</div>{% endif %}
+  </div>
+  <details style="margin-top:16px"><summary>So läuft es</summary>
+    <ul style="margin:10px 0 0;padding-left:18px;line-height:1.65">
+      <li>Jeder Anbieter hinter OpenRouter ist bei uns ein eigener Provider – mit echtem Namen und Logo. OpenRouter selbst taucht öffentlich nirgends auf.</li>
+      <li>Jeder Request wird auf genau einen Endpoint festgenagelt (<code>provider.order</code> + <code>allow_fallbacks: false</code>). Fällt er aus, weicht {{ site }} selbst auf die nächste Route aus.</li>
+      <li>Preis = OpenRouter-Listenpreis × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}, auf 4 Stellen aufgerundet. Untergrenze jeder Abrechnung: was OpenRouter wirklich abbucht (<code>usage.cost</code>) × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}.</li>
+      <li>Abgleich alle 6 Stunden: neue Anbieter und Modelle kommen dazu, Preise werden aktualisiert, verschwundene Endpoints abgeschaltet.</li>
+      <li>Nicht übernommen: Gratis- und Batch-Varianten, Flex-/Priority-Endpoints, Bild-/Audio-Ausgabe, Endpoints ohne Preis.</li>
+    </ul>
+  </details>
+</div>
+
+<form method="post" action="/admin/providers/{{ p.id }}/openrouter">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Einstellungen</h2>
+  <div class="card pad">
+    <div class="fields" style="grid-template-columns:1fr 2fr">
+      <div><label for="orfee">Gebühr in %</label><input id="orfee" name="fee_pct" inputmode="decimal" value="{{ ('%g'|format(fee))|replace('.', ',') }}">
+        <div class="xs mut" style="margin-top:4px">OpenRouter Standard: 5,5 % beim Credits-Kauf. Zahlt deine Karte Auslandsgebühr, die hier mit draufrechnen.</div></div>
+      <div><label for="orscope">Modelle</label><select id="orscope" name="scope">
+        <option value="all" {{ 'selected' if (p.or_scope or 'all') == 'all' }}>Alle Modelle von OpenRouter übernehmen (neue Modelle werden angelegt)</option>
+        <option value="existing" {{ 'selected' if p.or_scope == 'existing' }}>Nur Modelle, die es bei uns schon gibt (zusätzliche Anbieter)</option></select></div>
+    </div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" name="no4bit" value="1" {{ 'checked' if oo.no4bit }}> 4-Bit-Endpoints (fp4, nvfp4, mxfp4, int4) weglassen – sind oft die billigsten und würden dann zuerst genommen, rechnen aber ungenauer</label>
+  </div>
+  <h2>Anbieter <span class="mut small">({{ n_on }} von {{ prov|length }} aktiv)</span></h2>
+  {% if prov %}
+  <div class="tbl-card tbl"><table class="ptable">
+    <thead><tr><th>Anbieter</th><th class="num">Endpoints bei OpenRouter</th><th class="num">Routen bei uns</th><th class="num">Modelle</th><th class="r">Nutzen</th></tr></thead>
+    <tbody>
+    {% for x in prov %}
+      <tr>
+        <td><div class="prow-name">{{ alogo(x.pname, 20) }}<div><b>{{ x.name }}</b> <span class="xs mut mono">{{ x.slug }}</span>
+          {% if x.direct %}<div class="xs mut">hast du direkt angebunden – aus = über OpenRouter nur bei Modellen, die du dort nicht direkt hast</div>{% endif %}</div></div></td>
+        <td class="num">{{ x.endpoints }}</td><td class="num">{{ x.routes }}</td><td class="num">{{ x.models }}</td>
+        <td class="r"><input type="hidden" name="known" value="{{ x.slug }}">
+          <label class="chk" style="justify-content:flex-end"><input type="checkbox" name="inc" value="{{ x.slug }}" {{ 'checked' if not x.excluded }}> an</label></td>
+      </tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="mut">Noch kein Abgleich – nach dem ersten Abgleich stehen hier alle Anbieter.</p>{% endif %}
+  <div style="margin-top:14px"><button class="btn pri" type="submit">Speichern &amp; abgleichen</button></div>
+</form>
+
+<dialog id="pedit{{ p.id }}" class="dlg" style="width:min(520px,94vw)">
+  <form method="post" action="/admin/providers">
+    <div class="dlg-h"><b>OpenRouter-Key ändern</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}">
+    <input type="hidden" name="name" value="{{ p.name }}"><input type="hidden" name="label" value="{{ p.label or '' }}">
+    <input type="hidden" name="type" value="openrouter"><input type="hidden" name="base_url" value="{{ p.base_url }}">
+    <input type="hidden" name="token_field" value="max_tokens"><input type="hidden" name="stream_usage" value="1">
+    {% if p.enabled %}<input type="hidden" name="enabled" value="1">{% endif %}
+    <input type="hidden" name="fee_pct" value="{{ '%g'|format(fee) }}">
+    <label>Neuer API-Key</label><input type="password" name="api_key" autocomplete="off" placeholder="sk-or-v1-…" required>
+    <div class="xs mut" style="margin:6px 0 12px">Wird beim Speichern kostenlos geprüft (<code>GET /api/v1/key</code>), verschlüsselt gespeichert und nie wieder angezeigt.</div>
+    <button class="btn pri" type="submit">Speichern</button>
+  </form>
+</dialog>
+{% endblock %}

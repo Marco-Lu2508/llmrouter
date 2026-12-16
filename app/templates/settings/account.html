@@ -1,0 +1,50 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}Account{% endblock %}
+{% block settings %}
+<h1>Account</h1>
+<p class="lead">{{ me.email }} · {{ 'Admin' if me.role == 'admin' else 'Nutzer' }} · seit {{ me.created_at|date }}</p>
+{% if blocked_hint %}
+<div class="flash warn" role="status" style="margin-top:18px">Für dich gesperrte Modelle: <span class="mono">{{ blocked_hint|join(', ') }}</span> – Anfragen dafür werden mit 403 abgelehnt. Dein Admin kann das ändern.</div>
+{% endif %}
+<form method="post" action="/settings/account" class="card pad" style="margin-top:18px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields"><div><label for="n">Anzeigename</label><input id="n" name="name" value="{{ me.name or '' }}" maxlength="80"></div></div>
+  <button class="btn" type="submit" style="margin-top:12px">Speichern</button>
+</form>
+<h2 style="margin-top:28px">Verknüpfte Anmeldungen</h2>
+<div class="card pad" style="margin-top:10px">
+  {% if identities %}
+  <div class="tbl-card tbl" style="margin:0"><table>
+    <thead><tr><th>Anbieter</th><th>E-Mail beim Anbieter</th><th>Letzte Anmeldung</th><th><span class="sr">Aktion</span></th></tr></thead>
+    <tbody>
+    {% for x in identities %}
+      <tr><td>{{ x.label }}</td><td class="small">{{ x.email or '–' }}</td><td class="small">{{ x.last_login_at|tsplain if x.last_login_at else '–' }}</td>
+      <td class="r">{% if x.can_unlink %}<form class="inline" method="post" action="/settings/identities/{{ x.idp_id }}/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Trennen</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}
+    <p class="small fg2" style="margin:0">Keine verknüpften Anmeldungen.</p>
+  {% endif %}
+  {% if linkable %}
+  <div style="margin-top:16px">
+    <p class="small" style="margin:0 0 10px">Weitere Anbieter verknüpfen:</p>
+    {% for b in linkable %}
+      {% if b.kind == 'oidc' %}<a class="btn sm" href="/auth/oidc/{{ b.slug }}/start?link=1&amp;next=/settings/account" style="margin-right:8px">Mit {{ b.label }} verknüpfen</a>
+      {% elif b.kind == 'ldap' %}<form method="post" action="/auth/ldap/{{ b.slug }}/link" class="inline" style="margin-right:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="text" name="username" placeholder="Benutzername" autocomplete="username" required style="width:160px"><input type="password" name="password" placeholder="Passwort" autocomplete="current-password" required style="width:140px"><button class="btn sm" type="submit">{{ b.label }} verknüpfen</button></form>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+<h2 style="margin-top:28px">Passwort ändern</h2>
+<form method="post" action="/settings/password" class="card pad" style="margin-top:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields">
+    <div><label for="o">Aktuelles Passwort</label><input id="o" type="password" name="old" autocomplete="current-password" required></div>
+    <div><label for="n1">Neues Passwort</label><input id="n1" type="password" name="new" autocomplete="new-password" minlength="10" required></div>
+    <div><label for="n2">Wiederholen</label><input id="n2" type="password" name="new2" autocomplete="new-password" minlength="10" required></div>
+  </div>
+  <button class="btn" type="submit" style="margin-top:12px">Passwort ändern</button>
+</form>
+<h2 style="margin-top:28px">Darstellung</h2>
+<div class="card pad row between" style="margin-top:10px"><span>Hell / Dunkel</span><button class="btn" data-theme-toggle>{{ icon('moon') }} Umschalten</button></div>
+{% endblock %}

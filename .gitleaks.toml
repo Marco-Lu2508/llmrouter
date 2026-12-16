@@ -1,0 +1,14 @@
+# gitleaks-Konfiguration: Standardregeln + Ausnahmen für synthetische Test-Daten (keine echten Zugangsdaten).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetische Test-Vektoren: Conversation-Cache-Hashes, HMAC eines Test-Keys"
+paths = [
+  '''tests/fixtures/core_vectors\.json''',
+  '''tests/fixtures/security_vectors\.json''',
+]
+
+[[allowlists]]
+description = "Synthetische Webhook-Secrets in Tests"
+regexes = ['''whsec-1234567890''']

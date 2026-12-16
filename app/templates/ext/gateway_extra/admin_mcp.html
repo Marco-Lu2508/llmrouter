@@ -1,0 +1,62 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}MCP-Server{% endblock %}
+{% macro srvform(r=None) %}
+  <div class="fields" style="grid-template-columns:1fr 1fr">
+    <div><label>Name (in der URL)</label><input name="name" value="{{ r.name if r else '' }}" placeholder="z. B. github" pattern="[a-z0-9][a-z0-9_-]{0,47}" required></div>
+    <div><label>Anzeigename</label><input name="label" value="{{ r.label or '' if r else '' }}" placeholder="GitHub"></div>
+  </div>
+  <label style="margin-top:10px">Upstream-URL (Streamable HTTP)</label><input name="url" value="{{ r.url if r else '' }}" placeholder="https://mcp.example.com/mcp" required>
+  <label style="margin-top:10px">Auth-Header {% if r and r.auth_hint %}<span class="pill ok">{{ r.auth_hint }}</span>{% endif %}</label>
+  <input type="password" name="auth_header" autocomplete="off" placeholder="{{ 'leer = behalten' if r and r.auth_hint else 'Authorization: Bearer …' }}">
+  {% if r and r.auth_hint %}<label class="chk small" style="margin-top:4px"><input type="checkbox" name="clear_auth" value="1"> Auth-Header entfernen</label>{% endif %}
+  <div class="xs mut" style="margin-top:3px">Wird verschlüsselt gespeichert und nur an den Upstream geschickt. Der API-Key für {{ site }} der Nutzer geht nie an den MCP-Server.</div>
+  <label class="chk" style="margin-top:10px"><input type="checkbox" name="enabled" value="1" {{ 'checked' if not r or r.enabled }}> Aktiv</label>
+  <label class="chk"><input type="checkbox" name="allow_all" value="1" {{ 'checked' if r and r.allow_all }}> Für alle Nutzer freigeben</label>
+  <details style="margin-top:8px" {{ 'open' if r and r.allowed }}><summary class="small">Nur bestimmte Nutzer{% if r and r.allowed %} <span class="pill">{{ r.allowed|length }}</span>{% endif %}</summary>
+    <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px;margin-top:6px">
+    {% for x in users %}<label class="chk small" style="display:flex"><input type="checkbox" name="allowed_user_ids" value="{{ x.id }}" {{ 'checked' if r and x.id in r.allowed }}> {{ x.email }}{% if x.role == 'admin' %} <span class="xs mut">(Admin – hat immer Zugriff)</span>{% endif %}</label>{% endfor %}
+    </div></details>
+{% endmacro %}
+{% block admincontent %}
+<div class="row between wrap"><p class="lead" style="margin:0;max-width:720px">MCP-Server zentral hinterlegen: Nutzer verbinden ihre Tools (Claude Code, OpenCode, Cursor …) mit <code>{{ base }}/mcp/&lt;name&gt;</code> und ihrem API-Key für {{ site }}. Der Auth-Header des Servers bleibt bei dir. Kostet nichts – Tool-Aufrufe laufen nicht über die Abrechnung.</p>
+  <button class="btn pri" type="button" data-open-dialog="mcp-new">{{ icon('plus','s14') }} Server anlegen</button></div>
+
+<div class="tbl-card tbl" style="margin-top:16px"><table><thead><tr><th>Name</th><th>Upstream</th><th>Zugriff</th><th class="r">Aufrufe 7 T.</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><b>{{ r.label or r.name }}</b><div class="xs mut mono">/mcp/{{ r.name }}</div></td>
+  <td class="small mono" style="word-break:break-all">{{ r.url }}{% if r.auth_hint %}<div class="xs mut">{{ r.auth_hint }}</div>{% endif %}</td>
+  <td class="small">{% if r.allow_all %}alle Nutzer{% elif r.allowed %}{{ r.allowed|length }} Nutzer{% else %}nur Admins{% endif %}</td>
+  <td class="num r">{{ r.calls }}</td>
+  <td>{% if r.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+  <td class="r" style="white-space:nowrap">
+    <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Testen</button></form>
+    <button class="btn sm" type="button" data-open-dialog="mcp{{ r.id }}">Bearbeiten</button>
+    <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/delete" data-confirm="MCP-Server „{{ r.name }}“ löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>
+    <dialog id="mcp{{ r.id }}" class="dlg" style="width:min(560px,94vw);text-align:left">
+      <form method="post" action="/admin/mcp/save">
+        <div class="dlg-h"><b>{{ r.label or r.name }} bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+        {{ srvform(r) }}
+        <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="6" class="empty"><b class="fg2">Noch keine MCP-Server.</b> Über <b>Server anlegen</b> oben rechts.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="small mut" style="margin-top:8px"><b>Testen</b> schickt einen <code>initialize</code>-Request an den Upstream und schließt die Test-Session gleich wieder.</p>
+
+<dialog id="mcp-new" class="dlg" style="width:min(560px,94vw)">
+  <form method="post" action="/admin/mcp/save">
+    <div class="dlg-h"><b>MCP-Server anlegen</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ srvform() }}
+    <button class="btn pri" type="submit" style="margin-top:12px">Anlegen</button>
+  </form></dialog>
+
+<h2>Log</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Nutzer</th><th>Server</th><th>Methode</th><th class="r">Status</th><th class="r">Dauer</th></tr></thead><tbody>
+{% for l in log %}<tr><td class="small">{{ l.ts|ts }}</td><td class="small">{{ l.email or '–' }}</td><td class="mono small">{{ l.server }}</td>
+  <td class="mono small">{{ l.method or '–' }}</td><td class="r"><span class="pill {{ 'ok' if l.status and l.status < 400 else 'bad' }}">{{ l.status }}</span></td><td class="num r small">{{ l.ms }} ms</td></tr>
+{% else %}<tr><td colspan="6" class="mut">Noch keine Aufrufe.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="xs mut" style="margin-top:8px">Protokolliert werden nur JSON-RPC-Methode (bei <code>tools/call</code> mit Tool-Name), Status und Dauer – keine Inhalte.</p>
+{% endblock %}

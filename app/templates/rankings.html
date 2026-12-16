@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}LLM-Rankings · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav" data-spy aria-label="Rankings">
+    <a href="#top" class="on">{{ icon('trend') }} Top-Modelle</a>
+    <a href="#leaderboard">{{ icon('trophy') }} Leaderboard</a>
+    <a href="#share">{{ icon('pie') }} Marktanteil</a>
+    <a href="#fastest">{{ icon('zap') }} Schnellste Modelle</a>
+    <a href="#tools">{{ icon('wrench') }} Tool-Calls</a>
+    <a href="#apps">{{ icon('blocks') }} Top-Apps</a>
+  </nav>
+  <div style="min-width:0">
+    <h1 style="font-size:24px">KI-Modell-Rankings</h1>
+    <p class="lead">Rangliste nach echter Nutzung: Modelle sortiert nach Tokens, die über die {{ site }}-API verarbeitet wurden. <a class="link" href="/models">Alle Modelle ansehen</a></p>
+    <p class="small mut">Daten bis {{ updated|ts if updated else '–' }}</p>
+
+    <section class="msec" id="top" style="margin-top:28px">
+      <div class="row between wrap"><div><div class="sec-h">{{ icon('trend') }}<h2>Top-Modelle</h2></div><p class="sec-p" style="margin:0">Wöchentliche Nutzung über {{ site }}</p></div>
+        <div class="seg">{% for k, l in [('model','Modell'),('author','Autor'),('provider','Provider'),('app','App')] %}<a href="?by={{ k }}&range={{ range }}#top" class="{{ 'on' if by == k }}">{{ l }}</a>{% endfor %}</div></div>
+      <div class="card pad" style="margin-top:14px">
+        <div class="bars" id="wk" style="height:260px" role="img" aria-label="Tokens pro Woche"></div>
+        <div class="axis" style="display:grid;grid-template-columns:repeat({{ weekly.labels|length }},1fr);gap:3px;text-align:center">{% for l in weekly.labels %}<span>{{ l if loop.index0 % 2 == 1 or loop.last else '' }}</span>{% endfor %}</div>
+        <div class="legend-row" style="margin-top:12px">{% for s in weekly.series %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% else %}<span class="mut">Noch keine Daten.</span>{% endfor %}</div>
+      </div>
+    </section>
+
+    <section class="msec" id="leaderboard">
+      <div class="row between wrap">
+        <div><div class="sec-h">{{ icon('trophy') }}<h2>LLM-Leaderboard</h2></div><p class="sec-p" style="margin:0">Die beliebtesten Modelle auf {{ site }}</p></div>
+        <form method="get" class="row"><input type="hidden" name="by" value="{{ by }}"><label class="sr" for="rng">Zeitraum</label>
+          <select id="rng" name="range" data-autosubmit style="width:150px">{% for k, l in [('today','Heute'),('week','Diese Woche'),('month','Diesen Monat'),('all','Gesamt')] %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select></form>
+      </div>
+      <div class="lb" style="margin-top:14px;grid-template-rows:repeat({{ ((lb|length + 1) // 2) or 1 }},auto)">
+        {% for r in lb %}
+        <div class="lbrow"><span class="rk">{{ loop.index }}.</span>{{ alogo(r.author, 28) }}
+          <div class="grow" style="min-width:0"><a class="u ell" href="/{{ r.slug }}" style="display:block;font-weight:500">{{ r.name }}</a><span class="small fg2">von <a class="u" href="/models?author={{ r.author }}">{{ r.author }}</a></span></div>
+          <div class="r"><div class="small fg2 num">{{ r.tokens|tok }} Tokens</div><div class="small">{{ r.change|delta }}</div></div></div>
+        {% else %}<div class="card empty">Noch keine Nutzung in diesem Zeitraum.</div>{% endfor %}
+      </div>
+    </section>
+
+    <section class="msec" id="share">
+      <div class="sec-h">{{ icon('pie') }}<h2>Marktanteil</h2></div><p class="sec-p">Token-Anteil nach Modell-Autor, letzte 30 Tage</p>
+      <div class="card pad">
+        <div style="display:flex;height:28px;border-radius:6px;overflow:hidden;gap:2px" role="img" aria-label="Marktanteile">{% for s in share %}<div style="flex:{{ s.share }};background:{{ s.color }}" title="{{ s.author }} {{ s.share|pct }}"></div>{% else %}<div style="flex:1;background:var(--line)"></div>{% endfor %}</div>
+        <div class="tbl" style="margin-top:12px"><table><tbody>{% for s in share %}<tr><td><div class="row">{{ alogo(s.author, 20) }}{{ s.author }}</div></td><td class="num r">{{ s.tokens|tok }}</td><td class="num r" style="width:90px"><b>{{ s.share|pct }}</b></td></tr>{% endfor %}</tbody></table></div>
+      </div>
+    </section>
+
+    <section class="msec" id="fastest">
+      <div class="sec-h">{{ icon('zap') }}<h2>Schnellste Modelle</h2></div><p class="sec-p">Median-Durchsatz pro Modell und Provider, letzte 7 Tage (nur Requests mit ≥10 Output-Tokens)</p>
+      <div class="tbl-card tbl"><table><thead><tr><th>#</th><th>Modell</th><th>Provider</th><th class="r">Durchsatz</th><th class="r">Latenz</th><th class="r">Requests</th></tr></thead><tbody>
+        {% for r in fastest %}<tr><td class="mut">{{ loop.index }}</td><td><div class="row">{{ alogo(r.author, 20) }}<a class="u" href="/{{ r.slug }}">{{ r.name }}</a></div></td><td class="fg2">{{ r.provider }}</td>
+          <td class="num r"><b>{{ r.tps|tps }}</b></td><td class="num r">{{ r.ttft|ms }}</td><td class="num r mut">{{ r.n }}</td></tr>
+        {% else %}<tr><td colspan="6" class="empty">Noch keine Messwerte.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+
+    <section class="msec" id="tools">
+      <div class="sec-h">{{ icon('wrench') }}<h2>Tool-Calls</h2></div><p class="sec-p">Modelle mit den meisten Tool-Calls, letzte 7 Tage</p>
+      <div class="tbl-card tbl"><table><tbody>{% for r in tools %}<tr><td class="mut" style="width:40px">{{ loop.index }}.</td><td><div class="row">{{ alogo(r.author, 20) }}<a class="u" href="/{{ r.slug }}">{{ r.name }}</a></div></td><td class="num r">{{ r.tool_calls|int }} Calls</td><td class="num r mut">{{ r.requests|int }} Requests</td></tr>
+        {% else %}<tr><td class="empty">Noch keine Tool-Calls.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+
+    <section class="msec" id="apps">
+      <div class="sec-h">{{ icon('blocks') }}<h2>Top-Apps</h2></div><p class="sec-p">Apps nach Tokens, letzte 7 Tage. Eigene App eintragen: Header <code>X-Title</code> und <code>HTTP-Referer</code> mitschicken.</p>
+      <div class="card">{% for a in apps %}<div class="lbrow" style="padding:12px 16px"><span class="rk">{{ loop.index }}.</span>{{ alogo(a.app_name, 26) }}<div class="grow"><b>{{ a.app_name }}</b>{% if a.url %}<div class="xs mut ell">{{ a.url }}</div>{% endif %}</div><span class="num fg2">{{ a.t|tok }} Tokens · {{ a.n }} Req</span></div>
+        {% else %}<div class="empty">Noch keine App-Daten.</div>{% endfor %}</div>
+    </section>
+  </div>
+</div>
+<script type="application/json" id="rank-data">{{ weekly|tojson }}</script>
+{% endblock %}

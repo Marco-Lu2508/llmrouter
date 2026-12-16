@@ -1,0 +1,23 @@
+services:
+  llmrouter:
+    image: ghcr.io/marco-lu2508/llmrouter:latest
+    # Selbst bauen statt das fertige Image zu ziehen:
+    # build: .
+    container_name: llmrouter
+    restart: unless-stopped
+    env_file: .env
+    # Für den Betrieb im Netz: nur an localhost binden und einen Reverse Proxy mit TLS davor setzen
+    # (Beispiele in deploy/README.md). Für einen schnellen lokalen Test reicht das so.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/data
+      # Eigene CA (optional, siehe LR_CA_CERT in .env):
+      # - ./certs/ca.crt:/certs/ca.crt:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

@@ -1,0 +1,238 @@
+//! Port von app/main.py: Middleware (Security-Header, Origin-/Größen-Prüfung), Fehlerbehandlung, /health.
+pub mod pagecache;
+pub mod pathfix;
+pub mod static_files;
+
+use axum::Json;
+use axum::extract::Request;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+use crate::config;
+use crate::db;
+use crate::ui::{self, ReqInfo};
+
+/// Kein Inline-JS mehr im Frontend → strenge CSP. Inline-style bleibt erlaubt (nur Layout, kein Code).
+pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+media-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
+frame-ancestors 'none'; manifest-src 'self'";
+pub const API_PREFIXES: [&str; 6] = ["/v1", "/api/v1", "/anthropic", "/health", "/mcp/", "/passthrough/"];
+pub const FORM_MAX: u64 = 1_000_000;
+pub const MEDIA_MAX: u64 = 60_000_000;
+
+/// GET /health
+/// GET /ca.crt – eigene CA der Instanz (`LR_CA_CERT`), sonst 404.
+pub async fn ca_cert() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match crate::brand::ca_pem() {
+        Some(pem) => {
+            let name = crate::brand::ca_name().unwrap_or_else(|| "ca.crt".into());
+            (
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert".to_string()),
+                    (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+                    (axum::http::header::CACHE_CONTROL, "public, max-age=3600".to_string()),
+                ],
+                pem.to_string(),
+            )
+                .into_response()
+        }
+        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub async fn health() -> Json<serde_json::Value> {
+    db::q1("SELECT 1", &[]);
+    // Öffentlich nur der Status – keine Version (Fingerprinting, R6-10). Version bleibt intern (selfcheck/Log).
+    Json(json!({"status": "ok"}))
+}
+
+/// Fehlerantwort wie Pythons `http_error`-Handler: API-Präfixe → JSON `{"error":{"message","code"}}`, sonst error.html.
+pub fn http_error_response(req: &ReqInfo, status: u16, detail: &str) -> Response {
+    let p = &req.path;
+    if p.starts_with("/v1") || p.starts_with("/api") || p.starts_with("/anthropic") {
+        let body = json!({"error": {"message": detail, "code": status}});
+        return (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(body)).into_response();
+    }
+    let text = if status == 404 { "Seite nicht gefunden.".to_string() } else { detail.to_string() };
+    let mut ctx = db::Row::new();
+    ctx.insert("title".into(), format!("Fehler {status}").into());
+    ctx.insert("text".into(), text.into());
+    ui::render(req, "error.html", None, None, status, ctx)
+}
+
+fn default_detail(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Error",
+    }
+}
+
+/// Router-eigene 404 (kein Pfad passt).
+pub async fn not_found(req: ReqInfo) -> Response {
+    // Starlette `redirect_slashes`: "/x" passt nirgends, "/x/" aber auf `/{author}/{name:path}` → 307 mit absoluter URL
+    let p = req.path.as_str();
+    if p.len() > 1 && !p.ends_with('/') && p.matches('/').count() == 1 {
+        let q = if req.raw_query.is_empty() { String::new() } else { format!("?{}", req.raw_query) };
+        // relativ: kein Host-Header in der Location (Host-Header-Vergiftung)
+        let loc = format!("{p}/{q}");
+        if let Ok(v) = HeaderValue::from_str(&loc) {
+            let mut r = Response::new(axum::body::Body::empty());
+            *r.status_mut() = StatusCode::TEMPORARY_REDIRECT;
+            r.headers_mut().insert(header::LOCATION, v);
+            return r;
+        }
+    }
+    http_error_response(&req, 404, "Not Found")
+}
+
+/// 404/405 ohne Body vom Router → wie Starlette-HTTPException behandeln (Allow-Header bleibt).
+pub async fn normalize_errors(req: Request, next: Next) -> Response {
+    let (parts, body) = req.into_parts();
+    let info = ReqInfo::from_parts(&parts);
+    let resp = next.run(Request::from_parts(parts, body)).await;
+    let st = resp.status();
+    if (st == StatusCode::NOT_FOUND || st == StatusCode::METHOD_NOT_ALLOWED) && !resp.headers().contains_key(header::CONTENT_TYPE) {
+        let allow = resp.headers().get(header::ALLOW).cloned();
+        let mut r = http_error_response(&info, st.as_u16(), default_detail(st));
+        *r.status_mut() = st;
+        if let Some(a) = allow {
+            r.headers_mut().insert(header::ALLOW, a);
+        }
+        return r;
+    }
+    resp
+}
+
+/// Listener mit `TCP_NODELAY` auf jeder Verbindung: ohne das bündelt Nagle kleine SSE-Chunks und wartet auf das ACK des
+/// Clients (Delayed-ACK bis 40 ms je Chunk → Streams 40–50 ms langsamer). In `main.rs`:
+/// `axum::serve(llmrouter::web::nodelay(listener), router.into_make_service_with_connect_info::<SocketAddr>())`.
+pub fn nodelay(l: tokio::net::TcpListener) -> axum::serve::TapIo<tokio::net::TcpListener, fn(&mut tokio::net::TcpStream)> {
+    use axum::serve::ListenerExt;
+    fn tap(tcp: &mut tokio::net::TcpStream) {
+        let _ = tcp.set_nodelay(true);
+    }
+    l.tap_io(tap as fn(&mut tokio::net::TcpStream))
+}
+
+/// Kompression (gzip/br) für HTML/JSON/Static – NIE für text/event-stream.
+pub fn compression() -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    use tower_http::compression::Predicate;
+    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType};
+    tower_http::compression::CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("text/event-stream")))
+}
+
+fn json_err(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({"error": msg}))).into_response()
+}
+
+fn set_default(h: &mut HeaderMap, name: &'static str, value: &'static str) {
+    let n = HeaderName::from_static(name);
+    if !h.contains_key(&n) {
+        h.insert(n, HeaderValue::from_static(value));
+    }
+}
+
+/// Einstellung „Nur für angemeldete Nutzer“: Seiten (Katalog, Rankings, Statistik, Doku) erst nach dem Login.
+/// Offen bleiben API (Bearer-Key), Anmeldung/SSO/SCIM, statische Dateien, Health und die CA.
+pub async fn login_wall(req: Request, next: Next) -> Response {
+    if db::get_setting("login_required") != "1" {
+        return next.run(req).await;
+    }
+    let path = req.uri().path().to_string();
+    let open = API_PREFIXES.iter().any(|p| path.starts_with(p))
+        || ["/static/", "/auth/", "/scim/"].iter().any(|p| path.starts_with(p))
+        || matches!(path.as_str(), "/login" | "/signup" | "/logout" | "/ca.crt" | "/favicon.ico" | "/robots.txt");
+    if open || !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return next.run(req).await; // POSTs prüfen die Handler selbst (need_user)
+    }
+    let (parts, body) = req.into_parts();
+    let info = ReqInfo::from_parts(&parts);
+    if ui::current(&info).is_some() {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    if path.starts_with("/api/") {
+        return json_err(StatusCode::UNAUTHORIZED, "Anmeldung erforderlich");
+    }
+    let next_q = if info.raw_query.is_empty() { path.clone() } else { format!("{path}?{}", info.raw_query) };
+    let loc = format!("/login?next={}", crate::ui::quote(&next_q));
+    let mut r = Response::new(axum::body::Body::empty());
+    *r.status_mut() = StatusCode::SEE_OTHER;
+    if let Ok(v) = HeaderValue::from_str(&loc) {
+        r.headers_mut().insert(header::LOCATION, v);
+    }
+    r
+}
+
+/// Origin-/Fetch-Site-Prüfung, Größenlimit, Security-Header (security_headers aus app/main.py).
+pub async fn security_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    // frühe Ablehnungen bekommen dieselben Security-Header wie normale Antworten
+    let mut resp = match ui_guard(req, &path) {
+        Err(early) => early,
+        Ok(req) => next.run(req).await,
+    };
+    apply_headers(&mut resp, &path);
+    resp
+}
+
+/// Browser-Formulare/JSON der UI: Größe begrenzen (auch ohne Content-Length, z. B. chunked) und Origin prüfen.
+fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
+    let m = req.method().clone();
+    if matches!(m, Method::POST | Method::PUT | Method::PATCH | Method::DELETE) && !API_PREFIXES.iter().any(|p| path.starts_with(p)) {
+        // Browser-Formulare/JSON der UI: Größe begrenzen + Origin muss die eigene sein (zweite CSRF-Schicht,
+        // deckt auch Login/Signup ab, die noch keinen Session-Token haben)
+        let hv = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let len: u64 = hv("content-length").trim().parse().unwrap_or(0);
+        let max = if path.starts_with("/api/media/") { MEDIA_MAX } else { FORM_MAX };
+        if len > max {
+            return Err(json_err(StatusCode::PAYLOAD_TOO_LARGE, "Request zu groß"));
+        }
+        let origin = hv("origin");
+        let host = hv("host");
+        if !origin.is_empty() && origin != format!("https://{host}") && origin != format!("http://{host}") {
+            return Err(json_err(StatusCode::FORBIDDEN, "Fremde Herkunft (Origin) – Request abgelehnt"));
+        }
+        if hv("sec-fetch-site") == "cross-site" {
+            return Err(json_err(StatusCode::FORBIDDEN, "Cross-Site-Request abgelehnt"));
+        }
+        // Mit Session-Cookie und ohne Origin/Fetch-Metadata: nur mit CSRF-Header-Token erlaubt (R1-1).
+        // Requests ohne Session-Cookie (z. B. API-Clients mit Bearer-Key) bleiben unberührt.
+        // Formular-POSTs tragen das Token als Feld – sie werden hier nicht gelesen (kein Body-Peek
+        // in der Middleware); Browser senden bei POST immer Origin, die Prüfung oben greift dann.
+        let has_session = hv("cookie").split(';').any(|p| p.trim_start().starts_with(&format!("{}=", ui::COOKIE)));
+        if has_session && origin.is_empty() && hv("sec-fetch-site").is_empty() && !matches!(m, Method::GET | Method::HEAD | Method::OPTIONS)
+            && hv("x-csrf-token").is_empty()
+            && !hv("content-type").contains("application/x-www-form-urlencoded")
+        {
+            return Err(json_err(StatusCode::FORBIDDEN, "CSRF-Token fehlt – Seite neu laden"));
+        }
+        // Limit auch beim Lesen durchsetzen (chunked Bodies haben keine Content-Length)
+        let (parts, body) = req.into_parts();
+        let body = axum::body::Body::new(http_body_util::Limited::new(body, max as usize));
+        return Ok(Request::from_parts(parts, body));
+    }
+    Ok(req)
+}
+
+fn apply_headers(resp: &mut Response, path: &str) {
+    let h = resp.headers_mut();
+    set_default(h, "x-content-type-options", "nosniff");
+    set_default(h, "referrer-policy", "same-origin");
+    set_default(h, "x-frame-options", "DENY");
+    set_default(h, "cross-origin-opener-policy", "same-origin");
+    set_default(h, "permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+    if config::get().secure_cookies {
+        set_default(h, "strict-transport-security", "max-age=31536000");
+    }
+    let is_html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    if is_html {
+        set_default(h, "content-security-policy", CSP);
+        set_default(h, "cache-control", "no-store");
+    } else if path.starts_with("/static/") {
+        set_default(h, "cache-control", "public, max-age=604800");
+    }
+}

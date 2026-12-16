@@ -1,0 +1,35 @@
+# Prüfung bei jedem Push und Pull Request: Clippy (Warnungen = Fehler) und die komplette Testsuite.
+# Die Tests laufen ausschließlich gegen lokale Fake-Server (127.0.0.1) – keine echten Anbieter-Calls, keine Secrets.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build-Werkzeuge
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake pkg-config
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked --no-fail-fast

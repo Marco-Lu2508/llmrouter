@@ -1,0 +1,259 @@
+//! Seiten-Cache (Antwort-Bytes samt vorab komprimierter gzip-/br-Variante) für die teuren GET-Seiten und die Modell-APIs.
+//!
+//! Gilt nur, solange (a) der Schreib-Zähler der DB (`db::gen_all` bzw. `gen_catalog`, zählt jede Schreib-Abfrage über die
+//! DB-Helfer) unverändert ist und (b) die TTL nicht abgelaufen ist (zeitabhängige Teile: „vor x min“, Zeittarife).
+//! Schlüssel: Pfad+Query, Host, X-Forwarded-Proto, Cookie, Authorization/X-API-Key, anthropic-version → Nutzer-/Session-
+//! spezifische Seiten (CSRF-Token, Menü) werden nie vermischt. Nur 200er ohne Set-Cookie. `LR_PAGE_CACHE=0` schaltet ab.
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::Request;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::Response;
+use parking_lot::Mutex;
+
+use crate::db;
+
+const MAX_ENTRIES: usize = 256;
+const MAX_BYTES: usize = 192 * 1024 * 1024;
+/// Body-Größe beim Cachen begrenzen (R5-11): größere Antworten werden nicht gespeichert.
+const MAX_BODY: usize = 5 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct Rule {
+    ttl: Duration,
+    /// true: nur Katalog-Zähler (Modell-APIs, anonyme Modellliste), false: jeder Schreibzugriff
+    catalog_only: bool,
+}
+
+fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LR_PAGE_CACHE").map(|v| v != "0").unwrap_or(true))
+}
+
+fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
+    let secs = |s: u64, c: bool| Some(Rule { ttl: Duration::from_secs(s), catalog_only: c });
+    let has_cookie = h.contains_key(header::COOKIE);
+    match path {
+        "/v1/models" | "/api/v1/models" | "/v1/embeddings/models" | "/api/v1/embeddings/models" => secs(20, true),
+        // mit Anmeldung zeigt das Menü den Monatsverbrauch → jeder Schreibzugriff zählt
+        "/models" | "/compare" => if has_cookie { secs(10, false) } else { secs(30, true) },
+        // öffentliche Zeitfenster-Statistik: nur TTL (bei Dauerlast ändert sich `usage` ständig, die Seite muss trotzdem warm bleiben)
+        "/rankings" => secs(10, true),
+        "/settings/activity" | "/settings/credits" | "/settings/keys" | "/settings/account" | "/admin" | "/admin/users"
+        | "/admin/payments" | "/admin/models" | "/admin/logs" => secs(10, false),
+        _ => None,
+    }
+}
+
+struct Entry {
+    gen_: u64,
+    at: Instant,
+    ttl: Duration,
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+    compressible: bool,
+    gz: OnceLock<Bytes>,
+    br: OnceLock<Bytes>,
+}
+
+/// (Einträge nach Schlüssel, Summe der Body-Bytes)
+type Store = (HashMap<String, Arc<Entry>>, usize);
+static CACHE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new((HashMap::new(), 0)));
+
+fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str {
+    h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+/// Schlüssel aus Hash der relevanten Felder (R5-11): keine rohen Cookie-/Auth-Werte als Schlüssel.
+fn key_of(req: &Request) -> String {
+    let h = req.headers();
+    let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("");
+    let raw = format!(
+        "{pq}\0{}\0{}\0{}\0{}\0{}\0{}",
+        hv(h, "host"), hv(h, "x-forwarded-proto"), hv(h, "cookie"), hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
+    );
+    crate::security::hash_key(&raw)
+}
+
+/// Bekannt = gar kein Cookie/Authorization, oder ein gültiger Session-/API-Key-Kontext.
+/// Unbekannte (willkürliche) Cookie-/Auth-Werte machen den Eintrag nicht cachebar (R5-11):
+/// sonst lässt sich der Cache mit beliebig vielen Fake-Einträgen fluten.
+fn known_identity(req: &Request) -> bool {
+    let h = req.headers();
+    let cookie = hv(h, "cookie");
+    let auth = hv(h, "authorization");
+    let xapi = hv(h, "x-api-key");
+    if cookie.is_empty() && auth.is_empty() && xapi.is_empty() {
+        return true;
+    }
+    // Session-Cookie vorhanden: nur mit gültiger Session-Signatur bekannt; Fake-Werte nicht cachen.
+    if let Some(tok) = session_cookie_val(cookie) {
+        return crate::security::read_session(Some(&tok)).is_some();
+    }
+    if !auth.is_empty() || !xapi.is_empty() {
+        // Authorization/X-API-Key ohne Session: nur cachen, wenn ein Key dazu existiert.
+        let key = if !auth.is_empty() { auth.strip_prefix("Bearer ").unwrap_or(auth) } else { xapi };
+        return crate::core::key::lookup_key(key.trim()).is_some();
+    }
+    // Nur fremde Cookies (kein lr_s, keine Auth): unbekannt -> nicht cachen
+    false
+}
+
+/// Wert des Session-Cookies aus dem rohen Cookie-Header (ohne ReqInfo/Parts-Umbau).
+fn session_cookie_val(cookie: &str) -> Option<String> {
+    let name = crate::config::COOKIE;
+    for part in cookie.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=')
+            && k.trim() == name
+        {
+            return Some(v.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+/// Gewünschte Kodierung wie tower-http: höchste q, bei Gleichstand br vor gzip; `q=0` schließt aus.
+fn pick_encoding(ae: &str) -> Option<&'static str> {
+    let (mut br, mut gz, mut star) = (None, None, None);
+    for part in ae.split(',') {
+        let mut it = part.trim().splitn(2, ';');
+        let name = it.next().unwrap_or("").trim().to_ascii_lowercase();
+        let q = it.next().and_then(|p| p.trim().strip_prefix("q=").or_else(|| p.trim().strip_prefix("Q="))).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0);
+        match name.as_str() {
+            "br" => br = Some(q),
+            "gzip" => gz = Some(q),
+            "*" => star = Some(q),
+            _ => {}
+        }
+    }
+    let (b, g) = (br.or(star).unwrap_or(0.0), gz.or(star).unwrap_or(0.0));
+    if b <= 0.0 && g <= 0.0 {
+        None
+    } else if b >= g {
+        Some("br")
+    } else {
+        Some("gzip")
+    }
+}
+
+fn gzip(b: &[u8]) -> Bytes {
+    let mut e = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 6 + 64), flate2::Compression::new(6));
+    let _ = e.write_all(b);
+    Bytes::from(e.finish().unwrap_or_default())
+}
+
+fn brotli(b: &[u8]) -> Bytes {
+    let mut out = Vec::with_capacity(b.len() / 8 + 64);
+    {
+        let mut w = brotli::CompressorWriter::new(&mut out, 8192, 5, 22);
+        let _ = w.write_all(b);
+    }
+    Bytes::from(out)
+}
+
+async fn respond(e: Arc<Entry>, ae: &str) -> Response {
+    let enc = if e.compressible && e.body.len() >= 32 { pick_encoding(ae) } else { None };
+    let (body, enc) = match enc {
+        None => (e.body.clone(), None),
+        Some(kind) => {
+            let cell = if kind == "br" { &e.br } else { &e.gz };
+            let b = match cell.get() {
+                Some(b) => b.clone(),
+                None => {
+                    let e2 = e.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let c = if kind == "br" { &e2.br } else { &e2.gz };
+                        c.get_or_init(|| if kind == "br" { brotli(&e2.body) } else { gzip(&e2.body) }).clone()
+                    })
+                    .await
+                    .unwrap_or_else(|_| e.body.clone())
+                }
+            };
+            (b, Some(kind))
+        }
+    };
+    let mut r = Response::new(Body::from(body.clone()));
+    *r.status_mut() = e.status;
+    *r.headers_mut() = e.headers.clone();
+    let h = r.headers_mut();
+    if let Some(k) = enc {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static(k));
+    }
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+    r
+}
+
+pub async fn layer(req: Request, next: Next) -> Response {
+    if req.method() != Method::GET || !enabled() {
+        return next.run(req).await;
+    }
+    let Some(rule) = rule(req.uri().path(), req.headers()) else { return next.run(req).await };
+    let ae = hv(req.headers(), "accept-encoding").to_string();
+    let key = key_of(&req);
+    let gen_ = if rule.catalog_only { db::gen_catalog() } else { db::gen_all() };
+    let hit = CACHE.lock().0.get(&key).cloned();
+    if let Some(e) = hit
+        && e.gen_ == gen_ && e.at.elapsed() < e.ttl
+    {
+        return respond(e, &ae).await;
+    }
+    // Miss: Identität vor dem Handler-Lauf bestimmen (für die Cache-Frage, R5-11)
+    let is_known = known_identity(&req);
+    // Miss: unkomprimiert rechnen lassen (der Cache hält die Varianten selbst)
+    let mut req = req;
+    req.headers_mut().remove(header::ACCEPT_ENCODING);
+    let resp = next.run(req).await;
+    let (mut parts, body) = resp.into_parts();
+    // Body begrenzt lesen (R5-11): zu große Antworten werden nicht gecacht (nur durchgereicht).
+    let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY).await else {
+        return Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).unwrap_or_default();
+    };
+    let ct = hv(&parts.headers, "content-type");
+    let compressible = !parts.headers.contains_key(header::CONTENT_ENCODING) && (ct.starts_with("text/html") || ct.starts_with("application/json"));
+    let cacheable = parts.status == StatusCode::OK && !parts.headers.contains_key(header::SET_COOKIE) && compressible && is_known && bytes.len() <= MAX_BODY;
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let e = Arc::new(Entry {
+        gen_,
+        at: Instant::now(),
+        ttl: rule.ttl,
+        status: parts.status,
+        headers: parts.headers,
+        body: bytes,
+        compressible,
+        gz: OnceLock::new(),
+        br: OnceLock::new(),
+    });
+    if cacheable {
+        let mut c = CACHE.lock();
+        // Begrenzt statt Komplett-Leerung (R5-11): älteste Einträge verwerfen, bis wieder Platz ist
+        while c.0.len() >= MAX_ENTRIES || c.1.saturating_add(e.body.len()) > MAX_BYTES {
+            let Some(oldest) = c.0.iter().min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), v.body.len())) else { break };
+            c.0.remove(&oldest.0);
+            c.1 = c.1.saturating_sub(oldest.1);
+        }
+        c.1 += e.body.len();
+        if let Some(old) = c.0.insert(key, e.clone()) {
+            c.1 = c.1.saturating_sub(old.body.len());
+        }
+    }
+    respond(e, &ae).await
+}
+
+/// Alles verwerfen (Tests).
+pub fn clear() {
+    let mut c = CACHE.lock();
+    c.0.clear();
+    c.1 = 0;
+}
+
+/// Nur für Tests: (Einträge, Bytes) des Caches.
+pub fn stats_for_test() -> (usize, usize) {
+    let c = CACHE.lock();
+    (c.0.len(), c.1)
+}

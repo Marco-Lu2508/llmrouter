@@ -1,0 +1,155 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Provider (Haupt-Keys){% endblock %}
+{% block admincontent %}
+<p class="mut">Hier liegen deine <b>Haupt-Keys</b>. Sie werden verschlüsselt gespeichert und nie wieder angezeigt. <b>OpenAI-Typ</b> = jeder OpenAI-kompatible Endpoint, <b>Anthropic-Typ</b> = native Messages-API (Claude, mit Prompt-Caching und Thinking).</p>
+<div class="tbl-card tbl"><table class="ptable">
+<thead><tr><th>Provider</th><th>Typ</th><th>Base-URL</th><th>Key</th><th class="num">Modelle</th><th>Status</th><th class="r">Aktionen</th></tr></thead>
+<tbody>
+{% for p in rows %}
+<tr>
+  <td><div class="prow-name">{{ alogo(p.name, 22) }}<div><b>{{ p.label or p.name }}</b>{% if p.owner_user_id %} <span class="pill">privat · nur du · ohne Abrechnung</span>{% endif %}{% if p.tie_prefer %} <span class="pill ok" title="Kostet gleich viel wie ein anderer Provider → dieser kommt zuerst">bevorzugt bei gleichem Preis</span>{% endif %}{% if p.pin_first %} <span class="pill ok" title="Kommt immer zuerst, egal wie billig andere sind – auch wenn ein Client ihn mit only/ignore/order ausschließt. Fällt er aus oder ist das Kontingent leer, übernehmen die anderen.">immer zuerst</span>{% endif %}<div class="small mut mono">{{ p.name }}</div></div></div></td>
+  <td><span class="pill {{ 'warn' if p.type == 'anthropic' else 'ok' if p.type in ('bedrock', 'kiro', 'openrouter', 'azure') else 'acc' }}">{{ 'Anthropic' if p.type == 'anthropic' else 'Bedrock' if p.type == 'bedrock' else 'Kiro' if p.type == 'kiro' else 'OpenRouter' if p.type == 'openrouter' else 'Azure/Foundry' if p.type == 'azure' else 'OpenAI' }}</span>
+    {% if p.type == 'azure' %}<div class="xs mut" style="margin-top:4px">{{ p.region or '?' }} · Geo {{ p.geo or 'unbekannt' }}</div>{% endif %}
+    {% if p.batch_api in ('openai','anthropic') %}<div class="xs mut" style="margin-top:4px">Batch −{{ ((1 - (p.batch_factor or 1)) * 100)|round|int }} %</div>{% elif p.batch_api == 'local' %}<div class="xs mut" style="margin-top:4px">Batch lokal</div>{% endif %}</td>
+  <td class="mono small"><span class="ell url" title="{{ p.base_url }}">{{ p.base_url|replace('https://', '') }}</span></td>
+  <td class="mono small" style="white-space:nowrap">{{ p.key_hint or '– kein Key –' }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} Anbieter · {{ oi.models }} Modelle</div>{% else %}{{ p.nroutes }}{% endif %}</td>
+  <td>{% if p.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}
+    {% set tpi = tpinfo[p.id] %}{% if tpi %}{% set nf = now_f[p.id] %}<div class="xs" style="margin-top:4px" title="Zeittarif: {{ tpi.label }} = Preise × {{ tpi.factor }}">
+      {% if nf[1] %}<span class="pill warn">jetzt {{ nf[1] }} ×{{ '%g'|format(nf[0]) }}</span>{% else %}<span class="pill">Zeittarif ×{{ '%g'|format(tpi.factor) }}</span>{% endif %}</div>{% endif %}</td>
+  <td class="r" style="white-space:nowrap">
+    {% if p.type == 'openrouter' %}<a class="btn pri sm" href="/admin/providers/{{ p.id }}/openrouter">Anbieter &amp; Abgleich</a>{% if orinfo[p.id].running %} <span class="pill warn">läuft …</span>{% endif %}
+    {% else %}<a class="btn pri sm" href="/admin/providers/{{ p.id }}/import">Modelle holen</a>{% endif %}
+    <button class="btn sm" type="button" data-open-dialog="pedit{{ p.id }}">Bearbeiten</button>
+    <div class="pop"><button class="btn sm" type="button" data-menu aria-label="Weitere Aktionen">⋯</button>
+      <div class="popbox" style="width:260px;padding:6px">
+        {% if p.type != 'openrouter' %}<button class="menu-item" type="button" data-open-dialog="preprice{{ p.id }}">Preise neu aus Katalog</button>{% endif %}
+        <form method="post" action="/admin/providers/{{ p.id }}/toggle" class="inline-block">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="menu-item" type="submit">{{ ('Not-Aus: alle OpenRouter-Routen aus' if p.enabled else 'OpenRouter-Routen wieder an') if p.type == 'openrouter' else ('Deaktivieren' if p.enabled else 'Aktivieren') }}</button></form>
+        <form method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen dieses Providers werden entfernt (Verbrauchsdaten bleiben).">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button class="menu-item danger" type="submit">Provider löschen</button></form>
+      </div></div>
+  </td>
+</tr>
+{% else %}<tr><td colspan="7" class="mut">Noch keine Provider – unten einen anlegen.</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% for p in rows %}
+<dialog id="preprice{{ p.id }}" class="dlg">
+  <form method="post" action="/admin/providers/{{ p.id }}/reprice" data-confirm="Alle Preise von {{ p.label or p.name }} überschreiben?">
+    <div class="dlg-h"><b>Preise neu laden – {{ p.label or p.name }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><label>Marge in %</label><input name="margin" value="0" inputmode="decimal">
+    <div class="xs mut" style="margin:6px 0 12px">Überschreibt Input/Output/Cache/Langer-Kontext-Preise aller Katalog-Modelle dieses Providers. Eigene Modelle bleiben.</div>
+    <button class="btn pri" type="submit">Jetzt aktualisieren</button></form>
+</dialog>
+<dialog id="pedit{{ p.id }}" class="dlg" style="width:min(620px,94vw)">
+  <form method="post" action="/admin/providers">
+    <div class="dlg-h"><b>{{ p.label or p.name }} bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}">
+    <div class="fields" style="grid-template-columns:1fr 1fr">
+      <div><label>Name (ID)</label><input name="name" value="{{ p.name }}" required></div>
+      <div><label>Anzeigename</label><input name="label" value="{{ p.label or '' }}"></div>
+      <div><label>Typ</label><select name="type"><option value="openai" {{ 'selected' if p.type == 'openai' }}>OpenAI-kompatibel</option><option value="anthropic" {{ 'selected' if p.type == 'anthropic' }}>Anthropic Messages</option><option value="bedrock" {{ 'selected' if p.type == 'bedrock' }}>AWS Bedrock (API-Key)</option><option value="kiro" {{ 'selected' if p.type == 'kiro' }}>Kiro (API-Key)</option><option value="openrouter" {{ 'selected' if p.type == 'openrouter' }}>OpenRouter (echte Anbieter)</option><option value="azure" {{ 'selected' if p.type == 'azure' }}>Azure / Microsoft Foundry</option></select></div>
+      <div><label>Token-Feld</label><select name="token_field"><option {{ 'selected' if p.token_field == 'max_tokens' }}>max_tokens</option><option {{ 'selected' if p.token_field == 'max_completion_tokens' }}>max_completion_tokens</option></select></div>
+      {% if p.type == 'azure' %}
+      <div><label>Auth-Modus</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
+        <div class="xs mut">Key = reiner Key im Feld unten. Entra = JSON aus den Feldern unten (Tenant/Client/Secret + optional Subscription/RG/Account für den ARM-Import).</div></div>
+      <div><label>Resource-Region</label><input name="region" value="{{ p.region or '' }}" placeholder="germanywestcentral">
+        <div class="xs mut">Region der Foundry-Resource (Geo wird daraus abgeleitet, falls leer).</div></div>
+      <div><label>Geo (Datenresidenz)</label><input name="geo" value="{{ p.geo or '' }}" placeholder="eu / global / us …"></div>
+      <div><label>Entra Tenant-ID</label><input name="tenant_id" autocomplete="off"></div>
+      <div><label>Entra Client-ID</label><input name="client_id" autocomplete="off"></div>
+      <div><label>Entra Client-Secret (leer = behalten, nur neu speichern)</label><input type="password" name="client_secret" autocomplete="off"></div>
+      <div><label>Subscription-ID (ARM-Import, optional)</label><input name="subscription_id" autocomplete="off"></div>
+      <div><label>Resource-Group (optional)</label><input name="resource_group" autocomplete="off"></div>
+      <div><label>Account-Name (optional)</label><input name="account_name" autocomplete="off"></div>
+      {% endif %}
+    </div>
+    <label>Base-URL</label><input name="base_url" value="{{ p.base_url }}" required>
+    {% if p.type == 'azure' %}<div class="xs mut">Resource-Host ohne Pfad, z. B. <code>https://meine-resource.services.ai.azure.com</code> oder <code>https://meine-resource.openai.azure.com</code>. Dialekt je Route (OpenAI-v1 / Claude-Messages), <code>model</code> = Deployment-Name.</div>{% endif %}
+    <label style="margin-top:10px">Neuer API-Key (leer = behalten)</label><input type="password" name="api_key" autocomplete="off">
+    {% if p.type in ('openai', 'anthropic') %}<label style="margin-top:10px">Abrechnungs-Key (nur lesen, für den Tagesabgleich{% if p.type == 'openai' %} – Admin-Key mit api.usage.read{% else %} – Admin-Key sk-ant-admin…{% endif %}){% if p.billing_key_enc %} · <span class="pill ok">hinterlegt</span>{% endif %}</label><input type="password" name="billing_key" autocomplete="off" placeholder="{{ 'leer = behalten, - = entfernen' if p.billing_key_enc else 'optional' }}">{% endif %}
+    {% if p.type == 'openrouter' %}<label style="margin-top:10px">Gebühr beim Credits-Kauf in % (wird auf alle Preise aufgeschlagen)</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(p.fee_pct or 5.5) }}">{% endif %}
+    <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
+      <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai','OpenAI-Batch (/v1/batches)'),('anthropic','Anthropic Message-Batches'),('local','keine – {{ site }} arbeitet ab'),('off','Batch aus')] %}<option value="{{ v }}" {{ 'selected' if p.batch_api == v }}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label>Batch-Preisfaktor</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(p.batch_factor) if p.batch_factor else '1' }}" title="0.5 = 50 % Rabatt"></div>
+    </div>
+    <details style="margin-top:10px"><summary class="small">Erweitert (Extra-Header, Zeittarif)</summary>
+      <label style="margin-top:10px">Extra-Header (JSON)</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
+      <label style="margin-top:10px">Zeittarif / Peak–Off-Peak (JSON)</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
+      <div class="xs mut" style="margin-top:4px">Leer = keine Zeittarife. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten Preise × factor. days: 0=Mo … 6=So. Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.</div>
+    </details>
+    <div class="row" style="margin:12px 0"><label class="chk"><input type="checkbox" name="stream_usage" value="1" {{ 'checked' if p.stream_usage }}> stream_options.include_usage</label>
+      <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if p.enabled }}> aktiv</label>
+      <label class="chk"><input type="checkbox" name="private" value="1" {{ 'checked' if p.owner_user_id }}> privat (nur ich, ohne Abrechnung)</label>
+      <label class="chk" title="Gleicher Preis wie ein anderer Provider → dieser Provider zuerst (z. B. Abo mit festen Kosten)"><input type="checkbox" name="tie_prefer" value="1" {{ 'checked' if p.tie_prefer }}> bei gleichem Preis bevorzugen</label>
+      <label class="chk" title="Abo mit festen Kosten: immer zuerst, egal wie billig andere sind – auch gegen Client-Vorgaben (provider.only/ignore/order). Ausfall / leeres Kontingent → die anderen übernehmen."><input type="checkbox" name="pin_first" value="1" {{ 'checked' if p.pin_first }}> immer zuerst (Abo)</label></div>
+    {% if p.type == 'bedrock' %}
+    <div class="row" style="margin:0 0 12px;gap:14px;flex-wrap:wrap">
+      <label class="chk"><input type="checkbox" name="import_global" value="1" {{ 'checked' if p.extra_headers and 'x-lr-import-global' in p.extra_headers and '1' in p.extra_headers }}> Globale Profile importieren (global.*)</label>
+      <span class="small mut">Standard aus = nur EU-Profile; globale Profile verarbeiten Daten weltweit.</span>
+    </div>{% endif %}
+    <div class="row" style="margin:0 0 12px;gap:14px;flex-wrap:wrap" title="Für Clients mit provider.data_collection=deny bzw. provider.zdr=true. Bei OpenRouter-Anbietern prüft OpenRouter selbst.">
+      <label class="small">Training mit API-Daten <select name="data_collection" style="width:auto;display:inline-block;margin-left:6px">
+        <option value="" {{ 'selected' if not p.data_collection }}>unbekannt</option><option value="deny" {{ 'selected' if p.data_collection == 'deny' }}>nein (kein Training)</option><option value="allow" {{ 'selected' if p.data_collection == 'allow' }}>ja / möglich</option></select></label>
+      <label class="chk small"><input type="checkbox" name="zdr" value="1" {{ 'checked' if p.zdr }}> Zero Data Retention</label></div>
+    <div class="row between"><button class="btn pri" type="submit">Speichern</button>
+      <button class="btn danger" type="submit" form="pdel{{ p.id }}">Provider löschen</button></div>
+  </form>
+  <form id="pdel{{ p.id }}" method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen werden entfernt (Verbrauchsdaten bleiben)."><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</dialog>
+{% endfor %}
+
+<h2>Provider hinzufügen</h2>
+<form method="post" action="/admin/providers" class="card pad" id="newp">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="preset">Vorlage</label>
+  <select id="preset" style="max-width:320px;margin-bottom:14px">
+    <option value="">– eigene Eingabe –</option>
+    {% for n, l, t, u, tf in presets %}<option value="{{ n }}" data-label="{{ l }}" data-type="{{ t }}" data-url="{{ u }}" data-tf="{{ tf }}" data-tie="{{ 1 if n in tie_presets else 0 }}">{{ l }}</option>{% endfor %}
+  </select>
+  <div class="fields">
+    <div><label for="pn">Name (ID)</label><input id="pn" name="name" placeholder="openai" required></div>
+    <div><label for="pl">Anzeigename</label><input id="pl" name="label" placeholder="OpenAI"></div>
+    <div><label for="pt">Typ</label><select id="pt" name="type"><option value="openai">OpenAI-kompatibel</option><option value="anthropic">Anthropic Messages</option><option value="bedrock">AWS Bedrock (API-Key)</option><option value="kiro">Kiro (API-Key)</option><option value="openrouter">OpenRouter (echte Anbieter)</option><option value="azure">Azure / Microsoft Foundry</option></select></div>
+    <div><label for="ptf">Token-Feld</label><select id="ptf" name="token_field"><option>max_tokens</option><option>max_completion_tokens</option></select></div>
+  </div>
+  <div id="azfields" hidden>
+    <div class="fields">
+      <div><label>Auth-Modus</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
+        <div class="xs mut">Key-Modus: reiner Key im Feld „API-Key“. Entra-Modus: die Felder Tenant/Client/Secret (+ optional Subscription/RG/Account für den ARM-Import) werden als verschlüsseltes JSON gespeichert.</div></div>
+      <div><label>Resource-Region</label><input name="region" placeholder="germanywestcentral">
+        <div class="xs mut">Region der Foundry-Resource; Geo wird abgeleitet (EU-Region → eu).</div></div>
+      <div><label>Geo (Datenresidenz)</label><input name="geo" placeholder="eu / global / us …"></div>
+      <div><label>Entra Tenant-ID</label><input name="tenant_id" autocomplete="off"></div>
+      <div><label>Entra Client-ID</label><input name="client_id" autocomplete="off"></div>
+      <div><label>Entra Client-Secret</label><input type="password" name="client_secret" autocomplete="off"></div>
+      <div><label>Subscription-ID (ARM-Import, optional)</label><input name="subscription_id" autocomplete="off"></div>
+      <div><label>Resource-Group (optional)</label><input name="resource_group" autocomplete="off"></div>
+      <div><label>Account-Name (optional)</label><input name="account_name" autocomplete="off"></div>
+    </div>
+    <div class="xs mut" style="margin-bottom:12px">Base-URL = Resource-Host ohne Pfad (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> ist der Deployment-Name. Deployments werden über ARM geladen (nur mit Entra + Subscription/RG/Account), Preise automatisch aus der Azure-Retail-API; ohne Preis kein Import.</div>
+  </div>
+  <div class="fields" style="grid-template-columns:2fr 2fr">
+    <div><label for="pu">Base-URL</label><input id="pu" name="base_url" placeholder="https://api.openai.com/v1" required></div>
+    <div><label for="pk">API-Key</label><input id="pk" type="password" name="api_key" autocomplete="off" placeholder="sk-…"></div>
+  </div>
+  <details style="margin-bottom:12px"><summary>Erweitert</summary>
+    <div style="margin-top:10px"><label for="ph">Extra-Header (JSON)</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
+    {% set P = none %}<div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
+          <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai','OpenAI-Batch (/v1/batches)'),('anthropic','Anthropic Message-Batches'),('local','keine – {{ site }} arbeitet ab (kein Rabatt)'),('off','Batch aus')] %}<option value="{{ v }}" {{ 'selected' if v == 'local' }}>{{ l }}</option>{% endfor %}</select></div>
+          <div><label>Batch-Preisfaktor</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(P.batch_factor) if P and P.batch_factor else '0.5' }}" title="0.5 = 50 % Rabatt"></div>
+        </div>
+    <div class="xs mut">Bei OpenAI, Anthropic, Groq, Mistral, Together und xAI wird die native Batch-API mit 50 % automatisch gesetzt.</div>
+    <label for="ptp" style="margin-top:10px">Zeittarif / Peak–Off-Peak (JSON)</label><textarea id="ptp" name="time_pricing" class="mono" rows="3" placeholder="leer = keine; bei DeepSeek wird der offizielle Peak-Tarif automatisch gesetzt"></textarea>
+    <div class="xs mut" style="margin-top:4px">Leer = keine Zeittarife. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten die Modellpreise × factor (2 = doppelt, 0.5 = halb). days: 0=Mo … 6=So. Fenster über Mitternacht gehen (22:00–06:00). Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = an Feiertagen nie Faktor, on = ganztägig Faktor; Datum in der Tarif-Zeitzone). Bei DeepSeek sind Tarif + chinesische Feiertage 2026/27 vorausgefüllt.</div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" name="stream_usage" value="1" checked> <code>stream_options.include_usage</code> senden (exakte Token-Zahlen bei Streams; abschalten, falls der Provider das Feld ablehnt)</label>
+  </details>
+  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="tie_prefer" value="1" id="ptie"> bei gleichem Preis bevorzugen – kostet ein anderer Provider genau gleich viel, kommt dieser zuerst (sinnvoll bei Abos mit festen Kosten)</label>
+  <label class="chk" style="margin:0 0 6px"><input type="checkbox" name="pin_first" value="1"> immer zuerst – egal wie billig andere sind (Abo), auch gegen Client-Vorgaben (only/ignore/order); fällt er aus oder ist das Kontingent leer, übernehmen die anderen</label>
+  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="private" value="1" id="pprivate"> privat – nur ich sehe und nutze den Provider, ohne Abrechnung, nicht in Statistiken</label>
+  <div class="xs mut" id="orhint" style="margin:0 0 12px" hidden>OpenRouter: Key von openrouter.ai/keys (am besten mit Ausgabelimit am Key). {{ site }} legt jeden Anbieter dahinter (Baidu, Novita, Together …) als eigenen Provider an, nagelt jeden Request auf genau diesen Anbieter fest und rechnet OpenRouters Preis + 5,5 % Gebühr (aufgerundet). Anbieter, die du schon direkt hast, bleiben standardmäßig weg.</div>
+  <div class="xs mut" id="kirohint" style="margin:0 0 12px" hidden>Kiro: API-Key (<code>ksk_…</code>) aus app.kiro.dev → API Keys (nur Pro, Pro+, Pro Max, Power). Base-URL = Region deines Kiro-Profils (<code>q.us-east-1</code> oder <code>q.eu-central-1</code>), {{ site }} probiert beim Speichern beide. Modelle heißen <code>kiro/&lt;modell&gt;</code>, damit normale Anfragen nie still Kiro-Credits verbrauchen. Kiro erlaubt die Nutzung nur in eigenen Kiro-Apps – Sperr-Risiko für den Account.</div>
+  <button class="btn pri" type="submit">Speichern &amp; Modelle holen →</button>
+</form>
+{% endblock %}

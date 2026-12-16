@@ -1,0 +1,33 @@
+{# SCIM-Bereich im IdP-Bearbeiten-Formular. Kein eigenes Formular-Element (Partial wird INNERHALB von B1s
+   Formular eingebunden) – Aktionen sind submit-Knöpfe mit formaction/formmethod auf die Token-Routen.
+   Kontext: `i` = Idp::public_json(), `csrf`, `base_url`, `scim_status` ({users, groups, token_set}). #}
+<section style="margin-top:32px">
+  <h3 style="margin-bottom:8px">SCIM-Provisionierung</h3>
+  <p class="small mut">Benutzer und Gruppen automatisch aus dem Identitätsanbieter übernehmen
+  (Microsoft Entra ID, Authentik, Okta). Tenant-URL:
+  <code id="scimtenant{{ i.id }}">{{ base_url }}/scim/v2/{{ i.slug }}</code>
+  <button class="btn sm" type="button" data-copy="#scimtenant{{ i.id }}">{{ icon('copy', 's14') }} Kopieren</button></p>
+  {% if scim_status %}
+  <p class="small">Token: {% if scim_status.token_set %}<span class="pill ok">gesetzt</span>{% else %}<span class="pill warn">kein Token</span>{% endif %}
+  · {{ scim_status.users }} SCIM-Nutzer · {{ scim_status.groups }} SCIM-Gruppen</p>
+  {% elif i.scim_set %}
+  <p class="small"><span class="pill ok">Token gesetzt</span></p>
+  {% else %}
+  <p class="small"><span class="pill warn">Kein Token</span> – ohne Token kann der Identitätsanbieter keine Nutzer synchronisieren.</p>
+  {% endif %}
+  <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+    <button class="btn" type="submit" formaction="/admin/idp/{{ i.id }}/scim-token" formmethod="post">
+      {{ icon('key', 's14') }} Neues Token erzeugen</button>
+    {% if i.scim_set or (scim_status and scim_status.token_set) %}
+    <button class="btn" type="submit" formaction="/admin/idp/{{ i.id }}/scim-token/delete" formmethod="post">
+      Token entfernen</button>
+    {% endif %}
+  </div>
+  <p class="small mut" style="margin-top:8px">Das neue Token wird nur einmal angezeigt – danach einfach beim
+  Identitätsanbieter eintragen. Ein neues Token ersetzt das alte sofort.</p>
+  <ul class="small mut" style="margin-top:8px">
+    <li><b>Entra ID:</b> Enterprise-App → Bereitstellung (Provisioning) → Modus „Synchronisieren“, Tenant-URL und Token wie oben eintragen, Zuordnung für Nutzer und Gruppen aktivieren.</li>
+    <li><b>Authentik:</b> SCIM-Provider mit Tenant-URL und Bearer-Token anlegen, Nutzer- und Gruppen-Zuordnung zuweisen.</li>
+    <li><b>Okta:</b> Provisioning per SCIM-2.0-App: Base-URL wie oben, Authentifizierung „Bearer Token“, dann Zuordnung für Personen und Gruppen aktivieren.</li>
+  </ul>
+</section>

@@ -1,0 +1,323 @@
+//! Parallel-Reservierung (gegen Überziehen der Limits), Warteschlange statt sofort 429.
+
+use super::*;
+
+pub const MAX_PARALLEL_DEFAULT: i64 = 32;
+pub const SLOT_WAIT_S: f64 = 30.0;
+
+#[derive(Default, Clone)]
+pub struct Inflight {
+    pub n: i64,
+    pub cost: f64,
+    pub tok: i64,
+}
+
+/// Ticket für release(): (user_id, geschätzte Kosten, geschätzte Tokens).
+pub type Ticket = (i64, f64, i64);
+
+pub static INFLIGHT: LazyLock<Mutex<HashMap<i64, Inflight>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static RPM: LazyLock<Mutex<HashMap<i64, Vec<f64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Requests/Minute: true = erlaubt (und gezählt).
+pub fn rpm_check(key_id: i64, rpm: i64) -> bool {
+    let now = now_ts();
+    let mut g = RPM.lock();
+    let lst: Vec<f64> = g.get(&key_id).map(|v| v.iter().copied().filter(|t| now - t < 60.0).collect()).unwrap_or_default();
+    if (lst.len() as i64) >= rpm {
+        g.insert(key_id, lst);
+        return false;
+    }
+    let mut lst = lst;
+    lst.push(now);
+    g.insert(key_id, lst);
+    if g.len() > 20000 {
+        g.clear();
+    }
+    true
+}
+
+/// Admin-Einstellung `max_parallel` (Standard 32).
+pub fn max_parallel() -> i64 {
+    let v = db::get_setting("max_parallel").parse::<i64>().unwrap_or(0);
+    if v > 0 {
+        v
+    } else {
+        MAX_PARALLEL_DEFAULT
+    }
+}
+
+/// Voll? Kurz warten, bis ein paralleler Request fertig ist.
+pub async fn wait_slot(user: Option<&Row>, timeout: Option<f64>) {
+    let Some(user) = user else { return };
+    if user.str("role") == "admin" {
+        return;
+    }
+    let timeout = timeout.unwrap_or(SLOT_WAIT_S);
+    let cap = max_parallel();
+    let t0 = now_ts();
+    loop {
+        let n = INFLIGHT.lock().get(&user.i64("id")).map(|c| c.n).unwrap_or(0);
+        if n < cap || now_ts() - t0 >= timeout {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// `n`/`best_of` eines Requests: Zahl, Zahlstring oder Float lesbar, auf 1..=16 geklemmt (Default 1).
+/// Größere Werte werden trotzdem voll geschätzt (Obergrenze), aber `reserve` lehnt >16 ab.
+pub fn n_count(body: &Value) -> i64 {
+    let raw = |k: &str| -> Option<i64> {
+        match body.get(k) {
+            Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok().map(|f| f.trunc() as i64),
+            Some(Value::Bool(b)) => Some(i64::from(*b)),
+            _ => None,
+        }
+    };
+    let n = raw("n").unwrap_or(1).max(1);
+    let best = raw("best_of").unwrap_or(1).max(1);
+    n.max(best)
+}
+
+/// max_tokens o. ä. als Zahl, Zahlstring oder Float (sonst None). `0`/negativ → None (Folge: route.max_output/4096).
+fn max_of(body: &Value) -> Option<i64> {
+    for k in ["max_tokens", "max_completion_tokens", "max_output_tokens"] {
+        let v = match body.get(k) {
+            Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok().map(|f| f.trunc() as i64),
+            _ => None,
+        };
+        if let Some(v) = v.filter(|x| *x > 0) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Obergrenze (Kosten, Tokens) für einen Request: Prompt grob aus Zeichen, Output aus max_tokens × n.
+/// Prompt-Quellen in dieser Reihenfolge (Responses-korrekt): messages, input (+ instructions/tools), system, prompt.
+/// H1: Output-Obergrenze ohne explizites max_tokens aus `max_output`/Kontext der teuersten
+/// Kandidaten-Route statt pauschal 4096 (Anbieter-Defaults sind 128k–200k).
+pub fn est_request(body: &Value, route: Option<&Route>) -> (f64, i64) {
+    est_request_candidates(body, route.map(std::slice::from_ref))
+}
+
+/// Wie `est_request`, aber gegen die teuerste Kandidaten-Route (H1): die Reservierung
+/// darf nicht mit der billigsten Erstroute laufen, wenn eine teurere Fallback-Route
+/// den Request am Ende bedient. `routes` leer → wie ohne Route (nur Tokens).
+pub fn est_request_candidates(body: &Value, routes: Option<&[Route]>) -> (f64, i64) {
+    let mut src = body.get("messages").cloned().unwrap_or(Value::Null);
+    if src.is_null() {
+        src = body.get("input").cloned().unwrap_or(Value::Null);
+    }
+    // Responses: instructions + tools gehören zum Prompt (sonst Unterschätzung)
+    let extra: Vec<Value> = if body.get("input").is_some() {
+        ["instructions", "tools"]
+            .iter()
+            .filter_map(|k| body.get(*k).cloned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut pt_src = src;
+    if !extra.is_empty() {
+        pt_src = match pt_src {
+            Value::Array(mut a) => {
+                a.extend(extra);
+                Value::Array(a)
+            }
+            other => {
+                let mut a = vec![other];
+                a.extend(extra);
+                Value::Array(a)
+            }
+        };
+    }
+    if pt_src.is_null() {
+        pt_src = body
+            .get("system")
+            .cloned()
+            .unwrap_or_else(|| body.get("prompt").cloned().unwrap_or(Value::from("")));
+    }
+    let pt = (crate::pyjson::dumps(&pt_src).chars().count() as i64) / 3;
+    // H1: Output-Obergrenze aus max_output/Kontext statt pauschal 4096.
+    let ctx_cap = routes.and_then(|rs| {
+        rs.iter()
+            .filter_map(|r| r.max_output.filter(|x| *x > 0).or(r.context_length.filter(|x| *x > 0)))
+            .max()
+    });
+    let raw_mt = max_of(body).or(ctx_cap).unwrap_or(128_000);
+    let mt = raw_mt.clamp(1, 10_000_000);
+    let n = n_count(body);
+    let out_tok = mt.saturating_mul(n);
+    let rs = routes.unwrap_or(&[]);
+    if rs.is_empty() {
+        return (0.0, pt + out_tok);
+    }
+    // H1: teuerste Kandidaten-Route (Input+Output-Summe) als Preisgrundlage.
+    let r = rs.iter().max_by(|a, b| {
+        (a.price_in + a.price_out).partial_cmp(&(b.price_in + b.price_out)).unwrap_or(std::cmp::Ordering::Equal)
+    }).unwrap();
+    let mut cost = (pt as f64 * r.price_in + out_tok as f64 * r.price_out) / 1_000_000.0;
+    // Gebühren-Schätzung (ent-fees): mögliche Hosted-/Server-Tool-Gebühren vorab einpreisen,
+    // damit Limits nicht überrannt werden (max_tool_calls bzw. konservativer Standard, s. fees::estimate_fee).
+    cost += crate::core::fees::estimate_fee(body, Some(r));
+    // inference_geo "us" kostet 1,1× auf Token-Preise (Anthropic, belegt) – Schätzung entsprechend erhöhen.
+    if crate::core::fees::geo_us_factor_of(body) == Some(crate::core::fees::GEO_US_FACTOR) {
+        cost *= crate::core::fees::GEO_US_FACTOR;
+    }
+    let t = crate::tiers::parse(body, "openai");
+    if let Some(t) = t.as_deref().filter(|t| *t != "standard" && *t != "invalid")
+        && let Some(f) = crate::tiers::factors(r, t, None) {
+            let m = f.in_.max(f.out).max(f.cache_read).max(f.cache_write);
+            cost *= m;
+        }
+    (cost, pt + out_tok)
+}
+
+/// → (ok, Grund, Ticket). Das Ticket geht an release().
+///
+/// Atomar (R5-1): DB-Verbrauch wird EINMAL vor dem Lock gelesen, dann unter EINEM Lock gegen
+/// Monats-/Key-Limit geprüft UND reserviert. Jeder Request reserviert seine Schätzung; geprüft wird die
+/// Schätzung, sobald schon Requests laufen. Grenzen der Garantie: der erste Request startet, solange das
+/// Limit nicht erreicht ist, und die Schätzung (Prompt ≈ Zeichen/3, Ausgabe = max_tokens bzw. Modell-Maximum)
+/// kann unter den Ist-Kosten liegen – ein Limit kann also um etwa einen Request bzw. den Schätzfehler
+/// überschritten werden, nicht aber durch beliebig viele parallele Requests.
+/// `n`/`best_of` > 16 → Ablehnung (400-artig über den Limit-Grund, nie still unterschätzt).
+pub fn reserve(user: &Row, body: &Value, route: Option<&Route>, key: Option<&Row>) -> (bool, String, Option<Ticket>) {
+    reserve_candidates(user, body, route.map(std::slice::from_ref), key)
+}
+
+/// Wie `reserve`, aber mit allen Kandidaten-Routen: geschätzt wird gegen die teuerste
+/// Route (H1), damit ein Fallback auf eine teure Route die Reservierung nicht sprengt.
+/// Die Betreiber-Regel bleibt: der erste Request startet, solange das Limit noch nicht
+/// erreicht ist (die Schätzprüfung greift nur bei parallelen Requests).
+pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, key: Option<&Row>) -> (bool, String, Option<Ticket>) {
+    if n_count(body) > 16 {
+        return (false, "n/best_of darf höchstens 16 sein".into(), None);
+    }
+    let uid = user.i64("id");
+    let is_admin = user.str("role") == "admin";
+    let (cost, toks) = est_request_candidates(body, routes);
+    // DB-Verbrauch vor dem Lock lesen (einmal), dann unter einem Lock prüfen + reservieren.
+    let has_key_lim = key.is_some_and(|k| k.opt_f64("limit_cost").is_some_and(|x| x != 0.0) || k.opt_i64("limit_tokens").is_some_and(|x| x != 0));
+    let ku = if has_key_lim { key.map(key_usage) } else { None };
+    let mcl = user.opt_f64("monthly_cost_limit").filter(|x| *x != 0.0);
+    let mtl = user.opt_i64("monthly_token_limit").filter(|x| *x != 0);
+    let mu = if mcl.is_some() || mtl.is_some() { Some(month_usage(uid, None)) } else { None };
+    let cap = max_parallel();
+    let mut g = INFLIGHT.lock();
+    let cur = g.get(&uid).cloned().unwrap_or_default();
+    if !is_admin && cur.n >= cap {
+        return (false, format!("Zu viele gleichzeitige Requests (max. {cap}, {SLOT_WAIT_S:.0} s gewartet)"), None);
+    }
+    // Schätzungs-Prüfung nur, wenn schon Requests laufen: der erste Request darf (wie bisher) starten, solange das
+    // Limit noch nicht erreicht ist (`limit_state`) – die Schätzung nimmt sonst die volle Max-Ausgabe des Modells an
+    // und sperrte kleine Limits komplett. Parallele Requests prüfen atomar unter demselben Lock (R5-1).
+    let concurrent = cur.n > 0;
+    if concurrent && let (Some(key), Some(ku)) = (key, ku.as_ref()) {
+        if let Some(lc) = key.opt_f64("limit_cost").filter(|x| *x != 0.0)
+            && ku.f64("cost") + cur.cost + cost > lc {
+                return (false, "Key-Limit wäre mit laufenden Requests überschritten".into(), None);
+            }
+        if let Some(lt) = key.opt_i64("limit_tokens").filter(|x| *x != 0)
+            && ku.i64("tokens") + cur.tok + toks > lt {
+                return (false, "Key-Token-Limit wäre mit laufenden Requests überschritten".into(), None);
+            }
+    }
+    if !is_admin
+        && concurrent
+        && let Some(u) = mu.as_ref() {
+            if let Some(c) = mcl
+                && u.f64("cost") + cur.cost + cost > c {
+                    return (false, "Kosten-Limit wäre mit laufenden Requests überschritten".into(), None);
+                }
+            if let Some(t) = mtl
+                && u.i64("tokens") + cur.tok + toks > t {
+                    return (false, "Token-Limit wäre mit laufenden Requests überschritten".into(), None);
+                }
+        }
+    let e = g.entry(uid).or_default();
+    e.n += 1;
+    e.cost += cost;
+    e.tok += toks;
+    (true, String::new(), Some((uid, cost, toks)))
+}
+
+/// Reservierung, die beim Drop freigegeben wird – auch wenn der Client die Verbindung trennt und axum den
+/// Handler-Future mitten im `.await` fallen lässt (ein `release()` nach dem `.await` liefe dann nie → der Platz wäre
+/// bis zum Neustart belegt). Liefert der Handler einen Stream, übernimmt dessen Wächter: `disarm()`.
+pub struct SlotGuard(Option<Ticket>);
+
+impl SlotGuard {
+    pub fn new(ticket: Option<Ticket>) -> Self {
+        Self(ticket)
+    }
+    /// Freigabe macht jetzt jemand anders (Stream-Wächter).
+    pub fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        release(self.0.take());
+    }
+}
+
+/// Medien-INFLIGHT (R5-5): geschätzte Kosten laufender Medien-Requests pro Nutzer (wie Chat-`INFLIGHT`).
+/// Eigene Map, weil Medien-Tickets keine Chat-Tickets sind – `reserve`/`release_media` sind paarig.
+static MEDIA_INFLIGHT: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Laufende Medien-Kosten eines Nutzers (geschätzt).
+pub fn media_inflight_cost(uid: i64) -> f64 {
+    MEDIA_INFLIGHT.lock().get(&uid).copied().unwrap_or(0.0)
+}
+
+/// Medien-Reservierung eintragen (nach erfolgreicher Limit-Prüfung in `media_api::bill::reserve`).
+pub fn media_reserve(uid: i64, est_cost: f64) -> MediaGuard {
+    {
+        let mut g = MEDIA_INFLIGHT.lock();
+        *g.entry(uid).or_insert(0.0) += est_cost.max(0.0);
+    }
+    MediaGuard(uid, est_cost.max(0.0))
+}
+
+/// Freigabe einer Medien-Reservierung (Idempotenz über `take` – doppeltes release zählt nicht).
+pub fn media_release(uid: i64, est_cost: f64) {
+    let mut g = MEDIA_INFLIGHT.lock();
+    if let Some(v) = g.get_mut(&uid) {
+        *v = (*v - est_cost.max(0.0)).max(0.0);
+        if *v <= 0.0 {
+            g.remove(&uid);
+        }
+    }
+}
+
+/// RAII-Freigabe: fällt die Reservierung beim Drop frei – auch wenn der Handler abgebrochen wird.
+pub struct MediaGuard(i64, f64);
+
+impl Drop for MediaGuard {
+    fn drop(&mut self) {
+        media_release(self.0, self.1);
+    }
+}
+
+/// Laufende Requests eines Nutzers (für Tests/Anzeige).
+pub fn inflight_of(uid: i64) -> i64 {
+    INFLIGHT.lock().get(&uid).map(|c| c.n).unwrap_or(0)
+}
+
+/// Ticket freigeben (Anzahl, Kosten und Tokens zurück).
+pub fn release(ticket: Option<Ticket>) {
+    let Some((uid, cost, toks)) = ticket else { return };
+    let mut g = INFLIGHT.lock();
+    let Some(cur) = g.get_mut(&uid) else { return };
+    cur.n -= 1;
+    cur.cost = (cur.cost - cost).max(0.0);
+    cur.tok = (cur.tok - toks).max(0);
+    if cur.n <= 0 {
+        g.remove(&uid);
+    }
+}

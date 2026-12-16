@@ -1,0 +1,57 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Realtime-Modelle{% endblock %}
+{% macro rtform(r=None) %}
+  <div class="fields" style="grid-template-columns:1fr 1fr">
+    <div><label>Slug</label><input name="slug" value="{{ r.slug if r else '' }}" placeholder="openai/gpt-realtime" required></div>
+    <div><label>Upstream-Modell</label><input name="upstream_model" value="{{ r.upstream_model if r else '' }}" placeholder="gpt-realtime" required></div>
+    <div><label>Provider</label><select name="provider_id" required>{% for p in provs %}<option value="{{ p.id }}" {{ 'selected' if r and r.provider_id == p.id }}>{{ p.label or p.name }}{{ ' (privat)' if p.owner_user_id }} · {{ p.base_url }}</option>{% else %}<option value="">kein OpenAI-Provider</option>{% endfor %}</select></div>
+    <div><label>Aufschlag (%)</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(r.fee_pct) if r else '5.5' }}"></div>
+  </div>
+  <div class="small" style="margin:12px 0 4px"><b>Preise in $ pro 1 Mio. Tokens</b> <span class="xs mut">(Pflicht: Text/Audio In und Out)</span></div>
+  <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
+    {% for k in fields %}<div><label>{{ plabel[k] }}{{ ' *' if k in required }}</label><input name="{{ k }}" inputmode="decimal" value="{{ '%g'|format(r.p[k]) if r and r.p.get(k) is not none else '' }}" {{ 'required' if k in required }}></div>{% endfor %}
+  </div>
+  <div class="small" style="margin:16px 0 4px"><b>Preise je Minute ($)</b> <span class="xs mut">(GPT-Live: aktiv + Standby, z. B. 0.05 / 0.02 · Translate 0.034 · Live-Transcribe 0.017 – Sitzungszeit wird serverseitig gemessen)</span></div>
+  <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
+    {% for k in mfields %}<div><label>{{ plabel[k] }}</label><input name="{{ k }}" inputmode="decimal" value="{{ '%g'|format(r.p[k]) if r and r.p.get(k) is not none else '' }}"></div>{% endfor %}
+  </div>
+  <label class="chk" style="margin-top:10px"><input type="checkbox" name="enabled" value="1" {{ 'checked' if not r or r.enabled }}> Aktiv</label>
+{% endmacro %}
+{% block admincontent %}
+<div class="row between wrap"><p class="lead" style="margin:0;max-width:720px">Die Realtime-API (<code>wss://…/v1/realtime?model=…</code>) ist nur für Modelle offen, deren Preise hier stehen. Abgerechnet wird jede Antwort (<code>response.done</code>) nach Text-, Audio-, Bild- und Cache-Tokens × (1 + Aufschlag).</p>
+  <button class="btn pri" type="button" data-open-dialog="rt-new">{{ icon('plus','s14') }} Modell anlegen</button></div>
+<div class="flash" style="margin-top:14px">Preise aus der offiziellen OpenAI-Preisliste übernehmen (<a class="link" href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener">developers.openai.com/api/docs/pricing</a>, Abschnitt Realtime/Audio) und regelmäßig prüfen. Fehlende Cache-Preise rechnet {{ site }} zum vollen Input-Preis, fehlende Bildpreise zum teuersten Input-Preis – nie billiger.</div>
+
+<div class="tbl-card tbl" style="margin-top:16px"><table><thead><tr><th>Modell</th><th>Provider</th><th class="r">Text In / Out</th><th class="r">Audio In / Out</th><th class="r">Cache Text / Audio</th><th class="r">Aufschlag</th><th class="r">30 Tage</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><b class="mono">{{ r.slug }}</b><div class="xs mut mono">{{ r.upstream_model }}</div></td>
+  <td class="small">{{ r.plabel or r.pname or '–' }}{% if r.powner %} <span class="pill">privat</span>{% endif %}</td>
+  <td class="num r small">{{ r.p.text_in|price if r.p.text_in is not none else '–' }} / {{ r.p.text_out|price if r.p.text_out is not none else '–' }}</td>
+  <td class="num r small">{{ r.p.audio_in|price if r.p.audio_in is not none else '–' }} / {{ r.p.audio_out|price if r.p.audio_out is not none else '–' }}</td>
+  <td class="num r small">{{ r.p.text_cached_in|price if r.p.text_cached_in is not none else 'voll' }} / {{ r.p.audio_cached_in|price if r.p.audio_cached_in is not none else 'voll' }}</td>
+  <td class="num r small">{{ '%g'|format(r.fee_pct) }} %</td>
+  <td class="num r small">{{ r.n.n }} · {{ r.n.c|usd }}</td>
+  <td>{% if not r.ok %}<span class="pill bad">Preise fehlen</span>{% elif r.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+  <td class="r" style="white-space:nowrap">
+    <button class="btn sm" type="button" data-open-dialog="rt{{ r.id }}">Bearbeiten</button>
+    <form class="inline" method="post" action="/admin/realtime/{{ r.id }}/delete" data-confirm="{{ r.slug }} löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>
+    <dialog id="rt{{ r.id }}" class="dlg" style="width:min(640px,94vw);text-align:left">
+      <form method="post" action="/admin/realtime/save">
+        <div class="dlg-h"><b>{{ r.slug }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+        {{ rtform(r) }}
+        <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="9" class="empty"><b class="fg2">Noch keine Realtime-Modelle.</b> Ohne Eintrag lehnt <code>/v1/realtime</code> jede Verbindung ab.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="small mut" style="margin-top:8px">Eingabe-Transkription (<code>audio.input.transcription</code>) entfernt {{ site }} aus <code>session.update</code>, weil sie extra kostet. Verbindungen enden nach 60 Minuten; erreicht ein Nutzer sein Limit, wird nach der laufenden Antwort getrennt.</p>
+
+<dialog id="rt-new" class="dlg" style="width:min(640px,94vw)">
+  <form method="post" action="/admin/realtime/save">
+    <div class="dlg-h"><b>Realtime-Modell anlegen</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ rtform() }}
+    <button class="btn pri" type="submit" style="margin-top:12px">Anlegen</button>
+  </form></dialog>
+{% endblock %}

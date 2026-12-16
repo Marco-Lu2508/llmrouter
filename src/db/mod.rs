@@ -1,0 +1,315 @@
+//! Port von app/db.py: SQLite-Schicht. r2d2-Pool, WAL, Foreign Keys, busy_timeout 30 s.
+//!
+//! Die Helfer `q`/`q1`/`ex`/`ex_count` sind synchron und kurz (prepare_cached) und werfen nie: ein SQL-Fehler wird
+//! geloggt und liefert leer/None/0. Wo Python eine Exception fängt (z. B. IntegrityError bei UNIQUE), `try_q`/
+//! `try_q1`/`try_ex`/`try_ex_count` nehmen, die `rusqlite::Error` zurückgeben.
+mod init;
+mod row;
+pub mod schema;
+
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use parking_lot::RwLock;
+use r2d2_sqlite::SqliteConnectionManager;
+use rusqlite::{Connection, ToSql, TransactionBehavior};
+use serde_json::Value;
+
+pub use init::{add_missing_columns as init_add_missing_columns, init_db, init_db_conn};
+pub use row::{Row, RowExt, value_of};
+pub use schema::DEFAULT_SETTINGS;
+
+pub type Pool = r2d2::Pool<SqliteConnectionManager>;
+pub type Pooled = r2d2::PooledConnection<SqliteConnectionManager>;
+pub type Params<'a> = &'a [&'a dyn ToSql];
+
+const POOL_SIZE: u32 = 16;
+
+// --- Schreib-Zähler (Cache-Invalidierung) --------------------------------------------------------------------------
+// Jeder Schreibzugriff über die Helfer zählt hoch; In-Memory-Caches (Seiten, /v1/models) gelten nur, solange der Zähler
+// unverändert ist. Rauschen (Key-Zeitstempel, Sticky, Antwort-Cache, Meter, MCP-Log) zählt nicht.
+static GEN_ALL: AtomicU64 = AtomicU64::new(1);
+static GEN_CATALOG: AtomicU64 = AtomicU64::new(1);
+
+/// Zähler über alle relevanten Schreibzugriffe.
+pub fn gen_all() -> u64 {
+    GEN_ALL.load(Ordering::Acquire)
+}
+
+/// Zähler nur für Katalog-Tabellen (models, routes, providers, settings).
+pub fn gen_catalog() -> u64 {
+    GEN_CATALOG.load(Ordering::Acquire)
+}
+
+/// Manuell als „etwas hat sich geändert“ markieren (Uhr-Override, DDL).
+pub fn bump(catalog: bool) {
+    GEN_ALL.fetch_add(1, Ordering::AcqRel);
+    if catalog {
+        GEN_CATALOG.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Zieltabelle eines Schreib-Statements (klein geschrieben), None bei unbekannter Form.
+fn write_table(l: &str) -> Option<&str> {
+    let mut it = l.split_whitespace();
+    let first = it.next()?;
+    let t = match first {
+        "insert" | "replace" => it.find(|w| *w == "into").and_then(|_| it.next())?,
+        "update" => {
+            let mut n = it.next()?;
+            if n == "or" {
+                it.next()?;
+                n = it.next()?;
+            }
+            n
+        }
+        "delete" => it.find(|w| *w == "from").and_then(|_| it.next())?,
+        _ => return None,
+    };
+    Some(t.split('(').next().unwrap_or(t).trim_matches('"'))
+}
+
+fn note_write(sql: &str) {
+    let l: String = sql.trim_start().chars().take(160).collect::<String>().to_ascii_lowercase();
+    match write_table(&l) {
+        // reines Rauschen: kein Cache hängt davon ab
+        Some("sticky" | "response_cache" | "provider_meter" | "mcp_log") => {}
+        // Verbrauch/Abrechnung/Protokolle: ändern Nutzer- und Admin-Seiten, nicht den Katalog
+        Some(
+            "usage" | "audit" | "payments" | "batches" | "batch_items" | "batch_jobs" | "files" | "videos" | "cost_checks" | "provider_days"
+            | "guardrail_events" | "thoughts",
+        ) => bump(false),
+        // nur „zuletzt benutzt“ (bei jedem API-Request): zählt nicht – Seiten zeigen es höchstens eine TTL zu spät
+        Some("api_keys") if l.contains("set last_used_at=") && !l.contains("active") => {}
+        _ => bump(true),
+    }
+}
+
+static POOL: LazyLock<RwLock<Option<Pool>>> = LazyLock::new(|| RwLock::new(None));
+static PATH: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
+
+/// Wie Python `connect()`: PRAGMAs pro Verbindung.
+pub fn setup_conn(c: &Connection) -> rusqlite::Result<()> {
+    c.busy_timeout(std::time::Duration::from_millis(30_000))?;
+    // synchronous bleibt auf dem SQLite-Default (FULL) wie in Python: Abrechnungszeilen dürfen auch bei Stromausfall
+    // nicht verloren gehen (der Betreiber darf nie mehr zahlen als die Nutzer). usage wird ohnehin erst nach dem letzten Chunk
+    // geschrieben, der fsync kostet also keine TTFT.
+    c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;")?;
+    c.set_prepared_statement_cache_capacity(256);
+    Ok(())
+}
+
+/// Öffnet den globalen Pool für `path` (legt das Verzeichnis an). Ein erneuter Aufruf ersetzt den Pool.
+pub fn init(path: &str) -> Result<(), String> {
+    if let Some(d) = std::path::Path::new(path).parent()
+        && !d.as_os_str().is_empty() {
+            std::fs::create_dir_all(d).map_err(|e| format!("DB-Verzeichnis: {e}"))?;
+        }
+    let mgr = SqliteConnectionManager::file(path).with_init(|c| setup_conn(c));
+    let pool = r2d2::Pool::builder()
+        .max_size(POOL_SIZE)
+        .min_idle(Some(2))
+        .connection_timeout(std::time::Duration::from_secs(30))
+        .build(mgr)
+        .map_err(|e| format!("DB-Pool: {e}"))?;
+    *PATH.write() = path.to_string();
+    *POOL.write() = Some(pool);
+    Ok(())
+}
+
+pub fn db_path() -> String {
+    PATH.read().clone()
+}
+
+pub fn pool() -> Option<Pool> {
+    POOL.read().clone()
+}
+
+/// Verbindung aus dem Pool (Python: `with db() as c`).
+pub fn conn() -> Result<Pooled, rusqlite::Error> {
+    let p = pool().ok_or_else(|| rusqlite::Error::InvalidParameterName("db::init wurde nicht aufgerufen".into()))?;
+    p.get().map_err(|e| rusqlite::Error::InvalidParameterName(format!("DB-Pool: {e}")))
+}
+
+/// Eigene Abfragen auf einer Pool-Verbindung (Python: `with db() as c: …`).
+pub fn with_conn<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let c = conn()?;
+    f(&c)
+}
+
+/// Transaktion (BEGIN IMMEDIATE … COMMIT; Fehler → ROLLBACK).
+pub fn tx<T, F>(f: F) -> rusqlite::Result<T>
+where
+    F: FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+{
+    let mut c = conn()?;
+    let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let r = f(&t);
+    bump(true); // Inhalt der Transaktion unbekannt → alles ungültig (vor und nach dem Commit)
+    let r = r?;
+    t.commit()?;
+    bump(true);
+    Ok(r)
+}
+
+/// Blockierende DB-Arbeit aus async-Code auslagern (für längere Abfragen/Bulk).
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(v) => v,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
+// --- Helfer auf einer gegebenen Verbindung (auch innerhalb `tx`) ---------------------------------------------------
+pub fn q_on(c: &Connection, sql: &str, args: Params<'_>) -> rusqlite::Result<Vec<Row>> {
+    let mut st = c.prepare_cached(sql)?;
+    let names: Vec<String> = st.column_names().map(String::from).collect();
+    let mut rows = st.query(rusqlite::params_from_iter(args.iter().copied()))?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let mut m = Row::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            m.insert(n.clone(), value_of(r.get_ref(i)?));
+        }
+        out.push(m);
+    }
+    Ok(out)
+}
+
+pub fn q1_on(c: &Connection, sql: &str, args: Params<'_>) -> rusqlite::Result<Option<Row>> {
+    let mut st = c.prepare_cached(sql)?;
+    let names: Vec<String> = st.column_names().map(String::from).collect();
+    let mut rows = st.query(rusqlite::params_from_iter(args.iter().copied()))?;
+    match rows.next()? {
+        Some(r) => {
+            let mut m = Row::with_capacity(names.len());
+            for (i, n) in names.iter().enumerate() {
+                m.insert(n.clone(), value_of(r.get_ref(i)?));
+            }
+            Ok(Some(m))
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn ex_count_on(c: &Connection, sql: &str, args: Params<'_>) -> rusqlite::Result<usize> {
+    let mut st = c.prepare_cached(sql)?;
+    let r = st.execute(rusqlite::params_from_iter(args.iter().copied()));
+    note_write(sql);
+    r
+}
+
+/// lastrowid wie Python: nur nach INSERT/REPLACE (sonst 0, auch bei ignoriertem INSERT).
+pub fn ex_on(c: &Connection, sql: &str, args: Params<'_>) -> rusqlite::Result<i64> {
+    let n = ex_count_on(c, sql, args)?;
+    let head = sql.trim_start().get(..7).unwrap_or("").to_ascii_lowercase();
+    if n > 0 && (head.starts_with("insert") || head.starts_with("replace")) {
+        Ok(c.last_insert_rowid())
+    } else {
+        Ok(0)
+    }
+}
+
+// --- Öffentliche Helfer -------------------------------------------------------------------------------------------
+pub fn try_q(sql: &str, args: Params<'_>) -> rusqlite::Result<Vec<Row>> {
+    q_on(&*conn()?, sql, args)
+}
+pub fn try_q1(sql: &str, args: Params<'_>) -> rusqlite::Result<Option<Row>> {
+    q1_on(&*conn()?, sql, args)
+}
+pub fn try_ex(sql: &str, args: Params<'_>) -> rusqlite::Result<i64> {
+    ex_on(&*conn()?, sql, args)
+}
+pub fn try_ex_count(sql: &str, args: Params<'_>) -> rusqlite::Result<usize> {
+    ex_count_on(&*conn()?, sql, args)
+}
+
+fn logged<T: Default>(sql: &str, r: rusqlite::Result<T>) -> T {
+    r.unwrap_or_else(|e| {
+        tracing::error!("SQL-Fehler: {e} – {}", sql.chars().take(160).collect::<String>());
+        T::default()
+    })
+}
+
+/// Schneller Lesepfad für große Scans: Zeilen direkt typisiert abbilden (ohne `Row`-Map je Zeile). Fehler → geloggt, leer.
+pub fn scan<T>(sql: &str, args: Params<'_>, mut f: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>) -> Vec<T> {
+    let mut run = || -> rusqlite::Result<Vec<T>> {
+        let c = conn()?;
+        let mut st = c.prepare_cached(sql)?;
+        let mut rows = st.query(rusqlite::params_from_iter(args.iter().copied()))?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            out.push(f(r)?);
+        }
+        Ok(out)
+    };
+    logged(sql, run())
+}
+
+/// Alle Zeilen (leer bei Fehler).
+pub fn q(sql: &str, args: Params<'_>) -> Vec<Row> {
+    logged(sql, try_q(sql, args))
+}
+/// Erste Zeile oder None.
+pub fn q1(sql: &str, args: Params<'_>) -> Option<Row> {
+    logged(sql, try_q1(sql, args))
+}
+/// Ausführen → lastrowid (0 bei Fehler / ohne INSERT).
+pub fn ex(sql: &str, args: Params<'_>) -> i64 {
+    logged(sql, try_ex(sql, args))
+}
+/// Ausführen → rowcount.
+pub fn ex_count(sql: &str, args: Params<'_>) -> usize {
+    logged(sql, try_ex_count(sql, args))
+}
+
+pub fn get_setting(k: &str) -> String {
+    match q1("SELECT v FROM settings WHERE k=?", &[&k]) {
+        Some(r) => r.str("v").to_string(),
+        None => DEFAULT_SETTINGS.iter().find(|(dk, _)| *dk == k).map(|(_, v)| v.to_string()).unwrap_or_default(),
+    }
+}
+
+pub fn set_setting(k: &str, v: &str) {
+    ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &[&k, &v]);
+}
+
+/// Detail für `audit`: Text oder JSON (wird wie `json.dumps(…, ensure_ascii=False)` gespeichert).
+pub trait AuditDetail {
+    fn into_detail(self) -> String;
+}
+impl AuditDetail for &str {
+    fn into_detail(self) -> String {
+        self.to_string()
+    }
+}
+impl AuditDetail for String {
+    fn into_detail(self) -> String {
+        self
+    }
+}
+impl AuditDetail for &String {
+    fn into_detail(self) -> String {
+        self.clone()
+    }
+}
+impl AuditDetail for Value {
+    fn into_detail(self) -> String {
+        crate::pyjson::dumps(&self)
+    }
+}
+impl AuditDetail for &Value {
+    fn into_detail(self) -> String {
+        crate::pyjson::dumps(self)
+    }
+}
+
+pub fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+pub fn audit(action: &str, detail: impl AuditDetail, user_id: Option<i64>) {
+    let d = detail.into_detail();
+    ex("INSERT INTO audit(ts, user_id, action, detail) VALUES(?, ?, ?, ?)", &[&now(), &user_id, &action, &d]);
+}

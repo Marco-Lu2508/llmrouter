@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% block stitle %}Einstellungen{% endblock %} · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav" aria-label="Einstellungen">
+    <a href="/settings/credits" class="{{ 'on' if path == '/settings/credits' }}">{{ icon('credit') }} Credits</a>
+    <a href="/settings/keys" class="{{ 'on' if path == '/settings/keys' }}">{{ icon('key') }} API-Keys</a>
+    <a href="/settings/activity" class="{{ 'on' if path == '/settings/activity' }}">{{ icon('activity') }} Aktivität</a>
+    <a href="/settings/batches" class="{{ 'on' if path == '/settings/batches' }}">{{ icon('blocks') }} Batches</a>
+    <a href="/settings/presets" class="{{ 'on' if path.startswith('/settings/presets') }}">{{ icon('sort') }} Presets</a>
+    {% for lbl, url, ic in ext_links('settings') %}<a href="{{ url }}" class="{{ 'on' if path.startswith(url) }}">{{ icon(ic or 'blocks') }} {{ lbl }}</a>{% endfor %}
+    <a href="/settings/account" class="{{ 'on' if path == '/settings/account' }}">{{ icon('user') }} Account</a>
+    {% if me.role == 'admin' %}<div class="grp">Admin</div><a href="/admin">{{ icon('shield') }} Admin-Bereich</a>{% endif %}
+  </nav>
+  <div style="min-width:0" data-live-me data-rev="{{ live_rev(me.id) }}">
+    <div id="live-me" class="livestrip" hidden aria-live="polite"></div>
+    {% block settings %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

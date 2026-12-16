@@ -1,0 +1,10823 @@
+{
+ "apply": [
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "none"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "minimal"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "none"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_default_none",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "max"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_responses",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "openai_api_live",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "google",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "google",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "none"
+   },
+   "route": "google",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "google",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "google",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "google_pro",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "minimal"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "minimal"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "max"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "minimal"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "minimal"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "meta",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "max",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "deepseek",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "mimo",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "xhigh"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "xhigh"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "qwen_38max",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "max"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "qwen_glm53",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "enable_thinking": false,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "enable_thinking": true,
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "qwen_unknown",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "zai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning_content": "denk",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "zai",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "route": "tencent",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "high"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "high"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "high"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "effort": "low"
+    }
+   },
+   "route": "openrouter",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "openrouter_noparam",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "deepinfra_effort",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "none"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "deepinfra_toggle",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "high"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    },
+    "reasoning_effort": "high"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    },
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    },
+    "reasoning_effort": "medium"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "low"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning_effort": "medium"
+   },
+   "route": "bedrock_gptoss",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "bedrock_qwen",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "generic",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "generic",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {},
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m",
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "hi",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "payload": {
+    "max_tokens": 1000,
+    "messages": [
+     {
+      "content": "x",
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "model": "m"
+   },
+   "route": "unsupported",
+   "spec": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  }
+ ],
+ "fit_budget": [
+  {
+   "in": {
+    "max_completion_tokens": 16
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "enable_thinking": false,
+    "max_completion_tokens": 16
+   }
+  },
+  {
+   "in": {
+    "max_completion_tokens": 4000
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "max_completion_tokens": 4000,
+    "thinking_budget": 3999
+   }
+  },
+  {
+   "in": {
+    "enable_thinking": true,
+    "max_completion_tokens": 16
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "enable_thinking": true,
+    "max_completion_tokens": 16,
+    "thinking_budget": 15
+   }
+  },
+  {
+   "in": {
+    "max_completion_tokens": 100000
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "max_completion_tokens": 100000
+   }
+  },
+  {
+   "in": {
+    "max_tokens": 1
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "enable_thinking": false,
+    "max_tokens": 1
+   }
+  },
+  {
+   "in": {
+    "max_completion_tokens": 16
+   },
+   "model": "deepseek-v4-pro",
+   "out": {
+    "max_completion_tokens": 16
+   }
+  },
+  {
+   "in": {
+    "max_completion_tokens": 16,
+    "thinking_budget": "abc"
+   },
+   "model": "qwen3.7-plus",
+   "out": {
+    "enable_thinking": false,
+    "max_completion_tokens": 16
+   }
+  },
+  {
+   "in": {
+    "max_completion_tokens": 16
+   },
+   "model": "qwen3.8-max",
+   "out": {
+    "enable_thinking": false,
+    "max_completion_tokens": 16
+   }
+  }
+ ],
+ "levels": [
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "medium",
+    "levels": [
+     "low",
+     "medium",
+     "high",
+     "xhigh"
+    ],
+    "mode": "effort"
+   },
+   "route": "openai"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": null,
+    "default_off": true,
+    "levels": [
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh"
+    ],
+    "mode": "effort"
+   },
+   "route": "openai_default_none"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "mode": "effort"
+   },
+   "route": "openai_responses"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": "medium",
+    "levels": [
+     "low",
+     "medium",
+     "high",
+     "xhigh"
+    ],
+    "mode": "effort"
+   },
+   "route": "openai_api_live"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": null,
+    "levels": [
+     "low",
+     "medium",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "google"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [
+     "low",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "google_pro"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "mode": "effort"
+   },
+   "route": "meta"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": null,
+    "levels": [
+     "high",
+     "max"
+    ],
+    "mode": "effort"
+   },
+   "route": "deepseek"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": null,
+    "levels": [
+     "low",
+     "medium",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "mimo"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "xhigh",
+    "levels": [
+     "low",
+     "medium",
+     "xhigh"
+    ],
+    "mode": "effort"
+   },
+   "route": "qwen_38max"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": "max",
+    "levels": [
+     "low",
+     "high",
+     "max"
+    ],
+    "mode": "effort"
+   },
+   "route": "qwen_glm53"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "an",
+    "levels": [],
+    "mode": "toggle"
+   },
+   "route": "qwen_unknown"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "an",
+    "levels": [],
+    "mode": "toggle"
+   },
+   "route": "zai"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "an",
+    "levels": [],
+    "mode": "toggle"
+   },
+   "route": "tencent"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [
+     "low",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "openrouter"
+  },
+  {
+   "out": null,
+   "route": "openrouter_noparam"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": null,
+    "levels": [
+     "low",
+     "medium",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "deepinfra_effort"
+  },
+  {
+   "out": {
+    "always": false,
+    "can_off": true,
+    "default": "an",
+    "levels": [],
+    "mode": "toggle"
+   },
+   "route": "deepinfra_toggle"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [
+     "low",
+     "medium",
+     "high"
+    ],
+    "mode": "effort"
+   },
+   "route": "bedrock_gptoss"
+  },
+  {
+   "out": null,
+   "route": "bedrock_qwen"
+  },
+  {
+   "out": {
+    "always": true,
+    "can_off": false,
+    "default": null,
+    "levels": [],
+    "mode": "effort"
+   },
+   "route": "generic"
+  },
+  {
+   "out": null,
+   "route": "unsupported"
+  }
+ ],
+ "needs_responses": [
+  {
+   "body": {},
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openai"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openai_default_none"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openai_responses"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openai_api_live"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "google"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "google_pro"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "meta"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "deepseek"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "mimo"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "qwen_38max"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "qwen_glm53"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "qwen_unknown"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "zai"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "tencent"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openrouter"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "openrouter_noparam"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "deepinfra_effort"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "deepinfra_toggle"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "bedrock_gptoss"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "bedrock_qwen"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "generic"
+  },
+  {
+   "body": {},
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "out": false,
+   "route": "unsupported"
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "out": false,
+   "route": "unsupported"
+  }
+ ],
+ "parse_allowed": [
+  {
+   "out": [],
+   "text": "Unrecognized request argument supplied: reasoning_effort"
+  },
+  {
+   "out": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "text": "Unsupported value: 'reasoning_effort' does not support 'max'. Supported values are: 'low', 'medium', 'high'."
+  },
+  {
+   "out": [
+    "none",
+    "low",
+    "high"
+   ],
+   "text": "must be one of 'none', 'low', 'high'"
+  },
+  {
+   "out": null,
+   "text": "something else entirely"
+  },
+  {
+   "out": [
+    "xhigh"
+   ],
+   "text": "Supported values are: 'bogus', 'xhigh'"
+  }
+ ],
+ "public": [
+  {
+   "out": {
+    "default_effort": "medium",
+    "mandatory": false,
+    "supported_efforts": [
+     "xhigh",
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "route": "openai"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "xhigh",
+     "high",
+     "medium",
+     "low",
+     "minimal",
+     "none"
+    ]
+   },
+   "route": "openai_default_none"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "xhigh",
+     "high",
+     "medium",
+     "low"
+    ]
+   },
+   "route": "openai_responses"
+  },
+  {
+   "out": {
+    "default_effort": "medium",
+    "mandatory": true,
+    "supported_efforts": [
+     "xhigh",
+     "high",
+     "medium",
+     "low"
+    ]
+   },
+   "route": "openai_api_live"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "route": "google"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": [
+     "high",
+     "low"
+    ]
+   },
+   "route": "google_pro"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "xhigh",
+     "high",
+     "medium",
+     "low",
+     "minimal"
+    ]
+   },
+   "route": "meta"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "max",
+     "high",
+     "none"
+    ]
+   },
+   "route": "deepseek"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "route": "mimo"
+  },
+  {
+   "out": {
+    "default_effort": "xhigh",
+    "mandatory": false,
+    "supported_efforts": [
+     "xhigh",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "route": "qwen_38max"
+  },
+  {
+   "out": {
+    "default_effort": "max",
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "high",
+     "low"
+    ]
+   },
+   "route": "qwen_glm53"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "none"
+    ]
+   },
+   "route": "qwen_unknown"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "none"
+    ]
+   },
+   "route": "zai"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "none"
+    ]
+   },
+   "route": "tencent"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": [
+     "high",
+     "low"
+    ]
+   },
+   "route": "openrouter"
+  },
+  {
+   "out": null,
+   "route": "openrouter_noparam"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "route": "deepinfra_effort"
+  },
+  {
+   "out": {
+    "mandatory": false,
+    "supported_efforts": [
+     "high",
+     "none"
+    ]
+   },
+   "route": "deepinfra_toggle"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": [
+     "high",
+     "medium",
+     "low"
+    ]
+   },
+   "route": "bedrock_gptoss"
+  },
+  {
+   "out": null,
+   "route": "bedrock_qwen"
+  },
+  {
+   "out": {
+    "mandatory": true,
+    "supported_efforts": []
+   },
+   "route": "generic"
+  },
+  {
+   "out": null,
+   "route": "unsupported"
+  }
+ ],
+ "routes": {
+  "bedrock_gptoss": {
+   "base_url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "openai.gpt-oss-120b"
+  },
+  "bedrock_qwen": {
+   "base_url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "qwen.qwen3"
+  },
+  "deepinfra_effort": {
+   "base_url": "https://api.deepinfra.com/v1/openai",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": "{\"effort\": true}",
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "qwen3.8"
+  },
+  "deepinfra_toggle": {
+   "base_url": "https://api.deepinfra.com/v1/openai",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": "{\"effort\": false, \"reasoning\": true, \"off\": true}",
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "kimi-x"
+  },
+  "deepseek": {
+   "base_url": "https://api.deepseek.com",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"none\", \"high\", \"max\"]}",
+   "upstream_api": null,
+   "upstream_model": "deepseek-v4-pro"
+  },
+  "generic": {
+   "base_url": "https://example.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "foo-model"
+  },
+  "google": {
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"none\", \"low\", \"medium\", \"high\"]}",
+   "upstream_api": null,
+   "upstream_model": "gemini-2.5-flash"
+  },
+  "google_pro": {
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"low\", \"high\"]}",
+   "upstream_api": null,
+   "upstream_model": "gemini-3-pro"
+  },
+  "meta": {
+   "base_url": "https://api.llama.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "muse-spark"
+  },
+  "mimo": {
+   "base_url": "https://api.xiaomimimo.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"none\", \"low\", \"medium\", \"high\"]}",
+   "upstream_api": null,
+   "upstream_model": "mimo-v2"
+  },
+  "openai": {
+   "base_url": "https://api.openai.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"none\", \"low\", \"medium\", \"high\", \"xhigh\"]}",
+   "upstream_api": null,
+   "upstream_model": "gpt-5.5"
+  },
+  "openai_api_live": {
+   "base_url": "https://api.openai.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"api_efforts\": [\"low\", \"medium\", \"high\", \"xhigh\"]}",
+   "upstream_api": null,
+   "upstream_model": "gpt-5.5"
+  },
+  "openai_default_none": {
+   "base_url": "https://api.openai.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "gpt-5.4"
+  },
+  "openai_responses": {
+   "base_url": "https://api.openai.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": "responses",
+   "upstream_model": "gpt-6-astra"
+  },
+  "openrouter": {
+   "base_url": "https://openrouter.ai/api/v1",
+   "params": null,
+   "ptype": "openrouter",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"low\", \"high\"]}",
+   "upstream_api": null,
+   "upstream_model": "anthropic/claude"
+  },
+  "openrouter_noparam": {
+   "base_url": "https://openrouter.ai/api/v1",
+   "params": "[\"temperature\"]",
+   "ptype": "openrouter",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported_efforts\": [\"low\"]}",
+   "upstream_api": null,
+   "upstream_model": "x/y"
+  },
+  "qwen_38max": {
+   "base_url": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "qwen3.8-max"
+  },
+  "qwen_glm53": {
+   "base_url": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "glm-5.3"
+  },
+  "qwen_unknown": {
+   "base_url": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "qwen-plus"
+  },
+  "tencent": {
+   "base_url": "https://tencentcloudmaas.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "hunyuan-t1"
+  },
+  "unsupported": {
+   "base_url": "https://example.com/v1",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": "{\"supported\": false}",
+   "upstream_api": null,
+   "upstream_model": "gpt-4.1"
+  },
+  "zai": {
+   "base_url": "https://api.z.ai/api/paas/v4",
+   "params": null,
+   "ptype": "openai",
+   "reasoning_caps": null,
+   "reasoning_info": null,
+   "upstream_api": null,
+   "upstream_model": "glm-4.6"
+  }
+ },
+ "spec": [
+  {
+   "body": {},
+   "in_fmt": "openai",
+   "out": {
+    "effort": null,
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "none"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "minimal"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "minimal",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "low"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "xhigh"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning_effort": "max"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 3000
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "low",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "max_tokens": 40000
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "xhigh",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "reasoning": {
+     "enabled": true
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "enabled"
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "messages": [
+     {
+      "content": "x",
+      "reasoning": "denk",
+      "reasoning_details": [
+       {}
+      ],
+      "role": "assistant"
+     },
+     {
+      "content": "y",
+      "role": "user"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "in_fmt": "openai",
+   "out": {
+    "effort": "medium",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "budget_tokens": 70000,
+     "type": "enabled"
+    }
+   },
+   "in_fmt": "anthropic",
+   "out": {
+    "effort": "max",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "disabled"
+    }
+   },
+   "in_fmt": "anthropic",
+   "out": {
+    "effort": null,
+    "exclude": false,
+    "off": true
+   }
+  },
+  {
+   "body": {
+    "output_config": {
+     "effort": "high"
+    }
+   },
+   "in_fmt": "anthropic",
+   "out": {
+    "effort": "high",
+    "exclude": false,
+    "off": false
+   }
+  },
+  {
+   "body": {
+    "thinking": {
+     "type": "adaptive"
+    }
+   },
+   "in_fmt": "anthropic",
+   "out": {
+    "effort": "high",
+    "exclude": false,
+    "off": false
+   }
+  }
+ ]
+}

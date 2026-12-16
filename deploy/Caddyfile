@@ -1,0 +1,16 @@
+# Caddy vor dem Router (Beispiel): automatisches Zertifikat, SSE und WebSockets gehen ohne Zusatz.
+# Platzhalter: llm.example.org, PROXY_SECRET (= LR_PROXY_SECRET).
+llm.example.org {
+	request_body {
+		max_size 32MB
+	}
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-LR-Proxy "PROXY_SECRET"
+		flush_interval -1
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+}

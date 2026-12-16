@@ -1,0 +1,44 @@
+{# Gemeinsame Bausteine der Gateway-Extras. cfg = Roh-Konfiguration EINER Ebene; inherit = „erben“ anbieten #}
+{% macro grfields(cfg, inherit=True, parent=None, uid='g') %}
+  {% set pii = cfg.pii or {} %}
+  <div class="small b" style="margin-bottom:6px"><b>Sensible Daten (PII)</b></div>
+  <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
+    {% for k in kinds %}
+    <div><label for="pii_{{ k }}_{{ uid }}">{{ kind_label[k] }}</label>
+      <select id="pii_{{ k }}_{{ uid }}" name="pii_{{ k }}">
+        {% if inherit %}<option value="inherit" {{ 'selected' if k not in pii }}>erben{% if parent %} ({{ {'off':'aus','mask':'maskieren','block':'blockieren'}[parent.pii.get(k, 'off')] }}){% endif %}</option>{% endif %}
+        <option value="off" {{ 'selected' if pii.get(k) == 'off' or (not inherit and k not in pii) }}>aus</option>
+        <option value="mask" {{ 'selected' if pii.get(k) == 'mask' }}>maskieren</option>
+        <option value="block" {{ 'selected' if pii.get(k) == 'block' }}>blockieren</option>
+      </select></div>
+    {% endfor %}
+  </div>
+  <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:12px">
+    <div><label for="mod_{{ uid }}">Moderation (OpenAI, kostenlos)</label>
+      <select id="mod_{{ uid }}" name="moderation">
+        {% if inherit %}<option value="inherit" {{ 'selected' if 'moderation' not in cfg }}>erben{% if parent %} ({{ 'blockieren' if parent.moderation == 'block' else 'aus' }}){% endif %}</option>{% endif %}
+        <option value="off" {{ 'selected' if cfg.moderation == 'off' or (not inherit and 'moderation' not in cfg) }}>aus</option>
+        <option value="block" {{ 'selected' if cfg.moderation == 'block' }}>markierte Inhalte blockieren</option>
+      </select></div>
+    <div><label for="mc_{{ uid }}">Max. Eingabe (Zeichen)</label>
+      <input id="mc_{{ uid }}" name="max_input_chars" inputmode="numeric" value="{{ cfg.max_input_chars or '' }}" placeholder="{{ ('erben' ~ (' (' ~ parent.max_input_chars ~ ')' if parent and parent.max_input_chars else '')) if inherit else 'kein Limit' }}"></div>
+  </div>
+  <label for="bt_{{ uid }}" style="margin-top:12px">Gesperrte Begriffe <span class="xs mut">(einer pro Zeile, Groß-/Kleinschreibung egal; Listen addieren sich über alle Ebenen)</span></label>
+  <textarea id="bt_{{ uid }}" name="blocked_terms" rows="3" placeholder="z. B. Projekt Phoenix">{{ (cfg.blocked_terms or [])|join('\n') }}</textarea>
+{% endmacro %}
+
+{% macro effpills(eff) %}
+  {% set any = namespace(v=false) %}
+  {% for k in kinds %}{% set v = eff.pii.get(k, 'off') %}{% if v != 'off' %}{% set any.v = true %}<span class="pill {{ 'bad' if v == 'block' else 'acc' }}" style="margin:0 4px 4px 0">{{ kind_label[k] }}: {{ 'blockieren' if v == 'block' else 'maskieren' }}</span>{% endif %}{% endfor %}
+  {% if eff.moderation == 'block' %}{% set any.v = true %}<span class="pill bad" style="margin:0 4px 4px 0">Moderation</span>{% endif %}
+  {% if eff.blocked_terms %}{% set any.v = true %}<span class="pill" style="margin:0 4px 4px 0">{{ eff.blocked_terms|length }} gesperrte Begriffe</span>{% endif %}
+  {% if eff.max_input_chars %}{% set any.v = true %}<span class="pill" style="margin:0 4px 4px 0">max. {{ eff.max_input_chars }} Zeichen</span>{% endif %}
+  {% if not any.v %}<span class="mut small">keine Guardrails aktiv</span>{% endif %}
+{% endmacro %}
+
+{% macro stattbl(stats) %}
+<div class="tbl-card tbl"><table><thead><tr><th>Art</th><th>Aktion</th><th class="r">Anzahl (30 Tage)</th></tr></thead><tbody>
+{% for r in stats.rows %}<tr><td>{{ kind_names.get(r.kind, r.kind) }}</td><td><span class="pill {{ 'bad' if r.action == 'block' else ('acc' if r.action == 'mask' else '') }}">{{ action_names.get(r.action, r.action) }}</span></td><td class="num r">{{ r.n }}</td></tr>
+{% else %}<tr><td colspan="3" class="mut">Noch nichts maskiert oder blockiert.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}

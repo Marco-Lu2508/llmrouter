@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% set nav_models = true %}
+{% from "_macros.html" import codetabs %}
+{% block title %}{{ m.name or m.slug }} – API, Provider & Preise · {{ site }}{% endblock %}
+{% block body %}
+<div class="sticky-sub" aria-hidden="true"><div class="in">
+  {{ alogo(m.author, 20, True) }}<span class="fg2 ell grow">{{ m.name or m.slug }}</span>
+  <a class="btn" href="/compare?m={{ m.slug }}">{{ icon('columns') }} Vergleichen</a>
+  <a class="btn" href="#api">{{ icon('terminal') }} API</a>
+  <a class="btn pri" href="/chat?models={{ m.slug }}">{{ icon('flask') }} Modell testen</a>
+</div></div>
+<main id="main" class="page">
+  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+  <div class="mhead" data-sticky-anchor>
+    <div style="min-width:0">
+      <div class="row" style="gap:10px">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
+      <div class="slugline">
+        <span><a class="u" href="/models?author={{ m.author }}">{{ m.slug.split('/')[0] }}</a>/{{ m.slug.split('/', 1)[1] }}</span>
+        <button class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="Slug kopieren" title="Slug kopieren">{{ icon('copy','s14') }}</button>
+        {% if me %}<button class="star {{ 'on' if fav }}" data-fav="{{ m.slug }}" aria-label="Anpinnen" title="Anpinnen">{{ icon('star') }}</button>{% endif %}
+        {% if blocked %}<span class="pill bad">für deinen Account nicht freigegeben</span>{% endif %}
+      </div>
+    </div>
+    <div class="row">
+      <a class="btn" href="/compare?m={{ m.slug }}">{{ icon('columns') }} Vergleichen</a>
+      <a class="btn" href="#api">{{ icon('terminal') }} API</a>
+      <a class="btn pri" href="/chat?models={{ m.slug }}">{{ icon('flask') }} Modell testen</a>
+    </div>
+  </div>
+
+  {% for d in eol %}<div class="flash warn" style="margin-top:14px">⚠ <b>{{ d.prov }} schaltet dieses Modell am <time data-localtime="{{ d.ts }}">{{ d.ts|date }}</time> ab.</b>
+    {% if d.next %} Nachfolger: <a class="link" href="/{{ d.next.slug }}">{{ d.next.name or d.next.slug }}</a> (<code>{{ d.next.slug }}</code>).{% elif d.next_up %} Nachfolger beim Provider: <code>{{ d.next_up }}</code>.{% endif %}
+    {% if eol_all %} Danach ist das Modell hier nicht mehr verfügbar.{% else %} Danach läuft es über die übrigen Provider weiter.{% endif %}</div>{% endfor %}
+  {% if 'contributor' in m.slug %}<div class="flash warn" style="margin-top:14px">⚠ <b>Contributor-Modus:</b> Meta verwendet alles, was du an dieses Modell schickst – Prompts, Dateien, Code und die Antworten – zum Training künftiger Meta-Modelle. Dafür ist es stark vergünstigt. Keine vertraulichen oder personenbezogenen Daten senden; dafür die normale Variante ohne „Contributor“ nutzen.</div>{% endif %}
+  {% if m.description %}
+  <div class="clamp"><div class="txt">{{ m.description|desc }}</div>
+    <button type="button" data-showmore><span>Mehr anzeigen</span> {{ icon('chev','s14') }}</button></div>
+  {% endif %}
+
+  <div class="grid specs {{ 'g6' if (m.aa_intel is not none or (me and me.role == 'admin')) else 'g5' }}" style="margin-top:24px">
+    <div class="card stat"><div class="k">Modalitäten</div><div class="v">{% for mm in (m.input_modalities or 'text').split(',')|sortmods %}{{ modchip(mm) }}{% endfor %}<span class="mut">→</span>{% for mm in (m.output_modalities or 'text').split(',') %}{{ modchip(mm) }}{% endfor %}</div></div>
+    <div class="card stat"><div class="k">Input / Output</div><div class="v">{% if cheapest %}{% set cep = eff_prices(cheapest) %}{{ cep.in|pm }} / {{ cep.out|pm }}<small>pro 1M</small>{% else %}–{% endif %}</div>
+      {% if cheapest %}{% set cr = cheapest %}<div class="xs mut" style="margin-top:2px" title="An diesen Provider geht ein typischer Request – günstigster inklusive Cache">bei {{ cr.plabel or cr.pname }}</div><div class="xs" style="margin-top:4px">
+        {% if cep.label %}<span class="pnote peak">jetzt {{ cep.label }}</span> {% endif %}
+        {% if cep.deal %}<span class="pnote deal" title="Aktionspreis des Providers – endet die Aktion, gilt automatisch wieder der Listenpreis">−{{ (cep.deal * 100)|round|int }} % Aktion</span> {% endif %}
+        {% if cr.long_threshold and cr.price_in_long is not none %}<a class="pnote" href="#pricing" title="Über dieser Prompt-Länge gilt ein höherer Preis">ab {{ cr.long_threshold|tok }} teurer</a> {% endif %}
+        {% if cr.price_change_at and cr.price_in_next is not none and cr.price_change_at > now_ts %}<a class="pnote change" href="#pricing">neuer Preis ab&nbsp;<time data-localtime="{{ '%d'|format(cr.price_change_at) }}" data-fmt="short">{{ cr.price_change_at|date }}</time></a>{% endif %}
+      </div>{% endif %}</div>
+    {% if m.aa_intel is not none %}<div class="card stat"><div class="k">Intelligence Index</div><div class="v">{{ '%.1f'|format(m.aa_intel) }}</div>
+      <div class="xs mut" style="margin-top:4px">{% if m.aa_coding is not none %}Coding {{ '%.1f'|format(m.aa_coding) }}{% endif %}{% if m.aa_agentic is not none %} · Agentic {{ '%.1f'|format(m.aa_agentic) }}{% endif %}{% if m.aa_cost_task is not none %}<span title="Gewichteter Durchschnittspreis pro Aufgabe des Intelligence Index (Artificial Analysis) – zeigt, was ein Modell inkl. Denk-Tokens pro Aufgabe wirklich kostet">{% if m.aa_coding is not none or m.aa_agentic is not none %} · {% endif %}${{ '%.2f'|format(m.aa_cost_task) }} pro Task</span>{% endif %}<br>Quelle: <a class="link" href="https://artificialanalysis.ai/models/{{ m.aa_slug|urlencode }}" target="_blank" rel="noopener">Artificial Analysis</a></div></div>
+    {% elif me and me.role == 'admin' %}<div class="card stat"><div class="k">Intelligence Index</div><div class="v"><span class="mut">–</span></div>
+      <div class="xs mut" style="margin-top:4px">{% if aa_has_key %}Artificial Analysis hat für dieses Modell (noch) keinen Score. Falscher Name? <a class="link" href="/admin/models/{{ m.id }}">AA-Slug zuordnen</a>.{% else %}<a class="link" href="/admin/settings#aa">AA-Key eintragen</a>, dann erscheint hier der Score von Artificial Analysis.{% endif %}</div></div>
+    {% endif %}<div class="card stat"><div class="k">Kontext</div><div class="v">{{ ctx|ctxs }}</div></div>
+    <div class="card stat"><div class="k">Max. Output</div><div class="v">{{ max_out|ctxs }}</div></div>
+    <div class="card stat"><div class="k">{{ 'Veröffentlicht' if m.released_at else 'Hinzugefügt' }}</div><div class="v">{{ m.released_at or (m.created_at|date) }}</div></div>
+  </div>
+  <hr class="sep">
+
+  <div class="two">
+    <nav class="sidenav" data-spy aria-label="Abschnitte">
+      {% for k, l, ic in sections %}<a href="#{{ k }}" class="{{ 'on' if loop.first }}">{{ icon(ic) }} {{ l }}</a>{% endfor %}
+    </nav>
+    <div style="min-width:0">
+
+      <!-- Provider -->
+      <section class="msec" id="providers">
+        <div class="sec-h">{{ icon('server') }}<h2>Provider</h2></div>
+        <p class="sec-p">Verschiedene Provider hosten dasselbe Modell. {{ site }} schickt deinen Request an einen davon – standardmäßig den, bei dem dein Request am wenigsten kostet (Prompt-Länge, typischer Output, Cache-Treffer zum Cache-Preis des Providers – bei diesem Modell {{ crate.pct }} %{% if crate.src == 'modell' %}, gemessen an den letzten 7 Tagen{% else %}, angenommen{% endif %}; für dich zählt deine eigene Quote), bei Fehlern automatisch an den nächsten. <code>:nitro</code> = schnellster, <code>:fast</code> = niedrigste Latenz, <code>:floor</code> = günstigster.</p>
+        <div class="card pad">
+          <div class="row between wrap" style="margin-bottom:12px">
+            <form method="get" class="row" style="gap:10px" action="#providers">
+              <input type="hidden" name="pct" value="{{ pct }}">
+              <select name="route" data-autosubmit style="width:auto" aria-label="Routing-Modus">
+                {% for k, l in [('price','Günstigster zuerst (effektiv)'),('throughput','Schnellster zuerst (:nitro)'),('latency','Niedrigste Latenz zuerst (:fast)')] %}<option value="{{ k }}" {{ 'selected' if rsort == k }}>{{ l }}</option>{% endfor %}
+              </select>
+              <span class="xs mut">im Request: <code>{{ m.slug }}{{ {'price': '', 'throughput': ':nitro', 'latency': ':fast'}[rsort] }}</code></span>
+            </form>
+            <div class="row"><span class="small fg2">Latenz / Durchsatz</span>
+              <div class="seg">{% for p in ['p50','p75','p90','p95','p99'] %}<a href="?pct={{ p }}&route={{ rsort }}#providers" class="{{ 'on' if pct == p }}">{{ p|upper }}</a>{% endfor %}</div></div>
+          </div>
+          <div class="tbl-card tbl"><table>
+            <thead><tr><th>Provider</th><th class="r">Input <small>/M</small></th><th class="r">Output <small>/M</small></th><th class="r">Cache-Read <small>/M</small></th>
+              <th class="r eff-h"><span class="tip" title="Was ein typischer Request bei diesem Provider kostet, umgerechnet auf 1 Mio. Tokens – inklusive Cache-Treffern zum Cache-Preis. Danach wird standardmäßig sortiert und geroutet.">Effektiv <small>/M</small></span>{% if rsort == 'price' %}<span class="sortarr" aria-label="sortiert, günstigster zuerst">↑</span>{% endif %}</th>
+              <th class="r"><span class="tip" title="Time to first token">Latenz</span></th><th class="r"><span class="tip" title="Output-Tokens pro Sekunde">Durchsatz</span></th><th class="r"><span class="tip" title="Erfolgreiche Requests, letzte 3 Tage">Uptime</span></th></tr></thead>
+            <tbody>
+            {% for t in table %}{% set r = t.r %}
+            <tr data-route="{{ r.route_id }}">
+              <td><div class="prow-name">{{ alogo(r.pname, 20) }}<div><div class="row" style="gap:6px"><span style="font-weight:500">{{ r.plabel or r.pname }}</span>{% set rv = or_variant(r) %}{% if rv %}<span class="pill" title="Endpoint-Variante beim Anbieter (Quantisierung/Region)">{{ rv }}</span>{% endif %}{% set rtn0 = route_tiers(r) %}{% if batch_only(r) %}<span class="pill warn" title="Diesen Anbieter gibt es für das Modell bei OpenRouter nur im Batch (/v1/batches, Ergebnis später) – normale Requests gehen nie hierhin; die Preise sind die Batch-Preise">nur Batch</span>{% elif rtn0 and 'standard' not in rtn0 %}<span class="pill warn" title="Nur mit service_tier – Standard-Requests gehen nie hierhin">nur {{ tier_label[rtn0[0]] }}</span>{% elif loop.first %}<span class="pill acc" title="Wird bei dieser Auswahl zuerst genutzt">bevorzugt</span>{% endif %}</div>
+                <div class="xs mut mono">{{ r.upstream_model.split('@')[0] if r.ptype == 'openrouter' else r.upstream_model }} · {{ 'Anthropic-API' if r.ptype == 'anthropic' else 'OpenAI-kompatibel' }}</div></div></div></td>
+              {% set ep = eff_prices(r) %}
+              <td class="num r">{{ ep.in|price }}{% if ep.label %}<div class="xs warn-t">{{ ep.label }}</div>{% endif %}{% if ep.deal %}<div class="xs ok-t" title="Aktionspreis des Providers – wird stündlich abgeglichen; endet die Aktion, gilt wieder der Listenpreis">−{{ (ep.deal * 100)|round|int }} % · statt <s>{{ (ep.in / (1 - ep.deal))|round(4)|price }}</s></div>{% endif %}</td>
+              <td class="num r">{{ ep.out|price }}{% if ep.deal %}<div class="xs mut"><s>{{ (ep.out / (1 - ep.deal))|round(4)|price }}</s></div>{% endif %}</td>
+              <td class="num r">{{ ep.cache_read|price }}</td>
+              <td class="num r eff{{ ' eff-best' if loop.first and rsort == 'price' and t.eff is not none }}">{% if t.eff is not none %}{{ t.eff|round(4)|price }}{% else %}<span class="mut">–</span>{% endif %}</td>
+              <td class="num r" data-f="lat">{{ t.lat|ms }}</td>
+              <td class="num r"><div class="tps-cell"><span data-f="tps">{{ t.tps|tps }}</span><span class="xs livechip" data-f="now"></span></div></td>
+              <td class="num r">{% if t.or_up is not none and t.nc < 10 %}<span class="tip" title="laut OpenRouter (letzte 30 min, alle Kunden){% if t.nc %} – über {{ site }} erst {{ t.nc }} Request{{ 's' if t.nc != 1 }}{% endif %}">{{ t.or_up|pct }}<sup class="xs mut"> OR</sup></span>{% else %}{% if t.uptime is not none %}<span class="upbars" title="3 Tage">{% for b in t.upbars %}<i class="{{ b.cls }}" title="{{ b.t }}: {{ b.v|pct if b.v is not none else 'keine Daten' }}"></i>{% endfor %}</span>{% endif %}{{ t.uptime|pct if t.uptime is not none else '–' }}{% endif %}</td>
+            </tr>
+            {% else %}<tr><td colspan="8" class="empty">Kein aktiver Provider.</td></tr>{% endfor %}
+            </tbody></table></div>
+          {% set tp = (table|first).prof if table else none %}
+          {% if tp %}<p class="small fg2 eff-note">{{ icon('info','s14') }}<span><b>Effektiv</b> = was ein typischer Request hier kostet, umgerechnet auf 1 Mio. Tokens: {{ tp.prompt|tok }} Prompt, davon {{ (tp.rate * 100)|round|int }} % aus dem Cache{% if tp.rate_src == 'nutzer' %} (deine Quote der letzten 7 Tage){% elif tp.rate_src == 'modell' %} (gemessen, letzte 7 Tage){% else %} (Annahme){% endif %}, und {{ tp.out|tok }} Output. Bei viel Cache ist ein Provider mit günstigem Cache-Read oft billiger als einer mit niedrigem Input-Preis. Dein echter Request wird mit seiner eigenen Länge neu gerechnet.</span></p>{% endif %}
+          <p class="xs mut" style="margin:10px 0 0">Werte aus echten Requests über {{ site }} (Latenz/Durchsatz: {{ pct|upper }} der letzten 3 Tage). „--“ heißt: über diesen Provider hat noch niemand geschrieben (Latenz/Durchsatz veröffentlicht OpenRouter nicht). Uptime mit „OR“ = laut OpenRouter, solange es bei uns unter 10 Requests gibt.</p>
+        </div>
+      </section>
+
+      <!-- Preise -->
+      {% if rlv %}
+      <section class="msec" id="reasoning">
+        <div class="sec-h">{{ icon('brain') }}<h2>Reasoning</h2></div>
+        <p class="sec-p">Wie stark das Modell vor der Antwort nachdenkt. Denk-Tokens werden als Output abgerechnet.</p>
+        <div class="card pad rcard" style="margin-top:10px">
+          <div class="rrow"><span class="rk">Stufen</span><span>{% if rlv.can_off %}<span class="rlv off">aus</span>{% endif %}{% for l in rlv.levels %}<span class="rlv{{ ' on' if l == rlv.default }}">{{ l }}{% if l == rlv.default %}<small>Standard</small>{% endif %}</span>{% endfor %}</span></div>
+          {% if rlv.always %}<div class="xs mut" style="margin-top:6px">Lässt sich nicht ganz ausschalten – „aus“ nimmt die niedrigste Stufe ({{ rlv.levels[0] if rlv.levels else 'low' }}).</div>{% endif %}
+          {% if rlv.mode == 'budget' %}<div class="xs mut" style="margin-top:6px">Älteres Claude-Modell: Die Stufe wird in ein Denk-Budget umgerechnet (low ≈ 2K … max ≈ 64K Tokens).</div>{% endif %}
+          <div class="rhow">
+            <div class="rhow-t">So stellst du es ein</div>
+            <div class="rhow-row"><span>Stufe wählen</span><code>"reasoning": {"effort": "{{ (rlv.levels or ['high'])[-1] }}"}</code></div>
+            {% if rlv.can_off %}<div class="rhow-row"><span>Ausschalten</span><code>"reasoning": {"enabled": false}</code></div>{% endif %}
+            <div class="rhow-row"><span>Nichts angeben</span><span class="fg2">{% if rlv.default %}Standard: <code>{{ rlv.default }}</code>{% else %}Standard des Modells{% endif %}</span></div>
+            <div class="xs mut" style="margin-top:8px">Statt <code>reasoning</code> geht auch <code>"reasoning_effort": "…"</code> (OpenAI-Stil). Gibst du eine Stufe an, die dieses Modell nicht hat (z. B. <code>medium</code>), nimmt {{ site }} die nächst&shy;niedrigere – es wird nie teurer als verlangt.</div>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+      <section class="msec" id="pricing">
+        <div class="sec-h">{{ icon('dollar') }}<h2>Preise</h2></div>
+        <p class="sec-p">Alle Preise in $ pro 1 Mio. Tokens, so wie sie gerade gelten.{% if table|selectattr("r.time_pricing")|list %} Peak-Zeiten stehen in <b>deiner</b> Zeitzone.{% endif %}</p>
+        {% for t in table %}{% set r = t.r %}{% set ep = eff_prices(r) %}{% set tpi = parse_tp(r.time_pricing) %}
+        <div class="card pad" style="margin-bottom:12px">
+          <div class="row between wrap"><div class="prow-name">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% set rv = or_variant(r) %}{% if rv %} <span class="pill">{{ rv }}</span>{% endif %}</div>
+            <div class="row" style="gap:6px">{% if tpi %}<span class="pill {{ 'warn' if ep.label else '' }}">{{ tpi.label }} ×{{ '%g'|format(tpi.factor) }}</span>{% endif %}
+              {% if r.long_threshold and r.price_in_long is not none %}<span class="pill">über {{ r.long_threshold|tok }} Prompt teurer</span>{% endif %}
+              {% if r.price_change_at and r.price_in_next is not none and r.price_change_at > now_ts %}<span class="pill warn">Preis ändert sich</span>{% endif %}
+              {% if r.batch_api in ('openai','anthropic') and (r.batch_factor or 1) < 1 %}<span class="pill ok">Batch {{ ((1 - (r.batch_factor or 1)) * 100)|round|int }} % günstiger</span>{% endif %}
+              {% set rtn = route_tiers(r) %}{% if batch_only(r) %}<span class="pill warn" title="Diesen Anbieter gibt es für das Modell bei OpenRouter nur im Batch – normale Requests gehen nie hierhin">nur Batch</span>{% elif rtn and 'standard' not in rtn %}<span class="pill warn" title="Diesen Endpoint gibt es nur mit service_tier – Standard-Requests gehen nie hierhin">nur {{ tier_label[rtn[0]] }}</span>{% else %}{% for tn in rtn if tn != 'standard' %}<span class="pill">{{ tier_label[tn] }}</span>{% endfor %}{% endif %}</div></div>
+          <div class="tbl-card tbl" style="margin-top:10px"><table class="ptiers">
+            <thead><tr><th scope="col" style="width:42%">Tarif</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache-Read</th><th class="r">Cache-Write</th></tr></thead>
+            <tbody>
+              {% set base = eff_prices(r, 0, none, false, true) %}{% if 'standard' in rtn %}
+              <tr><td class="tarif"><b>Standard</b>{% if r.long_threshold and r.price_in_long is not none %}<span class="sub">bis {{ r.long_threshold|tok }} Prompt</span>{% endif %}</td>
+                <td class="num r">{{ base.in|price }}</td><td class="num r">{{ base.out|price }}</td><td class="num r">{{ base.cache_read|price }}</td><td class="num r">{{ base.cache_write|price }}</td></tr>{% endif %}
+              {% if r.long_threshold and r.price_in_long is not none %}{% set lp = eff_prices(r, r.long_threshold + 1, none, false, true) %}
+              <tr><td class="tarif"><b>Langer Kontext</b><span class="sub">über {{ r.long_threshold|tok }} Prompt – gilt für den ganzen Request</span></td>
+                <td class="num r">{{ lp.in|price }}</td><td class="num r">{{ lp.out|price }}</td><td class="num r">{{ lp.cache_read|price }}</td><td class="num r">{{ lp.cache_write|price }}</td></tr>{% endif %}
+              {% if tpi %}<tr><td class="tarif"><b>{{ tpi.label }}</b><span class="sub">Preise × {{ '%g'|format(tpi.factor) }} in den {{ tpi.label }}-Zeiten</span></td>
+                <td class="num r">{{ (base.in * tpi.factor)|price }}</td><td class="num r">{{ (base.out * tpi.factor)|price }}</td><td class="num r">{{ (base.cache_read * tpi.factor)|price }}</td><td class="num r">{{ (base.cache_write * tpi.factor)|price }}</td></tr>{% endif %}
+              {% if r.price_change_at and r.price_in_next is not none and r.price_change_at > now_ts %}{% set np = eff_prices(r, 0, r.price_change_at + 1, false, true) %}
+              <tr><td class="tarif"><b>Ab <time data-localtime="{{ '%d'|format(r.price_change_at) }}" data-fmt="short">{{ r.price_change_at|date }}</time></b><span class="sub warn-t">neuer Preis, vom Provider angekündigt</span></td>
+                <td class="num r">{{ np.in|price }}</td><td class="num r">{{ np.out|price }}</td><td class="num r">{{ np.cache_read|price }}</td><td class="num r">{{ np.cache_write|price }}</td></tr>{% endif %}
+              {% for tn in route_tiers(r) if tn != 'standard' %}{% set tp = eff_prices(r, 0, none, false, true, tn) %}
+              <tr><td class="tarif"><b>{{ tier_label[tn] }}</b><span class="sub">{% if tn == 'flex' %}günstiger, dafür langsamer und bei Last evtl. abgelehnt (dann kostenlos){% elif tn == 'fast' %}schneller, bevorzugt verarbeitet{% else %}schnellste Stufe{% endif %} · <code>"service_tier": "{{ 'priority' if tn == 'fast' else tn }}"</code>{% if r.long_threshold and r.price_in_long is not none %} · gilt auch für langen Kontext{% endif %}</span></td>
+                <td class="num r">{{ tp.in|price }}</td><td class="num r">{{ tp.out|price }}</td><td class="num r">{{ tp.cache_read|price }}</td><td class="num r">{{ tp.cache_write|price }}</td></tr>{% endfor %}
+              {% if r.batch_api and r.batch_api != 'off' and ('standard' in rtn or batch_only(r)) %}{% set bp = eff_prices(r, 0, none, true, true) %}{# effective_prices kennt die Native-Regel #}
+              {% set sp = eff_prices(r, 0, none, false, true) %}
+              <tr><td class="tarif"><b>Batch-API</b><span class="sub">Ergebnis innerhalb 24 h{% if bp.or_batch %} · meist in Minuten{% if sp.out > 0 and bp.out < sp.out %} · <span class="ok-t">−{{ ((1 - bp.out / sp.out) * 100)|round|int }} %</span>{% endif %}{% elif r.batch_api == 'local' %} · kein Rabatt{% endif %}{% if r.long_threshold and r.price_in_long is not none and not bp.or_batch %} · Rabatt gilt auch für langen Kontext{% endif %}</span></td>
+                <td class="num r">{{ bp.in|price }}</td><td class="num r">{{ bp.out|price }}</td><td class="num r">{{ bp.cache_read|price }}</td><td class="num r">{{ bp.cache_write|price }}</td></tr>{% endif %}
+            </tbody></table></div>
+          {% if tpi %}<div class="tpbox" data-tpwin data-label="{{ tpi.label }}">
+            <script type="application/json" data-tpwin-data>{{ tp_windows(r.time_pricing)|tojson }}</script>
+            <div class="tpstate" data-tpstate></div>
+            <div class="tphead">{{ tpi.label }}-Zeiten <span class="mut" data-tptz>({{ tpi.tzname }})</span></div>
+            <ul class="tplist" data-tplist>{% for w in tpi.windows %}<li>{{ w.days|map('dayname')|join(', ') }} · {{ '%02d:%02d'|format(w['from'] // 60, w['from'] % 60) }}–{{ '%02d:%02d'|format(w['to'] // 60, w['to'] % 60) }}</li>{% endfor %}</ul>
+            {% if tpi.holiday_count %}<div class="tpnote">{{ tpi.holiday_count }} Feiertage hinterlegt – an diesen Tagen gilt {{ 'ganztägig der normale Preis' if tpi.holiday_mode == 'off' else 'ganztägig ' ~ tpi.label }}.</div>{% endif %}
+          </div>{% endif %}
+        </div>
+        {% endfor %}
+        <h3 style="margin:18px 0 8px">Tatsächlich bezahlt (letzte 7 Tage)</h3>
+        <div class="card pad">
+          <div class="tbl-card tbl"><table>
+            <thead><tr><th>Provider</th><th class="r">Effektiv Input <small>/M</small></th><th class="r">Effektiv Output <small>/M</small></th><th class="r">Cache-Hit-Rate</th><th class="r">Token-Anteil <small>7 T.</small></th></tr></thead>
+            <tbody>{% for e in eff %}<tr><td><div class="prow-name">{{ alogo(e.r.pname, 20) }}{{ e.r.plabel or e.r.pname }}</div></td>
+              <td class="num r">{{ e.eff_in|usd if e.eff_in is not none else '--' }}</td><td class="num r">{{ e.eff_out|usd if e.eff_out is not none else '--' }}</td>
+              <td class="num r">{{ e.cache_hit|pct if e.cache_hit is not none else '--' }}</td><td class="num r">{{ e.share|pct if e.share is not none else '--' }}</td></tr>
+            {% else %}<tr><td colspan="5" class="empty">–</td></tr>{% endfor %}</tbody></table></div>
+        </div>
+      </section>
+
+      <!-- Performance -->
+      <section class="msec" id="performance">
+        <div class="sec-h">{{ icon('zap') }}<h2>Performance</h2></div>
+        <p class="sec-p">Durchsatz = wie schnell das Modell schreibt (Tokens pro Sekunde, höher ist besser). Latenz = Zeit bis zum ersten Token (niedriger ist besser). E2E = gesamte Dauer des Requests.</p>
+        <div class="card pad">
+          <div class="grid g2" style="margin-bottom:14px">
+            <div class="card stat"><div class="k">Durchsatz <span class="livechip" id="liveNow" title="Gerade laufende Generierungen"></span></div><div class="v">{% if best_tps %}{{ best_tps|round|int }}<small>tok/s</small>{% else %}<span class="mut">–</span>{% endif %}</div><div class="xs mut">{{ (pct|upper ~ ', bester Provider') if best_tps else 'noch keine Requests' }}</div></div>
+            <div class="card stat"><div class="k">Latenz</div><div class="v">{% if best_lat %}{{ (best_lat / 1000)|round(2) }}<small>s</small>{% else %}<span class="mut">–</span>{% endif %}</div><div class="xs mut">{{ (pct|upper ~ ', bester Provider') if best_lat else 'noch keine Requests' }}</div></div>
+          </div>
+          <div class="row between wrap" style="margin-bottom:12px">
+            <span class="small fg2">Pro Provider über die Zeit</span>
+            <div class="row"><div class="seg" id="perfDays">{% for d, l in [(1,'24 h'),(7,'1 Woche'),(30,'1 Monat')] %}<button type="button" data-d="{{ d }}" class="{{ 'on' if d == 7 }}">{{ l }}</button>{% endfor %}</div></div>
+          </div>
+          <div class="grid g3 gap16">
+            {% for key, title in [('throughput','Durchsatz'),('latency','Latenz'),('e2e','E2E-Latenz')] %}
+            <div class="card chartcard"><h3>{{ title }}</h3><svg class="chart" id="pc-{{ key }}" role="img" aria-label="{{ title }} pro Provider"></svg><div class="legend" id="pl-{{ key }}"></div></div>
+            {% endfor %}
+          </div>
+        </div>
+      </section>
+
+      <!-- Uptime -->
+      <section class="msec" id="uptime">
+        <div class="sec-h">{{ icon('activity') }}<h2>Uptime</h2></div>
+        <p class="sec-p">Anteil erfolgreicher Requests über alle Provider. Fällt einer aus, springt automatisch der nächste ein.</p>
+        <div class="card pad">
+          <div class="grid g2" style="margin-bottom:16px">
+            <div class="card stat"><div class="k">Verfügbarkeit (3 Tage)</div><div class="v">{{ upmodel|pct if upmodel is not none else '–' }}</div></div>
+            <div class="card stat"><div class="k">Requests (7 Tage)</div><div class="v">{{ week.n|int }}</div><div class="xs mut">alle Provider</div></div>
+          </div>
+          <div class="small fg2" style="margin-bottom:6px">Letzte 3 Tage</div>
+          <div class="upstrip" role="img" aria-label="Verfügbarkeit der letzten 3 Tage">{% for b in up3 %}<i class="{{ b.cls }}" title="{{ b.t }} · {{ b.v|pct if b.v is not none else 'keine Requests' }} · {{ b.n }} Req"></i>{% endfor %}</div>
+          <div class="axis"><span>vor 3 Tagen</span><span>jetzt</span></div>
+          <div class="small fg2" style="margin:16px 0 6px">Letzte 24 Stunden</div>
+          <div class="upstrip" style="height:24px">{% for b in up24 %}<i class="{{ b.cls }}" title="{{ b.t }} · {{ b.v|pct if b.v is not none else 'keine Requests' }} · {{ b.n }} Req"></i>{% endfor %}</div>
+          <div class="axis"><span>vor 24 h</span><span>jetzt</span></div>
+        </div>
+      </section>
+
+      <!-- Apps -->
+      <section class="msec" id="apps">
+        <div class="sec-h">{{ icon('blocks') }}<h2>Apps</h2></div>
+        <p class="sec-p">Welche Apps dieses Modell über {{ site }} nutzen (letzte 30 Tage). Erkannt über die Header <code>X-Title</code> / <code>HTTP-Referer</code> oder den User-Agent.</p>
+        <div class="card">{% for a in apps %}
+          <div class="lbrow" style="padding:12px 16px"><span class="rk">{{ loop.index }}.</span>{{ alogo(a.app_name, 24) }}<div class="grow"><b>{{ a.app_name }}</b>{% if a.url %}<div class="xs mut ell">{{ a.url }}</div>{% endif %}</div><span class="num fg2">{{ a.t|tok }} Tokens</span></div>
+        {% else %}<div class="empty">Noch keine App-Daten.</div>{% endfor %}</div>
+      </section>
+
+      <!-- Aktivität -->
+      <section class="msec" id="activity">
+        <div class="sec-h">{{ icon('trend') }}<h2>Aktivität</h2></div>
+        <p class="sec-p">Tokens pro Tag über {{ site }}, nach Provider (letzte 30 Tage).</p>
+        <div class="card pad">
+          <div class="grid g3" style="margin-bottom:14px">
+            <div class="card stat"><div class="k">Prompt-Tokens</div><div class="v">{{ act.prompt|tok }}</div></div>
+            <div class="card stat"><div class="k">Completion-Tokens</div><div class="v">{{ act.completion|tok }}</div></div>
+            <div class="card stat"><div class="k">Requests</div><div class="v">{{ act.requests|int }}</div></div>
+          </div>
+          <div class="bars" id="actbars" role="img" aria-label="Tokens pro Tag"></div>
+          <div class="axis"><span>{{ act.labels[0] }}</span><span>heute</span></div>
+          <div class="legend-row" style="margin-top:10px">{% for s in act.series %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% endfor %}</div>
+          <h3 style="margin-top:20px">Live <span class="mut xs" style="font-weight:450">laufende &amp; letzte Generierungen</span></h3>
+          <div class="tbl" style="margin-top:6px"><table><thead><tr><th>Status</th><th>Provider</th><th class="r">Tokens</th><th class="r">tok/s</th><th class="r">TTFT</th><th class="r">Dauer</th></tr></thead>
+            <tbody id="liveRows"><tr><td colspan="6" class="mut">Gerade schreibt niemand mit diesem Modell.</td></tr></tbody></table></div>
+        </div>
+      </section>
+
+      <!-- API -->
+      <section class="msec" id="api">
+        <div class="sec-h">{{ icon('terminal') }}<h2>API</h2></div>
+        <p class="sec-p">OpenAI-kompatibel unter <code>{{ base_url }}/api/v1</code> (auch <code>/v1</code>), Anthropic-kompatibel unter <code>{{ base_url }}</code>. Ein Key für beides – <a class="link" href="/settings/keys">Key erstellen</a>.</p>
+        {{ codetabs(m.slug, base_url) }}
+      </section>
+
+      <!-- FAQ -->
+      <section class="msec faq" id="faq">
+        <div class="sec-h">{{ icon('help') }}<h2>FAQ</h2></div>
+        <details><summary>{{ icon('chevr','s14') }} Was kostet {{ m.name or m.slug }}?</summary><p>{% if cheapest %}{{ cheapest.price_in|pm }} pro 1 Mio. Input-Tokens und {{ cheapest.price_out|pm }} pro 1 Mio. Output-Tokens bei {{ cheapest.plabel or cheapest.pname }}, dem Provider, an den ein typischer Request geht (günstigster inklusive Cache).{% endif %} Abgerechnet wird über deinen monatlichen Zugang – der Verbrauch steht unter <a class="link" href="/settings/activity">Aktivität</a>.</p></details>
+        <details><summary>{{ icon('chevr','s14') }} Wie groß ist das Kontextfenster?</summary><p>Bis zu {{ ctx|ctxs }} Tokens Kontext{% if max_out %}, maximal {{ max_out|ctxs }} Tokens Output{% endif %}.</p></details>
+        <details><summary>{{ icon('chevr','s14') }} Welche Provider bieten das Modell an?</summary><p>{% for t in table %}{{ t.r.plabel or t.r.pname }}{{ ', ' if not loop.last }}{% endfor %}. Fällt einer aus, wird automatisch auf den nächsten ausgewichen.</p></details>
+        <details><summary>{{ icon('chevr','s14') }} Wie nutze ich das Modell mit Claude Code / Cursor / LibreChat?</summary><p>Base-URL <code>{{ base_url }}</code> (Anthropic) bzw. <code>{{ base_url }}/api/v1</code> (OpenAI) und deinen <code>sk-lr-…</code>-Key eintragen, Modell-ID <code>{{ m.slug }}</code>.</p></details>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="foot"><div class="in"><span>© {{ now_month[:4] }} {{ site }}</span><span><a href="/models">Alle Modelle</a></span></div></footer>
+<script type="application/json" id="model-data">{{ {"slug": m.slug, "pct": pct, "act": act}|tojson }}</script>
+{% endblock %}

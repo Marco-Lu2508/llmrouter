@@ -1,0 +1,50 @@
+{% extends "settings/_layout.html" %}
+{% import "ext/gateway_extra/_gm.html" as gm with context %}
+{% block stitle %}Guardrails{% endblock %}
+{% block settings %}
+<h1>Guardrails</h1>
+<p class="lead">Schutz für deine Requests: sensible Daten (E-Mail, Telefon, IBAN, Kreditkarte, IP, API-Keys) werden maskiert oder der Request wird blockiert, bevor er einen Anbieter erreicht. Du kannst die Vorgaben des Admins nur <b>verschärfen</b> – lockern geht nicht.</p>
+
+<h2>Dein Account</h2>
+<div class="card pad">
+  <div class="small" style="margin-bottom:10px">Vorgabe des Admins: {{ gm.effpills(parent) }}</div>
+  {% if mine and mine.by_admin %}
+    <div class="flash" style="margin:0">Für deinen Account hat der Admin eigene Guardrails festgelegt: <b>{{ summary(mine.cfg) }}</b>. Du kannst sie pro Key verschärfen.</div>
+  {% else %}
+  <form method="post" action="/settings/guardrails/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ me_scope }}">
+    {{ gm.grfields(mine.cfg if mine else {}, inherit=True, parent=parent, uid='me') }}
+    <div class="row" style="gap:8px;margin-top:12px"><button class="btn pri" type="submit">Speichern</button></div>
+  </form>
+  {% if mine %}<form method="post" action="/settings/guardrails/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ me_scope }}"><button class="btn sm" type="submit">Eigene Einstellungen entfernen</button></form>{% endif %}
+  {% endif %}
+  <div class="small" style="margin-top:12px">Wirksam für deinen Account: {{ gm.effpills(eff) }}</div>
+</div>
+
+<h2>Pro Key</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Key</th><th>Wirksam</th><th></th></tr></thead><tbody>
+{% for x in krows %}
+<tr><td><b>{{ x.k.name or x.k.prefix }}</b><div class="xs mut mono">{{ x.k.prefix }}</div></td>
+  <td>{{ gm.effpills(x.eff) }}</td>
+  <td class="r" style="white-space:nowrap">
+    {% if x.raw and x.raw.by_admin %}<span class="pill acc" title="{{ summary(x.raw.cfg) }}">vom Admin festgelegt</span>
+    {% else %}
+    <button class="btn sm" type="button" data-open-dialog="kg{{ x.k.id }}">Bearbeiten</button>
+    {% if x.raw %}<form class="inline" method="post" action="/settings/guardrails/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ x.scope }}"><button class="btn sm" type="submit">Zurücksetzen</button></form>{% endif %}
+    <dialog id="kg{{ x.k.id }}" class="dlg" style="width:min(680px,94vw);text-align:left">
+      <form method="post" action="/settings/guardrails/save">
+        <div class="dlg-h"><b>Key „{{ x.k.name or x.k.prefix }}“</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ x.scope }}">
+        {{ gm.grfields(x.raw.cfg if x.raw else {}, inherit=True, parent=x.parent, uid='k' ~ x.k.id) }}
+        <p class="xs mut">Wählst du etwas Lockereres als oben (z. B. „aus“, wo „blockieren“ gilt), bleibt die strengere Vorgabe.</p>
+        <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+      </form></dialog>
+    {% endif %}
+  </td></tr>
+{% else %}<tr><td colspan="3" class="mut">Noch keine Keys.</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2>Statistik</h2>
+{{ gm.stattbl(stats) }}
+<p class="small mut" style="margin-top:8px">Maskiert wird zu <code>[EMAIL]</code>, <code>[TELEFON]</code>, <code>[IBAN]</code>, <code>[KARTE]</code>, <code>[IP]</code>, <code>[SECRET]</code>. Bilder, Audio und Dateien bleiben unangetastet. Ein blockierter Request kostet nichts und antwortet mit <code>400</code> (<code>type: guardrail</code>).</p>
+{% endblock %}

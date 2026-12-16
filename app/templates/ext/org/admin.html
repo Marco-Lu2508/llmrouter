@@ -1,0 +1,167 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Organisation{% endblock %}
+{% block admincontent %}
+<script src="{{ asset('ext/org.js') }}" defer></script>
+<p class="mut" style="margin-top:-8px">Abteilungen, Rollen und Gruppen-Zuordnungen. Kostenansichten mit Geltungsbereich stehen unter <a class="link" href="/org">Organisation</a>.</p>
+
+<h2 style="margin-top:32px">Einstellungen</h2>
+<form method="post" action="/admin/org/settings" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="chk"><input type="checkbox" name="org_user_detail" value="1" {{ 'checked' if org_user_detail }}> Einzelauswertung für Abteilungsleitungen erlauben (Personen-Kosten sehen)</label>
+  <p class="small mut" style="margin:8px 0 0">Aus = Abteilungs-Admins und Zuschauer sehen nur Summen je Abteilung, keine Kosten einzelner Personen (Datenschutz/Betriebsrat). Admins und Finanzen sehen weiterhin alles.</p>
+  <div style="margin-top:12px;max-width:320px"><label for="org-min">Mindestgröße für Auswertungen (nur wenn Einzelauswertung aus)</label><input id="org-min" name="org_min_group" type="number" min="0" max="1000" value="{{ org_min_group }}"></div>
+  <p class="small mut" style="margin:6px 0 0">Abteilungen mit weniger Personen zeigen keine Zahlen – sonst wäre die Abteilungssumme die Kosten einer einzelnen Person. 0 oder 1 = keine Schwelle.</p>
+  <button class="btn" type="submit" style="margin-top:12px">Speichern</button>
+</form>
+
+<h2 style="margin-top:32px">Abteilungen</h2>
+<form method="post" action="/admin/org/depts" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h3 style="margin-top:0">Neue Abteilung</h3>
+  <div class="fields">
+    <div><label for="nd-name">Name</label><input id="nd-name" name="name" required maxlength="80"></div>
+    <div><label for="nd-parent">Übergeordnet</label><select id="nd-parent" name="parent_id"><option value="">– keine (oberste Ebene) –</option>{% for p in depts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="nd-cc">Kostenstelle</label><input id="nd-cc" name="cost_center" maxlength="40"></div>
+  </div>
+  <button class="btn pri" type="submit" style="margin-top:12px">Anlegen</button>
+</form>
+
+{% for t in tree %}{% set d = t.d %}
+<div class="card pad" style="margin-top:16px;{% if t.depth %}margin-left:{{ t.depth * 24 }}px{% endif %}">
+  <div class="row between wrap" style="gap:8px">
+    <div><b>{{ d.name }}</b>
+      {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}
+      <span class="small mut">{{ t.members|length }} Mitglieder (diese Abteilung) · {{ t.cost|usd }} · {{ t.tokens|short }} Tokens · {{ t.requests|int }} Requests {{ now_month|month }}</span>
+      {% if d.monthly_cost_limit %}<div class="small mut">Budget {{ d.monthly_cost_limit|usd }}/Monat{% if d.monthly_token_limit %} · {{ d.monthly_token_limit|short }} Tokens{% endif %} · Warnung ab {{ d.budget_warn_pct or 80 }} %</div>{% elif d.monthly_token_limit %}<div class="small mut">Token-Budget {{ d.monthly_token_limit|short }}/Monat · Warnung ab {{ d.budget_warn_pct or 80 }} %</div>{% endif %}
+      {% if d.required_geo %}<div class="small mut">Datenresidenz: nur {{ d.required_geo|upper }}</div>{% endif %}
+    </div>
+    <a class="btn sm" href="/org/d/{{ d.id }}">Kosten öffnen</a>
+  </div>
+  <div style="margin-top:10px">
+    {% for m in t.members %}
+    <form class="inline" method="post" action="/admin/org/depts/{{ d.id }}/members/remove" style="margin:0 4px 4px 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ m.id }}">
+      <button class="btn sm" type="submit" data-confirm="„{{ m.email }}“ aus dieser Abteilung entfernen?" title="Entfernen">{{ m.name or m.email }} ✕</button>
+    </form>
+    {% else %}<span class="mut small">Keine Mitglieder direkt in dieser Abteilung.</span>{% endfor %}
+  </div>
+  <form method="post" action="/admin/org/depts/{{ d.id }}/members" class="row wrap" style="gap:8px;align-items:flex-end;margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><label for="add-{{ d.id }}">Nutzer hinzufügen (E-Mail-Auswahl)</label>
+      <select id="add-{{ d.id }}" name="user_id"><option value="">– wählen oder E-Mail unten –</option>{% for x in users %}<option value="{{ x.id }}">{{ x.email }}</option>{% endfor %}</select></div>
+    <div><label for="addem-{{ d.id }}">oder E-Mail</label><input id="addem-{{ d.id }}" name="email" type="email" placeholder="name@firma.de"></div>
+    <button class="btn sm" type="submit">Hinzufügen</button>
+  </form>
+  <details style="margin-top:12px">
+    <summary class="small">Bearbeiten / Budget / Modell-Regeln</summary>
+    <form method="post" action="/admin/org/depts/{{ d.id }}" style="margin-top:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="fields">
+        <div><label>Name</label><input name="name" required maxlength="80" value="{{ d.name }}"></div>
+        <div><label>Übergeordnet</label><select name="parent_id"><option value="">– keine (oberste Ebene) –</option>{% for p in depts %}{% if p.id != d.id %}<option value="{{ p.id }}" {{ 'selected' if d.parent_id == p.id }}>{{ p.name }}</option>{% endif %}{% endfor %}</select></div>
+        <div><label>Kostenstelle</label><input name="cost_center" maxlength="40" value="{{ d.cost_center or '' }}"></div>
+        <div><label>Kosten-Limit $ / Monat (leer = ∞)</label><input name="monthly_cost_limit" inputmode="decimal" value="{{ d.monthly_cost_limit or '' }}"></div>
+        <div><label>Token-Limit / Monat (leer = ∞)</label><input name="monthly_token_limit" inputmode="numeric" value="{{ d.monthly_token_limit or '' }}"></div>
+        <div><label>Warnschwelle (%)</label><input name="budget_warn_pct" type="number" min="1" max="100" value="{{ d.budget_warn_pct or 80 }}"></div>
+        <div><label>Datenresidenz-Pflicht <span class="xs mut">(gilt für Unterabteilungen mit)</span></label><select name="required_geo"><option value="">– keine –</option>{% for gv, gl in [('eu','EU'),('us','US'),('apac','APAC'),('uk','UK'),('ch','CH')] %}<option value="{{ gv }}" {{ 'selected' if d.required_geo == gv }}>{{ gl }}</option>{% endfor %}</select></div>
+        <div><label>Keys selbst anlegen <span class="xs mut">(leer = erben)</span></label><select name="keys_self_service_dept"><option value="" {{ 'selected' if not d.keys_self_service }}>erben</option><option value="1" {{ 'selected' if d.keys_self_service == '1' }}>erlauben</option><option value="0" {{ 'selected' if d.keys_self_service == '0' }}>verbieten</option></select></div>
+        <div><label>Max. Keys pro Nutzer <span class="xs mut">(leer = erben)</span></label><input name="max_keys_dept" inputmode="numeric" value="{{ d.max_keys_per_user or '' }}"></div>
+      </div>
+      <div style="margin-top:16px">
+        <label for="da-allow-{{ d.id }}">Nur diese Modelle <span class="xs mut">(leer = alle; mit Ober-Abteilungen gilt die Schnittmenge)</span></label>
+        {% set dal = (d.allowed_models|fromjson) if d.allowed_models else [] %}
+        <select id="da-allow-{{ d.id }}" name="allowed_models" multiple size="6">
+          {% for mo in all_models %}<option value="{{ mo.slug }}" {{ 'selected' if mo.slug in dal }}>{{ mo.slug }}</option>{% endfor %}
+        </select>
+        <div style="margin-top:12px"><label for="da-allowt-{{ d.id }}">Freigabe-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span></label><textarea id="da-allowt-{{ d.id }}" name="allowed_models_text" rows="3" style="width:100%" placeholder="anthropic/*">{{ (d.allowed_models|fromjson|join('\n')) if d.allowed_models else '' }}</textarea></div>
+        <label for="da-block-{{ d.id }}" style="margin-top:16px">Gesperrte Modelle <span class="xs mut">(gilt auch für Unterabteilungen)</span></label>
+        {% set dbl = (d.blocked_models|fromjson) if d.blocked_models else [] %}
+        <select id="da-block-{{ d.id }}" name="blocked_models" multiple size="6">
+          {% for mo in all_models %}<option value="{{ mo.slug }}" {{ 'selected' if mo.slug in dbl }}>{{ mo.slug }}</option>{% endfor %}
+        </select>
+        <div style="margin-top:12px"><label for="da-blockt-{{ d.id }}">Sperr-Muster <span class="xs mut">(eins pro Zeile)</span></label><textarea id="da-blockt-{{ d.id }}" name="blocked_models_text" rows="3" style="width:100%" placeholder="openai/gpt-*">{{ (d.blocked_models|fromjson|join('\n')) if d.blocked_models else '' }}</textarea></div>
+        <label style="margin-top:16px">Erlaubte Service-Tiers <span class="xs mut">(Standard immer; fehlt = keine Einschränkung; Admins dürfen alle)</span></label>
+        {% set dt = (d.allowed_tiers|fromjson) if d.allowed_tiers else [] %}
+        <div class="row" style="gap:16px;margin-bottom:4px">
+          <label class="chk"><input type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in dt }}> Flex</label>
+          <label class="chk"><input type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in dt }}> Fast / Priority</label>
+          <label class="chk"><input type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in dt }}> Ultrafast</label>
+          <input type="hidden" name="allowed_tiers_marker" value="1">
+        </div>
+      </div>
+      <button class="btn sm pri" type="submit" style="margin-top:10px">Speichern</button>
+    </form>
+  </details>
+  <form method="post" action="/admin/org/depts/{{ d.id }}/delete" data-confirm="Abteilung „{{ d.name }}“ wirklich löschen? Mitglieder verlieren die Zuordnung, Unterabteilungen rücken eine Ebene hoch." style="margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Abteilung löschen</button>
+  </form>
+</div>
+{% else %}
+<div class="card pad mut" style="margin-top:16px">Noch keine Abteilungen.</div>
+{% endfor %}
+
+<h2 style="margin-top:32px">Abteilungsrollen</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Nutzer</th><th>Abteilung</th><th>Rolle</th><th>Herkunft</th><th><span class="sr">Aktion</span></th></tr></thead><tbody>
+{% for r in dept_roles %}
+<tr><td>{{ r.uname or r.email }}<div class="small mut">{{ r.email }}</div></td><td>{{ r.dname }}</td>
+<td>{% if r.role == 'manager' %}<span class="pill acc">Abteilungs-Admin</span>{% else %}<span class="pill">Kosten ansehen</span>{% endif %}</td>
+<td>{% if r.source == 'manual' %}<span class="pill">manuell</span>{% else %}<span class="pill">aus IdP</span>{% endif %}</td>
+<td class="num">{% if r.source == 'manual' %}<form class="inline" method="post" action="/admin/org/roles/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ r.user_id }}"><input type="hidden" name="department_id" value="{{ r.department_id }}"><input type="hidden" name="role" value="{{ r.role }}"><button class="btn sm danger" type="submit" data-confirm="Rolle wirklich entfernen?">Entfernen</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">Keine Abteilungsrollen.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/admin/org/roles" class="card pad" style="margin-top:16px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h3 style="margin-top:0">Rolle vergeben</h3>
+  <div class="fields">
+    <div><label for="dr-user">Nutzer</label><select id="dr-user" name="user_id" required><option value="">– wählen –</option>{% for x in users %}<option value="{{ x.id }}">{{ x.email }}</option>{% endfor %}</select></div>
+    <div><label for="dr-dept">Abteilung</label><select id="dr-dept" name="department_id" required><option value="">– wählen –</option>{% for p in depts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="dr-role">Rolle</label><select id="dr-role" name="role">{% for o in dept_role_opts %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</select></div>
+  </div>
+  <p class="small mut" style="margin:8px 0 0">Gilt auch für alle Unterabteilungen. Nur hier manuell vergebene Rollen lassen sich hier entfernen – Rollen aus einem Identitätsanbieter („aus IdP“) werden über dessen Gruppen gesteuert.</p>
+  <button class="btn pri" type="submit" style="margin-top:12px">Vergeben</button>
+</form>
+
+<h2 id="maps" style="margin-top:32px">Gruppen-Zuordnungen</h2>
+<p class="lead">Gruppen aus einem Identitätsanbieter werden bei der Anmeldung auf Abteilungen, Rollen und Teams abgebildet. Vergleich ohne Groß/Klein, `*` am Ende heißt „beginnt mit“. Bei mehreren Treffern gewinnt die höchste Priorität.</p>
+<div class="card pad">
+  <h3 style="margin-top:0">Was als Gruppe eingetragen wird</h3>
+  <ul class="small" style="margin:0;padding-left:18px">
+    <li><b>Microsoft Entra ID:</b> Gruppen-Objekt-IDs (aus dem Claim „groups“; bei Überlauf aus Microsoft Graph).</li>
+    <li><b>LDAP / Active Directory:</b> DN der Gruppe (z. B. <span class="mono">CN=LLM,OU=Gruppen,DC=firma,DC=local</span>) oder CN-Name (z. B. <span class="mono">LLM</span>) – je nachdem, was der Anbieter liefert.</li>
+    <li><b>Organisationseinheiten (OU):</b> DN einer OU gilt für alle Nutzer darunter, auch in Unter-OUs (z. B. <span class="mono">OU=Vertrieb,OU=Firma,DC=firma,DC=local</span>). OU-DNs erscheinen unten als „OU: …“.</li>
+    <li><b>Authentik / Keycloak / Okta:</b> Gruppennamen, wie sie im Claim stehen.</li>
+  </ul>
+  {% if recent_groups %}
+  <h3 style="margin-top:20px">Zuletzt gelieferte Gruppen</h3>
+  <p class="small mut" style="margin-top:0">Aus den letzten Anmeldungen (häufigste zuerst). Anklicken übernimmt den Wert in das Formular unten.</p>
+  <div class="row wrap" style="gap:6px">{% for g in recent_groups %}<button type="button" class="pill mono" data-group-fill="{{ g.name }}" data-idp="{{ g.idp_id }}" title="Ins Formular übernehmen">{% if g.name.startswith('ou=') %}OU: {% endif %}{{ g.name }} · {{ g.count }}</button>{% endfor %}</div>
+  {% endif %}
+</div>
+
+<div class="tbl-card tbl" style="margin-top:16px"><table><thead><tr><th>Gruppe</th><th>Anbieter</th><th>Ziel-Abteilung</th><th>Rolle</th><th>Team</th><th class="num">Prio</th><th>Notiz</th><th><span class="sr">Aktion</span></th></tr></thead><tbody>
+{% for m in maps %}
+<tr><td class="mono small">{{ m.ext_group }}</td><td class="small">{{ m.idp_label or 'alle Anbieter' }}{% if m.idp_preset %}<div class="xs mut">{{ m.idp_preset }}</div>{% endif %}</td><td>{{ m.dname or '–' }}</td>
+<td class="small">{% if m.role == 'dept_manager' %}Abteilungs-Admin{% elif m.role == 'dept_viewer' %}Kosten ansehen{% elif m.role == 'finance' %}Finanzen{% elif m.role == 'admin' %}Admin{% else %}Mitglied der Abteilung{% endif %}</td>
+<td class="small">{% if m.team_id %}{{ m.tname or m.team_id }} ({{ m.team_role or 'member' }}){% else %}–{% endif %}</td>
+<td class="num">{{ m.priority }}</td><td class="small mut">{{ m.note or '' }}</td>
+<td class="num"><form class="inline" method="post" action="/admin/org/maps/{{ m.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit" data-confirm="Diese Zuordnung wirklich löschen?">Löschen</button></form></td></tr>
+{% else %}<tr><td colspan="8" class="mut">Keine Gruppen-Zuordnungen.</td></tr>{% endfor %}
+</tbody></table></div>
+
+<form method="post" action="/admin/org/maps" class="card pad" style="margin-top:16px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h3 style="margin-top:0">Neue Zuordnung</h3>
+  <div class="fields">
+    <div><label for="map-idp">Identitätsanbieter</label><select id="map-idp" name="idp_id"><option value="">alle Anbieter</option>{% for i in idps %}<option value="{{ i.id }}">{{ i.label }} ({{ i.kind }}/{{ i.preset }})</option>{% endfor %}</select></div>
+    <div><label for="map-group">Gruppe oder OU (Name, DN oder Objekt-ID)</label><input id="map-group" name="ext_group" required maxlength="500" placeholder="z. B. CN=GG-Vertrieb,OU=Gruppen,DC=firma,DC=local oder OU=Vertrieb,OU=Firma,DC=firma,DC=local"></div>
+    <div><label for="map-dept">Ziel-Abteilung</label><select id="map-dept" name="department_id"><option value="">– keine –</option>{% for p in depts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="map-role">Rolle</label><select id="map-role" name="role">{% for o in map_roles %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</select></div>
+    <div><label for="map-team">Team (optional)</label><select id="map-team" name="team_id"><option value="">– kein Team –</option>{% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></div>
+    <div><label for="map-trole">Team-Rolle</label><select id="map-trole" name="team_role"><option value="member">Mitglied</option><option value="admin">Admin</option><option value="owner">Owner</option></select></div>
+    <div><label for="map-prio">Priorität</label><input id="map-prio" name="priority" type="number" value="0" min="-1000" max="1000"></div>
+    <div><label for="map-note">Notiz</label><input id="map-note" name="note" maxlength="200"></div>
+  </div>
+  <p class="small mut" style="margin:8px 0 0">Abteilung: die passende Zuordnung mit der höchsten Priorität gilt. Rollen: die höchste Rolle aller passenden Zuordnungen gilt. Admin, Finanzen sowie Team-Owner/-Admin lassen sich nur für einen bestimmten Identitätsanbieter vergeben.</p>
+  <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+</form>
+{% endblock %}

@@ -1,0 +1,26 @@
+# Build-Kontext minimal halten: für das Rust-Image werden nur Cargo.*, build.rs, src/, app/static, app/templates gebraucht
+.git
+.github/
+.gitignore
+.hermes
+.env
+.env.*
+data/
+target/
+tests/
+deploy/
+design-system/
+docs/
+*.md
+*.log
+.build*
+.clippy.log
+.test-*
+.pytest_cache/
+__pycache__/
+*.pyc
+app/**/*.py
+requirements.txt
+constraints.txt
+Dockerfile
+docker-compose.yml

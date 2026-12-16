@@ -1,0 +1,62 @@
+{% extends "ext/org/_layout.html" %}
+{% block orgcontent %}
+<p style="margin-top:0"><a class="link" href="/org?m={{ month }}">← Organisation</a>{% if dept %} · <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}</p>
+<div class="row between wrap" style="gap:12px">
+  <div>
+    <h1 style="margin:0">{{ x.name or x.email }}</h1>
+    <div class="mut">{{ x.email }}{% if dept %} · Abteilung <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}{% if x.role == 'finance' %} · <span class="pill acc">Finanzen</span>{% elif x.role == 'admin' %} · <span class="pill acc">Admin</span>{% endif %}</div>
+  </div>
+  <form method="get" action="/org/u/{{ x.id }}" class="row" style="gap:8px;align-items:flex-end">
+    <div><label for="om">Monat</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
+    <a class="btn" href="/org/u/{{ x.id }}?m={{ prev_m }}">← Vormonat</a>
+    <a class="btn" href="/org/u/{{ x.id }}?m={{ next_m }}">Folgemonat →</a>
+  </form>
+</div>
+
+<div class="grid g3" style="margin-top:20px">
+  <div class="card stat"><div class="k">Kosten {{ month|month }}</div><div class="v">{{ cost|usd }}</div></div>
+  <div class="card stat"><div class="k">Requests</div><div class="v">{{ requests|int }}</div></div>
+  <div class="card stat"><div class="k">Tokens</div><div class="v">{{ tokens|short }}</div></div>
+</div>
+
+<h2 style="margin-top:32px">Limits</h2>
+{% if can_manage %}
+<form method="post" action="/org/u/{{ x.id }}/limits" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
+  <div class="fields">
+    <div><label for="lcl">Kosten-Limit $ / Monat (leer = kein Limit)</label><input id="lcl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
+    <div><label for="ltl">Token-Limit / Monat (leer = kein Limit)</label><input id="ltl" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
+  </div>
+  <button class="btn pri" type="submit" style="margin-top:12px">Limits speichern</button>
+</form>
+{% else %}
+<div class="card pad mut">Kosten-Limit: {{ x.monthly_cost_limit|usd if x.monthly_cost_limit else 'kein Limit' }} · Token-Limit: {{ x.monthly_token_limit|short if x.monthly_token_limit else 'kein Limit' }}</div>
+{% endif %}
+
+<h2 style="margin-top:32px">Monatsverlauf</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Monat</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+{% for s in series|reverse %}<tr{% if s.m == month %} style="font-weight:600"{% endif %}><td>{{ s.m|month }}</td><td class="num">{{ s.requests|int }}</td><td class="num">{{ s.tokens|short }}</td><td class="num">{{ s.cost|usd }}</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2 style="margin-top:32px">Modelle {{ month|month }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Modell</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">Kosten</th></tr></thead><tbody>
+{% for r in models %}<tr><td class="mono small">{{ r.model }}</td><td class="num">{{ r.n|int }}</td><td class="num">{{ (r.pt + r.ct)|short }}</td><td class="num">{{ r.pt|short }}</td><td class="num">{{ r.ct|short }}</td><td class="num">{{ r.c|usd }}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">Keine Daten in diesem Monat.</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2 style="margin-top:32px">API-Keys</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Name</th><th>Key</th><th>Zuletzt</th><th>Status</th><th><span class="sr">Aktion</span></th></tr></thead><tbody>
+{% for k in keys %}
+<tr><td>{{ k.name or '–' }}</td><td class="mono small">{{ k.prefix }}</td><td class="small">{{ k.last_used_at|ago if k.last_used_at else '–' }}</td>
+<td>{% if not k.active %}<span class="pill">aus</span>{% elif k.org_disabled %}<span class="pill bad">von Leitung gesperrt</span>{% else %}<span class="pill ok">aktiv</span>{% endif %}</td>
+<td class="num">{% if can_manage %}<form class="inline" method="post" action="/org/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}"><button class="btn sm" type="submit" data-confirm="{{ 'Key wirklich entsperren?' if k.org_disabled else 'Key wirklich sperren? Er hört sofort auf zu funktionieren.' }}">{{ 'Entsperren' if k.org_disabled else 'Sperren' }}</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">Keine Keys.</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2 style="margin-top:32px">Letzte Requests</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Modell</th><th class="num">Kosten</th><th>Status</th></tr></thead><tbody>
+{% for r in recent %}<tr><td class="small">{{ r.ts|ts }}</td><td class="mono small">{{ r.model }}</td><td class="num">{{ r.cost|usd }}</td><td>{% if r.status and r.status < 400 %}<span class="pill ok">{{ r.status }}</span>{% else %}<span class="pill bad">{{ r.status or '–' }}</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="mut">Noch keine Requests.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="xs mut" style="margin-top:8px">Request-Inhalte werden hier nicht gezeigt – nur Zeitpunkt, Modell, Kosten und Status.</p>
+{% endblock %}

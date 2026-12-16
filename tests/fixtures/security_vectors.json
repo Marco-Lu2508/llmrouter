@@ -1,0 +1,15 @@
+{
+ "enc_plain": "sk-test-ü-12345",
+ "enc_token": "gAAAAABrE5fAAwP_XbYVw-XglibrHLjqsQY6p1lSZETcrLVQObwy0GbWm1rGTd2QiveQ7Nulrf29RxUiZvwFRFD0wR5r3bLBfO0V-ENZwt14NygjQk8qK1o=",
+ "pw_plain": "geheim1234äö",
+ "pw_hash": "scrypt$da9d1760ae2801ad157178596f48c26c$ab2bcd1f299b471cbe1f2e5d2c4022e8da7200b019015d50e59d25fd9f4a1455cd10caf70e7119869c6b16577ac1d063cbcc89f0f8464e6cbbda060eae98f349",
+ "key": "sk-lr-v1-abababababababababababababababababababababababababababababababab",
+ "key_hash": "d6b37f419193e2fa1518cb0c7f774730d3589ac4c712de44e26162bbf7aea6b4",
+ "hint": "…abab",
+ "pw_hash_arg": "scrypt$00000000000000000000000000000000$x",
+ "pwv": "31036534e4a78421",
+ "session_ok": "42|4102444800|csrfTOKEN123|31036534e4a78421.9f5be175e936ba3ba4abf6daf2cbf0ab44f12063e551c96ec3887b77a92057f8",
+ "session_expired": "42|1000|csrf|31036534e4a78421.ba4399e7eb5425cf7b6545f1f9f7397ffa5fd9efd048f144cb88813e61bf56c9",
+ "session_bad": "42|4102444800|csrfTOKEN123|31036534e4a78421.9f5be175e936ba3ba4abf6daf2cbf0ab44f12063e551c96ec3887b77a92057f0",
+ "pwv_session": "31036534e4a78421"
+}

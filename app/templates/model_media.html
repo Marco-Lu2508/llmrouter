@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ m.name or m.slug }} – API, Provider & Preise · {{ site }}{% endblock %}
+{% block body %}
+{% set kl = kind_label(kind) %}
+<main id="main" class="page">
+  <div class="mhead">
+    <div style="min-width:0">
+      <div class="row" style="gap:10px">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
+      <div class="slugline">
+        <span><a class="u" href="/models?author={{ m.author }}">{{ m.slug.split('/')[0] }}</a>/{{ m.slug.split('/', 1)[1] }}</span>
+        <button class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="Slug kopieren" title="Slug kopieren">{{ icon('copy','s14') }}</button>
+        <span class="pill acc">{{ kl }}</span>
+        {% if blocked %}<span class="pill bad">für deinen Account nicht freigegeben</span>{% endif %}
+      </div>
+    </div>
+    <div class="row">
+      <a class="btn" href="#api">{{ icon('code') }} API</a>
+      {% if kind != 'embeddings' %}<a class="btn pri" href="/playground?kind={{ kind }}&model={{ m.slug }}">{{ icon('flask') }} Im Playground testen</a>{% endif %}
+    </div>
+  </div>
+  {% if m.description %}
+  <div class="clamp"><div class="txt">{{ m.description|desc }}</div>
+    <button type="button" data-showmore><span>Mehr anzeigen</span> {{ icon('chev','s14') }}</button></div>
+  {% endif %}
+
+  <div class="grid g4" style="margin-top:24px">
+    <div class="card stat"><div class="k">Modalitäten</div><div class="v">{% for mm in (m.input_modalities or 'text').split(',')|sortmods %}{{ modchip(mm) }}{% endfor %}<span class="mut">→</span>{{ modchip({'speech':'audio','transcription':'text','rerank':'text','embeddings':'text'}.get(kind, kind)) }}</div></div>
+    <div class="card stat"><div class="k">Preis ab</div><div class="v">{% if head[0] is not none %}{{ head[0]|mprice }}<small>/ {{ head[1] }}</small>{% else %}<span class="small">nach Verbrauch</span>{% endif %}</div></div>
+    <div class="card stat"><div class="k">Anbieter</div><div class="v">{{ routes|length }}</div></div>
+    <div class="card stat"><div class="k">Requests (7 Tage)</div><div class="v">{{ week.n }}</div></div>
+  </div>
+  <hr class="sep">
+
+  <section class="msec" id="providers">
+    <div class="sec-h">{{ icon('server') }}<h2>Anbieter &amp; Preise</h2></div>
+    <p class="sec-p">{{ site }} nimmt den Anbieter, bei dem dein Request am wenigsten kostet, und weicht bei Fehlern auf den nächsten aus. Abgerechnet wird der tatsächliche Verbrauch zu den Preisen unten (Anbieterpreis inkl. Gebühr). Fehlgeschlagene Bilder und Videos kosten nichts.</p>
+    {% for r in routes %}{% set mp = media_pricing(r) %}
+    <div class="card pad" style="margin-bottom:10px">
+      <div class="row between wrap" style="gap:8px">
+        <div class="row" style="gap:8px">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% if r.quant %}<span class="pill">{{ r.quant }}</span>{% endif %}{% if loop.first and routes|length > 1 %}<span class="pill ok">bevorzugt</span>{% endif %}</div>
+        <div class="xs mut">{% if r.or_uptime is not none %}Uptime {{ (r.or_uptime / 100)|pct }}<sup> OR</sup>{% endif %}</div>
+      </div>
+      <div class="tbl-card tbl" style="margin-top:8px"><table class="ptiers">
+        <thead><tr><th>Position</th><th class="r">Preis</th><th>Einheit</th></tr></thead>
+        <tbody>{% for row in media_rows(mp) %}<tr><td>{{ row.label }}</td><td class="num r">{{ row.price|mprice if row.price is not none else '–' }}</td><td class="mut">{{ row.unit }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% if mp and mp.params %}<div class="xs mut" style="margin-top:8px">Parameter: {% for k, v in mp.params.items() %}{% set vals = (v['values'] if (v is mapping and 'values' in v) else (v if (v is iterable and v is not string and v is not mapping) else none)) %}<code>{{ k }}</code>{% if vals %} ({{ vals[:12]|join(', ') }}{% if vals|length > 12 %} …{% endif %}){% elif v is mapping and 'min' in v %} ({{ v['min'] if v['min'] == v['max'] else v['min'] ~ '–' ~ v['max'] }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+      {% if kind == 'video' and mp %}<div class="xs mut" style="margin-top:6px">{% if mp.durations %}Dauer: {{ mp.durations|select('gt', 0)|join(', ') }} s · {% endif %}{% if mp.resolutions %}Auflösung: {{ mp.resolutions|join(', ') }}{% endif %}{% if mp.audio %} · mit Ton möglich{% endif %}</div>{% endif %}
+    </div>
+    {% else %}<div class="card pad mut">Gerade kein Anbieter verfügbar.</div>{% endfor %}
+  </section>
+
+  <section class="msec" id="api">
+    <div class="sec-h">{{ icon('code') }}<h2>API</h2></div>
+    <p class="sec-p">OpenRouter-kompatibel unter <code>{{ base_url }}/api/v1</code> (auch <code>/v1</code>) – <a class="link" href="/settings/keys">Key erstellen</a> · <a class="link" href="/docs#media">Doku</a>.</p>
+    <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{% if kind == 'image' %}curl {{ base_url }}/api/v1/images \
+  -H "Authorization: Bearer ${{ key_env() }}" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "{{ m.slug }}", "prompt": "Ein roter Panda als Astronaut, Studiolicht"}' \
+  | jq -r '.data[0].b64_json' | base64 -d &gt; bild.png{% elif kind == 'video' %}# 1) Job starten
+curl {{ base_url }}/api/v1/videos \
+  -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
+  -d '{"model": "{{ m.slug }}", "prompt": "Kamerafahrt auf ein Neon-Schild im Regen", "duration": 5{% if routes and (media_pricing(routes[0]) or {}).resolutions %}, "resolution": "{{ (media_pricing(routes[0]) or {}).resolutions[0] }}"{% endif %}}'
+# 2) Status abfragen, bis "status": "completed"
+curl {{ base_url }}/api/v1/videos/&lt;id&gt; -H "Authorization: Bearer ${{ key_env() }}"
+# 3) Video laden
+curl {{ base_url }}/api/v1/videos/&lt;id&gt;/content -H "Authorization: Bearer ${{ key_env() }}" -o video.mp4{% elif kind == 'speech' %}curl {{ base_url }}/api/v1/audio/speech \
+  -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
+  -d '{"model": "{{ m.slug }}", "input": "Hallo von {{ site }}!", "voice": "{{ voice }}", "response_format": "mp3"}' \
+  -o sprache.mp3{% elif kind == 'transcription' %}curl {{ base_url }}/api/v1/audio/transcriptions \
+  -H "Authorization: Bearer ${{ key_env() }}" \
+  -F model={{ m.slug }} -F file=@aufnahme.mp3{% elif kind == 'rerank' %}curl {{ base_url }}/api/v1/rerank \
+  -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
+  -d '{"model": "{{ m.slug }}", "query": "Reverse Proxy einrichten", "documents": ["Caddy konfigurieren", "Pizza backen"]}'{% else %}curl {{ base_url }}/api/v1/embeddings \
+  -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
+  -d '{"model": "{{ m.slug }}", "input": "Hallo Welt"}'{% endif %}</code></pre></div>
+  </section>
+</main>
+{% endblock %}

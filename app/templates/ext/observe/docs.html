@@ -1,0 +1,56 @@
+    <section class="msec" id="monitoring"><h2>Monitoring &amp; Logging</h2>
+      <p class="fg2">Für Admins: {{ site }} liefert Kennzahlen für Prometheus/Grafana und kann jeden Request als Metadaten-Ereignis an einen Webhook, an Langfuse oder an einen OpenTelemetry-Collector schicken. Eingerichtet wird alles unter <b>Admin → Monitoring</b>.</p>
+
+      <h3>Was exportiert wird – und was nicht</h3>
+      <div class="tbl-card"><table><tbody>
+        <tr><td style="width:200px"><b>Gesendet</b></td><td>Modell, Provider, Upstream-Modell, API-Format, Tokens (Input inkl. Cache-Read/-Write, Output, Reasoning), Kosten in $, HTTP-Status, Fehlertext (gekürzt), Latenz, Zeit bis zum ersten Token, tok/s, Stream ja/nein, Finish-Reason, App-Name, Routing-Grund und -Notiz, Service-Tier, Generation-ID, Key-ID</td></tr>
+        <tr><td><b>Nie gesendet</b></td><td>Prompts, Antworten, Tool-Argumente, Bilder – sie liegen beim Export gar nicht vor</td></tr>
+        <tr><td><b>Nutzer</b></td><td>nur die numerische Nutzer-ID; die E-Mail-Adresse nur, wenn der Admin den Schalter „E-Mail statt Nutzer-ID“ setzt (Standard: aus)</td></tr>
+        <tr><td><b>Zustellung</b></td><td>asynchron über eine Warteschlange je Ziel (max. 10.000 Ereignisse, Überlauf wird verworfen und gezählt), Wiederholung bei Netzfehlern, 408, 429 und 5xx mit exponentiellem Backoff (bis 6 Versuche). Ein langsames Ziel bremst keinen Request.</td></tr>
+      </tbody></table></div>
+
+      <h3>Prometheus <code>/metrics</code></h3>
+      <p class="fg2">Erst nach dem Erzeugen eines Tokens aktiv (sonst <code>404</code>). Abruf mit <code>Authorization: Bearer &lt;Token&gt;</code>, Antwort im Textformat 0.0.4, Ergebnis 12 s gecacht.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl -H "Authorization: Bearer ${{ brand_env() }}_METRICS_TOKEN" {{ base_url }}/metrics</code></pre></div>
+      <div class="tbl-card" style="margin-top:12px"><table><thead><tr><th style="width:330px">Metrik</th><th>Bedeutung</th></tr></thead><tbody>
+        <tr><td><code>llmrouter_requests_total</code></td><td>Counter je <code>model, provider, status, route_why</code> – jeder Versuch (auch Fallback) zählt einzeln</td></tr>
+        <tr><td><code>llmrouter_tokens_total</code></td><td>Counter je <code>model, type</code> = prompt | cached | cache_write | completion | reasoning (prompt enthält die Cache-Anteile, reasoning ist Teil von completion)</td></tr>
+        <tr><td><code>llmrouter_cost_usd_total</code></td><td>Counter der abgerechneten Kosten (API-Preise, ohne manuelle Buchungen) je <code>model, provider</code></td></tr>
+        <tr><td><code>llmrouter_request_latency_seconds</code></td><td>Histogram der Gesamtdauer erfolgreicher Requests (Status &lt; 400) je <code>model</code>, Buckets 0,25 … 120 s</td></tr>
+        <tr><td><code>llmrouter_ttft_seconds</code></td><td>Histogram der Zeit bis zum ersten Token (Streams) je <code>model</code>, Buckets 0,1 … 60 s</td></tr>
+        <tr><td><code>llmrouter_inflight_requests</code></td><td>Gauge laufender Requests je <code>user</code> (Nutzer-ID, nie E-Mail)</td></tr>
+        <tr><td><code>llmrouter_route_uptime_ratio</code>, <code>llmrouter_route_tps</code>, <code>llmrouter_route_latency_seconds</code>, <code>llmrouter_route_requests_24h</code></td><td>Gauges je Route (<code>model, provider, route_id</code>) aus den letzten 24 h – dieselben Werte wie auf der Modellseite, nur Routen mit Traffic (max. 100)</td></tr>
+        <tr><td><code>llmrouter_users_total</code>, <code>llmrouter_keys_active</code></td><td>Anzahl Accounts bzw. aktiver, nicht abgelaufener API-Keys</td></tr>
+        <tr><td><code>llmrouter_build_info{version}</code></td><td>immer 1, Label = Version</td></tr>
+        <tr><td><code>llmrouter_export_events_total</code>, <code>llmrouter_export_queue_length</code></td><td>Export je <code>target</code> (webhook | langfuse | otel): sent | failed | dropped seit Prozessstart, wartende Ereignisse</td></tr>
+      </tbody></table></div>
+      <p class="fg2 small">Die Counter und Histogramme werden aus Summen der Datenbank gebildet, nicht im Speicher gezählt – sie laufen über Neustarts monoton weiter, und Perzentile lassen sich mit <code>histogram_quantile(0.95, sum by (le) (rate(llmrouter_request_latency_seconds_bucket[5m])))</code> für jeden Zeitraum berechnen (echtes Histogram über alle Daten statt einer festen 24-h-Summary). Nachträgliche Kostenkorrekturen (Video, Medien, Batch) fließen ein, solange sie innerhalb von 48 h nach dem Request passieren. Kardinalität: die Top-N-Modelle (Standard 15, einstellbar) bekommen ein eigenes Label, alle übrigen heißen <code>model="other"</code>; steigt ein Modell in die Top-N auf, sinkt „other“ einmalig (für Prometheus ein Counter-Reset, <code>rate()</code> kommt damit klar).</p>
+      <p class="fg2 small">Unter Admin → Monitoring gibt es eine fertige <code>scrape_config</code> und ein Grafana-Dashboard zum Import (Requests/s, Fehlerquote, Kosten, Tokens, Latenz- und TTFT-Perzentile, Top-Modelle, Provider-Uptime, Export-Status; Datenquelle als Variable).</p>
+
+      <h3>Webhook</h3>
+      <p class="fg2">Ein <code>POST</code> mit JSON je Request. Header: <code>X-LLMRouter-Event</code> (<code>usage</code> bzw. <code>test</code>), <code>X-LLMRouter-Delivery</code> (eindeutige ID) und – mit Secret – <code>X-LLMRouter-Signature: sha256=&lt;hex&gt;</code> = HMAC-SHA256 des rohen Bodys. Antwort 2xx = zugestellt.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{"type": "usage", "id": 4711, "sent_at": "2026-11-24T20:15:03.120Z",
+ "data": {"id": 4711, "gen_id": "gen-…", "ts": 1795547703.1, "user_id": 3, "model": "anthropic/claude-sonnet-4.5",
+          "provider": "anthropic", "prompt_tokens": 1200, "cached_tokens": 800, "completion_tokens": 150,
+          "cost": 0.00213, "status": 200, "latency_ms": 2300, "ttft_ms": 640, "route_why": "price", …}}
+
+# Signatur prüfen (Python)
+import hmac, hashlib
+ok = hmac.compare_digest("sha256=" + hmac.new(SECRET.encode(), raw_body, hashlib.sha256).hexdigest(),
+                         request.headers["X-LLMRouter-Signature"])</code></pre></div>
+
+      <h3>Langfuse</h3>
+      <p class="fg2">Je Request eine <b>Generation</b> (Modell, Usage input/output/total plus Cache-Read/-Write, Kosten, Start- und Endzeit, Zeit bis zum ersten Token, Level <code>ERROR</code> mit Fehlertext bei Status ≥ 400, Metadaten provider, route_why, route_note, app_name, service_tier, gen_id). Standard ist der OpenTelemetry-Endpoint <code>{host}/api/public/otel/v1/traces</code> mit Basic-Auth (Public/Secret Key) und <code>x-langfuse-ingestion-version: 4</code>. Für ältere self-hosted Instanzen (v3) gibt es den Legacy-Modus über <code>{host}/api/public/ingestion</code> (Batch aus <code>trace-create</code> + <code>generation-create</code>); Langfuse Cloud nimmt dort seit 16.11.2026 keine Traces mehr an.</p>
+
+      <h3>OpenTelemetry</h3>
+      <p class="fg2">OTLP/HTTP mit JSON-Body an <code>{endpoint}/v1/traces</code>, optional mit eigenen Headern (z. B. <code>Authorization</code>). Ein Span je Request (<code>kind=CLIENT</code>, Name <code>chat &lt;modell&gt;</code>, Start = Ende − Latenz, Ereignis <code>gen_ai.first_chunk</code>, Status ERROR bei ≥ 400) mit den GenAI-Semantic-Conventions:</p>
+      <div class="tbl-card"><table><tbody>
+        <tr><td style="width:330px"><code>gen_ai.operation.name</code></td><td><code>chat</code> (<code>embeddings</code>, <code>generate_content</code> für Medien)</td></tr>
+        <tr><td><code>gen_ai.provider.name</code>, <code>gen_ai.system</code></td><td>Provider-Name in {{ site }}</td></tr>
+        <tr><td><code>gen_ai.request.model</code> / <code>gen_ai.response.model</code></td><td>Modell-Slug / Upstream-Modell</td></tr>
+        <tr><td><code>gen_ai.usage.input_tokens</code>, <code>output_tokens</code>, <code>cache_read.input_tokens</code>, <code>cache_write.input_tokens</code>, <code>reasoning.output_tokens</code></td><td>Token-Zahlen (Input inkl. Cache-Anteile)</td></tr>
+        <tr><td><code>gen_ai.response.id</code>, <code>finish_reasons</code>, <code>service_tier</code>, <code>time_to_first_chunk</code></td><td>Generation-ID, Finish-Reason, Tier, TTFT in s</td></tr>
+        <tr><td><code>http.response.status_code</code>, <code>error.type</code>, <code>user.id</code></td><td>Status, Fehlercode, Nutzer-ID (bzw. E-Mail per Schalter)</td></tr>
+        <tr><td><code>llmrouter.*</code></td><td>cost_usd, route_why, route_note, app_name, api_format, latency_ms, ttft_ms, tps, route_id, key_id</td></tr>
+      </tbody></table></div>
+    </section>

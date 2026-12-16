@@ -1,0 +1,42 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Modelle importieren{% endblock %}
+{% block admincontent %}
+<p><a class="link" href="/admin/providers">← Provider</a></p>
+<h2 style="margin-top:0">Modelle von {{ p.label or p.name }}</h2>
+{% if error %}<div class="flash bad">Abruf von <code>{{ p.base_url }}/models</code> fehlgeschlagen: {{ error }}</div>{% endif %}
+{% if not catalog_ok %}<div class="flash warn">Öffentlicher Modell-Katalog nicht erreichbar – Namen, Beschreibungen und Preise bitte selbst eintragen.</div>{% endif %}
+{% if rows %}
+<p class="mut small">Kostenloser Abruf von <code>/models</code>, kein Modell-Call. Namen, Kontext und Listenpreise kommen aus einem öffentlichen Modell-Katalog, wenn das Modell dort bekannt ist (<span class="pill ok">✓ Katalog</span>). Gleicher Slug bei mehreren Providern = ein Modell mit mehreren Providern. Preise sind $/1 Mio. Tokens und frei anpassbar.</p>
+<form method="post" action="/admin/providers/{{ p.id }}/import" id="importform">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="card pad row" style="position:sticky;top:64px;z-index:5">
+    <div style="min-width:220px" class="grow"><label for="flt">Filter</label><input id="flt" placeholder="suchen …"></div>
+    <div style="width:150px"><label for="mg">Aufschlag %</label><input id="mg" name="margin" value="0" inputmode="decimal"></div>
+    <div style="align-self:flex-end" class="row">
+      <button class="btn" type="button" data-sel="sug">Empfohlene</button>
+      <button class="btn" type="button" data-sel="vis">Sichtbare</button>
+      <button class="btn" type="button" data-sel="none">Keine</button>
+      <button class="btn pri" type="submit">Ausgewählte importieren (<span id="cnt">0</span>)</button>
+    </div>
+  </div>
+  <div class="tbl-card tbl" style="margin-top:14px"><table>
+    <thead><tr><th></th><th>Upstream-ID</th><th>Slug</th><th>Name</th><th>Kontext</th><th>Max Out</th><th>$ In/M</th><th>$ Out/M</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr data-id="{{ (r.id ~ ' ' ~ r.slug ~ ' ' ~ r.name)|lower }}" data-sug="{{ 1 if r.suggest and not r.have else 0 }}">
+      <td><input type="checkbox" name="mid" value="{{ r.id }}" {{ 'disabled' if r.have or r.unusable }} aria-label="{{ r.id }}"></td>
+      <td class="mono small">{{ r.id }}{% if r.have %}<div><span class="pill ok">schon drin</span></div>{% endif %}{% if r.unusable %}<div><span class="pill" title="Bild-/Video-/Audio-Modell – {{ site }} routet nur Chat und Embeddings">nicht nutzbar</span></div>{% elif r.kind == 'embed' %}<div><span class="pill">Embedding</span></div>{% endif %}{% if r.discount %}<div><span class="pill warn" title="Aktionsrabatt beim Provider – {{ site }} rechnet zum Listenpreis ab, weil der Rabatt jederzeit enden kann">−{{ (r.discount * 100)|round|int }} % Aktion</span></div>{% endif %}
+        {% if r.sku %}<div><span class="pill" title="Deployment-Typ (sku.name)">{{ r.sku }}</span> <span class="pill {{ 'ok' if r.geo == 'eu' else '' }}" title="Geo der Route (Datenresidenz)">Geo {{ r.geo or '?' }}</span>
+        {% if r.price_source %}<div><span class="pill {{ 'ok' if r.price_source == 'Retail-API' else 'warn' }}" title="Preisquelle">{{ r.price_source }}</span>{% if r.price_reason %} <span class="xs warn-t">{{ r.price_reason }}</span>{% endif %}</div>{% endif %}</div>{% endif %}</td>
+      <td><input name="slug::{{ r.id }}" value="{{ r.slug }}" class="mono" style="min-width:230px">{% if r.matched %}<div><span class="pill ok">✓ Katalog</span>{% if r.model_exists %} <span class="pill acc">+ Provider zu bestehendem Modell</span>{% endif %}</div>{% endif %}</td>
+      <td><input name="name::{{ r.id }}" value="{{ r.name }}" style="min-width:180px"></td>
+      <td><input name="ctx::{{ r.id }}" value="{{ r.ctx or '' }}" style="width:100px"></td>
+      <td><input name="max::{{ r.id }}" value="{{ r.max_out or '' }}" style="width:90px"></td>
+      <td><input name="pin::{{ r.id }}" value="{{ '%g'|format(r.pin or 0) }}" style="width:80px">{% if not r.pin and not r.pout and not r.unusable and not (p.type == "kiro" and p.owner_user_id) %}<div class="xs warn-t" title="Ohne Preis wird das Modell nicht importiert">Preis fehlt</div>{% endif %}</td>
+      <td><input name="pout::{{ r.id }}" value="{{ '%g'|format(r.pout or 0) }}" style="width:80px"></td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+</form>
+{% elif not error %}<p class="mut">Der Provider hat keine Modelle geliefert.</p>{% endif %}
+{% endblock %}

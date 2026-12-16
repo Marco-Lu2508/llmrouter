@@ -1,0 +1,8368 @@
+{
+ "generator": "tests/fixtures/gen_core_vectors.py",
+ "cases": [
+  {
+   "name": "plain",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 500,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.002",
+    "total": "0.003",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 500
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "plain_cached",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 500,
+   "cached": 600,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0004",
+    "cache_read": "0.0006",
+    "cache_write": "0.0",
+    "output": "0.002",
+    "total": "0.003",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 400,
+     "cache_read": 600,
+     "cache_write": 0,
+     "output": 500
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "cache_write_1h",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 50,
+   "cached": 100,
+   "cw": 200,
+   "cw1h": 300,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0004",
+    "cache_read": "0.0001",
+    "cache_write": "0.001",
+    "output": "0.0002",
+    "total": "0.0017000000000000001",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 400,
+     "cache_read": 100,
+     "cache_write": 500,
+     "output": 50
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "cached_clamped",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 100,
+   "completion": 10,
+   "cached": 500,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0",
+    "cache_read": "0.0001",
+    "cache_write": "0.0",
+    "output": "4e-05",
+    "total": "0.00014000000000000001",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 0,
+     "cache_read": 100,
+     "cache_write": 0,
+     "output": 10
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "zero_prompt",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 0,
+   "completion": 0,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0",
+    "total": "0.0",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 0,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 0
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "anth_default_cache",
+   "route": {
+    "route_id": 1,
+    "ptype": "anthropic",
+    "base_url": "https://api.anthropic.com/v1",
+    "upstream_model": "claude-sonnet-5-5",
+    "pname": "p",
+    "price_in": 3.0,
+    "price_out": 15.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 3000,
+   "completion": 200,
+   "cached": 2000,
+   "cw": 500,
+   "cw1h": 100,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "3.0",
+    "out": "15.0",
+    "cache_read": "0.30000000000000004",
+    "cache_write": "3.75",
+    "cache_write_1h": "6.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0012",
+    "cache_read": "0.0006000000000000002",
+    "cache_write": "0.002475",
+    "output": "0.003",
+    "total": "0.007275",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 400,
+     "cache_read": 2000,
+     "cache_write": 600,
+     "output": 200
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "anth_explicit_cw",
+   "route": {
+    "route_id": 1,
+    "ptype": "anthropic",
+    "base_url": "https://api.anthropic.com/v1",
+    "upstream_model": "claude-sonnet-5-5",
+    "pname": "p",
+    "price_in": 3.0,
+    "price_out": 15.0,
+    "price_cache_read": 0.3,
+    "price_cache_write": 3.75,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 3000,
+   "completion": 200,
+   "cached": 2000,
+   "cw": 500,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "3.0",
+    "out": "15.0",
+    "cache_read": "0.3",
+    "cache_write": "3.75",
+    "cache_write_1h": "6.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0015",
+    "cache_read": "0.0006",
+    "cache_write": "0.001875",
+    "output": "0.003",
+    "total": "0.006974999999999999",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 500,
+     "cache_read": 2000,
+     "cache_write": 500,
+     "output": 200
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "google_storage_cw",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "upstream_model": "gemini-4-carbon",
+    "pname": "p",
+    "price_in": 2.0,
+    "price_out": 8.0,
+    "price_cache_read": null,
+    "price_cache_write": 0.5,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 4000,
+   "completion": 100,
+   "cached": 1000,
+   "cw": 500,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.0",
+    "out": "8.0",
+    "cache_read": "2.0",
+    "cache_write": "2.5",
+    "cache_write_1h": "5.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.005",
+    "cache_read": "0.002",
+    "cache_write": "0.00125",
+    "output": "0.0008",
+    "total": "0.00905",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 2500,
+     "cache_read": 1000,
+     "cache_write": 500,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "long_context",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": 2.5,
+    "price_out_long": 15.0,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": 200000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 250000,
+   "completion": 1000,
+   "cached": 100000,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.5",
+    "out": "15.0",
+    "cache_read": "2.5",
+    "cache_write": "3.125",
+    "cache_write_1h": "6.25",
+    "factor": "1.0",
+    "label": null,
+    "long": true,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.375",
+    "cache_read": "0.25",
+    "cache_write": "0.0",
+    "output": "0.015",
+    "total": "0.64",
+    "factor": "1.0",
+    "long": true,
+    "tokens": {
+     "input": 150000,
+     "cache_read": 100000,
+     "cache_write": 0,
+     "output": 1000
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "below_threshold",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": 2.5,
+    "price_out_long": 15.0,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": 200000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 150000,
+   "completion": 1000,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.15",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.004",
+    "total": "0.154",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 150000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 1000
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "long_without_long_in",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": 1000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 5000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.005",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0054",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 5000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "long_cache_read_long",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": 0.1,
+    "price_cache_write": null,
+    "price_in_long": 2.5,
+    "price_out_long": 15.0,
+    "price_cache_read_long": 0.2,
+    "price_cache_write_long": null,
+    "long_threshold": 200000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 250000,
+   "completion": 10,
+   "cached": 100000,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.5",
+    "out": "15.0",
+    "cache_read": "0.2",
+    "cache_write": "3.125",
+    "cache_write_1h": "6.25",
+    "factor": "1.0",
+    "label": null,
+    "long": true,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.375",
+    "cache_read": "0.02",
+    "cache_write": "0.0",
+    "output": "0.00015",
+    "total": "0.39515",
+    "factor": "1.0",
+    "long": true,
+    "tokens": {
+     "input": 150000,
+     "cache_read": 100000,
+     "cache_write": 0,
+     "output": 10
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "long_cache_read_scaled",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": 0.1,
+    "price_cache_write": null,
+    "price_in_long": 2.5,
+    "price_out_long": 15.0,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": 200000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 250000,
+   "completion": 10,
+   "cached": 100000,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.5",
+    "out": "15.0",
+    "cache_read": "0.25",
+    "cache_write": "3.125",
+    "cache_write_1h": "6.25",
+    "factor": "1.0",
+    "label": null,
+    "long": true,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.375",
+    "cache_read": "0.025",
+    "cache_write": "0.0",
+    "output": "0.00015",
+    "total": "0.40015",
+    "factor": "1.0",
+    "long": true,
+    "tokens": {
+     "input": 150000,
+     "cache_read": 100000,
+     "cache_write": 0,
+     "output": 10
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "timepricing_peak",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"label\":\"Peak\",\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"09:00\",\"to\":\"18:00\"}],\"holidays\":[],\"holiday_mode\":\"off\"}",
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796644800.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.0",
+    "out": "8.0",
+    "cache_read": "2.0",
+    "cache_write": "2.5",
+    "cache_write_1h": "5.0",
+    "factor": "2.0",
+    "label": "Peak",
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.002",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0008",
+    "total": "0.0028",
+    "factor": "2.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "timepricing_offpeak",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"label\":\"Peak\",\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"09:00\",\"to\":\"18:00\"}],\"holidays\":[],\"holiday_mode\":\"off\"}",
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796686200.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "timepricing_holiday_off",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"09:00\",\"to\":\"18:00\"}],\"holidays\":[\"2026-12-07\"],\"holiday_mode\":\"off\"}",
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796644800.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "timepricing_holiday_on",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"09:00\",\"to\":\"18:00\"}],\"holidays\":[\"2026-12-07\"],\"holiday_mode\":\"on\"}",
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796644800.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.0",
+    "out": "8.0",
+    "cache_read": "2.0",
+    "cache_write": "2.5",
+    "cache_write_1h": "5.0",
+    "factor": "2.0",
+    "label": "Peak (Feiertag)",
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.002",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0008",
+    "total": "0.0028",
+    "factor": "2.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "timepricing_overnight",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":0.5,\"label\":\"Off\",\"windows\":[{\"days\":[0],\"from\":\"22:00\",\"to\":\"02:00\"}],\"holiday_mode\":\"off\"}",
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796691600.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "0.5",
+    "out": "2.0",
+    "cache_read": "0.5",
+    "cache_write": "0.625",
+    "cache_write_1h": "1.25",
+    "factor": "0.5",
+    "label": "Off",
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0005",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0002",
+    "total": "0.0007",
+    "factor": "0.5",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "discount_fresh",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": 0.1,
+    "discount_checked": 1796126300.0,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "0.9",
+    "out": "3.6",
+    "cache_read": "0.9",
+    "cache_write": "1.125",
+    "cache_write_1h": "2.25",
+    "factor": "0.9",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.1",
+    "tier": "standard",
+    "deal": "0.1",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0009",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.00036",
+    "total": "0.00126",
+    "factor": "0.9",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.1",
+    "floored": false
+   }
+  },
+  {
+   "name": "discount_stale",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": 0.1,
+    "discount_checked": 1796112000.0,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "discount_invalid",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": 1.5,
+    "discount_checked": 1796126300.0,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "scheduled_active",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": 0.1,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": 1796126390.0,
+    "price_in_next": 2.0,
+    "price_out_next": 8.0,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 500,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "2.0",
+    "out": "8.0",
+    "cache_read": "0.2",
+    "cache_write": "2.5",
+    "cache_write_1h": "5.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0001",
+    "cache_write": "0.0",
+    "output": "0.0008",
+    "total": "0.0019000000000000002",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 500,
+     "cache_read": 500,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "scheduled_pending",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": 1796126410.0,
+    "price_in_next": 2.0,
+    "price_out_next": 8.0,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "batch_openai",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-4.1",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "openai",
+    "batch_factor": 0.5,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": true,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "0.5",
+    "out": "2.0",
+    "cache_read": "0.5",
+    "cache_write": "0.625",
+    "cache_write_1h": "1.25",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "0.5",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0005",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0002",
+    "total": "0.0007",
+    "factor": "0.5",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "batch_mismatch",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "anthropic",
+    "batch_factor": 0.5,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": true,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "or_batch",
+   "route": {
+    "route_id": 1,
+    "ptype": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": "{\"in\":0.5,\"out\":2.0,\"cache_read\":0.05}",
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 400,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": true,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "0.5",
+    "out": "2.0",
+    "cache_read": "0.05",
+    "cache_write": "0.625",
+    "cache_write_1h": "1.25",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": true
+   },
+   "bd": {
+    "input": "0.0003",
+    "cache_read": "2e-05",
+    "cache_write": "0.0",
+    "output": "0.0002",
+    "total": "0.00052",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 600,
+     "cache_read": 400,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "or_tier_flex",
+   "route": {
+    "route_id": 1,
+    "ptype": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "price_cache_read": 0.1,
+    "price_cache_write": 1.25,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": "{\"flex\":{\"tag\":\"x/flex\",\"in\":0.5,\"out\":1.0,\"cache_read\":0.05,\"cache_write\":0.5}}",
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 400,
+   "cw": 100,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "flex",
+   "upstream": null,
+   "eff": {
+    "in": "0.5",
+    "out": "1.0",
+    "cache_read": "0.05",
+    "cache_write": "0.5",
+    "cache_write_1h": "1.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "flex",
+    "deal": "0.0",
+    "tier_factor": "0.5",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.00025",
+    "cache_read": "2e-05",
+    "cache_write": "5e-05",
+    "output": "0.0001",
+    "total": "0.00042",
+    "factor": "0.5",
+    "long": false,
+    "tokens": {
+     "input": 500,
+     "cache_read": 400,
+     "cache_write": 100,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "or_only_fast_standard",
+   "route": {
+    "route_id": 1,
+    "ptype": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": "{\"_only\":\"fast\"}",
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "or_only_fast_fast",
+   "route": {
+    "route_id": 1,
+    "ptype": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": "{\"_only\":\"fast\"}",
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "fast",
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "fast",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "or_deal",
+   "route": {
+    "route_id": 1,
+    "ptype": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": 0.05,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.05",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "openai_gpt5_fast",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-5",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "fast",
+   "upstream": null,
+   "eff": {
+    "in": "2.0",
+    "out": "8.0",
+    "cache_read": "2.0",
+    "cache_write": "2.5",
+    "cache_write_1h": "5.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "fast",
+    "deal": "0.0",
+    "tier_factor": "2.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.002",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0008",
+    "total": "0.0028",
+    "factor": "2.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "openai_gpt54_flex_cache",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-5.4",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": 0.25,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 500,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "flex",
+   "upstream": null,
+   "eff": {
+    "in": "0.5",
+    "out": "2.0",
+    "cache_read": "0.13",
+    "cache_write": "0.625",
+    "cache_write_1h": "1.25",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "flex",
+    "deal": "0.0",
+    "tier_factor": "0.5",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.00025",
+    "cache_read": "6.5e-05",
+    "cache_write": "0.0",
+    "output": "0.0002",
+    "total": "0.000515",
+    "factor": "0.5",
+    "long": false,
+    "tokens": {
+     "input": 500,
+     "cache_read": 500,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "openai_astra_ultra_before",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-6.2-astra",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1801440000.0,
+   "batch": false,
+   "tier": "ultrafast",
+   "upstream": null,
+   "eff": {
+    "in": "3.0",
+    "out": "12.0",
+    "cache_read": "3.0",
+    "cache_write": "3.75",
+    "cache_write_1h": "7.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "ultrafast",
+    "deal": "0.0",
+    "tier_factor": "3.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.003",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0012",
+    "total": "0.0042",
+    "factor": "3.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "openai_astra_ultra_after",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-6.2-astra",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1803945600.0,
+   "batch": false,
+   "tier": "ultrafast",
+   "upstream": null,
+   "eff": {
+    "in": "6.0",
+    "out": "24.0",
+    "cache_read": "6.0",
+    "cache_write": "7.5",
+    "cache_write_1h": "15.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "ultrafast",
+    "deal": "0.0",
+    "tier_factor": "6.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.006",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0024",
+    "total": "0.0084",
+    "factor": "6.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "openai_unsupported_tier",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-4o-mini",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "flex",
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "flex",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "tier_ignored_on_batch",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-5",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": true,
+   "tier": "flex",
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "flex",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.0004",
+    "total": "0.0014",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "deepinfra_flex",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.deepinfra.com/v1/openai",
+    "upstream_model": "x/y",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": "{\"flex\":0.4,\"fast\":0.6}",
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "flex",
+   "upstream": null,
+   "eff": {
+    "in": "0.4",
+    "out": "1.6",
+    "cache_read": "0.4",
+    "cache_write": "0.5",
+    "cache_write_1h": "1.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "flex",
+    "deal": "0.0",
+    "tier_factor": "0.4",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0004",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.00016",
+    "total": "0.0005600000000000001",
+    "factor": "0.4",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "anthropic_fast",
+   "route": {
+    "route_id": 1,
+    "ptype": "anthropic",
+    "base_url": "https://api.anthropic.com/v1",
+    "upstream_model": "claude-opus-5-5",
+    "pname": "p",
+    "price_in": 5.0,
+    "price_out": 25.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 100,
+   "cached": 300,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "fast",
+   "upstream": null,
+   "eff": {
+    "in": "8.0",
+    "out": "40.0",
+    "cache_read": "0.8",
+    "cache_write": "10.0",
+    "cache_write_1h": "16.0",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "fast",
+    "deal": "0.0",
+    "tier_factor": "1.6",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0056",
+    "cache_read": "0.00024",
+    "cache_write": "0.0",
+    "output": "0.004",
+    "total": "0.00984",
+    "factor": "1.6",
+    "long": false,
+    "tokens": {
+     "input": 700,
+     "cache_read": 300,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "long_plus_tier",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "upstream_model": "gpt-5",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": 2.5,
+    "price_out_long": 15.0,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": 200000,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 250000,
+   "completion": 100,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": "fast",
+   "upstream": null,
+   "eff": {
+    "in": "5.0",
+    "out": "30.0",
+    "cache_read": "5.0",
+    "cache_write": "6.25",
+    "cache_write_1h": "12.5",
+    "factor": "1.0",
+    "label": null,
+    "long": true,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "fast",
+    "deal": "0.0",
+    "tier_factor": "2.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "1.25",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.003",
+    "total": "1.253",
+    "factor": "2.0",
+    "long": true,
+    "tokens": {
+     "input": 250000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 100
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "floor_up",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 500,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": 1.0,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.3333333333333333",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.6666666666666666",
+    "total": "1.0",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 500
+    },
+    "discount": "0.0",
+    "floored": true
+   }
+  },
+  {
+   "name": "floor_down",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 500,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": 1e-09,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.002",
+    "total": "0.003",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 500
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "floor_none",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 1000,
+   "completion": 500,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": null,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.001",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.002",
+    "total": "0.003",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 1000,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 500
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  },
+  {
+   "name": "floor_zero_total",
+   "route": {
+    "route_id": 1,
+    "ptype": "openai",
+    "base_url": "https://api.example.com/v1",
+    "upstream_model": "m",
+    "pname": "p",
+    "price_in": 1.0,
+    "price_out": 4.0,
+    "price_cache_read": null,
+    "price_cache_write": null,
+    "price_in_long": null,
+    "price_out_long": null,
+    "price_cache_read_long": null,
+    "price_cache_write_long": null,
+    "long_threshold": null,
+    "price_change_at": null,
+    "price_in_next": null,
+    "price_out_next": null,
+    "price_cache_read_next": null,
+    "discount": null,
+    "discount_checked": null,
+    "or_discount": null,
+    "or_batch": null,
+    "tier_rates": null,
+    "implicit_cache": null,
+    "time_pricing": null,
+    "batch_api": "local",
+    "batch_factor": 1.0,
+    "or_fee": null,
+    "quant": null
+   },
+   "prompt": 0,
+   "completion": 0,
+   "cached": 0,
+   "cw": 0,
+   "cw1h": 0,
+   "ts": 1796126400.0,
+   "batch": false,
+   "tier": null,
+   "upstream": 0.5,
+   "eff": {
+    "in": "1.0",
+    "out": "4.0",
+    "cache_read": "1.0",
+    "cache_write": "1.25",
+    "cache_write_1h": "2.5",
+    "factor": "1.0",
+    "label": null,
+    "long": false,
+    "batch_factor": "1.0",
+    "discount": "0.0",
+    "tier": "standard",
+    "deal": "0.0",
+    "tier_factor": "1.0",
+    "or_batch": false
+   },
+   "bd": {
+    "input": "0.0",
+    "cache_read": "0.0",
+    "cache_write": "0.0",
+    "output": "0.5",
+    "total": "0.5",
+    "factor": "1.0",
+    "long": false,
+    "tokens": {
+     "input": 0,
+     "cache_read": 0,
+     "cache_write": 0,
+     "output": 0
+    },
+    "discount": "0.0",
+    "floored": false
+   }
+  }
+ ],
+ "fixture": {
+  "users": [
+   {
+    "key": "u1",
+    "email": "vec1@example.org"
+   },
+   {
+    "key": "u2",
+    "email": "vec2@example.org"
+   }
+  ],
+  "providers": [
+   {
+    "name": "vec-a",
+    "type": "openai",
+    "base_url": "https://vec-a.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-b",
+    "type": "openai",
+    "base_url": "https://vec-b.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-c",
+    "type": "openai",
+    "base_url": "https://vec-c.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-d",
+    "type": "openai",
+    "base_url": "https://vec-d.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "tie_prefer": 1
+   },
+   {
+    "name": "vec-pin",
+    "type": "openai",
+    "base_url": "https://vec-pin.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "pin_first": 1
+   },
+   {
+    "name": "vec-q",
+    "type": "openai",
+    "base_url": "https://vec-q.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-or",
+    "type": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-wafer",
+    "type": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "via": "vec-or"
+   },
+   {
+    "name": "vec-oai",
+    "type": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-bed",
+    "type": "bedrock",
+    "base_url": "https://bedrock.example",
+    "api_key_enc": "x",
+    "enabled": 1
+   },
+   {
+    "name": "vec-priv",
+    "type": "openai",
+    "base_url": "https://vec-priv.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "owner": "u1"
+   },
+   {
+    "name": "vec-off",
+    "type": "openai",
+    "base_url": "https://vec-off.example/v1",
+    "api_key_enc": "x",
+    "enabled": 0
+   },
+   {
+    "name": "vec-nofunds",
+    "type": "openai",
+    "base_url": "https://vec-nofunds.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "funds_ok": 0
+   },
+   {
+    "name": "vec-tp",
+    "type": "openai",
+    "base_url": "https://vec-tp.example/v1",
+    "api_key_enc": "x",
+    "enabled": 1,
+    "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"00:00\",\"to\":\"24:00\"}]}"
+   }
+  ],
+  "models": [
+   {
+    "slug": "vec/m1"
+   },
+   {
+    "slug": "vec/m2"
+   },
+   {
+    "slug": "vec/m3"
+   },
+   {
+    "slug": "vec/pin"
+   },
+   {
+    "slug": "vec/sick"
+   },
+   {
+    "slug": "vec/tier"
+   },
+   {
+    "slug": "vec/or"
+   },
+   {
+    "slug": "vec/rf"
+   }
+  ],
+  "routes": [
+   {
+    "key": "A",
+    "model": "vec/m1",
+    "provider": "vec-a",
+    "upstream_model": "m",
+    "price_in": 0.2,
+    "price_out": 0.5,
+    "price_cache_read": 0.02
+   },
+   {
+    "key": "B",
+    "model": "vec/m1",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 0.15,
+    "price_out": 0.4,
+    "price_cache_read": 0.015,
+    "quant": "fp8"
+   },
+   {
+    "key": "C",
+    "model": "vec/m1",
+    "provider": "vec-c",
+    "upstream_model": "m",
+    "price_in": 0.3,
+    "price_out": 0.6,
+    "quant": "bf16"
+   },
+   {
+    "key": "D",
+    "model": "vec/m1",
+    "provider": "vec-d",
+    "upstream_model": "m",
+    "price_in": 0.15,
+    "price_out": 0.4,
+    "price_cache_read": 0.015,
+    "quant": "mxfp8"
+   },
+   {
+    "key": "E",
+    "model": "vec/m2",
+    "provider": "vec-a",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "F",
+    "model": "vec/m2",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "priority": 1
+   },
+   {
+    "key": "G",
+    "model": "vec/m2",
+    "provider": "vec-c",
+    "upstream_model": "m",
+    "price_in": 0.5,
+    "price_out": 1.0
+   },
+   {
+    "key": "H",
+    "model": "vec/m3",
+    "provider": "vec-a",
+    "upstream_model": "m",
+    "price_in": 0.3,
+    "price_out": 0.9
+   },
+   {
+    "key": "I",
+    "model": "vec/m3",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 0.2,
+    "price_out": 0.8
+   },
+   {
+    "key": "J",
+    "model": "vec/m3",
+    "provider": "vec-c",
+    "upstream_model": "m",
+    "price_in": 0.4,
+    "price_out": 1.0
+   },
+   {
+    "key": "P",
+    "model": "vec/pin",
+    "provider": "vec-pin",
+    "upstream_model": "m",
+    "price_in": 2.0,
+    "price_out": 6.0
+   },
+   {
+    "key": "Q",
+    "model": "vec/pin",
+    "provider": "vec-q",
+    "upstream_model": "m",
+    "price_in": 0.2,
+    "price_out": 0.6
+   },
+   {
+    "key": "S1",
+    "model": "vec/sick",
+    "provider": "vec-a",
+    "upstream_model": "m",
+    "price_in": 0.1,
+    "price_out": 0.3
+   },
+   {
+    "key": "S2",
+    "model": "vec/sick",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 0.12,
+    "price_out": 0.35
+   },
+   {
+    "key": "S3",
+    "model": "vec/sick",
+    "provider": "vec-c",
+    "upstream_model": "m",
+    "price_in": 0.2,
+    "price_out": 0.5
+   },
+   {
+    "key": "S4",
+    "model": "vec/sick",
+    "provider": "vec-d",
+    "upstream_model": "m",
+    "price_in": 0.05,
+    "price_out": 0.1,
+    "or_status": -2
+   },
+   {
+    "key": "K",
+    "model": "vec/tier",
+    "provider": "vec-or",
+    "upstream_model": "m",
+    "price_in": 0.5,
+    "price_out": 1.0,
+    "tier_rates": "{\"_only\": \"fast\"}"
+   },
+   {
+    "key": "L",
+    "model": "vec/tier",
+    "provider": "vec-c",
+    "upstream_model": "m",
+    "price_in": 0.6,
+    "price_out": 1.2
+   },
+   {
+    "key": "M",
+    "model": "vec/tier",
+    "provider": "vec-oai",
+    "upstream_model": "gpt-5",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "N",
+    "model": "vec/tier",
+    "provider": "vec-a",
+    "upstream_model": "gpt-5",
+    "price_in": 1.5,
+    "price_out": 3.0
+   },
+   {
+    "key": "W1",
+    "model": "vec/or",
+    "provider": "vec-wafer",
+    "upstream_model": "m@wafer/us",
+    "price_in": 0.3,
+    "price_out": 0.6
+   },
+   {
+    "key": "W2",
+    "model": "vec/or",
+    "provider": "vec-a",
+    "upstream_model": "m@deepinfra",
+    "price_in": 0.2,
+    "price_out": 0.5
+   },
+   {
+    "key": "W3",
+    "model": "vec/or",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 0.25,
+    "price_out": 0.55
+   },
+   {
+    "key": "R1",
+    "model": "vec/rf",
+    "provider": "vec-a",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "priority": 2
+   },
+   {
+    "key": "R2",
+    "model": "vec/rf",
+    "provider": "vec-b",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "enabled": 0
+   },
+   {
+    "key": "R3",
+    "model": "vec/rf",
+    "provider": "vec-off",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R4",
+    "model": "vec/rf",
+    "provider": "vec-nofunds",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R5",
+    "model": "vec/rf",
+    "provider": "vec-priv",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R6",
+    "model": "vec/rf",
+    "provider": "vec-bed",
+    "upstream_model": "eu.anthropic.claude-x",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R7",
+    "model": "vec/rf",
+    "provider": "vec-bed",
+    "upstream_model": "meta.llama-x",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R8",
+    "model": "vec/rf",
+    "provider": "vec-tp",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0
+   },
+   {
+    "key": "R9",
+    "model": "vec/rf",
+    "provider": "vec-wafer",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "time_pricing_route": "{\"tz\":\"UTC\",\"factor\":0.5,\"windows\":[]}"
+   },
+   {
+    "key": "R10",
+    "model": "vec/rf",
+    "provider": "vec-d",
+    "upstream_model": "m",
+    "price_in": 1.0,
+    "price_out": 2.0,
+    "priority": -1
+   }
+  ],
+  "usage": [
+   {
+    "route": "H",
+    "ago": 600,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 50.0,
+    "ttft_ms": 400,
+    "stream": 1
+   },
+   {
+    "route": "H",
+    "ago": 610,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 50.0,
+    "ttft_ms": 400,
+    "stream": 1
+   },
+   {
+    "route": "H",
+    "ago": 620,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 50.0,
+    "ttft_ms": 400,
+    "stream": 1
+   },
+   {
+    "route": "I",
+    "ago": 600,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 120.0,
+    "ttft_ms": 900,
+    "stream": 1
+   },
+   {
+    "route": "I",
+    "ago": 610,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 120.0,
+    "ttft_ms": 900,
+    "stream": 1
+   },
+   {
+    "route": "I",
+    "ago": 620,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 120.0,
+    "ttft_ms": 900,
+    "stream": 1
+   },
+   {
+    "route": "J",
+    "ago": 600,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 80.0,
+    "ttft_ms": 200,
+    "stream": 1
+   },
+   {
+    "route": "J",
+    "ago": 610,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 80.0,
+    "ttft_ms": 200,
+    "stream": 1
+   },
+   {
+    "route": "J",
+    "ago": 620,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 80.0,
+    "ttft_ms": 200,
+    "stream": 1
+   },
+   {
+    "route": "P",
+    "ago": 700,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 40.0,
+    "ttft_ms": 500,
+    "stream": 1
+   },
+   {
+    "route": "Q",
+    "ago": 700,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 90.0,
+    "ttft_ms": 300,
+    "stream": 1
+   },
+   {
+    "route": "S1",
+    "ago": 10,
+    "status": 500,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 300
+   },
+   {
+    "route": "S1",
+    "ago": 25,
+    "status": 500,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 300
+   },
+   {
+    "route": "S1",
+    "ago": 40,
+    "status": 500,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 300
+   },
+   {
+    "route": "S2",
+    "ago": 3000,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S2",
+    "ago": 2940,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S2",
+    "ago": 2880,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S2",
+    "ago": 2820,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S2",
+    "ago": 2760,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S2",
+    "ago": 2700,
+    "status": 429,
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0,
+    "latency_ms": 800
+   },
+   {
+    "route": "S3",
+    "ago": 900,
+    "status": 200,
+    "prompt_tokens": 100,
+    "completion_tokens": 100,
+    "cost": 0,
+    "latency_ms": 800,
+    "tps": 60.0,
+    "ttft_ms": 500,
+    "stream": 1
+   }
+  ]
+ },
+ "order": [
+  {
+   "name": "price_default_profile",
+   "model": "vec/m1",
+   "args": {},
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.000416",
+     "B": "0.000327",
+     "C": "0.00156",
+     "D": "0.000327"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "price_profile_100k",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "price_sort_arg",
+   "model": "vec/m1",
+   "args": {
+    "sort": "price",
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sort_throughput",
+   "model": "vec/m3",
+   "args": {
+    "sort": "throughput"
+   },
+   "expect": {
+    "order": [
+     "I",
+     "J",
+     "H"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "throughput",
+    "cost": {
+     "H": "0.00174",
+     "I": "0.00128",
+     "J": "0.0022"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sort_latency",
+   "model": "vec/m3",
+   "args": {
+    "sort": "latency"
+   },
+   "expect": {
+    "order": [
+     "J",
+     "H",
+     "I"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "latency",
+    "cost": {
+     "H": "0.00174",
+     "I": "0.00128",
+     "J": "0.0022"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sort_priority",
+   "model": "vec/m2",
+   "args": {
+    "sort": "priority"
+   },
+   "expect": {
+    "order": [
+     "E",
+     "G",
+     "F"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "priority",
+    "cost": {
+     "E": "0.0052",
+     "G": "0.0026",
+     "F": "0.0052"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sort_object_in_prefs",
+   "model": "vec/m3",
+   "args": {
+    "prefs": {
+     "sort": {
+      "by": "throughput"
+     }
+    }
+   },
+   "expect": {
+    "order": [
+     "I",
+     "J",
+     "H"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "throughput",
+    "cost": {
+     "H": "0.00174",
+     "I": "0.00128",
+     "J": "0.0022"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "pin_first_price",
+   "model": "vec/pin",
+   "args": {
+    "sort": "price"
+   },
+   "expect": {
+    "order": [
+     "P",
+     "Q"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "P": "0.0116",
+     "Q": "0.00116"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "pin_first_beats_throughput",
+   "model": "vec/pin",
+   "args": {
+    "sort": "throughput"
+   },
+   "expect": {
+    "order": [
+     "P",
+     "Q"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "throughput",
+    "cost": {
+     "P": "0.0116",
+     "Q": "0.00116"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "pin_first_beats_order_pref",
+   "model": "vec/pin",
+   "args": {
+    "sort": "price",
+    "prefs": {
+     "order": [
+      "vec-q"
+     ]
+    }
+   },
+   "expect": {
+    "order": [
+     "P",
+     "Q"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "P": "0.0116",
+     "Q": "0.00116"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "tie_prefer",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_only",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "only": [
+      "vec-b",
+      "VEC-D"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "B": "0.002295",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_ignore",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "ignore": [
+      "vec-b"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_order",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "order": [
+      "vec-c",
+      "vec-a"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "C",
+     "A",
+     "D",
+     "B"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_quantizations_fp8",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "quantizations": [
+      "fp8"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "B": "0.002295",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_max_price",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "max_price": {
+      "prompt": 0.18
+     }
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "B": "0.002295",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_no_fallbacks",
+   "model": "vec/m1",
+   "args": {
+    "prefs": {
+     "allow_fallbacks": false
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "D"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_min_throughput",
+   "model": "vec/m3",
+   "args": {
+    "sort": "price",
+    "prefs": {
+     "preferred_min_throughput": 100
+    }
+   },
+   "expect": {
+    "order": [
+     "I",
+     "H",
+     "J"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "H": "0.00174",
+     "I": "0.00128",
+     "J": "0.0022"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "prefs_max_latency",
+   "model": "vec/m3",
+   "args": {
+    "sort": "price",
+    "prefs": {
+     "preferred_max_latency": {
+      "p50": 0.5
+     }
+    }
+   },
+   "expect": {
+    "order": [
+     "H",
+     "J",
+     "I"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "H": "0.00174",
+     "I": "0.00128",
+     "J": "0.0022"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "or_pkeys_only_wafer",
+   "model": "vec/or",
+   "args": {
+    "prefs": {
+     "only": [
+      "wafer"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "W1"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "W1": "0.03018"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "or_pkeys_order_deepinfra",
+   "model": "vec/or",
+   "args": {
+    "prefs": {
+     "order": [
+      "deepinfra"
+     ]
+    },
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "W2",
+     "W3",
+     "W1"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "W1": "0.03018",
+     "W2": "0.02015",
+     "W3": "0.025165"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sick_default",
+   "model": "vec/sick",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "S3",
+     "S4",
+     "S1",
+     "S2"
+    ],
+    "sick": [
+     "S1",
+     "S2",
+     "S4"
+    ],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "S1": "0.01009",
+     "S2": "0.012105",
+     "S3": "0.02015",
+     "S4": "0.00503"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sick_probe",
+   "model": "vec/sick",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "probe": true
+   },
+   "expect": {
+    "order": [
+     "S2",
+     "S3",
+     "S4",
+     "S1"
+    ],
+    "sick": [
+     "S1",
+     "S4"
+    ],
+    "sticky": false,
+    "probe": "S2",
+    "sort": "price",
+    "cost": {
+     "S1": "0.01009",
+     "S2": "0.012105",
+     "S3": "0.02015",
+     "S4": "0.00503"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sick_probe_off_for_sort_throughput",
+   "model": "vec/sick",
+   "args": {
+    "sort": "throughput",
+    "probe": true
+   },
+   "expect": {
+    "order": [
+     "S3",
+     "S4",
+     "S1",
+     "S2"
+    ],
+    "sick": [
+     "S1",
+     "S2",
+     "S4"
+    ],
+    "sticky": false,
+    "probe": null,
+    "sort": "throughput",
+    "cost": {
+     "S1": "0.00058",
+     "S2": "0.00069",
+     "S3": "0.0011",
+     "S4": "0.00026"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sticky_warm_within_margin",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "warm_route": "B"
+   },
+   "expect": {
+    "order": [
+     "B",
+     "D",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": true,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sticky_warm_too_expensive",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "warm_route": "C"
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sticky_warm_slightly_pricier",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "warm_route": "A"
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00305",
+     "B": "0.002295",
+     "C": "0.03018",
+     "D": "0.002295"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "sticky_not_for_sick",
+   "model": "vec/sick",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "warm_route": "S1"
+   },
+   "expect": {
+    "order": [
+     "S3",
+     "S4",
+     "S1",
+     "S2"
+    ],
+    "sick": [
+     "S1",
+     "S2",
+     "S4"
+    ],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "S1": "0.01009",
+     "S2": "0.012105",
+     "S3": "0.02015",
+     "S4": "0.00503"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "conv_warm_stays",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "ctx": {
+     "warm": "A",
+     "gap": 30,
+     "ur": {
+      "A": 30
+     },
+     "turn": 3
+    }
+   },
+   "expect": {
+    "order": [
+     "A",
+     "D",
+     "B",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.0025082",
+     "B": "0.01512",
+     "C": "0.03018",
+     "D": "0.01512"
+    },
+    "total": {
+     "A": "0.0171482",
+     "B": "0.026136",
+     "C": "0.17504399999999998",
+     "D": "0.026136"
+    }
+   }
+  },
+  {
+   "name": "conv_cold_after_3h",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "ctx": {
+     "warm": "A",
+     "gap": 10800.0,
+     "ur": {
+      "A": 10800.0
+     },
+     "turn": 3
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.02015",
+     "B": "0.01512",
+     "C": "0.03018",
+     "D": "0.01512"
+    },
+    "total": {
+     "A": "0.03479",
+     "B": "0.026136",
+     "C": "0.17504399999999998",
+     "D": "0.026136"
+    }
+   }
+  },
+  {
+   "name": "conv_long_loop_switches",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "ctx": {
+     "warm": "A",
+     "gap": 30,
+     "ur": {
+      "A": 30
+     },
+     "turn": 40
+    }
+   },
+   "expect": {
+    "order": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.0025082",
+     "B": "0.01512",
+     "C": "0.03018",
+     "D": "0.01512"
+    },
+    "total": {
+     "A": "0.3075082",
+     "B": "0.24462",
+     "C": "3.04818",
+     "D": "0.24462"
+    }
+   }
+  },
+  {
+   "name": "conv_shared_prefix_new_conv",
+   "model": "vec/m1",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "ctx": {
+     "warm": null,
+     "gap": null,
+     "ur": {
+      "A": 30
+     },
+     "turn": 1
+    }
+   },
+   "expect": {
+    "order": [
+     "A",
+     "D",
+     "B",
+     "C"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "A": "0.00323",
+     "B": "0.01512",
+     "C": "0.03018",
+     "D": "0.01512"
+    },
+    "total": {
+     "A": "0.01055",
+     "B": "0.020628",
+     "C": "0.102612",
+     "D": "0.020628"
+    }
+   }
+  },
+  {
+   "name": "tier_standard_only_last",
+   "model": "vec/tier",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    }
+   },
+   "expect": {
+    "order": [
+     "L",
+     "M",
+     "N",
+     "K"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "K": "0.0503",
+     "L": "0.06036",
+     "M": "0.1006",
+     "N": "0.1509"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "tier_fast",
+   "model": "vec/tier",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "tier": "fast"
+   },
+   "expect": {
+    "order": [
+     "K",
+     "L",
+     "N",
+     "M"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "K": "0.0503",
+     "L": "0.06036",
+     "M": "0.2012",
+     "N": "0.1509"
+    },
+    "total": null
+   }
+  },
+  {
+   "name": "tier_flex_openai",
+   "model": "vec/tier",
+   "args": {
+    "prof": {
+     "prompt": 100000,
+     "prefix": 99000,
+     "out": 300,
+     "cc": false,
+     "rate": 0.95
+    },
+    "tier": "flex"
+   },
+   "expect": {
+    "order": [
+     "K",
+     "M",
+     "L",
+     "N"
+    ],
+    "sick": [],
+    "sticky": false,
+    "probe": null,
+    "sort": "price",
+    "cost": {
+     "K": "0.0503",
+     "L": "0.06036",
+     "M": "0.0503",
+     "N": "0.1509"
+    },
+    "total": null
+   }
+  }
+ ],
+ "routes_for": [
+  {
+   "name": "rf_all",
+   "model": "vec/rf",
+   "provider_type": null,
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": -1,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R10",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "anthropic",
+     "base_url": "https://bedrock.example/anthropic/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R6",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://bedrock.example/openai/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R7",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-tp",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-tp.example/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"00:00\",\"to\":\"24:00\"}]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R8",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-wafer",
+     "plabel": null,
+     "ptype": "openrouter",
+     "base_url": "https://openrouter.ai/api/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":0.5,\"windows\":[]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R9",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": true,
+     "powner": false
+    },
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 2,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R1",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_type_openai",
+   "model": "vec/rf",
+   "provider_type": "openai",
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": -1,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R10",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://bedrock.example/openai/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R7",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-tp",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-tp.example/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"00:00\",\"to\":\"24:00\"}]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R8",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 2,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R1",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_type_anthropic",
+   "model": "vec/rf",
+   "provider_type": "anthropic",
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "anthropic",
+     "base_url": "https://bedrock.example/anthropic/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R6",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_type_openrouter",
+   "model": "vec/rf",
+   "provider_type": "openrouter",
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-wafer",
+     "plabel": null,
+     "ptype": "openrouter",
+     "base_url": "https://openrouter.ai/api/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":0.5,\"windows\":[]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R9",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": true,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_owner_u1",
+   "model": "vec/rf",
+   "provider_type": null,
+   "user": "u1",
+   "rows": [
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": -1,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R10",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-priv",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-priv.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R5",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": true
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "anthropic",
+     "base_url": "https://bedrock.example/anthropic/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R6",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://bedrock.example/openai/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R7",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-tp",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-tp.example/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"00:00\",\"to\":\"24:00\"}]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R8",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-wafer",
+     "plabel": null,
+     "ptype": "openrouter",
+     "base_url": "https://openrouter.ai/api/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":0.5,\"windows\":[]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R9",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": true,
+     "powner": false
+    },
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 2,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R1",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_other_user_u2",
+   "model": "vec/rf",
+   "provider_type": null,
+   "user": "u2",
+   "rows": [
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": -1,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R10",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "anthropic",
+     "base_url": "https://bedrock.example/anthropic/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R6",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-bed",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://bedrock.example/openai/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R7",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-tp",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-tp.example/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":2.0,\"windows\":[{\"days\":[0,1,2,3,4,5,6],\"from\":\"00:00\",\"to\":\"24:00\"}]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R8",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-wafer",
+     "plabel": null,
+     "ptype": "openrouter",
+     "base_url": "https://openrouter.ai/api/v1",
+     "time_pricing": "{\"tz\":\"UTC\",\"factor\":0.5,\"windows\":[]}",
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R9",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": true,
+     "powner": false
+    },
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 2,
+     "mslug": "vec/rf",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "R1",
+     "price_in": "1.0",
+     "price_out": "2.0",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_m1",
+   "model": "vec/m1",
+   "provider_type": null,
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/m1",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "A",
+     "price_in": "0.2",
+     "price_out": "0.5",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-b",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-b.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/m1",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "B",
+     "price_in": "0.15",
+     "price_out": "0.4",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-c",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-c.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/m1",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "C",
+     "price_in": "0.3",
+     "price_out": "0.6",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/m1",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "D",
+     "price_in": "0.15",
+     "price_out": "0.4",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  },
+  {
+   "name": "rf_sick_model",
+   "model": "vec/sick",
+   "provider_type": null,
+   "user": null,
+   "rows": [
+    {
+     "pname": "vec-a",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-a.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/sick",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "S1",
+     "price_in": "0.1",
+     "price_out": "0.3",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-b",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-b.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/sick",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "S2",
+     "price_in": "0.12",
+     "price_out": "0.35",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-c",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-c.example/v1",
+     "time_pricing": null,
+     "ptie": 0,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/sick",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "S3",
+     "price_in": "0.2",
+     "price_out": "0.5",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    },
+    {
+     "pname": "vec-d",
+     "plabel": null,
+     "ptype": "openai",
+     "base_url": "https://vec-d.example/v1",
+     "time_pricing": null,
+     "ptie": 1,
+     "ppin": 0,
+     "priority": 0,
+     "mslug": "vec/sick",
+     "pdc": null,
+     "pzdr": null,
+     "msp": null,
+     "enabled": 1,
+     "key": "S4",
+     "price_in": "0.05",
+     "price_out": "0.1",
+     "or_fee": null,
+     "via": false,
+     "powner": false
+    }
+   ]
+  }
+ ],
+ "usage": [
+  {
+   "name": "ok_plain",
+   "kw": {
+    "ts": 1796138400.0,
+    "user_id": 1,
+    "key_id": 2,
+    "model": "vec/m1",
+    "route_id": 3,
+    "provider": "vec-a",
+    "prompt_tokens": 100,
+    "completion_tokens": 20,
+    "cost": 0.0012,
+    "status": 200,
+    "latency_ms": 800,
+    "stream": 1
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": [
+     "i",
+     1
+    ],
+    "key_id": [
+     "i",
+     2
+    ],
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": [
+     "i",
+     3
+    ],
+    "provider": [
+     "s",
+     "vec-a"
+    ],
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     100
+    ],
+    "completion_tokens": [
+     "i",
+     20
+    ],
+    "cost": [
+     "f",
+     "0.0012"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": [
+     "i",
+     800
+    ],
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     1
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "ok_no_status",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "prompt_tokens": 5,
+    "completion_tokens": 1,
+    "cost": 0.5
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     5
+    ],
+    "completion_tokens": [
+     "i",
+     1
+    ],
+    "cost": [
+     "f",
+     "0.5"
+    ],
+    "status": null,
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "status_none_is_200",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "status": null,
+    "cost": 0
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.0"
+    ],
+    "status": null,
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "error_no_cost",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "status": 429,
+    "cost": 0,
+    "error": "rate limited"
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.0"
+    ],
+    "status": [
+     "i",
+     429
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": [
+     "s",
+     "rate limited"
+    ],
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "none"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "error_missing_cost",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "status": 502
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.0"
+    ],
+    "status": [
+     "i",
+     502
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "none"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "error_with_cost",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "status": 500,
+    "cost": 0.25,
+    "error": "mid-stream"
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.25"
+    ],
+    "status": [
+     "i",
+     500
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": [
+     "s",
+     "mid-stream"
+    ],
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "media_kind",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/img",
+    "media_kind": "image",
+    "media_units": 2.0,
+    "media_detail": "1024x1024",
+    "cost": 0.08,
+    "status": 200
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/img"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.08"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": [
+     "s",
+     "image"
+    ],
+    "media_units": [
+     "f",
+     "2.0"
+    ],
+    "media_detail": [
+     "s",
+     "1024x1024"
+    ],
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "media"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "media_kind_empty",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "media_kind": "",
+    "cost": 0.1,
+    "status": 200
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.1"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": [
+     "s",
+     ""
+    ],
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "explicit_cost_src",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "cost": 1.5,
+    "cost_src": "reconciled",
+    "status": 200
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "1.5"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "reconciled"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "empty_cost_src",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "cost": 1.5,
+    "cost_src": "",
+    "status": 200
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "1.5"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "cache_cols",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "prompt_tokens": 1000,
+    "completion_tokens": 50,
+    "cached_tokens": 600,
+    "cache_write_tokens": 100,
+    "cost": 0.01,
+    "cost_input": 0.003,
+    "cost_cache_read": 0.002,
+    "cost_cache_write": 0.001,
+    "cost_output": 0.004,
+    "price_factor": 1.5,
+    "long_context": 1,
+    "reasoning_tokens": 7,
+    "status": 200
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     1000
+    ],
+    "completion_tokens": [
+     "i",
+     50
+    ],
+    "cost": [
+     "f",
+     "0.01"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     600
+    ],
+    "cache_write_tokens": [
+     "i",
+     100
+    ],
+    "price_factor": [
+     "f",
+     "1.5"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     1
+    ],
+    "cost_input": [
+     "f",
+     "0.003"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.002"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.001"
+    ],
+    "cost_output": [
+     "f",
+     "0.004"
+    ],
+    "reasoning_tokens": [
+     "i",
+     7
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "conv_cols",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "conv_key": "abc123",
+    "conv_turn": 2,
+    "conv_gap": 31.5,
+    "ur_gap": 12.25,
+    "route_why": "cache",
+    "route_note": "Bleibt bei A – Gespräch dort warm",
+    "est_route": 0.001,
+    "est_best": 0.0009,
+    "best_provider": "vec-b",
+    "status": 200,
+    "cost": 0.001
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.001"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": [
+     "s",
+     "cache"
+    ],
+    "route_note": [
+     "s",
+     "Bleibt bei A – Gespräch dort warm"
+    ],
+    "est_route": [
+     "f",
+     "0.001"
+    ],
+    "est_best": [
+     "f",
+     "0.0009"
+    ],
+    "best_provider": [
+     "s",
+     "vec-b"
+    ],
+    "conv_key": [
+     "s",
+     "abc123"
+    ],
+    "conv_turn": [
+     "i",
+     2
+    ],
+    "conv_gap": [
+     "f",
+     "31.5"
+    ],
+    "ur_gap": [
+     "f",
+     "12.25"
+    ],
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "tier_and_gen",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "gen_id": "gen-1",
+    "service_tier": "fast",
+    "upstream_cost": 0.02,
+    "upstream_model": "gpt-5",
+    "api_format": "openai",
+    "app_name": "Cline",
+    "app_url": "https://x.example",
+    "tool_calls": 3,
+    "tps": 55.5,
+    "ttft_ms": 420,
+    "gen_ms": 1800,
+    "finish_reason": "stop",
+    "prompt_est": 90,
+    "batch_id": "b1",
+    "team_id": 4,
+    "status": 200,
+    "cost": 0.02
+   },
+   "row": {
+    "gen_id": [
+     "s",
+     "gen-1"
+    ],
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": [
+     "s",
+     "gpt-5"
+    ],
+    "api_format": [
+     "s",
+     "openai"
+    ],
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.02"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": [
+     "i",
+     420
+    ],
+    "gen_ms": [
+     "i",
+     1800
+    ],
+    "tps": [
+     "f",
+     "55.5"
+    ],
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": [
+     "s",
+     "stop"
+    ],
+    "error": null,
+    "prompt_est": [
+     "i",
+     90
+    ],
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": [
+     "s",
+     "fast"
+    ],
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": [
+     "f",
+     "0.02"
+    ],
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": [
+     "s",
+     "b1"
+    ],
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": [
+     "s",
+     "Cline"
+    ],
+    "app_url": [
+     "s",
+     "https://x.example"
+    ],
+    "tool_calls": [
+     "i",
+     3
+    ],
+    "team_id": [
+     "i",
+     4
+    ]
+   }
+  },
+  {
+   "name": "umlaut_text",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/ä",
+    "error": "Fehler: größer ✓",
+    "status": 500,
+    "cost": 0
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/ä"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.0"
+    ],
+    "status": [
+     "i",
+     500
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": [
+     "s",
+     "Fehler: größer ✓"
+    ],
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "none"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "month_utc_year_end",
+   "kw": {
+    "ts": 1798759800.0,
+    "model": "vec/m1",
+    "status": 200,
+    "cost": 0.1
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1798759800.0"
+    ],
+    "month": [
+     "s",
+     "2027-01"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.1"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "month_cest_boundary",
+   "kw": {
+    "ts": 1785535800.0,
+    "model": "vec/m1",
+    "status": 200,
+    "cost": 0.1
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1785535800.0"
+    ],
+    "month": [
+     "s",
+     "2026-08"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "0.1"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "float_ts_fraction",
+   "kw": {
+    "ts": 1796138400.9876542,
+    "model": "vec/m1",
+    "status": 200,
+    "cost": 1e-09
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.9876542"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     0
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "1e-09"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     0
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  },
+  {
+   "name": "bool_and_int_cols",
+   "kw": {
+    "ts": 1796138400.0,
+    "model": "vec/m1",
+    "stream": true,
+    "status": 200,
+    "cost": 3,
+    "prompt_tokens": 7.0
+   },
+   "row": {
+    "gen_id": null,
+    "ts": [
+     "f",
+     "1796138400.0"
+    ],
+    "month": [
+     "s",
+     "2026-12"
+    ],
+    "user_id": null,
+    "key_id": null,
+    "model": [
+     "s",
+     "vec/m1"
+    ],
+    "route_id": null,
+    "provider": null,
+    "upstream_model": null,
+    "api_format": null,
+    "prompt_tokens": [
+     "i",
+     7
+    ],
+    "completion_tokens": [
+     "i",
+     0
+    ],
+    "cost": [
+     "f",
+     "3.0"
+    ],
+    "status": [
+     "i",
+     200
+    ],
+    "latency_ms": null,
+    "ttft_ms": null,
+    "gen_ms": null,
+    "tps": null,
+    "stream": [
+     "i",
+     1
+    ],
+    "finish_reason": null,
+    "error": null,
+    "prompt_est": null,
+    "media_kind": null,
+    "media_units": null,
+    "media_detail": null,
+    "service_tier": null,
+    "route_why": null,
+    "route_note": null,
+    "est_route": null,
+    "est_best": null,
+    "best_provider": null,
+    "conv_key": null,
+    "conv_turn": null,
+    "conv_gap": null,
+    "ur_gap": null,
+    "cost_src": [
+     "s",
+     "provider"
+    ],
+    "upstream_cost": null,
+    "cached_tokens": [
+     "i",
+     0
+    ],
+    "cache_write_tokens": [
+     "i",
+     0
+    ],
+    "price_factor": [
+     "f",
+     "1.0"
+    ],
+    "batch_id": null,
+    "long_context": [
+     "i",
+     0
+    ],
+    "cost_input": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_read": [
+     "f",
+     "0.0"
+    ],
+    "cost_cache_write": [
+     "f",
+     "0.0"
+    ],
+    "cost_output": [
+     "f",
+     "0.0"
+    ],
+    "reasoning_tokens": [
+     "i",
+     0
+    ],
+    "app_name": null,
+    "app_url": null,
+    "tool_calls": [
+     "i",
+     0
+    ],
+    "team_id": null
+   }
+  }
+ ],
+ "conv": [
+  {
+   "name": "ck_chat_basic",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "hallo"
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "832d051eeb30ddf55abfeeaf988b3cbf",
+   "turn": 1
+  },
+  {
+   "name": "ck_chat_system",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "Du bist ein Test."
+     },
+     {
+      "role": "user",
+      "content": "x"
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "ae143332947684ffe19286e1a88e404e",
+   "turn": 1
+  },
+  {
+   "name": "ck_chat_developer",
+   "user_id": null,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "developer",
+      "content": "dev"
+     },
+     {
+      "role": "user",
+      "content": "x"
+     },
+     {
+      "role": "assistant",
+      "content": "y"
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "c75d2948538b0a66cb521862f0b314ff",
+   "turn": 2
+  },
+  {
+   "name": "ck_chat_system_late",
+   "user_id": 2,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "a"
+     },
+     {
+      "role": "assistant",
+      "content": "b"
+     },
+     {
+      "role": "user",
+      "content": "c"
+     },
+     {
+      "role": "system",
+      "content": "s4"
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "8159c26962b937832d26bab40d4628ba",
+   "turn": 2
+  },
+  {
+   "name": "ck_anthropic_system",
+   "user_id": 3,
+   "slug": "vec/m1",
+   "body": {
+    "system": "Sei kurz",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "ä€😀"
+       }
+      ]
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "9736c532928603c5d8bc3a318f376a34",
+   "turn": 1
+  },
+  {
+   "name": "ck_umlaut_float",
+   "user_id": 3,
+   "slug": "vec/ä",
+   "body": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "größer 1.5 ✓"
+     }
+    ],
+    "temperature": 0.5
+   },
+   "endpoint": "chat",
+   "key": "41126af6e4229e8746aee0d1578428b6",
+   "turn": 1
+  },
+  {
+   "name": "ck_nested_numbers",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "user",
+      "content": {
+       "a": 1,
+       "b": 1.0,
+       "c": [
+        1e+20,
+        2.5e-07,
+        null,
+        true
+       ]
+      }
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "0f8ef356d6e47b35528d91d93ce7e746",
+   "turn": 1
+  },
+  {
+   "name": "ck_responses_list",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "instructions": "inst",
+    "input": [
+     {
+      "role": "user",
+      "content": "q"
+     },
+     {
+      "role": "assistant",
+      "content": "a"
+     }
+    ]
+   },
+   "endpoint": "responses",
+   "key": "dc694e4b44acf68dc9eeee557102f7b6",
+   "turn": 2
+  },
+  {
+   "name": "ck_responses_str",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "input": "nur text"
+   },
+   "endpoint": "responses",
+   "key": "665a8f452f18a22c2c6d4762690b9fcb",
+   "turn": 1
+  },
+  {
+   "name": "ck_embeddings_none",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "input": "x"
+   },
+   "endpoint": "embeddings",
+   "key": null,
+   "turn": 1
+  },
+  {
+   "name": "ck_empty_body",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {},
+   "endpoint": "chat",
+   "key": null,
+   "turn": 1
+  },
+  {
+   "name": "ck_no_messages",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "model": "x"
+   },
+   "endpoint": "chat",
+   "key": "d9daaf8e4192b61f8b3962ff7a99912a",
+   "turn": 1
+  },
+  {
+   "name": "ck_non_dict_messages",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     "a",
+     {
+      "role": "user",
+      "content": "b"
+     },
+     3
+    ]
+   },
+   "endpoint": "chat",
+   "key": "f6e165fd335cfe8e09989249e02e12af",
+   "turn": 1
+  },
+  {
+   "name": "ck_long_content_truncated",
+   "user_id": 1,
+   "slug": "vec/m1",
+   "body": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   },
+   "endpoint": "chat",
+   "key": "76412e3baaa5d27d026d8148d8198905",
+   "turn": 1
+  }
+ ]
+}

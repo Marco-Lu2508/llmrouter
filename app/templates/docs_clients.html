@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Harnesse &amp; Clients · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav docnav hx-nav" data-spy aria-label="Clients">
+    <a href="/docs">{{ icon('chev') }} Zur API-Doku</a>
+    <a href="#start" class="on">{{ icon('zap') }} In 3 Schritten</a>
+    <a href="#matrix">{{ icon('columns') }} Übersicht</a>
+    <a href="#check">{{ icon('retry') }} Verbindung prüfen</a>
+    {% for cid, clabel, cic in cats %}{% set hs = items|selectattr('cat', 'equalto', cid)|list %}{% if hs %}
+    <div class="grp">{{ clabel }}</div>
+    {% for h in hs %}<a href="#h-{{ h.id }}" data-hnav="{{ h.name|lower }} {{ h.id }}">{{ h.name }}{% if h.status == 'no' %} <span class="xs mut">✕</span>{% endif %}</a>{% endfor %}
+    {% endif %}{% endfor %}
+  </nav>
+  <article class="prose" style="min-width:0;max-width:860px">
+    <section class="msec" id="start"><h1>Harnesse &amp; Clients</h1>
+      <p class="lead">So bindest du Coding-Agenten, Editoren, Chat-Oberflächen und SDKs an {{ site }} an. Jedes Tool, das einen eigenen OpenAI- oder Anthropic-Endpoint erlaubt, bekommt damit alle Modelle mit einem Key.</p>
+      <div class="hx-steps">
+        <div class="card pad"><b>1 · Key</b><div class="small fg2">Unter <a class="link" href="/settings/keys">API-Keys</a> erstellen und als Variable setzen:</div>
+          <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"</code></pre></div></div>
+        {% if ca_name() %}<div class="card pad"><b>2 · Zertifikat</b><div class="small fg2">Einmal der <a class="link" href="/docs#cert">eigenen CA</a> vertrauen – sonst „unable to verify certificate“. Welcher Weg, steht bei jedem Tool.</div></div>{% endif %}
+        <div class="card pad"><b>{{ 3 if ca_name() else 2 }} · Endpoint</b><div class="small fg2">Je nach Tool:</div>
+          <table class="hx-kv"><tr><td>OpenAI</td><td><code>{{ base_url }}/api/v1</code></td></tr><tr><td>Anthropic</td><td><code>{{ base_url }}</code></td></tr><tr><td>Modelle</td><td><code>autor/modell</code></td></tr></table>{% if geo_hosts %}<div class="small fg2" style="margin-top:8px">Datenresidenz-Hosts: {% for gh in geo_hosts %}{% if not loop.first %} · {% endif %}<b>{{ gh.label }}:</b> <code>{{ gh.url }}/api/v1</code>{% endfor %}</div>{% endif %}</div>
+      </div>
+      <p class="fg2 small">Tools, die Anfragen über die Server ihres Herstellers schicken (z. B. Cursor), erreichen {{ site }} nur, wenn die Instanz öffentlich erreichbar ist – das steht bei den Tools dabei.</p>
+    </section>
+
+    <section class="msec" id="matrix"><h2>Übersicht</h2>
+      <input type="search" placeholder="Tool suchen …" data-filter-rows=".hx-row" style="max-width:320px;margin-bottom:10px" aria-label="Tool suchen">
+      <div class="tbl-card tbl"><table>
+        <thead><tr><th>Tool</th><th>Art</th><th>API</th>{% if ca_name() %}<th>Zertifikat</th>{% endif %}<th>Stand</th></tr></thead>
+        <tbody>{% for h in items %}
+          <tr class="hx-row" data-id="{{ h.name|lower }} {{ h.id }} {{ h.cat }} {{ h.api }}"><td><a class="link" href="#h-{{ h.id }}"><b>{{ h.name }}</b></a></td>
+            <td class="small">{% for cid, clabel, cic in cats %}{% if cid == h.cat %}{{ clabel }}{% endif %}{% endfor %}</td>
+            <td class="small">{{ api_label.get(h.api, h.api) }}</td>{% if ca_name() %}<td class="small">{{ h.cert_label }}</td>{% endif %}
+            <td><span class="pill {{ 'ok' if h.status == 'ok' else ('bad' if h.status == 'no' else '') }}">{{ status_label[h.status] }}</span></td></tr>
+        {% endfor %}</tbody></table></div>
+      <p class="fg2 small"><b>lokal getestet</b> = das Tool lief gegen einen {{ site }}-Testserver, Requests und Antworten wurden geprüft. <b>laut offizieller Doku</b> = Konfiguration aus der Herstellerdoku, nicht selbst ausgeführt.</p>
+    </section>
+
+    <section class="msec" id="check"><h2>Verbindung prüfen</h2>
+      <p class="fg2">Kostet nichts – kein Modell wird aufgerufen:</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code># Key + Zertifikat ok?  → JSON mit deinem Key-Namen und Limits
+curl -fsS {{ base_url }}/api/v1/key -H "Authorization: Bearer ${{ key_env() }}"
+
+# Welche Modelle darf der Key?
+curl -fsS {{ base_url }}/api/v1/models -H "Authorization: Bearer ${{ key_env() }}" | head -c 600</code></pre></div>
+      <p class="fg2 small">Nach dem ersten echten Request aus dem Tool steht es in der <a class="link" href="/settings/activity">Aktivität</a> mit App-Name, Modell, Anbieter und Begründung der Anbieterwahl. Fehler dort mit Meldung – und unter <a class="link" href="/docs#errors">Fehler</a> erklärt.</p>
+      <div class="tbl-card tbl"><table><thead><tr><th style="width:260px">Meldung</th><th>Ursache</th></tr></thead><tbody>
+        <tr><td><code>unable to verify the first certificate</code>, <code>CERTIFICATE_VERIFY_FAILED</code>, <code>self-signed certificate in chain</code></td><td>Zertifikat nicht vertraut – {% if ca_name() %}Weg beim Tool unten bzw. <a class="link" href="/docs#cert">Zertifikat</a>. Terminal/Editor danach neu starten.{% else %}Zertifikat des Servers prüfen (abgelaufen, falscher Name, eigene CA nicht installiert).{% endif %}</td></tr>
+        <tr><td><code>ENOTFOUND</code>, <code>getaddrinfo</code>, Timeout</td><td>Adresse nicht erreichbar – Netz/VPN oder DNS prüfen.</td></tr>
+        <tr><td><code>401</code></td><td>Key fehlt, falsch oder deaktiviert. Manche Tools wollen ihn als <code>x-api-key</code> – geht beides.</td></tr>
+        <tr><td><code>404</code> bei <code>/v1/v1/…</code> oder <code>/api/v1/v1/…</code></td><td>Base-URL doppelt: das Tool hängt <code>/v1</code> selbst an → nur <code>{{ base_url }}</code> bzw. <code>{{ base_url }}/api</code> eintragen.</td></tr>
+        <tr><td><code>404</code> Unbekanntes Modell</td><td>ID wie in der <a class="link" href="/models">Modellliste</a> (<code>anthropic/claude-sonnet-5.5</code>); Präfixe wie <code>openai/</code> verlangt manches Tool zusätzlich (steht beim Tool).</td></tr>
+        <tr><td><code>402</code> / <code>429</code></td><td>Monat offen bzw. Limit erreicht – Meldung nennt den Grund.</td></tr>
+      </tbody></table></div>
+    </section>
+
+    {% for cid, clabel, cic in cats %}{% set hs = items|selectattr('cat', 'equalto', cid)|list %}{% if hs %}
+    <h2 class="hx-cat">{{ icon(cic) }} {{ clabel }}</h2>
+    {% for h in hs %}
+    <section class="msec hcard" id="h-{{ h.id }}">
+      <div class="hx-head"><h3>{{ h.name }}</h3>
+        <span class="pill">{{ api_label.get(h.api, h.api) }}</span>
+        <span class="pill {{ 'ok' if h.status == 'ok' else ('bad' if h.status == 'no' else '') }}">{{ status_label[h.status] }}</span>
+        {% if h.docs %}<a class="link small" href="{{ h.docs }}" target="_blank" rel="noopener">Hersteller-Doku ↗</a>{% endif %}</div>
+      {% if h.intro %}<p class="fg2">{{ h.intro }}</p>{% endif %}
+      <table class="hx-kv">
+        {% if h.install %}<tr><td>Installieren</td><td><code>{{ h.install }}</code></td></tr>{% endif %}
+        {% if h.where %}<tr><td>Einstellen in</td><td>{{ h.where }}</td></tr>{% endif %}
+      </table>
+      {% if h.snippet %}<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{{ h.snippet }}</code></pre></div>{% endif %}
+      <table class="hx-kv">
+        {% if h.model %}<tr><td>Modell wählen</td><td>{{ h.model }}</td></tr>{% endif %}
+        {% if h.reasoning %}<tr><td>Reasoning</td><td>{{ h.reasoning }}</td></tr>{% endif %}
+        {% if h.cert_text %}<tr><td>Zertifikat</td><td>{% if '\n' in h.cert_text or 'export' in h.cert_text %}<code style="white-space:pre-wrap">{{ h.cert_text }}</code>{% else %}{{ h.cert_text }}{% endif %}</td></tr>{% endif %}
+        {% if h.test %}<tr><td>Testen</td><td><code style="white-space:pre-wrap">{{ h.test }}</code></td></tr>{% endif %}
+        {% if h.limits %}<tr><td>Grenzen</td><td>{{ h.limits }}</td></tr>{% endif %}
+        {% if h.verified %}<tr><td>Geprüft</td><td class="small mut">{{ h.verified }}</td></tr>{% endif %}
+      </table>
+    </section>
+    {% endfor %}{% endif %}{% endfor %}
+  </article>
+</div>
+{% endblock %}

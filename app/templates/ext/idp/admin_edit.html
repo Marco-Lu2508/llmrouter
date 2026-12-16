@@ -1,0 +1,81 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Anbieter bearbeiten{% endblock %}
+{% block admincontent %}
+<p class="lead" style="margin-top:-8px"><a class="link" href="/admin/idp">← Alle Anbieter</a> · <b>{{ i.label }}</b> <span class="mut">({{ i.slug }} · {{ 'LDAP' if i.kind == 'ldap' else 'OIDC' }} · {{ i.preset }})</span></p>
+{% if preset_hint %}<p class="small mut" style="margin-top:8px">{{ preset_hint }}</p>{% endif %}
+
+{% if i.kind == 'oidc' and redirect_uri %}
+<div class="card pad" style="margin-top:32px;padding:14px 16px">
+  <b>Redirect-URI</b> <span class="small mut">– beim Identitätsanbieter als erlaubte Callback-URL eintragen</span>
+  <div class="row" style="margin-top:8px;gap:8px"><code id="idpredir" style="flex:1;word-break:break-all">{{ redirect_uri }}</code><button class="btn sm" type="button" data-copy="#idpredir">{{ icon('copy','s14') }} Kopieren</button></div>
+  {% if public_url_missing %}<p class="small" style="margin:8px 0 0;color:var(--warn,#b45309)">Keine öffentliche URL gesetzt – die Adresse oben stammt aus dem Host-Header dieses Aufrufs. Setze sie unter <a href="/admin/settings">Einstellungen</a>, damit sie fest ist.</p>{% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="/admin/idp/{{ i.id }}" class="card pad" style="margin-top:32px" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 style="margin-top:0">Allgemein</h2>
+  <div class="fields">
+    <div><label for="lb">Name</label><input id="lb" name="label" maxlength="60" required value="{{ i.label }}"></div>
+    <div><label for="ps">Position</label><input id="ps" type="number" name="position" min="-1000" max="1000" step="1" value="{{ i.position }}"></div>
+    <div><label for="km">API-Key-Alter (Tage, 0 = kein Limit)</label><input id="km" type="number" name="key_max_age_days" min="0" max="3650" step="1" value="{{ i.key_max_age_days }}"></div>
+    <div style="grid-column:1/-1"><label for="dm">Erlaubte E-Mail-Domains (optional, leer = alle)</label><input id="dm" name="domains" value="{{ i.domains }}" placeholder="leer = alle · z. B. firma.de"></div>
+    <div style="grid-column:1/-1"><label for="rg">Freigegebene Gruppen (eine pro Zeile, leer = alle)</label><textarea id="rg" name="required_groups" rows="3" style="width:100%">{{ i.required_groups }}</textarea></div>
+  </div>
+  <div class="stack" style="margin-top:14px">
+    <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if i.enabled }}> <span>Aktiv</span></label>
+    <label class="chk"><input type="checkbox" name="autocreate" value="1" {{ 'checked' if i.autocreate }}> <span>Neue Nutzer beim ersten Login automatisch anlegen</span></label>
+    <label class="chk"><input type="checkbox" name="link_by_email" value="1" {{ 'checked' if i.link_by_email }}> <span>Bestehende Accounts per bestätigter E-Mail verknüpfen <span class="xs mut">(Vorsicht: Wer seine E-Mail beim Anbieter selbst ändern kann, könnte fremde Accounts übernehmen. Admins werden nie per E-Mail verknüpft.)</span></span></label>
+    <label class="chk"><input type="checkbox" name="trust_unverified" value="1" {{ 'checked' if i.trust_unverified }}> <span>E-Mail auch ohne Bestätigung vom Anbieter akzeptieren</span></label>
+    <label class="chk"><input type="checkbox" name="sync_groups" value="1" {{ 'checked' if i.sync_groups }}> <span>Gruppen bei jedem Login auf Abteilung/Rollen anwenden</span></label>
+    <label class="chk"><input type="checkbox" name="dept_attr" value="1" {{ 'checked' if i.dept_attr }}> <span>Abteilung aus dem Attribut übernehmen</span></label>
+    <label class="chk"><input type="checkbox" name="dept_autocreate" value="1" {{ 'checked' if i.dept_autocreate }}> <span>Unbekannte Abteilung aus dem Attribut anlegen</span></label>
+    {% if i.kind == 'oidc' %}<label class="chk"><input type="checkbox" name="dept_from_ou" value="1" {{ 'checked' if i.config.dept_from_ou }}> <span>Abteilung aus der OU übernehmen <span class="xs mut">(DN-Claim oder Graph – Hierarchie folgt der OU-Struktur, explizite Zuordnungen haben Vorrang)</span></span></label>{% endif %}
+  </div>
+
+  {% if i.kind == 'oidc' %}
+  <h2 style="margin-top:32px">OpenID Connect</h2>
+  <div class="fields">
+    <div><label for="oi">Issuer-URL</label><input id="oi" name="oidc_issuer" value="{{ i.config.issuer or '' }}" placeholder="https://id.example.org/application/o/app/"></div>
+    <div><label for="oc">Client-ID</label><input id="oc" name="oidc_client_id" value="{{ i.config.client_id or '' }}"></div>
+    <div><label for="os">Client-Secret</label><input id="os" type="password" name="oidc_client_secret" autocomplete="new-password" placeholder="{{ 'gespeichert – leer lassen = unverändert' if i.secret_set else 'leer = öffentlicher Client' }}">
+      {% if i.secret_set %}<label class="chk xs" style="margin-top:4px"><input type="checkbox" name="oidc_clear_secret" value="1"> <span>Secret entfernen</span></label>{% endif %}</div>
+    <div><label for="osc">Scopes</label><input id="osc" name="oidc_scopes" value="{{ i.config.scopes or 'openid email profile' }}"></div>
+    <div><label for="osu">Subject-Claim</label><input id="osu" name="oidc_subject_claim" value="{{ i.config.subject_claim or 'sub' }}"></div>
+    <div><label for="oem">E-Mail-Claim</label><input id="oem" name="oidc_email_claim" value="{{ i.config.email_claim or 'email' }}"></div>
+    <div><label for="oef">E-Mail-Fallback-Claim</label><input id="oef" name="oidc_email_fallback_claim" value="{{ i.config.email_fallback_claim or '' }}"></div>
+    <div><label for="ona">Name-Claim</label><input id="ona" name="oidc_name_claim" value="{{ i.config.name_claim or 'name' }}"></div>
+    <div><label for="ogr">Gruppen-Claim</label><input id="ogr" name="oidc_groups_claim" value="{{ i.config.groups_claim or 'groups' }}"></div>
+    <div><label for="oro">Rollen-Claim</label><input id="oro" name="oidc_roles_claim" value="{{ i.config.roles_claim or '' }}"></div>
+    <div><label for="ode">Abteilungs-Claim</label><input id="ode" name="oidc_dept_claim" value="{{ i.config.dept_claim or 'department' }}"></div>
+    <div><label for="odn">DN-Claim <span class="xs mut">(leer = aus; z. B. Keycloak-LDAP-Mapper „ldap_entry_dn“, Authentik „distinguishedName“)</span></label><input id="odn" name="oidc_dn_claim" value="{{ i.config.dn_claim or '' }}" placeholder="ldap_entry_dn"></div>
+    <div><label for="oor">OU-Wurzel <span class="xs mut">(optional; nur OUs darunter werden Abteilungen, z. B. OU=Firma,DC=firma,DC=local)</span></label><input id="oor" name="oidc_ou_root" value="{{ i.config.ou_root or '' }}" placeholder="leer = alle OU-Ebenen"></div>
+    <div><label for="ogb">Graph-Basis (nur Tests)</label><input id="ogb" name="oidc_graph_base" value="{{ i.config.graph_base or '' }}" placeholder="Standard: Microsoft Graph"></div>
+  </div>
+  <label class="chk" style="margin-top:12px"><input type="checkbox" name="oidc_graph_overage" value="1" {{ 'checked' if i.config.graph_overage }}> <span>Bei Entra-Gruppen-Überlauf Gruppen über Microsoft Graph laden</span></label>
+  <label class="chk" style="margin-top:8px"><input type="checkbox" name="oidc_graph_dn" value="1" {{ 'checked' if i.config.graph_dn }}> <span>DN über Microsoft Graph laden (Entra hybrid: <span class="xs mut">onPremisesDistinguishedName</span>)</span></label>
+  {% else %}
+  <h2 style="margin-top:32px">LDAP</h2>
+  {% include "ext/idp/_ldap_fields.html" %}
+  {% endif %}
+
+  {% include "ext/idp/_scim.html" %}
+
+  <div class="row" style="margin-top:32px;gap:8px">
+    <button class="btn pri" type="submit">Speichern</button>
+    <a class="btn" href="/admin/org#maps">Gruppen-Zuordnungen</a>
+  </div>
+</form>
+
+<form method="post" action="/admin/idp/{{ i.id }}/test" class="row" style="margin-top:32px;gap:12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn" type="submit">Verbindung testen</button>
+  <span class="small mut">{{ 'lädt Discovery und Signaturschlüssel des Anbieters (gespeicherte Einstellungen)' if i.kind == 'oidc' else 'prüft die Verbindung zum Verzeichnis' }}</span>
+</form>
+
+<form method="post" action="/admin/idp/{{ i.id }}/delete" class="row" style="margin-top:16px" data-confirm="Anbieter „{{ i.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn danger" type="submit">Löschen</button>
+  <span class="small mut">Nutzer bleiben erhalten, nur die verknüpften Anmeldungen werden entfernt.</span>
+</form>
+{% endblock %}

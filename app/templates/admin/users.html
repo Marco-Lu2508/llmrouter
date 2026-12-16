@@ -1,0 +1,25 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Nutzer{% endblock %}
+{% block admincontent %}
+<form method="get" class="row" style="margin-bottom:14px"><label class="sr" for="uq">Suchen</label><input id="uq" name="q" value="{{ q }}" placeholder="E-Mail oder Name suchen" style="max-width:320px"><label class="sr" for="udept">Abteilung</label><select id="udept" name="dept" data-autosubmit style="max-width:260px"><option value="" {{ 'selected' if not dept_filter and not dept_none }}>Alle Abteilungen</option><option value="0" {{ 'selected' if dept_none }}>Ohne Abteilung</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if dept_filter == p.id }}>{{ p.name }}</option>{% endfor %}</select><button class="btn" type="submit">Suchen</button></form>
+<div class="tbl-card tbl"><table>
+<thead><tr><th>Nutzer</th><th>Rolle</th><th>Abteilung</th><th>Zugang</th><th>{{ now_month|month }}</th><th class="num">Beitrag</th><th class="num">Keys</th><th class="num">Tokens</th><th class="num">Verbrauch</th><th><span class="sr">Aktionen</span></th></tr></thead>
+<tbody>
+{% for r in rows %}{% set x = r.u %}
+<tr>
+  <td><a class="link" href="/admin/users/{{ x.id }}"><b>{{ x.name or x.email }}</b></a><div class="small mut">{{ x.email }}</div></td>
+  <td>{% if x.role == 'admin' %}<span class="pill acc">Admin</span>{% elif x.role == 'finance' %}<span class="pill acc">Finanzen</span>{% else %}<span class="pill">Nutzer</span>{% endif %}</td>
+  <td>{% if r.dept %}{{ r.dept.name }}{% if r.dept.cost_center %}<div class="small mut mono">{{ r.dept.cost_center }}</div>{% endif %}{% else %}<span class="mut">–</span>{% endif %}</td>
+  <td>{% if r.ok %}<span class="pill ok">aktiv</span>{% else %}<span class="pill bad">gesperrt</span>{% endif %}<div class="small mut">{{ r.why }}</div></td>
+  <td>{% if x.role == 'admin' or x.exempt %}<span class="pill">frei</span>{% else %}
+    <form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ now_month }}"><input type="hidden" name="back" value="/admin/users">
+    {% if r.paid %}<button class="btn sm" type="submit" title="Freigabe zurücknehmen">✓ bezahlt</button>{% else %}<button class="btn sm" type="submit" title="Beitrag für diesen Monat als bezahlt markieren">Freigeben</button>{% endif %}</form>{% endif %}</td>
+  <td class="num">{{ x.monthly_fee|fee }}</td><td class="num">{{ r.nkeys }}</td>
+  <td class="num">{{ r.usage.tokens|short }}{% if r.usage.cache_hit %}<div class="small mut" title="Cache-Hit-Rate">{{ r.usage.cache_hit|pct }} Cache</div>{% endif %}{% if x.monthly_token_limit %}<div class="small mut">/ {{ x.monthly_token_limit|short }}</div>{% endif %}</td>
+  <td class="num">{{ r.usage.cost|cost }}{% if x.monthly_cost_limit %}<div class="small mut">/ {{ x.monthly_cost_limit|cost }}</div>{% endif %}</td>
+  <td class="num"><a class="btn sm" href="/admin/users/{{ x.id }}">Details</a></td>
+</tr>
+{% else %}<tr><td colspan="10" class="mut">Keine Nutzer.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="mut small">Neue Nutzer registrieren sich selbst unter <code>{{ base_url }}/signup</code>. Registrierung schließen: <a class="link" href="/admin/settings">Einstellungen</a>.</p>
+{% endblock %}

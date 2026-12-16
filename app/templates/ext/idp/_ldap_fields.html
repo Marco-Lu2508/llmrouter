@@ -1,0 +1,89 @@
+{# LDAP-Felder im IdP-Bearbeiten-Formular (wird INNERHALB von B1s <form> eingebunden).
+   Kontext: `i` = Idp::public_json(), `ldap_status` = ldap::status_json(&idp) (oder null).
+   Nur Felder mit Präfix ldap_ – KEIN eigenes <form>. #}
+<section style="margin-top:32px">
+  <h3 style="margin:0 0 4px">LDAP / LDAPS</h3>
+  <p class="small mut" style="margin:0 0 12px">Active Directory, OpenLDAP oder Authentik-LDAP. Anmeldung mit
+  Verzeichnis-Passwort – das Verzeichnis ist maßgeblich (kein lokales Passwort nötig).</p>
+
+  <div class="fields">
+    <div style="grid-column:1/-1"><label for="ldap-url">Server-URL</label><input id="ldap-url" name="ldap_url" value="{{ i.config.url }}" placeholder="ldaps://dc.example.local:636 oder ldap://ldap.example.org:389">
+      <div class="xs mut" style="margin-top:3px">LDAPS (Port 636) oder LDAP mit StartTLS. Unverschlüsseltes LDAP nur auf localhost oder mit dem Haken unten.</div></div>
+    <div><label for="ldap-timeout">Timeout (Sekunden, 2–60)</label><input id="ldap-timeout" name="ldap_timeout_s" type="number" min="2" max="60" value="{{ i.config.timeout_s or 10 }}"></div>
+    <div><label for="ldap-syncmin">Abgleich alle (Minuten, 0 = aus)</label><input id="ldap-syncmin" name="ldap_sync_minutes" type="number" min="0" max="1440" value="{{ i.config.sync_minutes or 0 }}">
+      <div class="xs mut" style="margin-top:3px">Nicht mehr gefundene Nutzer werden gesperrt (Offboarding).</div></div>
+  </div>
+
+  <div class="stack" style="margin-top:14px">
+    <label class="chk"><input type="checkbox" name="ldap_starttls" value="on" {{ 'checked' if i.config.starttls }}> <span>StartTLS verwenden (LDAP auf Port 389 verschlüsselt)</span></label>
+    <label class="chk"><input type="checkbox" name="ldap_tls_insecure" value="on" {{ 'checked' if i.config.tls_insecure }}> <span><b>Zertifikat nicht prüfen</b> – <span class="xs mut">unsicher: mögliches Abhören/Man-in-the-Middle; nur für Tests oder wenn es nicht anders geht</span></span></label>
+    <label class="chk"><input type="checkbox" name="ldap_allow_plain" value="on" {{ 'checked' if i.config.allow_plain }}> <span><b>Unverschlüsseltes LDAP erlauben</b> – <span class="xs mut">Passwörter werden im Klartext übertragen; nur im vertrauten LAN</span></span></label>
+  </div>
+
+  <div style="margin-top:12px"><label for="ldap-ca">Eigene CA (PEM, höchstens 20 KB)</label>
+    <textarea id="ldap-ca" name="ldap_tls_ca_pem" rows="5" placeholder="-----BEGIN CERTIFICATE----- …">{{ i.config.tls_ca_pem }}</textarea>
+    <div class="xs mut" style="margin-top:3px">Zusätzlich zu den System-Wurzeln: Certificate Authority der internen PKI als PEM einfügen.</div></div>
+
+  <div style="margin-top:32px">
+    <b>Bind</b> <span class="small mut">– Mit Service-Bind wird zuerst gesucht, dann mit dem Nutzer-Passwort gebunden. Ohne Service-Bind direkt über die Vorlage.</span>
+  </div>
+  <div class="fields" style="margin-top:12px">
+    <div><label for="ldap-binddn">Bind-DN (Service-Nutzer)</label><input id="ldap-binddn" name="ldap_bind_dn" value="{{ i.config.bind_dn }}" placeholder="CN=svc-llm,OU=Service,DC=example,DC=local"></div>
+    <div><label for="ldap-bindpw">Bind-Passwort</label><input id="ldap-bindpw" type="password" name="ldap_bind_password" autocomplete="new-password" placeholder="{{ 'gespeichert – leer = unverändert' if i.secret_set else 'Passwort des Bind-Nutzers' }}">
+      {% if i.secret_set %}<label class="chk xs" style="margin-top:4px"><input type="checkbox" name="ldap_bind_password_remove" value="on"> <span>Bind-Passwort entfernen</span></label>{% endif %}</div>
+    <div style="grid-column:1/-1"><label for="ldap-bindtpl">Bind-Vorlage (ohne Service-Bind)</label><input id="ldap-bind_template" name="ldap_bind_template" value="{{ i.config.bind_template }}" placeholder="{u}@firma.local oder uid={u},ou=people,dc=firma,dc=local">
+      <div class="xs mut" style="margin-top:3px"><code>{u}</code> wird durch den eingegebenen Benutzernamen ersetzt (als DN-Wert escaped).</div></div>
+  </div>
+
+  <div style="margin-top:32px">
+    <b>Suche</b> <span class="small mut">– Basis-DN und Filter für die Nutzer- und Gruppensuche.</span>
+  </div>
+  <div class="fields" style="margin-top:12px">
+    <div><label for="ldap-basedn">Basis-DN</label><input id="ldap-basedn" name="ldap_base_dn" value="{{ i.config.base_dn }}" placeholder="DC=example,DC=local"></div>
+    <div><label for="ldap-groupbase">Gruppen-Basis-DN (leer = Basis-DN)</label><input id="ldap-groupbase" name="ldap_group_base_dn" value="{{ i.config.group_base_dn }}"></div>
+    <div style="grid-column:1/-1"><label for="ldap-uFilter">Nutzer-Filter</label><input id="ldap-uFilter" name="ldap_user_filter" value="{{ i.config.user_filter }}" placeholder="(&amp;(objectClass=user)(sAMAccountName={u}))">
+      <div class="xs mut" style="margin-top:3px"><code>{u}</code> wird RFC-4515-escaped eingesetzt – genau 1 Treffer nötig.</div></div>
+  </div>
+
+  <div class="stack" style="margin-top:14px">
+    <label class="chk"><input type="checkbox" name="ldap_nested_groups" value="on" {{ 'checked' if i.config.nested_groups }}> <span>Verschachtelte Gruppen auflösen <span class="xs mut">(Active Directory: In-Chain-Suche; sonst iterativ über member)</span></span></label>
+    <label class="chk"><input type="checkbox" name="ldap_ad_disabled_check" value="on" {{ 'checked' if i.config.ad_disabled_check }}> <span>Active Directory: Konto gesperrt erkennen <span class="xs mut">(userAccountControl-Bit; OpenLDAP: pwdAccountLockedTime wird immer geprüft)</span></span></label>
+    <label class="chk"><input type="checkbox" name="ldap_dept_from_ou" value="on" {{ 'checked' if i.config.dept_from_ou }}> <span>Abteilung aus der OU übernehmen <span class="xs mut">(Hierarchie folgt der OU-Struktur; explizite Zuordnungen haben Vorrang)</span></span></label>
+  </div>
+  <div class="fields" style="margin-top:12px">
+    <div style="grid-column:1/-1"><label for="ldap-ouroot">OU-Wurzel (optional)</label><input id="ldap-ouroot" name="ldap_ou_root" value="{{ i.config.ou_root }}" placeholder="OU=Firma,DC=firma,DC=local">
+      <div class="xs mut" style="margin-top:3px">Nur OUs unterhalb dieser DN werden Abteilungen; leer = alle OU-Ebenen. Beispiel: Nutzer <code>CN=Max,OU=Innendienst,OU=Vertrieb,OU=Firma,DC=firma,DC=local</code> → Abteilungen Firma &gt; Vertrieb &gt; Innendienst.</div></div>
+  </div>
+  <div class="fields" style="margin-top:12px">
+    <div><label for="ldap-groupname">Gruppenname (Anzeige)</label><select id="ldap-groupname" name="ldap_group_name">
+      <option value="cn" {{ 'selected' if i.config.group_name == 'cn' }}>CN (z. B. LLM Users)</option>
+      <option value="dn" {{ 'selected' if i.config.group_name == 'dn' }}>DN (voller Pfad)</option></select>
+      <div class="xs mut" style="margin-top:3px">Zuordnungen nutzen DN und CN – beides wird gespeichert.</div></div>
+  </div>
+
+  <div style="margin-top:32px">
+    <b>Attribute</b> <span class="small mut">– welche Felder des Eintrags gelesen werden.</span>
+  </div>
+  <div class="fields" style="margin-top:12px">
+    <div><label for="ldap-attrsubject">Subject <span class="xs mut">(stabiler Schlüssel)</span></label><input id="ldap-attrsubject" name="ldap_attr_subject" value="{{ i.config.attr_subject }}" placeholder="objectGUID, entryUUID oder uid"></div>
+    <div><label for="ldap-attrgroups">Gruppen-Attribut</label><input id="ldap-attrgroups" name="ldap_attr_groups" value="{{ i.config.attr_groups }}" placeholder="memberOf"></div>
+    <div><label for="ldap-attremail">E-Mail</label><input id="ldap-attremail" name="ldap_attr_email" value="{{ i.config.attr_email }}" placeholder="mail"></div>
+    <div><label for="ldap-attremailfb">E-Mail (Ersatz)</label><input id="ldap-attremailfb" name="ldap_attr_email_fallback" value="{{ i.config.attr_email_fallback }}" placeholder="userPrincipalName"></div>
+    <div><label for="ldap-attrname">Anzeigename</label><input id="ldap-attrname" name="ldap_attr_name" value="{{ i.config.attr_name }}" placeholder="displayName"></div>
+    <div><label for="ldap-attrdept">Abteilung</label><input id="ldap-attrdept" name="ldap_attr_dept" value="{{ i.config.attr_dept }}" placeholder="department"></div>
+  </div>
+
+  <div class="card pad" style="margin-top:32px;padding:14px 16px">
+    <b>Abgleich</b>
+    {% if ldap_status %}
+      <div class="small" style="margin-top:6px">Letzter Abgleich: {{ ldap_status.ts_text }} · {{ ldap_status.n }} geprüft, {{ ldap_status.deact }} gesperrt
+      {% if ldap_status.err %} · <span style="color:#b3261e">{{ ldap_status.err }}</span>{% endif %}</div>
+    {% else %}
+      <div class="small mut" style="margin-top:6px">Noch kein Abgleich gelaufen.</div>
+    {% endif %}
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button type="submit" class="btn" formaction="/admin/idp/{{ i.id }}/ldap-sync" formmethod="post" data-confirm="Abgleich jetzt für alle verknüpften Nutzer ausführen?">Jetzt abgleichen</button>
+      <span class="small mut">Nicht mehr gefundene Nutzer werden gesperrt. Bei mehr als 30 % Sperrungen greift eine Schutzschwelle.</span>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,83 @@
+//! Port von app/ext/__init__.py: Erweiterungs-Module (Schema/Migrationen, Router, Links, Docs, Hooks).
+//!
+//! Reihenfolge: api_extra, observe, teams, idp, org, gateway_extra (org migriert Spalten von teams/users/usage).
+pub mod api_extra;
+pub mod gateway_extra;
+pub mod gw_guard;
+pub mod gw_guard_ui;
+pub mod gw_mcp;
+pub mod gw_pass;
+pub mod gw_realtime;
+pub mod idp;
+pub mod observe;
+pub mod org;
+pub mod teams;
+
+use rusqlite::Connection;
+
+type Links = &'static [(&'static str, &'static str, &'static str)];
+type Migrations = &'static [(&'static str, &'static str, &'static str)];
+type Docs = &'static [(&'static str, &'static str, &'static str, &'static str)];
+
+/// (Schema, Migrationen) je Modul in MODULES-Reihenfolge.
+fn schemas() -> [(&'static str, Migrations); 6] {
+    [
+        (api_extra::SCHEMA, api_extra::MIGRATIONS),
+        (observe::SCHEMA, observe::MIGRATIONS),
+        (teams::SCHEMA, teams::MIGRATIONS),
+        (idp::SCHEMA, idp::MIGRATIONS),
+        (org::SCHEMA, org::MIGRATIONS),
+        (gateway_extra::SCHEMA, gateway_extra::MIGRATIONS),
+    ]
+}
+
+/// ext.apply_schema(conn)
+pub fn apply_schema(c: &Connection) -> rusqlite::Result<()> {
+    for (schema, migrations) in schemas() {
+        if !schema.trim().is_empty() {
+            c.execute_batch(schema)?;
+        }
+        crate::db::init_add_missing_columns(c, migrations)?;
+    }
+    if !idp::scim::SCHEMA.trim().is_empty() {
+        c.execute_batch(idp::scim::SCHEMA)?;
+    }
+    idp::migrate_legacy(c)?;
+    Ok(())
+}
+
+/// ext.routers() → ein Router (Python: je Modul `include_router`, in MODULES-Reihenfolge, vor proxy.router).
+pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
+    vec![api_extra::router(), observe::router(), teams::router(), idp::router(), org::router(), gateway_extra::router()]
+}
+
+/// ext.admin_links() → (Label, URL, Icon)
+pub fn admin_links() -> Vec<(&'static str, &'static str, &'static str)> {
+    let l: [Links; 6] = [api_extra::ADMIN_LINKS, observe::ADMIN_LINKS, teams::ADMIN_LINKS, idp::ADMIN_LINKS, org::ADMIN_LINKS, gateway_extra::ADMIN_LINKS];
+    l.iter().flat_map(|x| x.iter().copied()).collect()
+}
+
+/// ext.settings_links()
+pub fn settings_links() -> Vec<(&'static str, &'static str, &'static str)> {
+    let l: [Links; 6] = [api_extra::SETTINGS_LINKS, observe::SETTINGS_LINKS, teams::SETTINGS_LINKS, idp::SETTINGS_LINKS, org::SETTINGS_LINKS, gateway_extra::SETTINGS_LINKS];
+    l.iter().flat_map(|x| x.iter().copied()).collect()
+}
+
+/// ext.docs() → (Template, Anker-ID, Titel, Icon)
+pub fn docs() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    let l: [Docs; 6] = [api_extra::DOCS, observe::DOCS, teams::DOCS, idp::DOCS, org::DOCS, gateway_extra::DOCS];
+    l.iter().flat_map(|x| x.iter().copied()).collect()
+}
+
+/// ext.on_usage(kw): Hooks nach record_usage (Fehler/Panics der Module dürfen nie einen Request kaputtmachen).
+pub fn on_usage(kw: &serde_json::Value) {
+    for f in [observe::on_usage as fn(&serde_json::Value), teams::on_usage, org::on_usage] {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(kw)));
+    }
+}
+
+/// ext.startup(client): Hintergrund-Start der Module (nicht mit LR_NO_BACKGROUND).
+pub async fn startup(state: crate::state::AppState) {
+    observe::startup(state.clone()).await;
+    idp::startup(state).await;
+}

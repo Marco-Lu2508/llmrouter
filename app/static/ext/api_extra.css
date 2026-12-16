@@ -1,0 +1,11 @@
+/* OAuth-Zustimmungsseite (ext/api_extra) */
+.oax{display:flex;justify-content:center;padding:40px 0 64px}
+.oax-card{width:min(520px,100%)}
+.oax-card h1{margin-top:0}
+.oax-k{text-transform:uppercase;letter-spacing:.06em}
+.oax-host{font-size:30px;font-weight:700;line-height:1.2;margin:6px 0 12px;word-break:break-all}
+.oax-kv{width:100%;margin:14px 0 18px}
+.oax-kv td:first-child{width:110px;white-space:nowrap;vertical-align:top}
+.oax-url{word-break:break-all}
+.oax-card label{display:block;margin-top:6px}
+.oax-btns{justify-content:flex-end;gap:8px;margin-top:18px}

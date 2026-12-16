@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf }}">
+<title>{% block title %}{{ site }}{% endblock %}</title>
+<link rel="preload" href="/static/fonts/plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ asset('app.css') }}">
+<link rel="stylesheet" href="{{ asset('refine.css') }}">
+<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c111a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='%230b7a84'/><path d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>">
+<script src="{{ asset('theme.js') }}"></script>
+<script src="{{ asset('app.js') }}" defer></script>
+<script src="{{ asset('pages.js') }}" defer></script>
+</head>
+<body>
+<a class="sr" href="#main">Zum Inhalt springen</a>
+<header class="top">
+  <div class="in">
+    <a class="logo" href="/" aria-label="{{ site }} Startseite">
+      {% include "_logo.html" %}
+      <span class="wm">{{ site }}</span>
+    </a>
+    <div class="hsearch" role="search">
+      {{ icon('search','s14') }}
+      <label class="sr" for="gsearch">Modelle suchen</label>
+      <input id="gsearch" placeholder="Suchen" autocomplete="off">
+      <span class="kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
+      <div class="hsugg" id="hsugg" role="listbox"></div>
+    </div>
+    <nav class="main" aria-label="Hauptnavigation">
+      <a href="/models" class="keep {{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">Modelle</a>
+      <a href="/rankings" class="hm {{ 'on' if path.startswith('/rankings') }}">Rankings</a>
+      <a href="/chat" class="keep {{ 'on' if path.startswith('/chat') }}">Chat</a>
+      <a href="/playground" class="hm {{ 'on' if path.startswith('/playground') }}">Playground</a>
+      <a href="/docs" class="hm {{ 'on' if path.startswith('/docs') }}">Doku</a>
+      {% if me %}
+      <a href="/settings/keys" class="hm {{ 'on' if path.startswith('/settings/keys') }}">Keys</a>
+      {% if org_nav %}<a href="/org" class="hm {{ 'on' if path.startswith('/org') }}">Organisation</a>{% endif %}
+      {% if me.role == 'admin' %}<a href="/admin" class="hm {{ 'on' if path.startswith('/admin') }}">Admin</a>{% endif %}
+      <div class="menu" style="margin-left:6px">
+        <button class="avatar" data-menu aria-label="Account-Menü" aria-haspopup="true">{{ (me.name or me.email)[:1]|upper }}</button>
+        <div class="dd" role="menu">
+          <div class="hd">{{ me.email }}{% if me.role == 'admin' %} · Admin{% elif me.role == 'finance' %} · Finanzen{% endif %}</div>
+          {% set _ok = access_state(me) %}
+          <a class="credit" href="/settings/credits" style="display:block">
+            <div class="row between"><span class="small fg2">{{ now_month|month }}</span>{% if _ok[0] %}<span class="pill ok">aktiv</span>{% else %}<span class="pill bad">gesperrt</span>{% endif %}</div>
+            <div style="font-weight:600;font-size:16px;margin-top:2px">{{ month_usage(me.id).cost|usd }} <span class="small mut" style="font-weight:450">verbraucht</span></div>
+          </a>
+          <a href="/settings/credits">{{ icon('credit') }} Credits</a>
+          <a href="/settings/activity">{{ icon('activity') }} Aktivität</a>
+          <a href="/settings/keys">{{ icon('key') }} Keys</a>
+          <a href="/settings/account">{{ icon('settings') }} Einstellungen</a>
+          {% if org_nav %}<a href="/org">{{ icon('building') }} Organisation</a>{% endif %}
+          {% if me.role == 'admin' %}<a href="/admin">{{ icon('shield') }} Admin</a>{% endif %}
+          <hr>
+          <button type="button" data-theme-toggle>{{ icon('moon') }} Hell / Dunkel</button>
+          <form method="post" action="/logout"><button type="submit">{{ icon('logout') }} Abmelden</button></form>
+        </div>
+      </div>
+      {% else %}
+      {% if not path.startswith('/login') %}<a class="btn" href="/login" style="margin-left:6px;color:var(--fg)">Anmelden</a>{% endif %}
+      {% if not path.startswith('/signup') %}<a class="btn pri" href="/signup" style="margin-left:6px">Registrieren</a>{% endif %}
+      {% endif %}
+    </nav>
+  </div>
+</header>
+{% block body %}
+<main id="main" class="page {% block pageclass %}{% endblock %}">
+  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot"><div class="in">
+  <span class="row" style="gap:10px">{% include "_logo.html" %}<span>{{ site }}, privat betrieben im eigenen Netz</span></span>
+  <span class="row wrap" style="gap:18px"><a href="/models">Modelle</a><a href="/rankings">Rankings</a><a href="/docs">Doku</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle>{{ icon('moon','s14') }} Hell/Dunkel</button></span>
+</div></footer>
+{% endblock %}
+<button class="totop" aria-label="Nach oben">↑</button>
+</body>
+</html>

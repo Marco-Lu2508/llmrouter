@@ -1,0 +1,27 @@
+{% extends "admin/_layout.html" %}
+{% from "_macros.html" import statuspill %}
+{% block atitle %}Request-Logs{% endblock %}
+{% block admincontent %}
+<form method="get" class="card pad row">
+  <select name="user" style="width:auto" aria-label="Nutzer"><option value="0">alle Nutzer</option>{% for x in users %}<option value="{{ x.id }}" {{ 'selected' if x.id == f_user }}>{{ x.email }}</option>{% endfor %}</select>
+  <select name="model" style="width:auto" aria-label="Modell"><option value="">alle Modelle</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
+  <select name="provider" style="width:auto" aria-label="Provider"><option value="">alle Provider</option>{% for x in provs %}<option {{ 'selected' if x.provider == f_provider }}>{{ x.provider }}</option>{% endfor %}</select>
+  <label class="chk"><input type="checkbox" name="errors" value="1" {{ 'checked' if f_errors }}> nur Fehler <span class="mut xs" title="Fehlversuche, nach denen ein anderer Anbieter erfolgreich übernommen hat, sind keine Fehler">(ohne umgeleitete)</span></label>
+  <button class="btn" type="submit">Filtern</button><span class="grow"></span><span class="mut small">{{ total|int }} Einträge</span>
+  <a class="btn sm" href="/admin/logs.csv?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}" title="Gefilterte Logs als CSV (max. 200.000 Zeilen)" download>{{ icon('file','s14') }} CSV</a>
+</form>
+<div class="tbl-card tbl" style="margin-top:14px"><table>
+<thead><tr><th>Zeit</th><th>Nutzer</th><th>Modell</th><th>Provider · Format</th><th class="num">In</th><th class="num">Out</th><th class="num">tok/s</th><th class="num">TTFT</th><th class="num">Gesamt</th><th class="num">Kosten</th><th>Status</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td class="small">{{ r.ts|ts }}</td><td class="small">{{ r.email or '–' }}</td><td class="mono small">{{ r.model }}{% if r.stream %} <span class="pill">stream</span>{% endif %}</td>
+<td class="small">{{ r.provider }}{% if r.route_why and r.route_why != 'price' %} <span class="pill rwp-{{ r.route_why }}">{{ {'cache': 'Cache-Treue', 'sort': 'Tempo', 'order': 'Reihenfolge', 'fallback': 'Fallback', 'limit': 'Limit', 'probe': 'Test'}.get(r.route_why, r.route_why) }}</span>{% endif %}<div class="mut mono">{{ r.api_format }} · {{ r.upstream_model }}</div>{% if r.route_note %}<div class="mut xs" style="max-width:360px;white-space:normal">{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · günstigster: {{ r.best_provider }} ≈{{ r.est_best|usd }} statt ≈{{ r.est_route|usd }}{% endif %}</div>{% endif %}</td>
+<td class="num">{{ r.prompt_tokens|int }}</td><td class="num">{{ r.completion_tokens|int }}</td><td class="num">{{ r.tps|tps }}</td><td class="num">{{ r.ttft_ms|ms }}</td><td class="num">{{ r.latency_ms|ms }}</td><td class="num">{{ r.cost|cost }}</td>
+<td>{{ statuspill(r.status, r.rescued_by) }}{% if r.rescued_by %}<div class="mut xs">weiter über {{ r.rescued_by }}</div>{% endif %}{% if r.error %}<details><summary class="small">Details</summary><pre style="white-space:pre-wrap;max-width:420px;font-size:11px">{{ r.error }}</pre></details>{% endif %}</td></tr>
+{% else %}<tr><td colspan="11" class="mut">Keine Einträge.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="row" style="margin-top:10px">
+{% if page > 1 %}<a class="btn sm" href="?user={{ f_user }}&model={{ f_model|urlencode }}&provider={{ f_provider|urlencode }}&errors={{ f_errors }}&page={{ page - 1 }}">← neuer</a>{% endif %}
+{% if page * per < total %}<a class="btn sm" href="?user={{ f_user }}&model={{ f_model|urlencode }}&provider={{ f_provider|urlencode }}&errors={{ f_errors }}&page={{ page + 1 }}">älter →</a>{% endif %}
+</div>
+{% endblock %}

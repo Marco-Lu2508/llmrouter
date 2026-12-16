@@ -1,0 +1,165 @@
+//! Abrechnung der Medien-API: ceil8, charge (Betrag für den Nutzer), book (usage-Zeile + cost_checks), reserve (Limit vorab).
+use serde_json::{Value, json};
+
+use crate::core::{self, Route};
+use crate::db::{self, Row, RowExt};
+use crate::media_direct as md;
+use crate::media_direct::py::{bget, py_float, truthy};
+use crate::ui::pyfmt::round_py;
+
+/// Auf 8 Stellen AUFrunden – Fließkomma-Rauschen (≤ 1e-12, z. B. 10 × 0.000015) zählt nicht als Rest.
+/// Python: `Decimal(repr(round(v, 12))).quantize(Decimal("0.00000001"), ROUND_CEILING)`; hier mit Ganzzahlen (1e-12-Einheiten).
+pub fn ceil8(v: f64) -> f64 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0.0;
+    }
+    let s = format!("{v:.12}");
+    let (ip, fp) = s.split_once('.').unwrap_or((&s, ""));
+    let digits = format!("{ip}{fp}");
+    let Ok(units) = digits.parse::<u128>() else { return v };
+    let n = units.div_ceil(10_000); // Einheiten zu 1e-8
+    format!("{n}e-8").parse().unwrap_or(v)
+}
+
+/// → (Betrag für den Nutzer, echte Upstream-Kosten inkl. Gebühr | None, exakt?).
+pub fn charge(route: &Row, usage: Option<&Value>, est: f64) -> (f64, Option<f64>, bool) {
+    if md::api_of(route) != "openrouter" {
+        // direkter Provider: gemeldete Kosten (exakt), sonst Schätzung
+        let c = usage.map(|u| bget(u, "cost")).filter(|v| truthy(v)).and_then(py_float).unwrap_or(0.0);
+        return if c > 0.0 { (ceil8(c), Some(c), true) } else { (ceil8(est), None, false) };
+    }
+    let up = usage.filter(|u| u.is_object()).and_then(|u| core::upstream_cost(&Route::from_row(route), u));
+    match up {
+        Some(u) if u > 0.0 => (ceil8(u), Some(u), true),
+        _ => (ceil8(est), None, false),
+    }
+}
+
+/// Alle Angaben für eine usage-Zeile (Python `book(**kw)`).
+pub struct Book<'a> {
+    pub user: &'a Row,
+    pub key: Option<&'a Row>,
+    pub model: &'a str,
+    pub route: &'a Row,
+    pub kind: &'a str,
+    pub units: f64,
+    pub detail: Value,
+    pub amount: f64,
+    pub upstream: Option<f64>,
+    pub latency: f64,
+    pub gen_id: String,
+    pub status: i64,
+    pub error: Option<String>,
+    pub upstream_gen: Option<String>,
+    pub exact: bool,
+    pub app_name: Option<String>,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+}
+
+impl<'a> Book<'a> {
+    pub fn new(user: &'a Row, key: Option<&'a Row>, model: &'a str, route: &'a Row, kind: &'a str, gen_id: String) -> Self {
+        Book {
+            user, key, model, route, kind, units: 0.0, detail: json!({}), amount: 0.0, upstream: None, latency: 0.0, gen_id,
+            status: 200, error: None, upstream_gen: None, exact: true, app_name: None, prompt_tokens: 0, completion_tokens: 0,
+        }
+    }
+}
+
+/// usage-Zeile schreiben; bei geschätzter Abrechnung zusätzlich cost_checks (Nachprüfung über /generation).
+pub fn book(b: Book<'_>) {
+    let ok = b.status == 200;
+    let amount = if ok { b.amount } else { 0.0 };
+    let detail: String = crate::pyjson::dumps(&b.detail).chars().take(1000).collect();
+    let mut kw = Row::new();
+    let mut put = |k: &str, v: Value| {
+        kw.insert(k.to_string(), v);
+    };
+    put("gen_id", json!(b.gen_id));
+    put("user_id", json!(b.user.i64("id")));
+    put("key_id", b.key.map(|k| json!(k.i64("id"))).unwrap_or(Value::Null));
+    put("model", json!(b.model));
+    put("route_id", json!(b.route.i64("route_id")));
+    put("provider", json!(b.route.str("pname")));
+    put("upstream_model", json!(b.route.str("upstream_model")));
+    put("api_format", json!(format!("openai>{}:{}", md::api_of(b.route), b.kind)));
+    put("stream", json!(0));
+    put("prompt_tokens", json!(b.prompt_tokens));
+    put("completion_tokens", json!(b.completion_tokens));
+    put("status", json!(b.status));
+    put("latency_ms", json!((b.latency * 1000.0) as i64));
+    put("cost", json!(amount));
+    put("cost_output", json!(amount));
+    put("upstream_cost", b.upstream.map(|u| json!(u)).unwrap_or(Value::Null));
+    put("media_kind", json!(b.kind));
+    put("media_units", json!(b.units));
+    put("media_detail", json!(detail));
+    put("error", b.error.as_ref().map(|e| json!(e)).unwrap_or(Value::Null));
+    put("app_name", b.app_name.as_ref().map(|e| json!(e)).unwrap_or(Value::Null));
+    core::record_usage(kw);
+    if ok && !b.exact && let Some(ug) = b.upstream_gen.as_deref().filter(|s| !s.is_empty()) {
+        db::ex(
+            "INSERT OR IGNORE INTO cost_checks(gen_id, upstream_gen, route_id, charged, created_at) VALUES(?,?,?,?,?)",
+            &[&b.gen_id, &ug, &b.route.i64("route_id"), &amount, &db::now()],
+        );
+    }
+}
+
+/// Limit-Prüfung mit der Schätzung (auch beim ersten Request – Medien können teuer sein). → (ok, Grund, Guard).
+/// R5-5: laufende Medien-Requests (INFLIGHT) zählen mit – parallel startet nichts vorbei am Limit.
+/// Der Guard muss vom Aufrufer bis zur Buchung gehalten werden; danach gibt er die Reservierung frei.
+pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<core::limits::MediaGuard>) {
+    if user.str("role") == "admin" {
+        return (true, String::new(), None);
+    }
+    let uid = user.i64("id");
+    let pend = db::q1(
+        "SELECT COALESCE(SUM(est_cost),0) c FROM videos WHERE user_id=? AND booked=0 AND status NOT IN ('failed','cancelled','expired')",
+        &[&uid],
+    )
+    .map(|r| r.f64("c"))
+    .unwrap_or(0.0);
+    let inflight = core::limits::media_inflight_cost(uid) + pend;
+    let mcl = user.f64("monthly_cost_limit");
+    if mcl != 0.0 {
+        let u = core::month_usage(uid, None);
+        if u.f64("cost") + inflight + est_cost > mcl {
+            return (false, format!("Würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.4} $)"), None);
+        }
+    }
+    let lc = key.f64("limit_cost");
+    if lc != 0.0 {
+        let ku = core::key_usage(key);
+        if ku.f64("cost") + inflight + est_cost > lc {
+            return (false, format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"), None);
+        }
+    }
+    (true, String::new(), Some(core::limits::media_reserve(uid, est_cost)))
+}
+
+/// `prefix + uuid4().hex[:24]`.
+pub fn gen_id(prefix: &str) -> String {
+    format!("{prefix}{}", &uuid::Uuid::new_v4().simple().to_string()[..24])
+}
+
+/// Python `round(x, 2)`.
+pub fn round2(x: f64) -> f64 {
+    round_py(x, 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ceil8_like_python() {
+        assert_eq!(ceil8(0.0), 0.0);
+        assert_eq!(ceil8(-1.0), 0.0);
+        assert_eq!(ceil8(10.0 * 0.000015), 0.00015); // Rauschen ≤ 1e-12 zählt nicht
+        assert_eq!(ceil8(0.000041111111111), 0.00004112);
+        assert_eq!(ceil8(0.0211), 0.0211);
+        assert_eq!(ceil8(1.0e-9), 1e-8);
+        assert_eq!(ceil8(0.02 * 1.055), 0.0211);
+        assert_eq!(ceil8(0.844), 0.844);
+    }
+}

@@ -1,0 +1,124 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}Team {{ t.name }}{% endblock %}
+{% macro bar(v, lim) %}{% set pv = (v / lim) if lim else 0 %}<div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, pv * 100]|min }}%;background:{{ '#dc2626' if pv >= 1 else ('#f59e0b' if pv > 0.8 else 'var(--acc)') }}"></div></div>{% endmacro %}
+{% block settings %}
+<p class="small" style="margin:0 0 6px"><a class="link" href="/settings/teams">← Alle Teams</a></p>
+<div class="row between wrap"><div><h1>{{ t.name }}</h1>
+  <p class="lead"><span class="mono">{{ t.slug }}</span> · {{ members|length }} Mitglied{{ 'er' if members|length != 1 }}{% if role %} · deine Rolle: <b>{{ roles[role] }}</b>{% elif me.role == 'admin' %} · <span class="pill acc">Admin-Ansicht</span>{% endif %}</p></div>
+  {% if role %}<div class="pop"><button class="btn pri" data-menu>{{ icon('plus','s14') }} Team-Key erstellen</button>
+    <div class="popbox" style="width:420px"><form method="post" action="/settings/teams/{{ t.id }}/keys" data-keyform><input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="kn">Name</label><input id="kn" name="name" maxlength="60" placeholder="z. B. CI, Laptop" autofocus>
+      <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
+        <div><label>Limit ($)</label><input name="limit_cost" inputmode="decimal" placeholder="kein Limit"></div>
+        <div><label>Limit (Tokens)</label><input name="limit_tokens" inputmode="numeric" placeholder="kein Limit"></div>
+        <div><label>Limit zurücksetzen</label><select name="limit_reset">{% for v, l in resets.items() %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+        <div><label>Requests / Minute</label><input name="rpm" inputmode="numeric" placeholder="unbegrenzt"></div>
+      </div>
+      <label style="margin-top:10px">Läuft ab</label>
+      <div class="row" style="gap:8px"><select name="expires" data-exp-select style="flex:1">
+        <option value="">nie</option><option value="1d">in 1 Tag</option><option value="7d">in 7 Tagen</option><option value="30d">in 30 Tagen</option>
+        <option value="90d">in 90 Tagen</option><option value="365d">in 1 Jahr</option><option value="date">Datum wählen…</option></select>
+        <input type="date" data-exp-date hidden aria-label="Ablaufdatum"></div>
+      <input type="hidden" name="tz" data-tzname value="">
+      <p class="xs mut" style="margin:8px 0 0">Der Key gehört dir (Abrechnung über deine Monatsrechnung) und zählt aufs Team-Budget.</p>
+      <button class="btn pri" type="submit" style="margin-top:12px;width:100%">Erstellen</button></form></div></div>{% endif %}
+</div>
+
+{% if new_key %}
+<div class="keybox" role="status" style="margin-top:16px">
+  <b>Dein neuer Team-Key – wird nur jetzt angezeigt. Sofort sichern!</b>
+  <code id="nk">{{ new_key }}</code>
+  <div class="row" style="margin-top:10px"><button class="btn sm" data-copy="#nk">{{ icon('copy','s14') }} Kopieren</button></div>
+</div>
+{% endif %}
+
+<div class="grid g3" style="margin-top:18px">
+  <div class="card stat big"><div class="k">Kosten {{ cur|month }}</div><div class="v">{{ usage_cur.cost|usd }}</div>
+    <div class="xs mut">{% if t.monthly_cost_limit %}Budget {{ t.monthly_cost_limit|usd }}{% else %}kein Kosten-Budget{% endif %} · Vormonat {{ usage_prev.cost|usd }}</div>
+    {% if t.monthly_cost_limit %}{{ bar(usage_cur.cost, t.monthly_cost_limit) }}{% endif %}</div>
+  <div class="card stat big"><div class="k">Tokens {{ cur|month }}</div><div class="v">{{ usage_cur.tokens|tok }}</div>
+    <div class="xs mut">{% if t.monthly_token_limit %}Budget {{ t.monthly_token_limit|tok }}{% else %}kein Token-Budget{% endif %} · Vormonat {{ usage_prev.tokens|tok }}</div>
+    {% if t.monthly_token_limit %}{{ bar(usage_cur.tokens, t.monthly_token_limit) }}{% endif %}</div>
+  <div class="card stat big"><div class="k">Requests {{ cur|month }}</div><div class="v">{{ usage_cur.requests }}</div>
+    <div class="xs mut">Vormonat {{ usage_prev.requests }}</div></div>
+</div>
+{% set lc, lt = t.monthly_cost_limit, t.monthly_token_limit %}
+{% if (lc and usage_cur.cost >= lc) or (lt and usage_cur.tokens >= lt) %}<div class="flash bad" style="margin-top:12px">Team-Budget für {{ cur|month }} erreicht – alle Team-Keys antworten mit <code>429</code>, bis ein Owner/Admin das Budget erhöht oder der Monat wechselt.</div>{% endif %}
+
+<div class="row between wrap" style="margin-top:32px"><h2 style="margin:0">Auswertung</h2>
+  <div class="row" role="tablist">
+    <a class="btn sm{{ ' pri' if sel == cur }}" href="/settings/teams/{{ t.id }}" role="tab" aria-selected="{{ 'true' if sel == cur else 'false' }}">Laufender Monat ({{ cur|month }})</a>
+    <a class="btn sm{{ ' pri' if sel == prev }}" href="/settings/teams/{{ t.id }}?m=prev" role="tab" aria-selected="{{ 'true' if sel == prev else 'false' }}">Vormonat ({{ prev|month }})</a>
+  </div></div>
+<p class="small mut" style="margin:6px 0 0">{{ sel|month }}: {{ usage_sel.cost|usd }} · {{ usage_sel.tokens|tok }} Tokens · {{ usage_sel.requests }} Requests</p>
+<div class="grid g2" style="margin-top:10px;gap:16px">
+  <div class="tbl-card tbl"><table><thead><tr><th>Je Mitglied</th><th class="r">Requests</th><th class="r">Tokens</th><th class="r">Kosten</th></tr></thead><tbody>
+    {% for r in by_member %}<tr><td><b>{{ r.name or r.email or ('#' ~ r.user_id) }}</b>{% if r.email and r.name != r.email %}<div class="xs mut">{{ r.email }}</div>{% endif %}</td>
+      <td class="num r">{{ r.n }}</td><td class="num r">{{ r.t|tok }}</td><td class="num r">{{ r.c|usd }}{% if usage_sel.cost %}<div class="xs mut">{{ '%.0f'|format(r.c / usage_sel.cost * 100) }} %</div>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="4" class="empty">Keine Requests über Team-Keys in {{ sel|month }}.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="tbl-card tbl"><table><thead><tr><th>Je Modell</th><th class="r">Requests</th><th class="r">Tokens</th><th class="r">Kosten</th></tr></thead><tbody>
+    {% for r in by_model %}<tr><td class="mono small">{{ r.model or '–' }}</td><td class="num r">{{ r.n }}</td><td class="num r">{{ r.t|tok }}</td><td class="num r">{{ r.c|usd }}</td></tr>
+    {% else %}<tr><td colspan="4" class="empty">Keine Daten in {{ sel|month }}.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+
+<h2 style="margin-top:32px">Team-Keys</h2>
+<div class="tbl-card tbl" style="margin-top:10px"><table>
+  <thead><tr><th>Name</th><th>Besitzer</th><th>Key</th><th>Zuletzt benutzt</th><th class="r">Verbrauch {{ cur|month }}</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for k in keys %}{% set ku = kus.get(k.id) %}
+  <tr{% if not k.active or k.team_disabled %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b>{% if k.limit_cost or k.limit_tokens %}<div class="xs mut">Key-Limit {% if k.limit_cost %}{{ k.limit_cost|usd }}{% else %}{{ k.limit_tokens|tok }} Tokens{% endif %}</div>{% endif %}</td>
+    <td class="small">{{ k.owner_name or k.owner_email }}<div class="xs mut">{{ k.owner_email }}</div></td>
+    <td class="mono small" style="white-space:nowrap">{{ k.prefix }}</td>
+    <td class="small fg2">{{ k.last_used_at|ago }}</td>
+    <td class="num r">{{ (ku.c if ku else 0)|usd }}<div class="xs mut">{{ (ku.t if ku else 0)|tok }} Tokens</div></td>
+    <td>{% if k.team_disabled %}<span class="pill bad">vom Team gesperrt</span>{% elif not k.active %}<span class="pill">deaktiviert</span>{% else %}<span class="pill ok">aktiv</span>{% endif %}</td>
+    <td class="r">{% if manage or k.user_id == me.id %}<form class="inline" method="post" action="/settings/teams/{{ t.id }}/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if k.active and not k.team_disabled else 'Aktivieren' }}</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="7" class="empty"><b class="fg2">Noch keine Team-Keys.</b> Ein Team-Key funktioniert wie ein normaler Key, zählt aber zusätzlich aufs Team-Budget.</td></tr>{% endfor %}
+  </tbody></table></div>
+<p class="small mut" style="margin-top:8px">Team-Keys stehen auch unter <a class="link" href="/settings/keys">API-Keys</a> ihres Besitzers. Ein vom Team gesperrter Key bleibt gesperrt, bis ein Owner/Admin ihn hier wieder aktiviert.</p>
+
+<h2 style="margin-top:32px">Mitglieder</h2>
+<div class="tbl-card tbl" style="margin-top:10px"><table>
+  <thead><tr><th>Mitglied</th><th>Rolle</th><th>Seit</th><th></th></tr></thead>
+  <tbody>
+  {% for m in members %}
+  <tr><td><b>{{ m.name or m.email }}</b>{% if m.user_id == me.id %} <span class="pill">du</span>{% endif %}<div class="xs mut">{{ m.email }}</div></td>
+    <td>{% if manage and (owner or m.role != 'owner') %}
+      <form class="inline" method="post" action="/settings/teams/{{ t.id }}/members/{{ m.user_id }}/role"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="role" data-autosubmit aria-label="Rolle von {{ m.email }}" style="width:auto">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if m.role == v }}>{{ l }}</option>{% endif %}{% endfor %}</select>
+        <noscript><button class="btn sm" type="submit">OK</button></noscript></form>
+      {% else %}<span class="pill{{ ' acc' if m.role == 'owner' else (' ok' if m.role == 'admin' else '') }}">{{ roles[m.role] }}</span>{% endif %}</td>
+    <td class="small fg2">{{ m.added_at|date }}</td>
+    <td class="r">{% if (manage and (owner or m.role != 'owner')) or m.user_id == me.id %}
+      <form class="inline" method="post" action="/settings/teams/{{ t.id }}/members/{{ m.user_id }}/remove" data-confirm="{{ 'Team verlassen?' if m.user_id == me.id else m.email ~ ' aus dem Team entfernen? Seine Team-Keys werden gesperrt.' }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ 'Verlassen' if m.user_id == me.id else 'Entfernen' }}</button></form>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+{% if manage %}
+<form method="post" action="/settings/teams/{{ t.id }}/members" class="card pad" style="margin-top:16px;padding:14px 16px"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <b>Mitglied hinzufügen</b>
+  <div class="row wrap" style="margin-top:10px;gap:8px;align-items:flex-end">
+    <div class="grow" style="min-width:220px"><label for="me1">E-Mail eines bestehenden Accounts</label><input id="me1" type="email" name="email" required placeholder="name@example.org"></div>
+    <div><label for="mr1">Rolle</label><select id="mr1" name="role">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if v == 'member' }}>{{ l }}</option>{% endif %}{% endfor %}</select></div>
+    <button class="btn pri" type="submit">Hinzufügen</button>
+  </div>
+  <p class="xs mut" style="margin:8px 0 0">Owner: alles inkl. Team löschen · Admin: Mitglieder, Budget, Keys verwalten · Mitglied: eigene Team-Keys, Auswertung ansehen. Der letzte Owner kann nicht entfernt werden.</p>
+</form>
+
+<h2 style="margin-top:32px">Budget &amp; Einstellungen</h2>
+<form method="post" action="/settings/teams/{{ t.id }}/settings" class="card pad" style="margin-top:10px;padding:14px 16px"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields">
+    <div><label for="tn">Team-Name</label><input id="tn" name="name" maxlength="60" value="{{ t.name }}"></div>
+    <div><label for="tlc">Monatsbudget ($)</label><input id="tlc" name="monthly_cost_limit" inputmode="decimal" placeholder="kein Limit" value="{{ '%g'|format(t.monthly_cost_limit) if t.monthly_cost_limit else '' }}"></div>
+    <div><label for="tlt">Monatsbudget (Tokens)</label><input id="tlt" name="monthly_token_limit" inputmode="numeric" placeholder="kein Limit" value="{{ t.monthly_token_limit if t.monthly_token_limit else '' }}"></div>
+  </div>
+  <p class="xs mut" style="margin:8px 0 0">Gilt für den Kalendermonat und alle Team-Keys zusammen. Es kann um einzelne laufende Requests überschritten werden. Die Rechnung bleibt beim jeweiligen Key-Besitzer.</p>
+  <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+</form>
+{% endif %}
+{% if owner %}
+<form method="post" action="/settings/teams/{{ t.id }}/delete" style="margin-top:24px" data-confirm="Team „{{ t.name }}“ löschen? Alle Team-Keys werden deaktiviert."><input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn danger" type="submit">Team löschen</button> <span class="xs mut">Verbrauchsdaten bleiben in den Rechnungen der Mitglieder erhalten.</span></form>
+{% endif %}
+{% endblock %}

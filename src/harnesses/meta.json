@@ -1,0 +1,71 @@
+{
+ "cats": [
+  [
+   "cli",
+   "Terminal-Agenten",
+   "code"
+  ],
+  [
+   "ide",
+   "IDE & Editoren",
+   "panel"
+  ],
+  [
+   "chat",
+   "Chat-Oberflächen",
+   "chat"
+  ],
+  [
+   "sdk",
+   "SDKs & Frameworks",
+   "blocks"
+  ],
+  [
+   "auto",
+   "Automatisierung",
+   "wrench"
+  ]
+ ],
+ "api_label": {
+  "openai": "OpenAI Chat",
+  "responses": "OpenAI Responses",
+  "anthropic": "Anthropic Messages",
+  "mehrere": "mehrere Formate",
+  "gemini": "Gemini-API"
+ },
+ "status_label": {
+  "ok": "lokal getestet",
+  "doc": "laut offizieller Doku",
+  "no": "geht nicht"
+ },
+ "certs": {
+  "node": [
+   "Node/Bun",
+   "export NODE_EXTRA_CA_CERTS=\"$HOME/.config/{CA}\""
+  ],
+  "python": [
+   "Python",
+   "# einmal: Standard-CAs + eigene CA zu einem Bundle (SSL_CERT_FILE ersetzt die Standardliste!)\ncat \"$(python3 -m certifi)\" ~/.config/{CA} > ~/.config/{CA_BUNDLE}\nexport SSL_CERT_FILE=\"$HOME/.config/{CA_BUNDLE}\"      # httpx: openai, anthropic, litellm\nexport REQUESTS_CA_BUNDLE=\"$SSL_CERT_FILE\"                   # requests"
+  ],
+  "system": [
+   "System-Store",
+   "CA im Betriebssystem vertrauen (siehe oben) – Rust/Go-Programme lesen nur den System-Store"
+  ],
+  "electron": [
+   "Desktop-App",
+   "CA im Betriebssystem vertrauen; Linux zusätzlich NSS: certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n {SLUG} -i {CA}"
+  ],
+  "vscode": [
+   "VS Code",
+   "CA im System vertrauen (VS Code nutzt den System-Store, Einstellung \"http.systemCertificates\": true) – oder VS Code mit NODE_EXTRA_CA_CERTS starten"
+  ],
+  "docker": [
+   "Docker",
+   "CA als Volume einhängen und per Env setzen (Beispiel im Snippet)"
+  ],
+  "java": [
+   "JetBrains",
+   "Einstellungen → Appearance & Behavior → System Settings → HTTP Proxy → Server Certificates → „Accept non-trusted certificates automatically“ aus, CA importieren"
+  ]
+ }
+}

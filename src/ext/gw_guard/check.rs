@@ -1,0 +1,287 @@
+//! check_input (Guardrails auf einen Request), Moderation über OpenAI und Modell-Auswahl – Port aus gw_guard.py.
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::config::{active, effective};
+use super::pii::{KINDS, kind_label, scan};
+use super::store;
+use super::walk;
+use crate::db::{self, Row, RowExt};
+use crate::proxy::hooks::GuardError;
+use crate::state::AppState;
+
+pub const MOD_MODELS: [&str; 2] = ["omni-moderation-", "text-moderation-"];
+pub const DEFAULT_MOD_MODEL: &str = "omni-moderation-latest";
+
+// Hosts, die als OpenAI gelten (Auto-Erkennung). Tests ergänzen hier den Fake-Host.
+static OPENAI_HOSTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(vec!["api.openai.com".to_string()]));
+
+pub fn add_openai_host(h: &str) {
+    if let Ok(mut v) = OPENAI_HOSTS.lock() {
+        v.push(h.to_string());
+    }
+}
+
+pub fn remove_openai_host(h: &str) {
+    if let Ok(mut v) = OPENAI_HOSTS.lock() {
+        v.retain(|x| x != h);
+    }
+}
+
+/// Host-Vergleich per geparster URL (exakt, kein Substring auf der ganzen Base-URL).
+/// Einträge sind Hostnamen (`api.openai.com`); für Tests ist auch die Form `<host>/<pfad-präfix>`
+/// erlaubt (Fake-Provider auf einer IP unterscheidbar halten).
+fn is_openai_base(base: &str) -> bool {
+    let Ok(u) = url::Url::parse(base) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    let path = u.path();
+    OPENAI_HOSTS.lock().map(|v| {
+        v.iter().any(|e| {
+            let (h, p) = match e.split_once('/') {
+                Some((h, p)) => (h, Some(p)),
+                None => (e.as_str(), None),
+            };
+            h.eq_ignore_ascii_case(host) && p.is_none_or(|pre| path.starts_with(&format!("/{pre}")))
+        })
+    }).unwrap_or(false)
+}
+
+/// Blockierung wie Python `_block`.
+fn block(msg: String) -> GuardError {
+    GuardError { status: 400, message: msg, kind: Some("guardrail".into()) }
+}
+
+fn log(user: Option<&Row>, key: Option<&Row>, kind: &str, action: &str, detail: &str) {
+    store::log_event(user.map(|u| u.i64("id")), key.map(|k| k.i64("id")), kind, action, detail);
+}
+
+/// Wortgrenzen wie Python `_term_re`: Ganzwort-Match nur, wenn der Begriff mit einem Wortzeichen beginnt/endet.
+/// Läuft über `regex` (lineare Zeit, R5-7); die Lookarounds werden als Code-Check auf den Nachbarn abgebildet.
+/// Kompilierte Muster werden pro Begriff zwischengespeichert (OnceLock-Map, kein Re-Kompilieren pro Request).
+fn term_re_cached(t: &str) -> Option<regex::Regex> {
+    static CACHE: LazyLock<Mutex<std::collections::HashMap<String, Option<regex::Regex>>>> =
+        LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    if let Ok(c) = CACHE.lock()
+        && let Some(r) = c.get(t).cloned()
+    {
+        return r;
+    }
+    let r = term_re(t);
+    if let Ok(mut c) = CACHE.lock() {
+        if c.len() >= 500 {
+            c.clear();
+        }
+        c.insert(t.to_string(), r.clone());
+    }
+    r
+}
+
+fn term_re(t: &str) -> Option<regex::Regex> {
+    regex::Regex::new(&format!("(?i){}", regex::escape(t))).ok()
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Begriff mit Wortgrenzen prüfen (Code statt Lookaround, R5-7).
+fn term_matches(text: &str, term: &str) -> bool {
+    let Some(r) = term_re_cached(term) else { return false };
+    let pre_word = term.chars().next().is_some_and(is_word_char);
+    let post_word = term.chars().last().is_some_and(is_word_char);
+    for m in r.find_iter(text) {
+        if pre_word && m.start() > 0 && text[..m.start()].chars().next_back().is_some_and(is_word_char) {
+            continue;
+        }
+        if post_word && m.end() < text.len() && text[m.end()..].chars().next().is_some_and(is_word_char) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+/// Guardrails auf einen Request anwenden → (Body, None) unverändert/maskiert, oder (Body, Fehler).
+/// 503 = Prüfung nicht möglich (Moderation), sonst 400.
+pub async fn check_input(
+    st: &AppState,
+    user: Option<&Row>,
+    key: Option<&Row>,
+    body: Value,
+    _in_fmt: &str,
+    _endpoint: &str,
+) -> (Value, Option<GuardError>) {
+    if store::rows().is_empty() {
+        return (body, None); // Null-Overhead ohne jede Konfiguration
+    }
+    let cfg = effective(user, key);
+    if !active(&cfg) || !body.is_object() {
+        return (body, None);
+    }
+    let mut body = body;
+    let mut tx = walk::texts(&body);
+
+    if let Some(max) = cfg.max_input_chars {
+        let n: usize = tx.iter().map(|t| t.chars().count()).sum();
+        if n as i64 > max {
+            log(user, key, "length", "block", &format!("{n} > {max}"));
+            return (body, Some(block(format!("Guardrail: Eingabe zu lang ({n} Zeichen, erlaubt sind {max})."))));
+        }
+    }
+
+    if !cfg.blocked_terms.is_empty() {
+        let joined = tx.join("\n");
+        let hits = cfg.blocked_terms.iter().filter(|t| term_matches(&joined, t)).count();
+        if hits > 0 {
+            log(user, key, "terms", "block", &format!("{hits} Begriff(e)"));
+            return (body, Some(block("Guardrail: Eingabe enthält einen gesperrten Begriff – Request blockiert.".into())));
+        }
+    }
+
+    let blk: Vec<&str> = cfg.pii.iter().filter(|(_, v)| v.as_str() == "block").map(|(k, _)| k.as_str()).collect();
+    let msk: Vec<&str> = cfg.pii.iter().filter(|(_, v)| v.as_str() == "mask").map(|(k, _)| k.as_str()).collect();
+    if !blk.is_empty() {
+        let mut found: BTreeMap<String, usize> = BTreeMap::new();
+        for t in &tx {
+            for (k, n) in scan(t, &blk).1 {
+                *found.entry(k).or_insert(0) += n;
+            }
+        }
+        if !found.is_empty() {
+            let det = found.iter().map(|(k, n)| format!("{k}:{n}")).collect::<Vec<_>>().join(",");
+            log(user, key, "pii", "block", &det);
+            let names = KINDS.iter().filter(|k| found.contains_key(**k)).map(|k| kind_label(k)).collect::<Vec<_>>().join(", ");
+            return (body, Some(block(format!("Guardrail: Eingabe enthält sensible Daten ({names}) – Request blockiert."))));
+        }
+    }
+    if !msk.is_empty() {
+        let mut total: BTreeMap<String, usize> = BTreeMap::new();
+        let nb = {
+            let mut mask = |s: &str| -> String {
+                if s.is_empty() {
+                    return s.to_string();
+                }
+                let (out, f) = scan(s, &msk);
+                for (k, n) in f {
+                    *total.entry(k).or_insert(0) += n;
+                }
+                out
+            };
+            walk::body(&body, &mut mask)
+        };
+        if !total.is_empty() {
+            let det = total.iter().map(|(k, n)| format!("{k}:{n}")).collect::<Vec<_>>().join(",");
+            log(user, key, "pii", "mask", &det);
+            body = nb;
+            tx = walk::texts(&body);
+        }
+    }
+
+    if cfg.moderation == "block" && !tx.is_empty() {
+        match moderate(st, &tx, user).await {
+            Err(ex) => {
+                log(user, key, "moderation", "error", &ex.0.chars().take(120).collect::<String>());
+                return (
+                    body,
+                    Some(GuardError {
+                        status: 503,
+                        message: format!("Guardrail: Moderation nicht möglich ({}) – Request nicht ausgeführt.", ex.0),
+                        kind: Some("guardrail".into()),
+                    }),
+                );
+            }
+            Ok(res) if res.flagged => {
+                let all = res.categories.join(",");
+                log(user, key, "moderation", "block", &all.chars().take(200).collect::<String>());
+                let cats = res.categories.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                let cats = if cats.is_empty() { "unbekannt".to_string() } else { cats };
+                return (body, Some(block(format!("Guardrail: Inhalt von der Moderation markiert ({cats}) – Request blockiert."))));
+            }
+            Ok(_) => {}
+        }
+    }
+    (body, None)
+}
+
+/// Aktivierter OpenAI-Provider für /moderations. Admin-Wahl vor Auto-Erkennung über die Base-URL.
+/// Private Provider (owner_user_id) nur für ihren Besitzer.
+pub fn moderation_provider(user: Option<&Row>) -> Option<Row> {
+    let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
+    let base = "SELECT * FROM providers WHERE type='openai' AND enabled=1 AND via_id IS NULL AND api_key_enc IS NOT NULL \
+                AND (owner_user_id IS NULL OR owner_user_id=?)";
+    let want = db::get_setting("gw_moderation_provider");
+    let want = want.trim();
+    if !want.is_empty()
+        && let Some(p) = db::q1(&format!("{base} AND name=?"), &[&uid, &want])
+        && is_openai_base(p.str("base_url"))
+    {
+        return Some(p);
+    }
+    db::q(&format!("{base} ORDER BY owner_user_id IS NOT NULL, id"), &[&uid])
+        .into_iter()
+        .find(|p| is_openai_base(p.str("base_url")))
+}
+
+/// OpenAI begrenzt Einträge je Request: Texte in Stücke zu 20.000 Zeichen teilen, höchstens 32 Stück.
+pub fn mod_input(tx: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tx {
+        let chars: Vec<char> = t.chars().collect();
+        for chunk in chars.chunks(20_000) {
+            out.push(chunk.iter().collect());
+        }
+    }
+    out.truncate(32);
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct ModerationError(pub String);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModResult {
+    pub flagged: bool,
+    pub categories: Vec<String>,
+}
+
+/// Netzfehler-Bezeichnung (Python: Name der Ausnahme).
+fn net_name(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "ReadTimeout"
+    } else if e.is_connect() {
+        "ConnectError"
+    } else {
+        "RequestError"
+    }
+}
+
+/// Moderation über den OpenAI-Provider. Fehler → `ModerationError` mit Python-Meldungstext.
+pub async fn moderate(st: &AppState, tx: &[String], user: Option<&Row>) -> Result<ModResult, ModerationError> {
+    let Some(p) = moderation_provider(user) else {
+        return Err(ModerationError("kein OpenAI-Provider eingerichtet".into()));
+    };
+    let url = format!("{}/moderations", p.str("base_url").trim_end_matches('/'));
+    let payload = json!({"model": DEFAULT_MOD_MODEL, "input": mod_input(tx)});
+    let mut req = st.client.post(url).timeout(Duration::from_secs(30)).json(&payload);
+    for (k, v) in crate::proxy::provider_headers(&p) {
+        req = req.header(k, v);
+    }
+    let r = req.send().await.map_err(|e| ModerationError(format!("Netzfehler {}", net_name(&e))))?;
+    if r.status().as_u16() != 200 {
+        return Err(ModerationError(format!("Upstream {}", r.status().as_u16())));
+    }
+    let v: Value = r.json().await.map_err(|_| ModerationError("ungültige Antwort".into()))?;
+    let res = v.get("results").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut cats: Vec<String> = res
+        .iter()
+        .filter_map(|x| x.get("categories").and_then(Value::as_object))
+        .flat_map(|o| o.iter().filter(|(_, v)| crate::proxy::util::truthy(Some(v))).map(|(k, _)| k.clone()))
+        .collect();
+    cats.sort();
+    cats.dedup();
+    let flagged = res.iter().any(|x| crate::proxy::util::truthy(x.get("flagged")));
+    Ok(ModResult { flagged, categories: cats })
+}

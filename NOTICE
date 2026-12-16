@@ -1,0 +1,16 @@
+LLM Router
+Copyright 2026 The LLM Router Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product bundles third-party components under their own licenses:
+
+- Provider and brand icons from @lobehub/icons-static-svg (MIT License, Copyright (c) 2023 LobeHub),
+  see app/static/logos/LICENSE.txt. All trademarks and logos belong to their respective owners and are used
+  only to identify the respective providers (nominative use).
+- IBM Plex Sans / IBM Plex Mono fonts (SIL Open Font License 1.1, Copyright IBM Corp.),
+  see app/static/fonts/OFL-IBM-Plex.txt.
+- Plus Jakarta Sans font (SIL Open Font License 1.1, Copyright 2020 The Plus Jakarta Sans Project Authors),
+  see app/static/fonts/OFL-Plus-Jakarta-Sans.txt.
+- Rust crates listed in Cargo.lock, each under its own license (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0,
+  Unicode-3.0 or compatible permissive licenses).

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Playground · {{ site }}{% endblock %}
+{% block body %}
+<main id="main" class="page">
+  <div class="row between" style="flex-wrap:wrap;gap:10px">
+    <div>
+      <h1 style="margin:0 0 6px">Playground</h1>
+      <div class="fg2">Bilder, Videos, Sprachausgabe, Transkription und Rerank ausprobieren – abgerechnet wie über die API (<a class="link" href="/settings/activity">Aktivität</a>). Text-Modelle gibt es im <a class="link" href="/chat">Chat</a>.</div>
+    </div>
+  </div>
+  <nav class="tabs" style="margin-top:14px" aria-label="Medien-Art">
+    {% for k, l, ic in tabs %}<a href="/playground?kind={{ k }}" class="{{ 'on' if kind == k }}" data-kind="{{ k }}">{{ icon(ic, 's14') }} {{ l }} <span class="cnt">{{ pg.models[k]|length }}</span></a>{% endfor %}
+  </nav>
+  {% if not ok %}<div class="flash bad small" style="margin-top:12px">Gesperrt: {{ why }}</div>{% endif %}
+  <div class="mpg">
+    <form class="card mpg-form" id="mform" autocomplete="off">
+      <div>
+        <label for="mmodel">Modell</label>
+        <select id="mmodel" name="model"></select>
+        <div class="xs mut" id="mprice" style="margin-top:4px"></div>
+      </div>
+      <div id="mfields"></div>
+      <button class="btn pri" type="submit" id="mgo">{{ icon('zap', 's14') }} <span id="mgolabel">Erzeugen</span></button>
+      <div class="xs mut" id="mhint">Kosten werden nach dem echten Anbieterpreis abgerechnet und erscheinen unter dem Ergebnis.</div>
+    </form>
+    <section class="mpg-out" aria-live="polite">
+      <div id="mempty" class="card mpg-empty"><div class="mpg-empty-i" id="memptyi">{{ icon({'image':'image','video':'video','speech':'audio','transcription':'file','rerank':'list'}[kind]) }}</div><b>Noch nichts erzeugt</b><div class="mut small">Links Eingaben machen und starten – Ergebnisse erscheinen hier, das neueste oben.</div></div>
+      <div id="mresults"></div>
+      {% if vids %}<div id="mvids" {{ 'hidden' if kind != 'video' }}>
+        <h3 style="margin:18px 0 8px">Deine letzten Videos</h3>
+        <div class="mgrid">{% for v in vids %}<div class="card mres" data-vid="{{ v.id }}" data-status="{{ v.status }}">
+          <div class="row between small"><b>{{ v.model }}</b><span class="pill {{ 'ok' if v.status == 'completed' else ('bad' if v.status in ('failed','cancelled','expired') else 'warn') }}">{{ v.status }}</span></div>
+          {% if v.status == 'completed' %}<video controls preload="metadata" src="/api/media/videos/{{ v.id }}/content"></video>{% endif %}
+          <div class="xs mut"><time data-localtime="{{ '%d'|format(v.created_at) }}">{{ v.created_at|date }}</time>{% if v.cost %} · {{ v.cost|usd }}{% endif %}{% if v.error %} · {{ v.error }}{% endif %}</div>
+        </div>{% endfor %}</div>
+      </div>{% endif %}
+    </section>
+  </div>
+</main>
+<script type="application/json" id="media-data">{{ pg|tojson }}</script>
+<script type="application/json" id="media-icons">{{ {'image': icon('image')|string, 'video': icon('video')|string, 'speech': icon('audio')|string, 'transcription': icon('file')|string, 'rerank': icon('list')|string}|tojson }}</script>
+<script src="{{ asset('media.js') }}" defer></script>
+{% endblock %}

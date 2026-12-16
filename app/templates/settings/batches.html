@@ -1,0 +1,27 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}Batches{% endblock %}
+{% block settings %}
+<h1>Batches</h1>
+<p class="lead">Viele Requests auf einmal einreichen, Ergebnis innerhalb von 24 h – bei Providern mit Batch-API meist <b>50 % günstiger</b>. Ohne native Batch-API arbeitet {{ site }} die Requests selbst ab (Normalpreis).</p>
+<div class="tbl-card tbl" style="margin-top:16px" id="sw-batches" data-swap><table>
+  <thead><tr><th>Batch</th><th>API</th><th>Erstellt</th><th>Status</th><th class="r">Requests</th><th class="r">Kosten</th><th></th></tr></thead>
+  <tbody>{% for x in rows %}{% set b = x.b %}{% set c = x.c %}
+  <tr><td class="mono small">{{ b.id }}</td><td class="small">{{ 'Anthropic' if b.api == 'anthropic' else 'OpenAI' }}</td><td class="small fg2">{{ b.created_at|ts }}</td>
+    <td>{% if b.status in ('completed',) %}<span class="pill ok">fertig</span>{% elif b.status in ('failed','expired') %}<span class="pill bad">{{ 'fehlgeschlagen' if b.status == 'failed' else 'abgelaufen' }}</span>{% elif b.status in ('cancelled','cancelling') %}<span class="pill">{{ 'abgebrochen' if b.status == 'cancelled' else 'wird abgebrochen' }}</span>{% else %}<span class="pill acc"><span class="dot live"></span> läuft</span>{% endif %}</td>
+    <td class="num r">{{ c.ok }} / {{ c.total }}{% if c.bad %} <span class="xs" style="color:#dc2626">{{ c.bad }} Fehler</span>{% endif %}
+      <div style="height:5px;background:var(--line);border-radius:99px;margin-top:4px;overflow:hidden;width:110px;margin-left:auto"><div style="height:100%;width:{{ ((c.ok + c.bad) / (c.total or 1) * 100)|round(1) }}%;background:var(--acc)"></div></div></td>
+    <td class="num r">{{ b.cost|usd }}</td>
+    <td class="r">{% if b.status in ('validating','in_progress') %}<form class="inline" method="post" action="/settings/batches/{{ b.id }}/cancel" data-confirm="Batch abbrechen? Bereits fertige Requests werden berechnet."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Abbrechen</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="7" class="empty">Noch keine Batches.</td></tr>{% endfor %}</tbody></table></div>
+<h2 style="margin-top:28px">So geht's</h2>
+<div class="codebox"><pre><code># OpenAI-SDK: JSONL hochladen, Batch starten, Ergebnis holen
+f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
+b = client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")
+client.batches.retrieve(b.id)                       # status: in_progress → completed
+client.files.content(b.output_file_id).text         # Ergebnisse
+
+# Anthropic-SDK
+b = client.messages.batches.create(requests=[{"custom_id": "1", "params": {"model": "anthropic/claude-sonnet-4.5", "max_tokens": 1024, "messages": [...]}}])
+for r in client.messages.batches.results(b.id): print(r.custom_id, r.result.type)</code></pre></div>
+<p class="small mut">Freigabe, Account- und Key-Limits gelten wie bei normalen Requests – beim Anlegen wird geprüft, ob der Batch (mit <code>max_tokens</code> als Obergrenze) ins Restbudget passt. Das Requests/Minute-Limit eines Keys gilt für Batches nicht (sie laufen gedrosselt im Hintergrund). Max. 5000 Requests pro Batch, Dateien max. 100 MB (50 Dateien / 500 MB pro Account). Jeder fertige Request taucht unter Aktivität auf (App „Batch“).</p>
+{% endblock %}

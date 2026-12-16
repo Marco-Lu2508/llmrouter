@@ -1,0 +1,367 @@
+{% extends "base.html" %}
+{% block title %}Docs · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav docnav" data-spy aria-label="Docs">
+    <div class="grp">Erste Schritte</div>
+    <a href="#quickstart" class="on">{{ icon('zap') }} Quickstart</a>
+    <a href="#auth">{{ icon('key') }} Zugang &amp; Keys</a>
+    <a href="#cert">{{ icon('lock') }} Zertifikat</a>
+    <a href="#models">{{ icon('layers') }} Modelle</a>
+    <div class="grp">Clients</div>
+    <a href="/docs/clients"><b>{{ icon('list') }} Alle Harnesse &amp; Clients</b></a>
+    <a href="#opencode">{{ icon('code') }} OpenCode</a>
+    <a href="#claude-code">{{ icon('code') }} Claude Code</a>
+    <a href="#codex">{{ icon('code') }} Codex CLI</a>
+    <a href="#tools">{{ icon('wrench') }} Weitere Clients</a>
+    <div class="grp">API</div>
+    <a href="#openai">{{ icon('code') }} OpenAI-Format</a>
+    <a href="#reasoning">{{ icon('brain') }} Reasoning</a>
+    <a href="#tiers">{{ icon('zap') }} Fast &amp; Flex</a>
+    <a href="#anthropic">{{ icon('code') }} Anthropic-Format</a>
+    <a href="#responses">{{ icon('code') }} Responses-API</a>
+    <a href="#caching">{{ icon('dollar') }} Caching &amp; Preise</a>
+    <a href="#media">{{ icon('image') }} Bild, Video, Audio</a>
+    <a href="#routing">{{ icon('route') }} Provider-Routing</a>
+    <a href="#residency">{{ icon('lock') }} Datenresidenz</a>
+    <a href="#fallback">{{ icon('retry') }} Fallback, Presets, Auto</a>{% if me and me.role == 'admin' %}
+    <a href="/docs/admin">{{ icon('shield') }} <b>Admin-Anleitung</b></a>{% endif %}
+    <a href="#streaming">{{ icon('activity') }} Streaming</a>
+    {% for tpl, aid, ttl, ic in ext_docs() %}<a href="#{{ aid }}">{{ icon(ic or 'blocks') }} {{ ttl }}</a>{% endfor %}
+    <a href="#errors">{{ icon('info') }} Fehler</a>
+  </nav>
+  <article class="prose" style="min-width:0;max-width:820px">
+    <section class="msec" id="quickstart">
+      <h1>Quickstart</h1>
+      <p class="lead">{{ site }} ist eine API für alle Modelle – kompatibel zu OpenAI, Anthropic und OpenRouter. Bestehende Tools laufen, wenn du Base-URL und Key tauschst. Jeder Request geht automatisch an den Anbieter, bei dem er am wenigsten kostet.</p>
+      <div class="tbl-card" style="margin-top:16px"><table><tbody>
+        <tr><td style="width:240px"><b>OpenAI-kompatibel</b></td><td><code>{{ base_url }}/api/v1</code> <span class="mut small">(auch <code>/v1</code>)</span></td></tr>
+        <tr><td><b>Anthropic-kompatibel</b></td><td><code>{{ base_url }}</code> <span class="mut small">→ <code>/v1/messages</code></span></td></tr>
+        <tr><td><b>OpenAI Responses</b></td><td><code>{{ base_url }}/api/v1/responses</code></td></tr>
+        <tr><td><b>Modellliste</b></td><td><code>GET {{ base_url }}/api/v1/models</code></td></tr>
+      </tbody></table></div>
+      <ol class="fg2" style="margin-top:14px;line-height:1.7">
+        <li>Unter <a class="link" href="/settings/keys">Keys</a> einen API-Key anlegen.</li>
+        {% if ca_name() %}<li>Das <a class="link" href="#cert">Root-Zertifikat</a> einmal installieren – {{ site }} nutzt ein Zertifikat einer eigenen CA.</li>{% endif %}
+        <li>Client einrichten: <a class="link" href="#opencode">OpenCode</a>, <a class="link" href="#claude-code">Claude Code</a>, <a class="link" href="#codex">Codex</a> oder <a class="link" href="#tools">jeder andere</a> – oder direkt per API:</li>
+      </ol>
+{% if geo_hosts %}<p class="fg2 small">Datenresidenz-Hosts: {% for gh in geo_hosts %}{% if not loop.first %} · {% endif %}<b>{{ gh.label }}:</b> <code>{{ gh.url }}/api/v1</code>{% endfor %} – Anfragen über den EU-Host laufen nur über EU-Anbieter (auch wenn dein Key/Nutzer keine Pflicht hat); der Global-Host lockert keine Pflicht deines Keys/Accounts.</p>{% endif %}
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
+  -H "Authorization: Bearer ${{ key_env() }}" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "anthropic/claude-sonnet-5.5", "messages": [{"role": "user", "content": "Hallo!"}]}'</code></pre></div>
+    </section>
+
+    <section class="msec" id="auth"><h2>Zugang &amp; Keys</h2>
+      <p class="fg2">Ein Key (<code>sk-lr-v1-…</code>) gilt für alle APIs: <code>Authorization: Bearer &lt;key&gt;</code> oder <code>x-api-key: &lt;key&gt;</code>. Pro Key lassen sich Limit und erlaubte Modelle festlegen – nimm am besten einen eigenen Key pro Tool, dann siehst du unter <a class="link" href="/settings/activity">Aktivität</a>, was wie viel kostet.</p>
+      <ul class="fg2 small">
+        <li><b>Abrechnung:</b> nach Verbrauch in €, monatlich. Der Zugang ist aktiv, sobald der Admin deinen Monat freigegeben hat – sonst kommt <code>402</code>.</li>
+        <li><b>Limits:</b> Monatslimit (Kosten bzw. Tokens) pro Account und pro Key. Vor jedem Request wird der höchstmögliche Preis gegen das Limit geprüft.</li>
+        <li><b>Fast/Ultrafast</b> schaltet der Admin pro Account frei, Flex geht immer.</li>
+        <li>Den Key nie in Dateien schreiben, die in Git landen – alle Beispiele hier lesen ihn aus der Umgebungsvariable <code>{{ key_env() }}</code>.</li>
+      </ul></section>
+
+    {% if ca_name() %}
+    <section class="msec" id="cert"><h2>Zertifikat (einmalig)</h2>
+      <p class="fg2">{{ site }} nutzt ein Zertifikat einer <b>eigenen CA</b>. Browser und System vertrauen ihm, sobald die CA installiert ist; Node-/Bun-Programme (OpenCode, Claude Code, Cline …) brauchen zusätzlich <code>NODE_EXTRA_CA_CERTS</code>. Ohne das kommt <code>unable to verify the first certificate</code>.</p>
+      <p class="fg2 small"><a class="btn sm" href="/ca.crt" download="{{ ca_name() }}">{{ icon('lock') }} {{ ca_name() }} herunterladen</a>
+        {% if ca_fingerprint() %}<span class="mut xs" style="margin-left:8px">SHA-256 <code>{{ ca_fingerprint() }}</code></span>{% endif %}</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code># Linux / macOS – Datei nach ~/.config/ legen, dann in ~/.bashrc bzw. ~/.zshrc:
+export NODE_EXTRA_CA_CERTS="$HOME/.config/{{ ca_name() }}"
+
+# Windows (PowerShell, einmalig – danach Terminal neu öffnen)
+setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\.config\{{ ca_name() }}"</code></pre></div>
+      <p class="fg2 small">Systemweit vertrauen (für Python, curl, Codex): Linux <code>sudo cp {{ ca_name() }} /usr/local/share/ca-certificates/ &amp;&amp; sudo update-ca-certificates</code>, macOS per Doppelklick → Schlüsselbund „System“ → „Immer vertrauen“, Windows per Doppelklick → „Vertrauenswürdige Stammzertifizierungsstellen“. Python-<code>openai</code>/<code>httpx</code> nutzt eigene CAs: <code>export SSL_CERT_FILE=~/.config/{{ ca_name() }}</code>.</p>
+    </section>
+    {% endif %}
+
+    <section class="msec" id="models"><h2>Modelle</h2>
+      <p class="fg2">IDs haben das Format <code>autor/modell</code> wie bei OpenRouter, z. B. <code>anthropic/claude-opus-5.5</code>, <code>openai/gpt-6.1-sol</code>, <code>google/gemini-3.8-flash</code>. Akzeptiert werden auch die Original-Namen der Anbieter (<code>claude-opus-5-5</code>, <code>gpt-6.1-sol</code>) und der Name ohne Autor. Alle Modelle mit Preisen, Kontext und Benchmarks: <a class="link" href="/models">Modellliste</a>, maschinenlesbar per <code>GET /api/v1/models</code> (mit Key: nur die für dich freigegebenen).</p>
+      <div class="tbl-card tbl" style="margin:10px 0"><table><tbody>
+        <tr><td style="width:200px"><code>…:nitro</code></td><td>Anbieter mit dem höchsten Durchsatz statt dem günstigsten</td></tr>
+        <tr><td><code>…:floor</code></td><td>immer der günstigste Anbieter, auch ohne warmen Cache</td></tr>
+        <tr><td><code>…:batch</code></td><td>über die Batch-API (siehe <a class="link" href="#caching">Preise</a>)</td></tr>
+        <tr><td><code>~…-latest</code></td><td>immer das neueste Modell der Familie, z. B. <code>~anthropic/claude-sonnet-latest</code></td></tr>
+      </tbody></table></div>
+      <p class="fg2 small"><code>/api/v1/models</code> liefert pro Modell: <code>context_length</code>, <code>top_provider.max_completion_tokens</code>, <code>pricing</code> ($ pro Token, wie OpenRouter), <code>reasoning.supported_efforts</code>, <code>supported_parameters</code>, <code>service_tiers</code> und <code>architecture.input_modalities</code>. Wie bei OpenRouter standardmäßig nur Chat-Modelle (Text-Output); Embedding-Modelle unter <code>GET /api/v1/embeddings/models</code>, Bild, Video, Audio mit <code>?output_modalities=image,video,…</code>, alles mit <code>?output_modalities=all</code>.</p>
+    </section>
+
+    <section class="msec" id="opencode"><h2>OpenCode</h2>
+      <p class="fg2"><a class="link" href="https://opencode.ai" target="_blank" rel="noopener">OpenCode</a> bekommt eine fertige Konfiguration mit <b>allen Chat-Modellen</b>, die dein Account nutzen darf – inklusive Kontext- und Output-Limits, Preisen (OpenCode zeigt die Kosten pro Session an), Bild-/PDF-Eingabe, allen <b>Reasoning-Stufen</b> und <b>Fast/Flex/Ultrafast</b> als Varianten. Jedes Modell spricht automatisch das beste Format: Claude über die Anthropic-API (Denkblöcke bleiben über Tool-Aufrufe hinweg erhalten, Prompt-Caching greift), GPT über die Responses-API (verschlüsselte Denkspur), alle anderen über Chat Completions.</p>
+
+      <h3 style="margin-top:16px">1. Konfiguration holen</h3>
+      {% if me %}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px">
+        <a class="btn pri sm" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} opencode.json für deinen Account (OpenCode 2.x)</a>
+        <a class="btn sm" href="/api/v1/clients/opencode.json?version=1&amp;download=1">{{ icon('file') }} Für OpenCode 1.x</a></div>
+      {% else %}
+      <p class="fg2 small"><a class="link" href="/login?next=/docs%23opencode">Einloggen</a>, dann gibt es hier den Download mit genau deinen Modellen – oder per Key:</p>
+      {% endif %}
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code># OpenCode 2.x  (opencode --version → „opencode v2…“)
+curl -fsS {{ base_url }}/api/v1/clients/opencode.json \
+  -H "Authorization: Bearer ${{ key_env() }}" -o ~/.config/opencode/opencode.json
+
+# OpenCode 1.x  (npm-Paket opencode-ai)
+curl -fsS "{{ base_url }}/api/v1/clients/opencode.json?version=1" \
+  -H "Authorization: Bearer ${{ key_env() }}" -o ~/.config/opencode/opencode.json</code></pre></div>
+      <p class="fg2 small">Pfad unter Windows: <code>%USERPROFILE%\.config\opencode\opencode.json</code>. Hast du dort schon eine Konfiguration, nicht überschreiben, sondern den Block <code>providers.{{ brand_slug() }}</code> (2.x) bzw. <code>provider.{{ brand_slug() }}</code> (1.x) hineinkopieren. Die Datei enthält <b>keinen Key</b>. Neue Modelle oder Preise: Befehl einfach nochmal ausführen.</p>
+
+      <h3 style="margin-top:16px">2. Key setzen &amp; starten</h3>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"          # Windows: setx {{ key_env() }} "sk-lr-v1-…"
+{% if ca_name() %}export NODE_EXTRA_CA_CERTS="$HOME/.config/{{ ca_name() }}"   # siehe Zertifikat
+{% endif %}opencode</code></pre></div>
+      <p class="fg2 small">In OpenCode <code>/models</code> öffnen und unter <b>{{ site }}</b> ein Modell wählen. Als Standard in <code>opencode.json</code>: <code>"model": "{{ brand_slug() }}/anthropic/claude-sonnet-5.5"</code>.</p>
+
+      <h3 style="margin-top:16px">3. Reasoning-Stufe &amp; Fast-Mode wählen</h3>
+      <p class="fg2 small">Alles läuft über die <b>Varianten</b> des Modells: in der TUI mit <code>ctrl+t</code> durchschalten (die aktive Variante steht neben dem Modellnamen), auf der Kommandozeile mit <code>#variante</code>:</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code># OpenCode 2.x
+opencode run -m "{{ brand_slug() }}/openai/gpt-6.1-sol#fast-high" "Refactor parseToken"
+# OpenCode 1.x
+opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refactor parseToken"</code></pre></div>
+      <div class="tbl-card tbl" style="margin:10px 0"><table>
+        <thead><tr><th style="width:250px">Variante</th><th>Wirkung</th></tr></thead><tbody>
+        <tr><td><code>low</code> bis <code>max</code></td><td>Reasoning-Stufe – angeboten wird genau, was das Modell kann (steht auch auf der Modellseite)</td></tr>
+        <tr><td><code>none</code></td><td>Denken aus – nur bei Modellen, die das erlauben</td></tr>
+        <tr><td><code>fast</code>, <code>fast-&lt;stufe&gt;</code></td><td><b>Fast-Mode</b> (Priority): deutlich schneller, teurer – Claude Opus 5.5/Fable/Mythos, GPT-5/6, Gemini, DeepInfra. Mit Stufe kombiniert, z. B. <code>fast-high</code></td></tr>
+        <tr><td><code>flex</code>, <code>flex-&lt;stufe&gt;</code></td><td>billiger (meist 50 %), dafür langsamer und gelegentlich abgelehnt – ideal für lange Hintergrund-Jobs</td></tr>
+        <tr><td><code>ultrafast</code>, <code style="white-space:nowrap">ultrafast-&lt;stufe&gt;</code></td><td>nur ausgewählte GPT-6-Modelle, nur OpenCode 2.x</td></tr>
+        <tr><td><span class="mut">ohne Variante</span></td><td>Standard-Tier, Reasoning-Default des Modells</td></tr>
+      </tbody></table></div>
+      <p class="fg2 small">Fast-Varianten erscheinen nur, wenn der Admin Fast für deinen Account freigeschaltet hat. Was ein Tier pro Modell kostet, steht auf der Modellseite unter „Preise“. Agenten können eine Variante fest nutzen (2.x):</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>"agents": {"plan": {"model": "{{ brand_slug() }}/anthropic/claude-opus-5.5#high"}}</code></pre></div>
+
+      <h3 style="margin-top:16px">Probleme?</h3>
+      <div class="tbl-card tbl"><table><thead><tr><th style="width:250px">Meldung</th><th>Lösung</th></tr></thead><tbody>
+        <tr><td><code>unable to verify the first certificate</code></td><td><code>NODE_EXTRA_CA_CERTS</code> fehlt oder zeigt auf die falsche Datei (<a class="link" href="#cert">Zertifikat</a>). Terminal danach neu öffnen.</td></tr>
+        <tr><td><code>401</code> / „Ungültiger API-Key“</td><td><code>{{ key_env() }}</code> nicht gesetzt oder Key deaktiviert.</td></tr>
+        <tr><td><code>402</code></td><td>Monat noch nicht freigegeben – beim Admin melden.</td></tr>
+        <tr><td><code>403</code> Service-Tier</td><td>Fast/Ultrafast ist für deinen Account nicht freigeschaltet – Variante ohne <code>fast</code> wählen.</td></tr>
+        <tr><td>Modell fehlt in <code>/models</code></td><td>Konfiguration neu herunterladen; Modelle, die dein Key nicht darf, sind absichtlich nicht drin.</td></tr>
+        <tr><td><code>Variant unavailable</code></td><td>Das Modell kennt diese Stufe nicht – <code>ctrl+t</code> zeigt die vorhandenen.</td></tr>
+        <tr><td>Kosten in OpenCode ≠ Abrechnung</td><td>OpenCode schätzt mit Listenpreisen; maßgeblich ist <a class="link" href="/settings/activity">Aktivität</a> (echter Anbieter, Cache, Tier, Tageszeit).</td></tr>
+      </tbody></table></div>
+    </section>
+
+    <section class="msec" id="claude-code"><h2>Claude Code</h2>
+      <p class="fg2">Claude Code spricht die Anthropic-API – {{ site }} reicht Claude-Modelle 1:1 durch (Thinking, Prompt-Caching, Fast-Mode, Tool-Use) und übersetzt bei allen anderen Modellen automatisch. In <code>~/.claude/settings.json</code>:</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+  "env": {
+    "ANTHROPIC_BASE_URL": "{{ base_url }}",
+    "ANTHROPIC_AUTH_TOKEN": "sk-lr-v1-…",
+{% if ca_name() %}    "NODE_EXTRA_CA_CERTS": "/home/du/.config/{{ ca_name() }}",
+{% endif %}    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
+  }
+}</code></pre></div>
+      <ul class="fg2 small">
+        <li>Mit <code>ANTHROPIC_AUTH_TOKEN</code> wird ein vorhandener claude.ai-Login nicht benutzt – alles läuft über {{ site }}. Prüfen mit <code>/status</code> („Anthropic base URL“).</li>
+        <li>Die eingebauten Modelle (Opus, Sonnet, Haiku) funktionieren direkt. Feste Versionen: <code>ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5</code>, <code>ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5</code>, <code>ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5</code> (Haiku macht auch Titel und Hintergrund-Aufgaben).</li>
+        <li>Mit Model-Discovery erscheinen alle {{ site }}-Modelle zusätzlich in <code>/model</code> – auch GPT, Gemini, DeepSeek usw. (dann ohne Claude-spezifische Features).</li>
+        <li>Fast-Mode (<code>/fast</code>) geht bei Opus 5.5, Fable 5.2 und Mythos 5.2, wenn Fast für deinen Account freigeschaltet ist.</li>
+        <li>Nur Kommandozeile: <code>ANTHROPIC_BASE_URL={{ base_url }} ANTHROPIC_AUTH_TOKEN=${{ key_env() }} claude</code></li>
+      </ul></section>
+
+    <section class="msec" id="codex"><h2>Codex CLI</h2>
+      <p class="fg2">Codex nutzt die Responses-API – die geht bei {{ site }} mit <b>jedem</b> Modell. In <code>~/.codex/config.toml</code> (nicht im Projekt-<code>.codex/</code>, dort ignoriert Codex Provider):</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>model = "openai/gpt-6.1-sol"
+model_provider = "{{ brand_slug() }}"
+model_reasoning_effort = "high"
+
+[model_providers.{{ brand_slug() }}]
+name = "{{ site }}"
+base_url = "{{ base_url }}/api/v1"
+env_key = "{{ key_env() }}"</code></pre></div>
+      <p class="fg2 small">Codex ist kein Node-Programm: das Root-Zertifikat muss im <b>System</b> vertraut sein (<a class="link" href="#cert">Zertifikat</a>). Modell für einen Lauf wechseln: <code>codex --model anthropic/claude-opus-5.5</code>.</p></section>
+
+    <section class="msec" id="tools"><h2>Weitere Clients</h2>
+      <p class="fg2"><a class="btn sm pri" href="/docs/clients">{{ icon('list') }} Anleitungen für alle Harnesse &amp; Clients</a> <span class="small mut">Claude Code, Codex, Aider, Cline, Continue, Zed, Open WebUI, SDKs, n8n …</span></p>
+      <p class="fg2 small">Alles, was einen „OpenAI-kompatiblen“ Anbieter mit eigener Base-URL kann, funktioniert: Base-URL <code>{{ base_url }}/api/v1</code>, API-Key = dein Key, Modell-ID wie in der <a class="link" href="/models">Modellliste</a>.</p>
+      <div class="tbl-card tbl"><table><tbody>
+        <tr><td style="width:190px"><b>Cline · Roo Code · Kilo Code</b></td><td>Provider „OpenAI Compatible“ – Base-URL, Key, Modell-ID eintragen. Node-basiert: <code>NODE_EXTRA_CA_CERTS</code> setzen bzw. VS Code mit der Variable starten.</td></tr>
+        <tr><td><b>Continue</b></td><td><code>provider: openai</code>, <code>apiBase: {{ base_url }}/api/v1</code>, <code>model: anthropic/claude-sonnet-5.5</code></td></tr>
+        <tr><td><b>LibreChat</b></td><td>Custom Endpoint in <code>librechat.yaml</code>: <code>baseURL: "{{ base_url }}/api/v1"</code>, <code>models: {fetch: true}</code> – holt alle Modelle automatisch.</td></tr>
+        <tr><td><b>Open WebUI</b></td><td>Einstellungen → Verbindungen → OpenAI-API: URL <code>{{ base_url }}/api/v1</code>, Key – Modelle kommen per <code>/models</code>.</td></tr>
+        <tr><td><b>Python / JS (SDK)</b></td><td><code>OpenAI(base_url="{{ base_url }}/api/v1", api_key=…)</code> bzw. <code>Anthropic(base_url="{{ base_url }}", api_key=…)</code> – Extras wie <code>reasoning</code> oder <code>provider</code> per <code>extra_body</code>.</td></tr>
+        <tr><td><b>Cursor</b></td><td class="mut">nur mit öffentlich erreichbarer Instanz: Cursor schickt alle Requests über die eigenen Server.</td></tr>
+      </tbody></table></div></section>
+
+    <section class="msec" id="openai"><h2>OpenAI-Format</h2>
+      <p class="fg2 small">Endpunkte unter <code>{{ base_url }}/api/v1</code> (oder <code>/v1</code>): <code>chat/completions</code>, <code>responses</code>, <code>completions</code> (Legacy-Text und Autocomplete, intern über Chat), <code>fim/completions</code> (Fill-in-the-Middle im Mistral-Format), <code>embeddings</code>, <code>models</code>, <code>moderations</code>, Bild/Audio/Video, <code>batches</code>, <code>files</code>. Tippfehler im Pfad wie doppeltes <code>/v1</code> oder ein Slash am Ende korrigiert {{ site }} selbst; unbekannte Pfade geben eine JSON-Fehlermeldung mit Hinweis. Anleitungen für alle gängigen Tools: <a class="link" href="/docs/clients">Harnesse &amp; Clients</a>.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
+  -H "Authorization: Bearer ${{ key_env() }}" \
+  -H "Content-Type: application/json" \
+  -H "X-Title: Meine App" \
+  -d '{
+    "model": "openai/gpt-6.1-sol",
+    "messages": [{"role": "user", "content": "Hallo!"}],
+    "reasoning": {"effort": "medium"},
+    "provider": {"sort": "throughput"}
+  }'</code></pre></div>
+      <p class="fg2 small">Unterstützt: <code>messages</code> (Text, Bilder als <code>image_url</code> – https oder <code>data:</code>-URL), <code>tools</code>/<code>tool_choice</code>/<code>parallel_tool_calls</code>, <code>response_format</code> (<code>json_object</code>, <code>json_schema</code>), <code>temperature</code>, <code>top_p</code>, <code>stop</code>, <code>seed</code>, <code>max_tokens</code>/<code>max_completion_tokens</code>, <code>reasoning</code>/<code>reasoning_effort</code>, <code>service_tier</code>, <code>stream</code>. Was ein Modell davon kann, steht in <code>supported_parameters</code>. Die Antwort enthält <code>usage.cost</code> in $ und <code>usage.cost_details</code> (Input, Cache-Read, Cache-Write, Output getrennt).</p>
+      <p class="fg2 small">Bewusst gefiltert (würden an der Abrechnung vorbei kosten oder Daten beim Anbieter speichern): <code>store</code>, <code>n</code> &gt; 1, <code>web_search_options</code>. <code>background</code> ist in Chat/Anthropic weiterhin gefiltert – in Responses durchgereicht (siehe <a class="link" href="#responses">Responses-API</a>).</p>
+      <h3 style="margin-top:14px">Tools &amp; JSON</h3>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+  "model": "google/gemini-3.8-flash",
+  "messages": [{"role": "user", "content": "Wetter in Berlin?"}],
+  "tools": [{"type": "function", "function": {
+    "name": "wetter", "description": "Aktuelles Wetter",
+    "parameters": {"type": "object", "properties": {"ort": {"type": "string"}}, "required": ["ort"]}}}],
+  "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}
+}</code></pre></div>
+      <p class="fg2 small">Tool-Aufrufe kommen als <code>tool_calls</code>, das Ergebnis geht als <code>{"role": "tool", "tool_call_id": …}</code> zurück – bei allen Modellen gleich, auch Claude. Requests mit Tools gehen nur an Anbieter, die Tools unterstützen.</p></section>
+
+    <section class="msec" id="reasoning"><h2>Reasoning</h2>
+      <p class="fg2">Wie stark ein Modell nachdenkt, steuerst du in jedem Format gleich – {{ site }} übersetzt es für den jeweiligen Anbieter (OpenAI <code>reasoning_effort</code>, Claude <code>thinking</code>/<code>effort</code>, Gemini Thinking-Level, DeepSeek/Qwen Thinking-Schalter …).</p>
+      <div class="tbl-card tbl" style="margin:10px 0"><table>
+        <thead><tr><th style="width:170px">Format</th><th>Feld</th></tr></thead><tbody>
+        <tr><td>OpenAI Chat</td><td><code>"reasoning": {"effort": "high"}</code> (OpenRouter) oder <code>"reasoning_effort": "high"</code></td></tr>
+        <tr><td>Responses</td><td><code>"reasoning": {"effort": "high", "summary": "auto"}</code></td></tr>
+        <tr><td>Anthropic</td><td><code>"thinking": {"type": "adaptive"}</code> + <code>"output_config": {"effort": "high"}</code> – ältere Clients mit <code>budget_tokens</code> werden passend umgerechnet</td></tr>
+      </tbody></table></div>
+      <ul class="fg2 small">
+        <li><b>Stufen:</b> <code>none</code>, <code>minimal</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code>, <code>max</code> – welche ein Modell kann, steht auf der Modellseite und in <code>/api/v1/models</code> unter <code>reasoning.supported_efforts</code>. Nicht vorhandene Stufen werden auf die nächste passende gesetzt.</li>
+        <li><b>Denken aus:</b> <code>"effort": "none"</code> – nur bei Modellen, die das erlauben (sonst <code>reasoning.mandatory: true</code>).</li>
+        <li><b>Denkspur:</b> kommt im Feld <code>reasoning</code> der Nachricht bzw. des Stream-Deltas (wie OpenRouter); <code>"reasoning": {"exclude": true}</code> blendet sie aus. Reasoning-Tokens sind Output-Tokens und werden so abgerechnet.</li>
+        <li><b>Tool-Loops:</b> Claude, Gemini 3 und viele OpenRouter-Modelle verlangen, dass die <em>signierte</em> Denkspur eines Tool-Aufrufs im nächsten Request unverändert zurückkommt – sonst lehnt der Anbieter mit 400 ab. {{ site }} erledigt das in jedem Format: Die Antwort enthält die Denkspur zusätzlich als <code>reasoning_details</code> (wie OpenRouter, mit Signatur), und wirft dein Client sie weg (OpenAI-SDK, Cline, LibreChat …), setzt {{ site }} sie anhand der Tool-Call-ID selbst wieder ein (pro Account, 6 Stunden). Am saubersten bleibt trotzdem: Claude über das Anthropic-Format, GPT über die Responses-API – OpenCode und Claude Code machen das automatisch.</li>
+      </ul></section>
+
+    <section class="msec" id="tiers"><h2>Fast &amp; Flex (Service-Tiers)</h2>
+      <p class="fg2 small"><code>"service_tier": "flex"</code> (billiger, langsamer), <code>"fast"</code> bzw. <code>"priority"</code> (schneller, teurer) oder <code>"ultrafast"</code> (nur ausgewählte GPT-6-Modelle) – in allen drei APIs; im Anthropic-Format geht auch <code>"speed": "fast"</code>. Welche Tiers ein Modell hat und was sie kosten, steht auf der Modellseite unter „Preise“ und in <code>/api/v1/models</code> (<code>service_tiers</code>). Requests mit Tier gehen nur an Anbieter, die es anbieten.
+      Abgerechnet wird das Tier, das der Anbieter tatsächlich geliefert hat (bei Überlast stufen OpenAI/Google Fast auf Standard herunter – dann zahlst du Standard). Fast und Ultrafast schaltet der Admin pro Account frei, sonst <code>403</code>.</p></section>
+
+    <section class="msec" id="anthropic"><h2>Anthropic-Format</h2>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/v1/messages \
+  -H "x-api-key: ${{ key_env() }}" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "content-type: application/json" \
+  -d '{"model": "anthropic/claude-sonnet-5.5", "max_tokens": 1024,
+       "messages": [{"role": "user", "content": "Hallo!"}]}'</code></pre></div>
+      <p class="fg2 small">Funktioniert mit jedem Modell – GPT, Gemini, DeepSeek usw. werden automatisch übersetzt (inkl. Tools und Streaming). Bei Claude direkt beim Anbieter geht alles 1:1 durch: Thinking mit Signaturen, <code>cache_control</code>, PDFs (<code>document</code>), Fast-Mode. Beta-Header werden nur durchgereicht, wenn sie nichts extra kosten (z. B. <code>interleaved-thinking</code>, <code>extended-cache-ttl</code>, <code>thinking-binding-controls</code>). Server-Tools (<code>web_search</code>, <code>code_execution</code>, MCP) sind gesperrt, weil sie außerhalb der Token-Preise kosten. <code>/v1/messages/count_tokens</code> ist ebenfalls verfügbar. <b>Compaction</b> (<code>compaction</code>-Feld mit Beta <code>compact-2026-09-04</code>, ohne <code>context_management</code> im selben Request) wird über <code>usage.iterations</code> gebucht; ohne Beta gibt es 400 statt stiller Verdichtung. Der <b>MCP-Connector</b> (<code>mcp_servers</code>) läuft nur nativ auf Anthropic-Routen – bei Übersetzung ins OpenAI-Format 400. <b>Web-Suche und Code-Execution</b> werden nur auf der echten Anthropic-API (und Web-Suche auf Vertex) mit Gebühr aus der Anbieter-Antwort abgerechnet; auf Bedrock, Azure-Foundry und fremden kompatiblen Anbietern gibt es 400..</p></section>
+
+    <section class="msec" id="responses"><h2>Responses-API</h2>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/responses \
+  -H "Authorization: Bearer ${{ key_env() }}" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "openai/gpt-6.1-sol", "input": "Hallo!", "reasoning": {"effort": "medium"}}'</code></pre></div>
+      <p class="fg2 small">OpenAIs neue API – geht mit <b>jedem</b> Modell: bei OpenAI-Modellen wird sie 1:1 durchgereicht, bei allen anderen (Claude, Gemini, DeepSeek …) automatisch übersetzt, inklusive Streaming, Tools (<code>type: function</code>), Bildern und JSON-Schema.
+      Modelle, die es bei OpenAI <em>nur</em> über diese API gibt (z. B. <code>gpt-5.5-pro</code>), gehen auch über <code>/v1/chat/completions</code> und <code>/v1/messages</code> – {{ site }} leitet sie selbst um.</p>
+      <ul class="fg2 small">
+        <li><b>Gespräch fortsetzen:</b> <code>"store": true</code> + später <code>"previous_response_id"</code> (nur OpenAI-Modelle; ohne <code>store</code> speichert OpenAI nichts). Abrufen: <code>GET /v1/responses/&lt;id&gt;</code>, löschen: <code>DELETE</code>. Nur deine eigenen IDs.</li>
+        <li><b>Background-Jobs:</b> <code>"background": true</code> an OpenAI/Azure durchgereicht (Fenster <code>background_options.completion_window</code>: <code>soonest</code> oder <code>2h</code>/<code>8h</code> mit 30/40&nbsp;% Rabatt; auf Azure nur ohne Fenster und mit <code>store: true</code>). Gebucht wird erst beim terminalen Stand aus dem finalen <code>usage</code>, genau einmal – auch über Neustarts hinweg. Abbrechen: <code>POST /v1/responses/{id}/cancel</code>. Stream fortsetzen: <code>GET /v1/responses/{id}?stream=true</code> (optional <code>starting_after</code>). Nur eigene IDs, sonst 404.</li>
+        <li><b>Persistent Reasoning:</b> <code>reasoning.experimental.persistent</code> (nur <code>deadline: "24h"</code>, nicht mit <code>reasoning.effort</code>) <b>nur mit <code>background: true</code> und nur Modell <code>gpt-6.3-astra</code></b> – sonst 400. Das Uhr-Tool (<code>tools[].clock</code>) braucht dasselbe Modell und Persistent Reasoning.</li>
+        <li><b>Verschlüsselte Denkspur:</b> <code>"include": ["reasoning.encrypted_content"]</code> und das <code>reasoning</code>-Item im nächsten <code>input</code> mitschicken.</li>
+        <li><b>Hosted Tools</b> (nur native Routen, Gebühr wird aus der Antwort gezählt und getrennt ausgewiesen): <code>web_search</code>, <code>code_interpreter</code>/Hosted-Shell-Container, <code>image_generation</code>, <code>mcp</code> (nur Tokens). <code>file_search</code> und <code>computer_use</code> bleiben gesperrt (400) – Vector Stores bzw. eine belegte Gebühr fehlen. Ebenso gesperrt: <code>conversation</code>, <code>prompt</code>. Bei Anthropic sind <code>web_search</code>/<code>code_execution</code>/<code>advisor</code>/Compaction mit Gebühr freigeschaltet; <code>inference_geo: "us"</code> kostet 1,1× auf alle Token-Preise.</li>
+        <li>Tokens zählen (kostenlos): <code>POST /v1/responses/input_tokens</code>.</li>
+      </ul></section>
+
+    <section class="msec" id="caching"><h2>Caching &amp; Preise</h2>
+      <p class="fg2 small">Input-Tokens werden in drei Töpfe aufgeteilt und einzeln abgerechnet: <b>normal</b> (voller Input-Preis), <b>Cache-Read</b> (Treffer, meist ~10 % des Input-Preises) und <b>Cache-Write</b> (Anthropic: 1,25× für 5 min, 2× für 1 h). Die Zahlen kommen 1:1 vom Anbieter:
+      Anthropic <code>cache_read_input_tokens</code>/<code>cache_creation_input_tokens</code>, OpenAI-kompatibel <code>prompt_tokens_details.cached_tokens</code>, DeepSeek <code>prompt_cache_hit_tokens</code>. OpenAI, Gemini, DeepSeek &amp; Co. cachen automatisch; <b>Claude nur mit <code>cache_control</code></b> an Blöcken (wird in beiden Formaten durchgereicht). Für OpenAI-Modelle hilft <code>prompt_cache_key</code> (z. B. Session-ID) bei der Trefferquote.
+      Deine Cache-Hit-Rate und Ersparnis siehst du unter <a class="link" href="/settings/activity">Aktivität</a>.</p>
+      <p class="fg2 small"><b>Abgebrochene und gescheiterte Requests:</b> Ein Fehler, bevor eine Antwort kommt, kostet nichts. Bricht ein Request mittendrin ab und der Anbieter liefert keine Token-Zahlen, wird zuerst nur die schon gestreamte Ausgabe verbucht. Die echten Kosten holt {{ site }} danach beim Anbieter: über OpenRouter pro Request, bei OpenAI und Anthropic im täglichen Abgleich mit dem Anbieter-Konto. Was fehlt, wird nachgebucht, zu viel Berechnetes gutgeschrieben. Beides steht als „Buchung“ in der Aktivität. Nur bei Anbietern ohne Kosten-Schnittstelle wird ein Abbruch mit einer Obergrenze geschätzt (sehr selten).</p>
+      <p class="fg2 small"><b>MwSt:</b> Alle Preise und <code>usage.cost</code> sind netto, wie bei den Anbietern. Auf der Monatsrechnung wird der Verbrauch in € umgerechnet, und darauf kommt die MwSt (die Anbieter berechnen sie beim Kauf der Credits). Satz und Aufschlüsselung stehen unter <a class="link" href="/settings/credits">Credits</a>.</p>
+      <ul class="fg2 small">
+        <li><b>Langer Kontext:</b> Manche Modelle (z. B. Gemini Pro, Claude mit 1M-Kontext, GPT-6.1) kosten ab einer Prompt-Länge mehr – dann gilt der höhere Preis für den <em>ganzen</em> Request. Steht auf der Modellseite unter „Preise“.</li>
+        <li><b>Peak / Off-Peak:</b> Einige Anbieter (z. B. DeepSeek) haben Tageszeit-Tarife. Die Modellseite zeigt die Zeiten in <em>deiner</em> Zeitzone und ob gerade Peak ist. Abgerechnet wird der Tarif zum Zeitpunkt des Requests; gibt es mehrere Anbieter, nimmt das Routing automatisch den gerade günstigeren.</li>
+        <li><b>Batch:</b> <code>/v1/batches</code> (OpenAI-Format) bzw. <code>/v1/messages/batches</code> (Anthropic-Format) – Ergebnis innerhalb 24 h, bei Anbietern mit Batch-API meist 50 % billiger. Gibt es bei OpenRouter eine <code>:batch</code>-Variante, läuft der Batch über deren Batch-API beim günstigsten Batch-Anbieter (oft &gt; 50 % billiger, meist in Minuten fertig); <code>"model": "…:batch"</code> wird auch akzeptiert. OpenRouter-Batches lassen sich nicht abbrechen – bereits laufende Requests werden trotzdem berechnet. Übersicht unter <a class="link" href="/settings/batches">Batches</a>.</li>
+      </ul></section>
+
+    <section class="msec" id="media"><h2>Bild, Video, Audio &amp; Rerank</h2>
+      <p class="fg2 small">Dieselben Endpunkte wie bei OpenRouter, derselbe Key. Welche Modelle es gibt: <code>GET /api/v1/models?output_modalities=image</code> (bzw. <code>video</code>, <code>speech</code>, <code>transcription</code>, <code>rerank</code>, <code>embeddings</code> oder <code>all</code>) oder die <a class="link" href="/models">Modellliste</a> mit Filter „Art“. Ausprobieren im <a class="link" href="/playground">Playground</a>.</p>
+      <div class="tbl-card tbl" style="margin:10px 0"><table>
+        <thead><tr><th>Art</th><th>Endpunkt</th><th>Antwort</th><th>Abrechnung</th></tr></thead>
+        <tbody>
+          <tr><td>Bild</td><td><code>POST /api/v1/images</code><br><span class="xs mut">auch <code>/v1/images/generations</code>, <code>/v1/images/edits</code></span></td><td><code>data[].b64_json</code></td><td>pro Bild bzw. Bild-Token</td></tr>
+          <tr><td>Video</td><td><code>POST /api/v1/videos</code> → <code>GET /api/v1/videos/{id}</code> → <code>GET …/{id}/content</code></td><td>Job, dann MP4</td><td>pro Sekunde (je Auflösung/Ton) bzw. Video-Token, erst bei <code>completed</code></td></tr>
+          <tr><td>Sprachausgabe</td><td><code>POST /api/v1/audio/speech</code></td><td>Audio-Bytes (mp3/wav/pcm …)</td><td>pro Zeichen bzw. Audio-Sekunde</td></tr>
+          <tr><td>Transkription</td><td><code>POST /api/v1/audio/transcriptions</code><br><span class="xs mut">multipart <code>file</code> oder JSON <code>input_audio</code></span></td><td><code>text</code> + <code>usage</code></td><td>pro Audio-Sekunde bzw. Token</td></tr>
+          <tr><td>Rerank</td><td><code>POST /api/v1/rerank</code></td><td><code>results[].index/relevance_score</code></td><td>nach Verbrauch</td></tr>
+          <tr><td>Embeddings</td><td><code>POST /api/v1/embeddings</code></td><td><code>data[].embedding</code></td><td>pro Token</td></tr>
+        </tbody></table></div>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>from openai import OpenAI
+import base64
+
+client = OpenAI(base_url="{{ base_url }}/api/v1", api_key="sk-lr-…")
+
+img = client.images.generate(model="google/gemini-3.1-flash-image", prompt="Ein Leuchtturm im Sturm")
+open("bild.png", "wb").write(base64.b64decode(img.data[0].b64_json))
+
+speech = client.audio.speech.create(model="x-ai/grok-voice-tts-1.0", voice="eve", input="Hallo!", response_format="mp3")
+speech.write_to_file("hallo.mp3")
+
+text = client.audio.transcriptions.create(model="openai/whisper-1", file=open("hallo.mp3", "rb"))
+print(text.text)</code></pre></div>
+      <p class="fg2 small" style="margin-top:10px"><b>Kosten:</b> {{ site }} wählt den günstigsten Anbieter, bei Fehlern den nächsten (<code>provider.order</code>/<code>only</code>/<code>ignore</code> wie bei Chat). Vor teuren Requests (v. a. Video) wird die Obergrenze gegen dein Limit geprüft; abgerechnet wird der echte Verbrauch – die Antwort enthält <code>usage.cost</code> (Sprachausgabe: Header <code>x-llmrouter-cost</code>). Fehlgeschlagene Bilder und Videos kosten nichts. Videos lassen sich bei {{ site }} nicht abbrechen, sobald sie laufen.</p>
+      <p class="fg2 small"><b>Direkte Anbieter:</b> Viele Medien-Modelle laufen ohne Umweg direkt beim Anbieter (DeepInfra, OpenAI, Google, Meta, Xiaomi, Qwen Token Plan) – das ist günstiger und wird automatisch bevorzugt; Abos mit „immer zuerst“ (Qwen Token Plan) kommen wie bei Chat vor allen anderen. Abgerechnet wird dort exakt nach dem, was der Anbieter meldet (Kosten bzw. Tokens × offizieller Preis). Besonderheiten:</p>
+      <ul class="fg2 small">
+        <li><b>DeepInfra:</b> zusätzliche Modell-Parameter (z. B. <code>num_inference_steps</code>, <code>guidance_scale</code>, <code>negative_prompt</code>) einfach im Body mitschicken – sie werden durchgereicht, wenn das Modell sie kennt. Bearbeitungs-Modelle (Hintergrund entfernen, Radieren …) brauchen ein Eingabebild, Inpainting zusätzlich <code>mask</code>; Video-zu-Video-Modelle das Feld <code>video</code> (URL).</li>
+        <li><b>Qwen Token Plan:</b> Bilder (<code>qwen/qwen-image-3-pro</code>, <code>alibaba/wan-2.7-image</code>, <code>alibaba/wan-2.7-image-pro</code>), Videos (<code>alibaba/wan-3.0</code>, <code>alibaba/happyhorse-1.1</code>, <code>alibaba/happywan</code>), Sprachausgabe (<code>qwen/qwen-audio-3.0-tts-plus</code>) und Spracherkennung (<code>qwen/qwen-audio-3.0-asr-flash</code>, Audio bis 5 min). HappyHorse wählt die Variante selbst: Startbild → Bild-zu-Video (Seitenverhältnis folgt dem Bild), Referenzbilder → Referenz-Video, sonst Text-zu-Video. Ohne <code>resolution</code> rendert der Anbieter 1080p. Abgerechnet: Bilder nach Anzahl und Stufe (1K/2K), Videos nach Sekunden × Preis der Auflösung, Sprache nach Zeichen, Erkennung nach angefangenen Sekunden – jeweils zum Listenpreis.</li>
+        <li><b>Google (Gemini-TTS):</b> liefert WAV bzw. PCM (24 kHz), kein MP3; Stil per <code>instructions</code>. Bilder 1 pro Request, Referenzbilder als <code>data:</code>-URL.</li>
+        <li><b>Audio im Chat</b> (<code>openai/gpt-audio</code> …): <code>modalities: ["text", "audio"]</code> + <code>audio: {"voice", "format"}</code> bzw. <code>input_audio</code> in den Nachrichten – nur über <code>/v1/chat/completions</code> und nur bei Anbietern, deren Abrechnung Audio-Tokens abdeckt.</li>
+      </ul>
+    </section>
+
+    <section class="msec" id="routing"><h2>Provider-Routing</h2>
+      <p class="fg2">Standardmäßig geht ein Request an den Anbieter, bei dem <b>genau dieser Request</b> voraussichtlich am wenigsten kostet; bei 429/5xx/Timeout automatisch an den nächsten. Lehnt ein Anbieter einen Request ab, den andere annehmen würden (400/413/422, z. B. „zu viele Bilder“, kleinerer Kontext, unbekannter Parameter), werden bis zu zwei weitere Anbieter probiert – abgelehnte Requests kosten nichts. Wer gerade rate-limited ist oder Bilder abgelehnt hat, kommt für eine Weile erst als Reserve dran (gilt nicht bei fester <code>order</code>). Gerechnet wird mit der echten Prompt-Länge (inkl. Langkontext-Aufpreis), dem typischen Output des Modells (höchstens <code>max_tokens</code>) und dem Prompt-Cache: der wiederverwendbare Teil (alles bis auf die neueste Nachricht) kommt zu deiner gemessenen Cache-Quote bei diesem Modell aus dem Cache (letzte 7 Tage; ohne genug Daten die des Modells, sonst {{ cache_rate_pct() }} %) und kostet den Cache-Preis des jeweiligen Anbieters – Anbieter ohne Cache-Rabatt zahlen dafür vollen Input. Innerhalb eines Gesprächs entscheidet die Gesamtrechnung: Kosten dieses Requests beim jeweiligen Anbieter (dort, wo das Gespräch oder dein Systemprompt gerade im Cache liegt, ist er billig; wie lange ein Cache hält, misst {{ site }} laufend an den eigenen Requests) plus die erwarteten weiteren Requests des Gesprächs (gemessen: wer schon viele Requests hat, macht meist noch viele). So bleibt ein warmes Gespräch beim Anbieter, solange ein Wechsel unterm Strich mehr kostet als er spart, ein alter Chat mit kaltem Cache geht zum günstigsten, und lange Agent-Loops wechseln auch für kleinere Ersparnisse. Warum, steht pro Request in der Aktivität. Kosten zwei Anbieter genau gleich viel, kommt der zuerst, den der Admin als „bei gleichem Preis bevorzugen“ markiert hat. Ausnahme: Anbieter, die der Admin als „immer zuerst“ markiert hat (Abos mit festen Kosten wie der Qwen Token Plan), kommen vor allen anderen – auch dann, wenn du sie mit <code>provider.only</code>/<code>provider.ignore</code> ausschließt oder eine andere <code>order</code>/<code>sort</code> wählst (deine Vorgaben gelten dann nur als Fallback-Reihenfolge); berechnet wird dann deren Listenpreis. Ist ihr Kontingent leer oder fallen sie aus, übernehmen automatisch die anderen. Steuerbar über das Feld <code>provider</code>:</p>
+      <pre><code>"provider": {
+  "order": ["anthropic", "openai"],   // feste Reihenfolge
+  "only": ["anthropic"],              // nur diese
+  "ignore": ["kaputt"],               // nie diese
+  "sort": "price" | "throughput" | "latency",
+  "quantizations": ["fp8", "bf16"],   // nur diese Quantisierungen
+  "allow_fallbacks": false,
+  "max_price": {"prompt": 1, "completion": 4},     // höchstens $/1M Tokens
+  "require_parameters": true,          // nur Anbieter, die alle Parameter des Requests können
+  "data_collection": "deny",           // nur Anbieter ohne Training mit API-Daten
+  "zdr": true,                         // nur Zero Data Retention
+  "sort": {"by": "throughput", "partition": "model"},
+  "preferred_min_throughput": 50,      // tok/s – wer das schafft, zuerst
+  "preferred_max_latency": 2           // Sekunden bis zum ersten Token
+}</code></pre>
+      <p class="fg2 small">Anbieter-Namen wie auf der Modellseite (z. B. <code>baidu</code>, <code>together</code>, <code>google-vertex</code>). Bietet ein Anbieter mehrere Varianten an, lässt sich eine gezielt wählen: <code>"order": ["wafer/us"]</code> bzw. <code>"deepinfra/fp8"</code>. Die Quantisierung steht auf der Modellseite neben dem Anbieter (fp8, fp4 …). In SDKs per <code>extra_body={"provider": {…}}</code>.</p></section>
+
+    <section class="msec" id="residency"><h2>Datenresidenz</h2>
+      <p class="fg2 small">Manche Anbieter nennen eine Region (z. B. EU). Ob ein Anbieter deine Vorgabe erfüllt, entscheidet seine Geo: <code>providers.geo</code>/<code>providers.region</code>, je Route ggf. abweichend (<code>routes.geo</code>, z. B. Bedrock-Profile <code>eu.</code>/<code>global.</code>). Unbekannte Geo erfüllt <b>nie</b> eine Pflicht (fail-closed) – „nur EU“ läuft nie global, UK oder unbekannt.</p>
+      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+  "model": "openai/gpt-6.1-sol",
+  "provider": {"data_residency": "eu"},   // nur EU-Anbieter
+  "messages": [...]
+}
+// oder exakter: {"provider": {"region": "eu"}} bzw. das Suffix am Modell:
+// "openai/gpt-6.1-sol:eu"  (letztes Suffix gewinnt; :eu:nitro wird nicht unterstützt)</code></pre></div>
+      <ul class="fg2 small">
+        <li><b>Pflichten</b> stehen an Key, Account oder Abteilung (Admin stellt ein) plus einer globalen Einstellung. Dein Wunsch darf sie nur verschärfen, nie lockern; <code>global</code> als Wunsch ändert nichts. Widersprechen sich Pflicht und Wunsch, gibt es kein passendes Angebot: <code>404</code> mit Code <code>no_endpoints</code>.</li>
+        <li><b>Geo-Hosts:</b> Steht deine Instanz z. B. zusätzlich unter <code>eu.…</code>, laufen Anfragen über diesen Host nur über EU-Anbieter – auch ohne Pflicht an Key/Account. Der Global-Host lockert keine Pflicht (oben). Welcher Host zu welcher Geo gehört, zeigt der Quickstart oben.</li>
+        <li>Hinter einem Reverse Proxy zählt für den Geo-Host der weitergeleitete Host nur, wenn der Proxy <code>X-Forwarded-Host</code> setzt und das Proxy-Secret (<code>LR_PROXY_SECRET</code>) mitschickt – sonst gilt der <code>Host</code>-Header der direkten Verbindung.</li>
+      </ul></section>
+
+    <section class="msec" id="fallback"><h2>Modell-Fallback, middle-out, Presets, Auto</h2>
+      <p class="fg2"><b>Modell-Fallback</b> wie bei OpenRouter: Fällt das Modell aus (alle Anbieter überlastet/gestört, Prompt zu lang, Moderation, kein Anbieter), nimmt {{ site }} automatisch das nächste aus <code>models</code>. Abgerechnet wird nur das Modell, das geantwortet hat; <code>model</code> in der Antwort zeigt, welches.</p>
+      <pre><code>{"model": "anthropic/claude-sonnet-5.5", "models": ["openai/gpt-6.2", "google/gemini-3-pro"], "messages": [...]}</code></pre>
+      <p class="fg2"><b>middle-out</b>: Passt der Verlauf nicht in den Kontext, fallen Nachrichten aus der Mitte weg (System-Prompt, erste Frage und das Ende bleiben, Tool-Aufrufe immer mit ihren Ergebnissen); reicht das nicht, wird die längste Nachricht in der Mitte gekürzt. Einschalten mit <code>"transforms": ["middle-out"]</code>, ausschalten mit <code>"transforms": []</code>. Wie bei OpenRouter ist es bei Modellen mit höchstens 8k Kontext automatisch an. Ohne middle-out kommt bei zu langem Prompt sofort <code>400 context_length_exceeded</code>.</p>
+      <p class="fg2"><b>Presets</b> (<a class="link" href="/settings/presets">anlegen</a>): Modell, Fallback-Modelle, Provider-Vorgaben, Parameter und System-Prompt unter einem Namen. <code>"model": "@preset/coding"</code>, <code>"model": "openai/gpt-6.2@preset/coding"</code> oder <code>"preset": "coding"</code> – was im Request steht, gewinnt.</p>
+      <p class="fg2"><b>Auto-Router</b>: <code>"model": "{{ brand_slug() }}/auto"</code> (auch <code>openrouter/auto</code>). Schätzt die Schwierigkeit (Länge, Code, Fachbegriffe, Tools, Reasoning) und wählt unter den Modellen, die der Request braucht (Tools, Bilder, Kontext), nach Artificial-Analysis-Index und erwarteten Kosten: <i>leicht</i> = günstigstes mit Index ≥ 30, <i>mittel</i> ≥ 45, <i>schwer</i> = günstigstes aus der Spitzengruppe. Die zwei nächstbesten kommen als Fallback dazu. Eingrenzen: <code>"plugins": [{"id": "auto-router", "allowed_models": ["anthropic/*", "openai/*"]}]</code>. Die Begründung steht in der Aktivität.</p>
+      <p class="fg2"><b>Websuche</b>: <code>"model": "…:online"</code> oder <code>"plugins": [{"id": "web", "max_results": 5}]</code>. Läuft über das Web-Plugin von OpenRouter – deshalb nur bei Modellen mit Anbieter über OpenRouter; die Suchkosten (laut OpenRouter) kommen auf den Request.</p>
+      <p class="fg2"><b>Antwort-Cache</b> (wie LiteLLM): Gleiche Requests liefern die gespeicherte Antwort sofort und <b>kostenlos</b>. Pro Request einschalten mit Header <code>X-LLMRouter-Cache: true</code> oder <code>"cache": {"ttl": 3600}</code>; <code>"cache": {"semantic": true, "threshold": 0.95}</code> findet auch sehr ähnliche Fragen (dafür wird die letzte Frage per Embedding verglichen – kostet Bruchteile eines Cents). Der Cache gilt nur für deinen Account. Mit Cache wird die Antwort am Stück geholt und bei <code>stream: true</code> danach als Stream ausgespielt. Antwort-Header <code>x-llmrouter-cache: HIT|MISS</code>.</p>
+    </section>
+
+    <section class="msec" id="streaming"><h2>Streaming</h2>
+      <p class="fg2">Mit <code>"stream": true</code> kommen Server-Sent Events im jeweiligen Format. Für Token-Zahlen und Kosten im Stream <code>"stream_options": {"include_usage": true}</code> setzen – der letzte Chunk enthält dann <code>usage</code> inkl. <code>cost</code>. Jede Generierung fließt in die Durchsatz-Statistik (tok/s) der Modellseite ein.</p></section>
+
+    {% for tpl, aid, ttl, ic in ext_docs() %}{% include tpl %}{% endfor %}
+
+    <section class="msec" id="errors"><h2>Fehler</h2>
+      <div class="tbl-card"><table><thead><tr><th style="width:90px">Code</th><th>Bedeutung</th></tr></thead><tbody>
+        <tr><td><code>400</code></td><td>Ungültiger Request (z. B. Feld, das kein Anbieter des Modells kann, gesperrtes Tool) – die Meldung sagt, was fehlt. Lehnt nur ein Anbieter ab, probiert {{ site }} vorher bis zu zwei andere; die Meldung beginnt dann mit dem Anbieter-Namen.</td></tr>
+        <tr><td><code>401</code></td><td>Key ungültig oder deaktiviert</td></tr>
+        <tr><td><code>402</code></td><td>Monat nicht freigegeben</td></tr>
+        <tr><td><code>403</code></td><td>Modell oder Service-Tier für deinen Account/Key nicht freigegeben</td></tr>
+        <tr><td><code>404</code></td><td>Modell unbekannt</td></tr>
+        <tr><td><code>400</code> <span class="xs mut">context_length_exceeded</span></td><td>Prompt ist größer als der Kontext jedes Anbieters – kürzen oder komprimieren</td></tr>
+        <tr><td><code>429</code></td><td>Monatslimit erreicht, mehr als {{ max_parallel or 32 }} parallele Requests über 30 s lang oder alle Anbieter auch im zweiten Anlauf rate-limited</td></tr>
+        <tr><td><code>502/503</code></td><td>Alle Anbieter fehlgeschlagen / keiner verfügbar</td></tr>
+      </tbody></table></div>
+      <p class="fg2 small">So wenig Fehler wie möglich: Fällt ein Anbieter aus (Überlast, 5xx, Konto-Problem, kann den Request nicht), geht der Request automatisch zum nächsten. Sind alle überlastet, wartet {{ site }} kurz und versucht es ein zweites Mal. Anbieter mit Konto-Problem werden 10 Minuten nur noch als Reserve genutzt. Ob ein Anbieter gestört ist, entscheidet vor allem die eigene Erfahrung der letzten 24 h (liefert er bei uns kaum, kommt er nach hinten, auch wenn OpenRouter „ok“ meldet; lief er eben noch, zählt ein veralteter „gestört“-Status nicht). Ist ein gestörter Anbieter der günstigste, bekommt er höchstens alle 10 Minuten einen echten Test-Request – klappt der nicht, übernimmt sofort der nächste, ohne Fehler und ohne Mehrkosten. Sind mehr Requests gleichzeitig unterwegs als erlaubt, wartet der neue bis zu 30 s auf einen freien Platz. Warum welcher Anbieter gewählt wurde, steht in der <a class="link" href="/settings/activity">Aktivität</a> und in <code>GET /api/v1/generation?id=…</code> (<code>router</code>).</p>
+      <p class="fg2 small">Fehler kommen im Format der jeweiligen API (OpenAI <code>{"error": {"message", "code"}}</code>, Anthropic <code>{"type": "error", "error": {…}}</code>). Lehnt der Anbieter ab, steht seine Originalmeldung im Text.</p></section>
+  </article>
+</div>
+{% endblock %}

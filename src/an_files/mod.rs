@@ -1,0 +1,260 @@
+//! Anthropic-Files-API durchreichen (platform.claude.com Files-API, nur Anthropic direkt):
+//! POST/GET `/v1/files`, GET/DELETE `/v1/files/{id}` mit Ownership (`an_files`).
+//! Pfad-Kollision mit OpenAI-`/v1/files` (`batch::files`): Hier entscheidet der Header –
+//! `anthropic-version`/`anthropic-beta` gesetzt ODER Auth über `x-api-key` → Anthropic-Zweig;
+//! sonst bleibt der OpenAI-Zweig unverändert (Bearer + purpose=batch/user_data).
+//! Die lokale ID ist die Upstream-ID (kein Mapping nötig); fremde/unbekannte IDs → 404,
+//! nie upstream. Speicher/Upload ist laut Doku kostenlos – es wird nichts gebucht
+//! (Datei-Inhalt in Messages kostet als Input-Tokens, gebucht im Messages-Pfad).
+//! Vertex/Bedrock/Azure: keine Files-API in der belegten Doku → klare 400.
+
+pub mod owner;
+
+use axum::body::Body;
+use axum::extract::{FromRequest, Multipart, Path, Request, State};
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use crate::batch::common::{MAX_FILE, err_resp, now, ok_json};
+use crate::db::{self, Row, RowExt};
+use crate::proxy::util::Rq;
+use crate::state::AppState;
+
+/// Erkennung Anthropic-Zweig: `anthropic-version`/`anthropic-beta` gesetzt oder
+/// `x-api-key`-Auth (Router-Keys kommen per Bearer ODER x-api-key – Anthropic-Clients
+/// senden x-api-key). OpenAI-Clients senden Bearer mit `purpose` im Formular.
+pub fn is_anthropic_files(hdrs: &axum::http::HeaderMap) -> bool {
+    let has = |n: &str| hdrs.get(n).and_then(|v| v.to_str().ok()).is_some_and(|s| !s.trim().is_empty());
+    has("anthropic-version") || has("anthropic-beta") || has("x-api-key")
+}
+
+fn auth_an(rq: &Rq) -> Result<(Row, Row), Response> {
+    crate::proxy::handle::authenticate_use(rq, "anthropic", crate::core::gate::Use::Files, false).map_err(|e| e.into_response())
+}
+
+/// Direkt-Anthropic-Konto (erster passender Provider): type=anthropic, kein
+/// Bedrock/Vertex/Azure-Endpunkt, kein OpenRouter (Doku gilt nur für Anthropic direkt).
+fn direct_provider() -> Option<Row> {
+    db::q(
+        "SELECT * FROM providers WHERE type='anthropic' AND enabled=1 \
+         AND base_url NOT LIKE '%amazonaws.com%' AND base_url NOT LIKE '%bedrock-runtime%' \
+         AND base_url NOT LIKE '%aiplatform.googleapis.com%' AND base_url NOT LIKE '%azure.com%' \
+         ORDER BY (CASE WHEN base_url LIKE '%api.anthropic.com%' OR name='anthropic' THEN 0 ELSE 1 END), id LIMIT 1",
+        &[],
+    )
+    .into_iter()
+    .next()
+}
+
+fn base_of(p: &Row) -> String {
+    p.str("base_url").trim_end_matches('/').to_string()
+}
+
+/// Multipart-Felder lesen (gesamt MAX_FILE), `file` + optionales `expires_in_seconds`.
+async fn read_multipart(parts: axum::http::request::Parts, body: Body) -> Result<(String, String, Vec<u8>, Option<String>), Response> {
+    let mut mp = match Multipart::from_request(Request::from_parts(parts, body), &()).await {
+        Ok(m) => m,
+        Err(_) => return Err(err_resp("anthropic", 400, "Feld 'file' fehlt (multipart/form-data)")),
+    };
+    let mut total: usize = 0;
+    let mut file: Option<(String, String, Vec<u8>)> = None;
+    let mut expires: Option<String> = None;
+    loop {
+        let mut field = match mp.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(_) => return Err(err_resp("anthropic", 400, "Feld 'file' fehlt (multipart/form-data)")),
+        };
+        let name = field.name().unwrap_or("").to_string();
+        let fname = field.file_name().map(str::to_string);
+        let ctype = field.content_type().map(str::to_string);
+        let store_file = name == "file" && fname.is_some() && file.is_none();
+        let store_exp = name == "expires_in_seconds";
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            match field.chunk().await {
+                Ok(Some(c)) => {
+                    total += c.len();
+                    if total > MAX_FILE {
+                        return Err(err_resp("anthropic", 413, "Datei zu groß (max. 100 MB)"));
+                    }
+                    if store_file || (store_exp && buf.len() <= 4096) {
+                        buf.extend_from_slice(&c);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => return Err(err_resp("anthropic", 400, "Feld 'file' fehlt (multipart/form-data)")),
+            }
+        }
+        if store_file {
+            file = Some((fname.unwrap_or_default(), ctype.unwrap_or_else(|| "application/octet-stream".into()), buf));
+        } else if store_exp {
+            let v = String::from_utf8_lossy(&buf).trim().to_string();
+            if !v.is_empty() {
+                expires = Some(v);
+            }
+        }
+    }
+    let Some((fname, ctype, content)) = file else {
+        return Err(err_resp("anthropic", 400, "Feld 'file' fehlt (multipart/form-data)"));
+    };
+    Ok((fname, ctype, content, expires))
+}
+
+async fn upstream_json(
+    st: &AppState,
+    method: reqwest::Method,
+    url: &str,
+    headers: &[(String, String)],
+    body_bytes: Option<Vec<u8>>,
+    multipart: Option<(String, Vec<u8>, String)>, // (filename, content, mime)
+    expires_in: Option<&str>,
+) -> Result<(u16, Value), Response> {
+    let mut rb = st.client.request(method, url).timeout(std::time::Duration::from_secs(300));
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("content-type") && multipart.is_some() {
+            continue; // multipart setzt reqwest selbst
+        }
+        rb = rb.header(k.as_str(), v.as_str());
+    }
+    if let Some((fname, content, mime)) = multipart {
+        let part = reqwest::multipart::Part::bytes(content).file_name(fname).mime_str(&mime).map_err(|_| err_resp("anthropic", 500, "Antwort fehlgeschlagen"))?;
+        let mut form = reqwest::multipart::Form::new().part("file", part);
+        if let Some(e) = expires_in {
+            form = form.text("expires_in_seconds", e.to_string());
+        }
+        rb = rb.multipart(form);
+    } else if let Some(b) = body_bytes {
+        rb = rb.body(b);
+    }
+    let r = match rb.send().await {
+        Ok(r) => r,
+        Err(_) => return Err(err_resp("anthropic", 502, "Upstream nicht erreichbar")),
+    };
+    let status = r.status().as_u16();
+    let raw = match r.bytes().await {
+        Ok(b) => b,
+        Err(_) => return Err(err_resp("anthropic", 502, "Upstream lieferte keine Antwort")),
+    };
+    Ok((status, serde_json::from_slice(&raw).unwrap_or(Value::Null)))
+}
+
+fn json_resp(status: u16, v: &Value) -> Response {
+    crate::proxy::util::json_response(status, v, &[])
+}
+
+/// Upstream-Antwort auf die lokale ID zeigen (ID ist identisch, Metadaten bleiben).
+fn with_local_id(mut v: Value, local_id: &str) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.insert("id".into(), json!(local_id));
+    }
+    v
+}
+
+/// POST /v1/files (Anthropic-Zweig): Upload upstream, Ownership eintragen, Upstream-Antwort zurück.
+pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (key, user) = match auth_an(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    if parts.headers.get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0) > MAX_FILE {
+        return err_resp("anthropic", 413, "Datei zu groß (max. 100 MB)");
+    }
+    let (fname, ctype, content, expires) = match read_multipart(parts, body).await {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let Some(p) = direct_provider() else {
+        return err_resp("anthropic", 400, "Files-API geht nur bei Anthropic direkt – kein passendes Konto eingerichtet");
+    };
+    let hdr = crate::proxy::provider_headers(&p);
+    let url = format!("{}/files", base_of(&p));
+    let mp = (fname.clone(), content.clone(), ctype.clone());
+    let (status, v) = match upstream_json(&st, reqwest::Method::POST, &url, &hdr, None, Some(mp), expires.as_deref()).await {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if status >= 400 {
+        return json_resp(status, &v);
+    }
+    let up_id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    if up_id.is_empty() {
+        return err_resp("anthropic", 502, "Upstream lieferte keine Datei-ID");
+    }
+    owner::register(&up_id, user.i64("id"), key.i64("id"), p.i64("id"), now());
+    json_resp(status, &v)
+}
+
+/// GET /v1/files (Anthropic-Zweig): Liste – nur eigene IDs, Metadaten frisch vom Anbieter.
+pub async fn an_list(State(st): State<AppState>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_key, user) = match auth_an(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let rows = owner::list_for_user(user.i64("id"));
+    if rows.is_empty() {
+        return ok_json(json!({"data": [], "has_more": false, "next_page": null}));
+    }
+    let _ = &st;
+    // Metadaten je Datei frisch upstream holen (Provider je Eigentümer-Zeile); Fehler → lokale Zeile.
+    let mut data: Vec<Value> = Vec::new();
+    for r in &rows {
+        data.push(owner::meta_of(r));
+    }
+    ok_json(json!({"data": data, "has_more": false, "next_page": null}))
+}
+
+/// GET /v1/files/{id} (Anthropic-Zweig)
+pub async fn an_get(State(st): State<AppState>, Path(fid): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_key, user) = match auth_an(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let o = match owner::owned_by(&fid, user.i64("id")) {
+        Ok(o) => o,
+        Err(e) => return e,
+    };
+    let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
+        return err_resp("anthropic", 404, "Datei nicht gefunden");
+    };
+    let hdr = crate::proxy::provider_headers(&p);
+    let url = format!("{}/files/{fid}", base_of(&p));
+    match upstream_json(&st, reqwest::Method::GET, &url, &hdr, None, None, None).await {
+        Ok((status, v)) => json_resp(status, &with_local_id(v, &fid)),
+        Err(e) => e,
+    }
+}
+
+/// DELETE /v1/files/{id} (Anthropic-Zweig)
+pub async fn an_delete(State(st): State<AppState>, Path(fid): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_key, user) = match auth_an(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let o = match owner::owned_by(&fid, user.i64("id")) {
+        Ok(o) => o,
+        Err(e) => return e,
+    };
+    let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
+        return err_resp("anthropic", 404, "Datei nicht gefunden");
+    };
+    let hdr = crate::proxy::provider_headers(&p);
+    let url = format!("{}/files/{fid}", base_of(&p));
+    match upstream_json(&st, reqwest::Method::DELETE, &url, &hdr, None, None, None).await {
+        Ok((status, v)) => {
+            if status < 400 {
+                owner::remove(&fid);
+            }
+            json_resp(status, &with_local_id(v, &fid))
+        }
+        Err(e) => e,
+    }
+}

@@ -1,0 +1,216 @@
+// Medien-Playground: Bild, Video, Sprachausgabe, Transkription, Rerank.
+// Läuft über /api/media/* (Session + CSRF), dieselben Prüfungen und dieselbe Abrechnung wie die API.
+(function () {
+  'use strict';
+  const D = JSON.parse(document.getElementById('media-data').textContent || '{}');
+  let kind = D.kind || 'image';
+  const ICONS = JSON.parse((document.getElementById('media-icons') || {}).textContent || '{}');
+  const $ = (id) => document.getElementById(id);
+  const sel = $('mmodel'), fields = $('mfields'), out = $('mresults'), empty = $('mempty'), price = $('mprice');
+  const LABEL = { image: 'Bild erzeugen', video: 'Video erzeugen', speech: 'Vorlesen', transcription: 'Transkribieren', rerank: 'Sortieren' };
+  // nie günstiger anzeigen als berechnet → aufrunden
+  const fmtUsd = (v) => { if (v == null || isNaN(v)) return '–'; const nd = v >= 0.001 ? 4 : 6; const y = Math.ceil(Math.round(v * 10 ** nd * 1e6) / 1e6) / 10 ** nd; let t = y.toFixed(nd).replace(/0+$/, ''); if ((t.split('.')[1] || '').length < 2) t = y.toFixed(2); return '$' + t; };
+
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'text') e.textContent = v; else if (k === 'cls') e.className = v; else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids) if (k != null) e.append(k);
+    return e;
+  }
+  function field(label, input, hint) {
+    const id = 'f-' + Math.random().toString(36).slice(2, 8);
+    input.id = id;
+    return el('div', { cls: 'mfield' }, el('label', { for: id, text: label }), input, hint ? el('div', { cls: 'xs mut', text: hint }) : null);
+  }
+  function select(name, values, def) {
+    const s = el('select', { name });
+    for (const v of values) s.append(el('option', { value: String(v), text: String(v), selected: String(v) === String(def) }));
+    return s;
+  }
+  const models = () => (D.models || {})[kind] || [];
+  const current = () => models().find((m) => m.slug === sel.value) || models()[0];
+  const enumOf = (p) => (Array.isArray(p) ? (p.length ? p : null) : (p && p.type === 'enum' && Array.isArray(p.values) ? p.values : null));
+
+  function renderModels() {
+    sel.innerHTML = '';
+    const ms = models();
+    for (const m of ms) sel.append(el('option', { value: m.slug, text: m.name, selected: m.slug === D.pre }));
+    $('mgo').disabled = !ms.length;
+    if (!ms.length) price.textContent = 'Für diese Art gibt es gerade kein Modell.';
+    renderFields();
+  }
+
+  function renderFields() {
+    const m = current();
+    fields.innerHTML = '';
+    $('mgolabel').textContent = LABEL[kind];
+    if (!m) return;
+    price.textContent = m.price != null ? `ab ${fmtUsd(m.price)} / ${m.unit}` : 'Preis nach Verbrauch (echter Anbieterpreis + Gebühr)';
+    const p = m.params || {};
+    if (kind === 'image') {
+      const needImg = !!(p.input_references && p.input_references.min > 0);
+      fields.append(field(needImg ? 'Prompt (falls das Modell einen braucht)' : 'Prompt', el('textarea', { name: 'prompt', rows: 5, required: !needImg, placeholder: needImg ? 'z. B. was ersetzt oder geändert werden soll' : 'Ein roter Fuchs als Astronaut im All, Studiolicht' })));
+      if (enumOf(p.size)) fields.append(field('Größe', select('size', enumOf(p.size), enumOf(p.size)[0])));
+      if (enumOf(p.aspect_ratio)) fields.append(field('Seitenverhältnis', select('aspect_ratio', enumOf(p.aspect_ratio), enumOf(p.aspect_ratio).includes('1:1') ? '1:1' : '')));
+      if (enumOf(p.resolution)) fields.append(field('Auflösung', select('resolution', enumOf(p.resolution), enumOf(p.resolution)[0])));
+      if (enumOf(p.quality)) fields.append(field('Qualität', select('quality', enumOf(p.quality), 'auto')));
+      if (p.n && p.n.max > 1) fields.append(field('Anzahl', el('input', { name: 'n', type: 'number', min: 1, max: Math.min(p.n.max, 4), value: 1 })));
+      if (p.input_references && p.input_references.max > 0) fields.append(field(needImg ? 'Eingabebild (nötig)' : 'Referenzbilder (optional)', el('input', { name: 'refs', type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: p.input_references.max > 1, required: needImg }), needImg ? 'Dieses Modell bearbeitet ein vorhandenes Bild' : `bis ${p.input_references.max} Bilder – dann Bild-zu-Bild`));
+      if (p.mask) fields.append(field('Maske (optional)', el('input', { name: 'mask', type: 'file', accept: 'image/png' }), 'Weiß = Bereich, der bearbeitet wird'));
+    } else if (kind === 'video') {
+      fields.append(field('Prompt', el('textarea', { name: 'prompt', rows: 5, required: true, placeholder: 'Langsame Kamerafahrt auf ein Neon-Schild im Regen' })));
+      const durs = (p.durations || []).filter((d) => d > 0);
+      if (durs.length) fields.append(field('Dauer (s)', select('duration', durs, durs.includes(5) ? 5 : durs[0])));
+      if ((p.resolutions || []).length) fields.append(field('Auflösung', select('resolution', p.resolutions, p.resolutions.includes('720p') ? '720p' : p.resolutions[0])));
+      if ((p.aspect_ratios || []).length) fields.append(field('Seitenverhältnis', select('aspect_ratio', p.aspect_ratios, p.aspect_ratios.includes('16:9') ? '16:9' : p.aspect_ratios[0])));
+      if ((p.sizes || []).length && !(p.resolutions || []).length) fields.append(field('Größe', select('size', p.sizes, p.sizes[0])));
+      if (p.audio) { const c = el('input', { type: 'checkbox', name: 'generate_audio', checked: true }); fields.append(el('label', { cls: 'row small', style: 'gap:6px' }, c, document.createTextNode('mit Ton'))); }
+      if ((p.frame_images || []).length) fields.append(field('Startbild (optional)', el('input', { name: 'first', type: 'file', accept: 'image/png,image/jpeg,image/webp' }), 'Bild-zu-Video'));
+      fields.append(el('div', { cls: 'xs fg2', text: 'Videos dauern meist 30 s bis einige Minuten und kosten pro Sekunde – vor dem Start wird die Obergrenze gegen dein Limit geprüft.' }));
+    } else if (kind === 'speech') {
+      fields.append(field('Text', el('textarea', { name: 'input', rows: 6, required: true, maxlength: 4000, placeholder: 'Hallo! Dieser Text wird vorgelesen.' })));
+      const voices = enumOf(p.voice);
+      if (voices) fields.append(field('Stimme', select('voice', voices, voices[0])));
+      else fields.append(field('Stimme', el('input', { name: 'voice', placeholder: 'z. B. alloy' }), 'Stimmen-ID des Modells'));
+      const fm = enumOf(p.response_format) || ['mp3'];
+      fields.append(field('Format', select('response_format', fm.filter((x) => ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(x)).length ? fm.filter((x) => ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(x)) : fm, fm.includes('mp3') ? 'mp3' : fm[0])));
+      if (p.speed) fields.append(field('Tempo', el('input', { name: 'speed', type: 'number', step: '0.05', min: p.speed.min || 0.25, max: p.speed.max || 4, value: 1 })));
+    } else if (kind === 'transcription') {
+      fields.append(field('Audiodatei', el('input', { name: 'file', type: 'file', required: true, accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac' }), 'max. 25 MB · mp3, wav, m4a, ogg, webm, flac, aac'));
+      fields.append(field('Sprache (optional)', el('input', { name: 'language', placeholder: 'de', maxlength: 5 })));
+    } else if (kind === 'rerank') {
+      fields.append(field('Suchanfrage', el('input', { name: 'query', required: true, placeholder: 'Wie setze ich einen Reverse Proxy auf?' })));
+      fields.append(field('Dokumente (eins pro Zeile)', el('textarea', { name: 'documents', rows: 8, required: true, placeholder: 'Caddy konfigurieren\nPizza backen\nnginx als Reverse Proxy' })));
+      fields.append(field('Top N (optional)', el('input', { name: 'top_n', type: 'number', min: 1, max: 100 })));
+    }
+  }
+
+  const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(f); });
+
+  async function api(path, opts) {
+    const r = await fetch('/api/media/' + path, Object.assign({ headers: {} }, opts));
+    if (!r.ok) {
+      let msg = r.status + '';
+      try { const j = await r.json(); msg = (j.error && j.error.message) || JSON.stringify(j); } catch (_) { /* Text */ }
+      throw new Error(msg);
+    }
+    return r;
+  }
+  const jsonPost = (path, body) => api(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': window.lrCSRF(), 'x-title': 'Playground' }, body: JSON.stringify(body) });
+
+  function card(title) {
+    empty.hidden = true;
+    const meta = el('div', { cls: 'xs mut' });
+    const body = el('div', { cls: 'mbody' }, el('div', { cls: 'mut small', text: 'läuft…' }));
+    const c = el('div', { cls: 'card mres' }, el('div', { cls: 'row between small' }, el('b', { text: title }), meta), body);
+    out.prepend(c);
+    return { c, body, meta };
+  }
+  const costText = (v, prov) => [prov, v != null ? fmtUsd(Number(v)) : null].filter(Boolean).join(' · ');
+
+  async function submit(ev) {
+    ev.preventDefault();
+    const m = current();
+    if (!m) return;
+    const f = new FormData($('mform'));
+    const go = $('mgo');
+    go.disabled = true;
+    const { body, meta } = card(m.name);
+    try {
+      if (kind === 'image') {
+        const b = { model: m.slug, prompt: f.get('prompt') };
+        for (const k of ['aspect_ratio', 'resolution', 'quality', 'size']) if (f.get(k)) b[k] = f.get(k);
+        if (!b.prompt) delete b.prompt;
+        if (f.get('n')) b.n = Number(f.get('n'));
+        const mk = fields.querySelector('[name=mask]');
+        if (mk && mk.files[0]) b.mask = await fileB64(mk.files[0]);
+        const refs = [...(fields.querySelector('[name=refs]') || { files: [] }).files];
+        if (refs.length) b.input_references = await Promise.all(refs.map(async (x) => ({ type: 'image_url', image_url: { url: await fileB64(x) } })));
+        const j = await (await jsonPost('images', b)).json();
+        body.innerHTML = '';
+        const g = el('div', { cls: 'mgrid' });
+        for (const im of j.data || []) {
+          let src = im.b64_json ? `data:${im.media_type || 'image/png'};base64,${im.b64_json}` : im.url;
+          // Nur ungefährliche Bildquellen zulassen (R3-6): https oder eigene data:image-URL
+          if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(src)) { /* ok */ }
+          else { try { const u = new URL(src); if (u.protocol !== 'https:') src = null; } catch { src = null; } }
+          if (!src) continue;
+          const img = el('img', { src, alt: b.prompt, loading: 'lazy' });
+          g.append(el('a', { href: src, download: 'bild', title: 'Herunterladen' }, img));
+        }
+        body.append(g);
+        meta.textContent = costText(j.usage && j.usage.cost, j.provider);
+      } else if (kind === 'video') {
+        const b = { model: m.slug, prompt: f.get('prompt') };
+        if (f.get('duration')) b.duration = Number(f.get('duration'));
+        for (const k of ['resolution', 'aspect_ratio', 'size']) if (f.get(k)) b[k] = f.get(k);
+        if (fields.querySelector('[name=generate_audio]')) b.generate_audio = !!f.get('generate_audio');
+        const first = fields.querySelector('[name=first]');
+        if (first && first.files[0]) b.frame_images = [{ type: 'image_url', image_url: { url: await fileB64(first.files[0]) }, frame_type: 'first_frame' }];
+        let j = await (await jsonPost('videos', b)).json();
+        const st = el('div', { cls: 'small mut', text: 'eingereicht – warte auf den Anbieter…' });
+        body.innerHTML = ''; body.append(st);
+        const t0 = Date.now();
+        while (!['completed', 'failed', 'cancelled', 'expired'].includes(j.status)) {
+          await new Promise((r) => setTimeout(r, 5000));
+          j = await (await api('videos/' + encodeURIComponent(j.id))).json();
+          st.textContent = `${j.status}${j.progress != null ? ' · ' + Math.round(j.progress) + ' %' : ''} · ${Math.round((Date.now() - t0) / 1000)} s`;
+        }
+        if (j.status !== 'completed') throw new Error((j.error && j.error.message) || j.status);
+        body.innerHTML = '';
+        body.append(el('video', { controls: true, src: '/api/media/videos/' + encodeURIComponent(j.id) + '/content' }));
+        meta.textContent = costText(j.usage && j.usage.cost);
+      } else if (kind === 'speech') {
+        const b = { model: m.slug, input: f.get('input'), response_format: f.get('response_format') || 'mp3' };
+        if (f.get('voice')) b.voice = f.get('voice');
+        if (f.get('speed')) b.speed = Number(f.get('speed'));
+        const r = await jsonPost('speech', b);
+        const url = URL.createObjectURL(await r.blob());
+        body.innerHTML = '';
+        body.append(el('audio', { controls: true, src: url }), el('a', { cls: 'link small', href: url, download: 'sprache.' + b.response_format, text: 'Herunterladen' }));
+        meta.textContent = costText(r.headers.get('x-llmrouter-cost'));
+      } else if (kind === 'transcription') {
+        const fd = new FormData();
+        fd.append('model', m.slug);
+        fd.append('file', f.get('file'));
+        if (f.get('language')) fd.append('language', f.get('language'));
+        const j = await (await api('transcriptions', { method: 'POST', headers: { 'x-csrf-token': window.lrCSRF(), 'x-title': 'Playground' }, body: fd })).json();
+        body.innerHTML = '';
+        body.append(el('div', { cls: 'mtext', text: j.text || '' }));
+        meta.textContent = costText(j.usage && j.usage.cost);
+      } else if (kind === 'rerank') {
+        const docs = String(f.get('documents') || '').split('\n').map((s) => s.trim()).filter(Boolean);
+        const b = { model: m.slug, query: f.get('query'), documents: docs };
+        if (f.get('top_n')) b.top_n = Number(f.get('top_n'));
+        const j = await (await jsonPost('rerank', b)).json();
+        body.innerHTML = '';
+        const ol = el('ol', { cls: 'mrank' });
+        for (const x of j.results || []) ol.append(el('li', {}, el('span', { text: docs[x.index] != null ? docs[x.index] : '#' + x.index }), el('span', { cls: 'xs mut', text: ' ' + Number(x.relevance_score || 0).toFixed(3) })));
+        body.append(ol);
+        meta.textContent = costText(j.usage && j.usage.cost, j.provider);
+      }
+    } catch (e) {
+      body.innerHTML = '';
+      body.append(el('div', { cls: 'flash bad small', text: String(e.message || e) }));
+    } finally {
+      go.disabled = false;
+    }
+  }
+
+  sel.addEventListener('change', renderFields);
+  $('mform').addEventListener('submit', submit);
+  document.querySelectorAll('.tabs [data-kind]').forEach((a) => a.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    kind = a.dataset.kind;
+    document.querySelectorAll('.tabs [data-kind]').forEach((x) => x.classList.toggle('on', x === a));
+    history.replaceState(null, '', '/playground?kind=' + kind);
+    const v = $('mvids'); if (v) v.hidden = kind !== 'video';
+    D.pre = '';
+    const ic = $('memptyi'); if (ic && ICONS[kind]) ic.innerHTML = ICONS[kind];
+    renderModels();
+  }));
+  renderModels();
+})();

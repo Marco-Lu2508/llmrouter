@@ -1,0 +1,282 @@
+//! CLI-Unterbefehle `health` (Docker-HEALTHCHECK ohne curl) und `selfcheck` (lesende Vorab-Prüfung mit echtem Secret).
+//!
+//! `selfcheck` öffnet die DB nur lesend, entschlüsselt alle `*_enc`-Felder und gibt AUSSCHLIESSLICH Zähler aus
+//! (nie Klartext, nie Token-Teile). Es baut keine Netzverbindung auf. Exit 0 nur, wenn alles ok ist.
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+use regex::Regex;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OpenFlags};
+
+use crate::db::schema::{EXTRA_MIGRATIONS, EXTRA_SCHEMA, MIGRATIONS, SCHEMA};
+use crate::{config, security};
+
+/// `llmrouter health`: GET http://127.0.0.1:<LR_PORT|8000>/health → Exit 0 bei HTTP 200, sonst 1.
+pub fn health_cli() -> i32 {
+    let port = std::env::var("LR_PORT").ok().and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(8000);
+    match http_health(port) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("health: {e}");
+            1
+        }
+    }
+}
+
+fn http_health(port: u16) -> Result<(), String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let t = Duration::from_secs(4);
+    let mut s = TcpStream::connect_timeout(&addr, t).map_err(|e| format!("connect {addr}: {e}"))?;
+    s.set_read_timeout(Some(t)).ok();
+    s.set_write_timeout(Some(t)).ok();
+    s.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .map_err(|e| format!("write: {e}"))?;
+    let mut buf = [0u8; 256];
+    let mut n = 0;
+    while n < 12 {
+        match s.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) => return Err(format!("read: {e}")),
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..n]);
+    // "HTTP/1.1 200 …"
+    match head.split_whitespace().nth(1) {
+        Some("200") => Ok(()),
+        other => Err(format!("Status {}", other.unwrap_or("?"))),
+    }
+}
+
+/// `llmrouter selfcheck`: Konfiguration aus der Umgebung, Bericht auf stdout, Exit 0 nur bei „alles ok“.
+pub fn selfcheck_cli() -> i32 {
+    let cfg = config::get();
+    let (ok, report) = run(&cfg.db_path);
+    print!("{report}");
+    if ok { 0 } else { 1 }
+}
+
+/// Prüft die DB unter `db_path` mit dem aktuellen Secret (`config::get`). Liefert (alles ok, Bericht aus Zählern).
+pub fn run(db_path: &str) -> (bool, String) {
+    let mut out = String::new();
+    let mut ok = true;
+    let _ = writeln!(out, "selfcheck llmrouter {} (nur lesend, nur Zähler)", config::VERSION);
+    let conn = match open_ro(db_path) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = writeln!(out, "db_open: FEHLER ({e})");
+            return (false, out);
+        }
+    };
+    let _ = writeln!(out, "db_open: ok (read-only)");
+    ok &= check_schema(&conn, &mut out);
+    ok &= check_key_roundtrip(&mut out);
+    ok &= check_decrypt(&conn, &mut out);
+    ok &= check_pw_hashes(&conn, &mut out);
+    ok &= check_session(&conn, &mut out);
+    ok &= check_api_keys(&conn, &mut out);
+    let _ = writeln!(out, "ergebnis: {}", if ok { "OK" } else { "FEHLER" });
+    (ok, out)
+}
+
+/// SQLite `mode=ro`: kein Schreiben, keine Migration, kein Anlegen einer fehlenden Datei.
+fn open_ro(path: &str) -> rusqlite::Result<Connection> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    c.busy_timeout(Duration::from_millis(5_000))?;
+    c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))?; // erzwingt Header-Lesen
+    Ok(c)
+}
+
+fn table_names(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
+    st.query_map([], |r| r.get::<_, String>(0))?.collect()
+}
+
+fn columns(c: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")))?;
+    st.query_map([], |r| r.get::<_, String>("name"))?.collect()
+}
+
+fn declared_tables(sql: &str) -> Vec<String> {
+    let Ok(rx) = Regex::new(r"(?i)CREATE TABLE IF NOT EXISTS\s+(\w+)") else { return vec![] };
+    rx.captures_iter(sql).map(|m| m[1].to_string()).collect()
+}
+
+/// Tabellen vorhanden? (SCHEMA-Tabellen sind Pflicht; fehlende Spalten/Zusatztabellen ergänzt der Start additiv → nur Info.)
+fn check_schema(c: &Connection, out: &mut String) -> bool {
+    let Ok(have) = table_names(c) else {
+        let _ = writeln!(out, "schema: FEHLER (sqlite_master nicht lesbar)");
+        return false;
+    };
+    let uv = c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap_or(-1);
+    let core = declared_tables(SCHEMA);
+    let missing_core = core.iter().filter(|t| !have.contains(t)).count();
+    let extra_missing = declared_tables(EXTRA_SCHEMA).iter().filter(|t| !have.contains(t)).count();
+    let mut pending_cols = 0;
+    for (t, col, _) in MIGRATIONS.iter().chain(EXTRA_MIGRATIONS.iter()) {
+        if have.iter().any(|h| h == t) && columns(c, t).map(|cs| !cs.iter().any(|x| x == col)).unwrap_or(false) {
+            pending_cols += 1;
+        }
+    }
+    let good = missing_core == 0;
+    let _ = writeln!(
+        out,
+        "schema: {} (user_version={uv}, tabellen={}, pflicht_fehlen={missing_core}, zusatz_fehlen={extra_missing}, spalten_ausstehend={pending_cols})",
+        if good { "ok" } else { "FEHLER" },
+        have.len()
+    );
+    good
+}
+
+/// Das Secret selbst: encrypt → decrypt muss stimmen (sonst ist die Umgebung kaputt, nicht die DB).
+fn check_key_roundtrip(out: &mut String) -> bool {
+    let probe = security::token_hex(8);
+    let good = security::decrypt(Some(&security::encrypt(&probe))) == probe;
+    let _ = writeln!(out, "secret_roundtrip: {}", if good { "ok" } else { "FEHLER" });
+    good
+}
+
+#[derive(Default)]
+struct Count {
+    ok: u64,
+    fail: u64,
+    empty: u64,
+}
+
+fn tally(v: Value, n: &mut Count) {
+    match v {
+        Value::Null => n.empty += 1,
+        Value::Text(s) if s.is_empty() => n.empty += 1,
+        // decrypt() liefert bei ungültigem Token "" – für ein nichtleeres Token zählt das als Fehler
+        Value::Text(s) => {
+            if security::decrypt(Some(&s)).is_empty() {
+                n.fail += 1
+            } else {
+                n.ok += 1
+            }
+        }
+        _ => n.fail += 1,
+    }
+}
+
+/// Alle verschlüsselten Felder: jede Spalte `*_enc` in jeder Tabelle + Einstellungen `settings.k LIKE '%_enc'`.
+fn check_decrypt(c: &Connection, out: &mut String) -> bool {
+    let mut good = true;
+    let mut total = Count::default();
+    let tables = table_names(c).unwrap_or_default();
+    for t in &tables {
+        for col in columns(c, t).unwrap_or_default().into_iter().filter(|x| x.ends_with("_enc")) {
+            let mut n = Count::default();
+            let sql = format!("SELECT \"{col}\" FROM \"{}\"", t.replace('"', "\"\""));
+            match c.prepare(&sql).and_then(|mut st| {
+                let rows = st.query_map([], |r| r.get::<_, Value>(0))?;
+                for v in rows {
+                    tally(v?, &mut n);
+                }
+                Ok(())
+            }) {
+                Ok(()) => {}
+                Err(_) => n.fail += 1,
+            }
+            good &= report_count(out, &format!("{t}.{col}"), &n);
+            add(&mut total, &n);
+        }
+    }
+    if tables.iter().any(|t| t == "settings") {
+        let rows: rusqlite::Result<Vec<(String, Value)>> = c
+            .prepare("SELECT k, v FROM settings WHERE k LIKE '%\\_enc' ESCAPE '\\' ORDER BY k")
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?)))?.collect());
+        match rows {
+            Ok(rows) => {
+                for (k, v) in rows {
+                    let mut n = Count::default();
+                    tally(v, &mut n);
+                    good &= report_count(out, &format!("settings[{k}]"), &n);
+                    add(&mut total, &n);
+                }
+            }
+            Err(_) => {
+                let _ = writeln!(out, "decrypt settings: FEHLER (nicht lesbar)");
+                good = false;
+            }
+        }
+    }
+    let _ = writeln!(out, "decrypt_gesamt: ok={} fehlgeschlagen={} leer={}", total.ok, total.fail, total.empty);
+    good
+}
+
+fn add(t: &mut Count, n: &Count) {
+    t.ok += n.ok;
+    t.fail += n.fail;
+    t.empty += n.empty;
+}
+
+fn report_count(out: &mut String, name: &str, n: &Count) -> bool {
+    let _ = writeln!(out, "decrypt {name}: ok={} fehlgeschlagen={} leer={}", n.ok, n.fail, n.empty);
+    n.fail == 0
+}
+
+/// `scrypt$<salt-hex>$<hash-hex>` (dklen 64 → 128 Hex-Zeichen), wie `security::hash_password`.
+fn pw_hash_parsable(h: &str) -> bool {
+    let p: Vec<&str> = h.split('$').collect();
+    p.len() == 3
+        && p[0] == "scrypt"
+        && !p[1].is_empty()
+        && hex::decode(p[1]).is_ok()
+        && p[2].len() == 128
+        && hex::decode(p[2]).is_ok()
+}
+
+fn check_pw_hashes(c: &Connection, out: &mut String) -> bool {
+    let rows: rusqlite::Result<Vec<Option<String>>> = c
+        .prepare("SELECT pw_hash FROM users")
+        .and_then(|mut st| st.query_map([], |r| r.get::<_, Option<String>>(0))?.collect());
+    let Ok(rows) = rows else {
+        let _ = writeln!(out, "pw_hash: FEHLER (users nicht lesbar)");
+        return false;
+    };
+    let ok = rows.iter().filter(|h| h.as_deref().is_some_and(pw_hash_parsable)).count();
+    let bad = rows.len() - ok;
+    let _ = writeln!(out, "pw_hash scrypt-Format: ok={ok} ungueltig={bad}");
+    bad == 0
+}
+
+/// Session für User 1 erzeugen und mit `read_session` zurücklesen (uid + Passwort-Version müssen stimmen).
+fn check_session(c: &Connection, out: &mut String) -> bool {
+    let u = c
+        .query_row("SELECT pw_hash, session_epoch FROM users WHERE id=1", [], |r| {
+            Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<i64>>(1)?.unwrap_or(0)))
+        })
+        .or_else(|_| {
+            // Spalte session_epoch fehlt in alter DB (ergänzt erst der Start) → Epoche 0
+            c.query_row("SELECT pw_hash FROM users WHERE id=1", [], |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), 0)))
+        })
+        .ok();
+    let Some((pw, epoch)) = u else {
+        let _ = writeln!(out, "session user1: FEHLER (User 1 fehlt oder nicht lesbar)");
+        return false;
+    };
+    let tok = security::make_session(1, &pw, epoch);
+    let good = security::read_session(Some(&tok))
+        .is_some_and(|s| s.uid == 1 && s.pwv == security::pw_version(&pw, epoch));
+    let _ = writeln!(out, "session user1: {}", if good { "ok" } else { "FEHLER" });
+    good
+}
+
+fn check_api_keys(c: &Connection, out: &mut String) -> bool {
+    let rows: rusqlite::Result<Vec<(Option<String>, i64)>> = c
+        .prepare("SELECT key_hash, active FROM api_keys")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))))?.collect());
+    let Ok(rows) = rows else {
+        let _ = writeln!(out, "api_keys: FEHLER (nicht lesbar)");
+        return false;
+    };
+    let active = rows.iter().filter(|r| r.1 != 0).count();
+    // key_hash = HMAC-SHA256 hex (64 Zeichen)
+    let bad = rows.iter().filter(|r| !r.0.as_deref().is_some_and(|h| h.len() == 64 && hex::decode(h).is_ok())).count();
+    let _ = writeln!(out, "api_keys: gesamt={} aktiv={active} hash_format_ungueltig={bad}", rows.len());
+    bad == 0
+}

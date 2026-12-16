@@ -1,0 +1,56 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Einstellungen{% endblock %}
+{% block admincontent %}
+<form method="post" action="/admin/settings" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields">
+    <div><label for="sn">Name</label><input id="sn" name="site_name" value="{{ cfg.site_name }}"></div>
+    <div><label for="pu">Öffentliche URL</label><input id="pu" name="public_url" value="{{ cfg.public_url }}" placeholder="https://llm.example.org"></div>
+    <div><label for="bm">Abrechnung</label><select id="bm" name="billing_mode">
+      <option value="postpaid" {{ 'selected' if cfg.billing_mode == 'postpaid' or (cfg.billing_mode != 'prepaid' and cfg.billing_mode != 'internal') }}>Nach Monatsende (Verbrauch bezahlen)</option>
+      <option value="prepaid" {{ 'selected' if cfg.billing_mode == 'prepaid' }}>Vorkasse (Monat vorher freigeben)</option>
+      <option value="internal" {{ 'selected' if cfg.billing_mode == 'internal' }}>Kostenstellen – keine Rechnungen (intern)</option></select></div>
+    <div><label for="g">Zahlungsfrist (Tage nach Monatsende)</label><input id="g" name="grace_days" type="number" min="0" max="28" value="{{ cfg.grace_days }}"></div>
+    <div><label for="ds">Standard-Routing</label><select id="ds" name="default_sort">
+      {% for k, l in [('price','Günstigster zuerst'),('throughput','Schnellster (tok/s) zuerst'),('latency','Niedrigste Latenz zuerst'),('priority','Nur nach Prio')] %}<option value="{{ k }}" {{ 'selected' if cfg.default_sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="crr">Cache-Quote ohne Messwerte (%)</label><input id="crr" name="route_cache_rate" type="number" min="0" max="100" step="1" value="{{ cfg.route_cache_rate or 95 }}"></div>
+    <div><label for="mp">Gleichzeitige Requests pro Nutzer</label><input id="mp" name="max_parallel" type="number" min="1" max="1000" step="1" value="{{ cfg.max_parallel or 32 }}"><div class="xs mut" style="margin-top:3px">Darüber wartet ein Request bis zu 30 s auf einen freien Platz statt sofort 429. Admins: unbegrenzt.</div></div>
+    <div><label for="rcm">Antwort-Cache</label><select id="rcm" name="response_cache">{% for v, l in [('optin','auf Wunsch (Header/Feld cache)'),('on','immer an (abschaltbar per cache:false)'),('off','aus')] %}<option value="{{ v }}" {{ 'selected' if (cfg.response_cache or 'optin') == v }}>{{ l }}</option>{% endfor %}</select>
+      <div class="xs mut" style="margin-top:3px">Treffer kosten 0 $. Pro Nutzer getrennt.</div></div>
+    <div><label for="rce">Embedding-Modell (semantischer Cache)</label><input id="rce" name="rcache_embed_model" value="{{ cfg.rcache_embed_model or 'openai/text-embedding-3-small' }}"></div>
+    <div><label for="fc">Währung Beiträge</label><input id="fc" name="fee_currency" value="{{ cfg.fee_currency }}"></div>
+    <div><label for="pc">Währung API-Preise</label><input id="pc" name="price_currency" value="{{ cfg.price_currency }}"></div>
+    <div><label for="vat">MwSt auf Verbrauch (%)</label><input id="vat" name="vat_pct" type="number" min="0" max="99" step="0.1" value="{{ cfg.vat_pct or 0 }}"></div>
+    <div><label for="vatf">MwSt gilt ab Monat</label><input id="vatf" name="vat_from" type="month" value="{{ cfg.vat_from }}"></div>
+    <div><label for="drg">Datenresidenz-Pflicht (global)</label><select id="drg" name="default_required_geo"><option value="">– keine –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if cfg.default_required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">Gilt für alle Nutzer, die keine strengere Pflicht haben (Key/Nutzer/Abteilung schlagen sie; Widersprüche → kein Anbieter).</div></div>
+    <div><label for="kss">Nutzer dürfen selbst Keys anlegen</label><select id="kss" name="keys_self_service"><option value="1" {{ 'selected' if cfg.keys_self_service != '0' }}>Ja (Standard)</option><option value="0" {{ 'selected' if cfg.keys_self_service == '0' }}>Nein – nur Admins</option></select><div class="xs mut" style="margin-top:3px">Abteilungen können das für ihre Mitglieder überschreiben.</div></div>
+    <div><label for="mk">Max. Keys pro Nutzer (leer = unbegrenzt)</label><input id="mk" name="max_keys_per_user" type="number" min="1" max="10000" step="1" value="{{ cfg.max_keys_per_user or '' }}"><div class="xs mut" style="margin-top:3px">Zählt alle Keys des Nutzers. Admins: unbegrenzt.</div></div>
+  </div>
+  <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="registration_open" value="1" {{ 'checked' if cfg.registration_open == '1' }}> Registrierung offen (neue Nutzer können sich selbst anmelden – Zugang erst nach deiner Freigabe)</label>
+  <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="login_required" value="1" {{ 'checked' if cfg.login_required == '1' }}> Nur für angemeldete Nutzer (Modellkatalog, Rankings, Statistiken und Doku erst nach dem Login – empfohlen im Firmennetz)</label>
+  <p class="mut small">„Günstigster zuerst“ rechnet pro Request die erwarteten Kosten bei jedem Provider: echte Prompt-Länge (inkl. Langkontext-Stufe), erwarteter Output (Median der letzten Requests des Modells, max. <code>max_tokens</code>) und der wiederverwendbare Prompt-Teil zur <b>gemessenen</b> Cache-Quote aus dem Cache (Nutzer+Modell, letzte 7 Tage, ab 20 Requests; sonst die des Modells; sonst dieser Wert) – zum Cache-Preis des Providers (ohne Cache-Preis = voller Input). Folge-Requests eines Gesprächs bleiben beim Provider mit warmem Cache, solange kein anderer ≥ 25 % günstiger ist.</p>
+  <p class="mut small">MwSt: Die API-Preise sind netto (wie bei den Anbietern). Auf der Monatsrechnung kommt der Satz auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet) – der Monatsbeitrag bleibt, wie er ist. Monate vor „gilt ab“ bleiben unverändert. 0 = keine MwSt.</p>
+  <div style="margin-top:16px"><label for="gh">Geo-Hosts <span class="xs mut">(eine Zeile je Eintrag: <span class="mono">hostname = eu</span>; EU-Host verschärft, global-Host lockert nie)</span></label>
+  <textarea id="gh" name="geo_hosts" rows="3" style="width:100%" placeholder="eu.llm.example.org = eu&#10;global.llm.example.org = global">{{ cfg.geo_hosts or '' }}</textarea></div>
+  <p class="mut small">Nach Monatsende: Der abgelaufene Monat muss bis zum Tag N des Folgemonats bezahlt sein, sonst sind die Keys gesperrt, bis du ihn als bezahlt markierst. 0 = gesperrt ab dem 1.</p>
+  <button class="btn" type="submit">Speichern</button>
+</form>
+<h2 id="aa">Artificial Analysis (Benchmarks)</h2>
+<form method="post" action="/admin/settings/aa" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="small mut" style="margin-top:0">Zeigt bei jedem Modell den unabhängigen <b>Intelligence Index</b> (plus Coding- und Agentic-Index) von <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a>. Kostenloser API-Key: dort einloggen → API key management. Die Liste wird alle 12 h geholt (Free-Limit 100/Tag), der Key bleibt verschlüsselt auf dem Server.</p>
+  <div class="row" style="gap:8px;align-items:flex-end">
+    <div style="flex:1"><label for="aak">API-Key {% if aa.has_key %}<span class="pill ok">hinterlegt</span>{% endif %}</label><input id="aak" type="password" name="aa_key" autocomplete="off" placeholder="{{ 'leer lassen = behalten, nur aktualisieren' if aa.has_key else 'aa_…' }}"></div>
+    <button class="btn pri" type="submit">{{ 'Jetzt aktualisieren' if aa.has_key else 'Speichern & laden' }}</button>
+    {% if aa.has_key %}<button class="btn danger" type="submit" name="remove" value="1">Entfernen</button>{% endif %}
+  </div>
+  {% if aa.last %}<p class="small" style="margin:10px 0 0">Zuletzt: {{ aa.last|ts }} · {{ aa.result.matched or 0 }} Modelle zugeordnet (von {{ aa.result.total or 0 }} bei AA).</p>
+  {% if aa.unmatched %}<details style="margin-top:6px"><summary class="small">{{ aa.unmatched|length }} Modelle ohne Score</summary><div class="small mut mono" style="margin-top:6px">{% for m in aa.unmatched %}{{ m.slug }}{{ ', ' if not loop.last }}{% endfor %}</div>
+    <div class="xs mut" style="margin-top:6px">Entweder misst AA sie (noch) nicht, oder der Name weicht ab – dann beim Modell unter Admin → Modelle den AA-Slug von Hand eintragen.</div></details>{% endif %}{% endif %}
+</form>
+
+<h2>Audit-Log</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Wer</th><th>Aktion</th><th>Details</th></tr></thead><tbody>
+{% for a in audit %}<tr><td class="small">{{ a.ts|ts }}</td><td class="small">{{ a.email or '–' }}</td><td class="mono small">{{ a.action }}</td><td class="mono small mut">{{ a.detail }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Admin · {{ site }}{% endblock %}
+{% block content %}
+<div class="two">
+  <nav class="sidenav" aria-label="Admin-Bereiche">
+    <div class="grp">Admin</div>
+    <a href="/admin" class="{{ 'on' if path == '/admin' }}">{{ icon('home') }} Übersicht</a>
+    <a href="/admin/users" class="{{ 'on' if path.startswith('/admin/users') }}">{{ icon('users') }} Nutzer</a>
+    <a href="/admin/payments" class="{{ 'on' if path.startswith('/admin/payments') }}">{{ icon("credit") }} Abrechnung</a>
+    <a href="/admin/providers" class="{{ 'on' if path.startswith('/admin/providers') }}">{{ icon('server') }} Provider</a>
+    <a href="/admin/models" class="{{ 'on' if path.startswith('/admin/models') }}">{{ icon('layers') }} Modelle</a>
+    <a href="/admin/logs" class="{{ 'on' if path.startswith('/admin/logs') }}">{{ icon('list') }} Logs</a>
+    {% for lbl, url, ic in ext_links('admin') %}<a href="{{ url }}" class="{{ 'on' if path.startswith(url) }}">{{ icon(ic or 'blocks') }} {{ lbl }}</a>{% endfor %}
+    <a href="/admin/settings" class="{{ 'on' if path.startswith('/admin/settings') }}">{{ icon('settings') }} Einstellungen</a>
+    <a href="/docs/admin" class="{{ 'on' if path.startswith('/docs/admin') }}">{{ icon('book') }} Admin-Anleitung</a>
+  </nav>
+  <div style="min-width:0">
+    {% if broke %}<div class="flash warn" role="status" style="margin-bottom:16px"><b>Guthaben leer:</b> {% for b in broke %}{{ b.label or b.name }}{% if b.funds_info %} ({{ b.funds_info }}){% endif %}{{ ', ' if not loop.last }}{% endfor %} – diese Routen werden nicht benutzt und die Modelle, die nur dort laufen, sind ausgeblendet. Nach dem Aufladen geht es innerhalb von 5 Minuten automatisch weiter.</div>{% endif %}
+    <h1 style="margin-bottom:18px">{% block atitle %}Admin{% endblock %}</h1>
+    {% block admincontent %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

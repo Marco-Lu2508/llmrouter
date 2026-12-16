@@ -1,0 +1,294 @@
+//! Keys-API Schreib-Routen (Port von api_extra.py): POST /keys, GET/PATCH/DELETE /keys/{h}, GET /credits.
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+
+use super::MAX_KEYS;
+use super::keys::{err_typed, json_body, key_json, mgmt_auth, new_key_raw, no_store, own_key, parse_exp, parse_limit, parse_reset};
+use crate::core;
+use crate::db::{self, Row, RowExt};
+use crate::proxy::Rq;
+
+fn key_row_by_id(id: i64) -> Row {
+    db::q1("SELECT * FROM api_keys WHERE id=?", &[&id]).unwrap_or_default()
+}
+
+fn not_found() -> Response {
+    err_typed(404, "Key nicht gefunden", Some("not_found"))
+}
+
+/// Name wie Python `str(x or "").strip()[:60]` (60 Zeichen).
+fn clean_name(v: Option<&Value>) -> String {
+    let s = match v {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(o) => crate::proxy::util::pystr(o),
+    };
+    s.trim().chars().take(60).collect()
+}
+
+fn truthy(m: &serde_json::Map<String, Value>, k: &str) -> bool {
+    crate::proxy::util::truthy(m.get(k))
+}
+
+/// Reset normalisieren: null/leer/"never" → "never" (Gesamtlimit ohne Reset).
+pub(crate) fn normalize_reset(v: Option<&str>) -> &'static str {
+    match v {
+        Some("daily") => "daily",
+        Some("weekly") => "weekly",
+        Some("monthly") => "monthly",
+        _ => "never",
+    }
+}
+
+fn reset_rank(r: &str) -> i64 {
+    // Höherer Rang = längerer Zeitraum = weniger Freigabe pro Zeit.
+    match r {
+        "daily" => 1,
+        "weekly" => 2,
+        "monthly" => 3,
+        _ => 4, // never
+    }
+}
+
+/// Verbessert der Wechsel von `cur` nach `want` die effektive Freigabe?
+/// (kürzerer Reset oder never → periodisch = mehr Budget je Zeit)
+pub(crate) fn reset_improves(cur: &str, want: &str) -> bool {
+    reset_rank(want) < reset_rank(cur)
+}
+
+pub async fn keys_create(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_, user) = match mgmt_auth(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let b = match json_body(body).await {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    let name = clean_name(b.get("name"));
+    if name.is_empty() {
+        return err_typed(400, "name fehlt", None);
+    }
+    if name.to_lowercase() == "playground" {
+        return err_typed(400, "Der Name 'Playground' ist reserviert", None);
+    }
+    if truthy(&b, "is_management") || truthy(&b, "is_mgmt") || truthy(&b, "management") {
+        return err_typed(403, "Management-Keys können per API keine weiteren Management-Keys anlegen", Some("forbidden"));
+    }
+    let lim = parse_limit(b.get("limit"));
+    let reset = parse_reset(b.get("limit_reset"));
+    let exp = parse_exp(b.get("expires_at"));
+    if let Some(msg) = [lim.as_ref().err(), reset.as_ref().err(), exp.as_ref().err()].into_iter().flatten().next() {
+        return err_typed(400, msg, None);
+    }
+    // Key-Erstellungs-Regel (ent-pol): Selbstbedienung/Abteilung + max_keys (Admin immer – mgmt_auth ist ohnehin Key-Auth).
+    if let Err(e) = crate::core::geo::check_key_create(&user) {
+        return err_typed(403, &e, Some("forbidden"));
+    }
+    let key_geo_in = b.get("required_geo").and_then(Value::as_str).unwrap_or("").to_string();
+    let key_geo: Option<String> = match crate::core::geo::check_key_geo_set(&user, &key_geo_in) {
+        Ok(g) => g.map(str::to_string),
+        Err(e) => return err_typed(400, &e, None),
+    };
+    let n = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=?", &[&user.i64("id")]).map(|r| r.i64("n")).unwrap_or(0);
+    if n >= MAX_KEYS {
+        return err_typed(400, &format!("Maximal {MAX_KEYS} Keys pro Account"), None);
+    }
+    let (raw, hash) = new_key_raw();
+    let now = db::now();
+    let prefix = format!("{}…{}", raw.chars().take(13).collect::<String>(), &raw[raw.len().saturating_sub(4)..]);
+    let reset_s = reset.ok().flatten().unwrap_or("never");
+    let (lim, exp) = (lim.ok().flatten(), exp.ok().flatten());
+    let kid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
+         limit_reset, is_mgmt, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,0,?)",
+        &[&user.i64("id"), &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo],
+    );
+    db::audit("key_create_api", json!({"name": name}), Some(user.i64("id")));
+    let k = key_row_by_id(kid);
+    let mut resp = (StatusCode::CREATED, axum::Json(json!({"data": key_json(&k), "key": raw}))).into_response();
+    resp = no_store(resp);
+    resp
+}
+
+pub async fn keys_get(Path(h): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_, user) = match mgmt_auth(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    match own_key(&user, &h) {
+        Some(k) => axum::Json(json!({"data": key_json(&k)})).into_response(),
+        None => not_found(),
+    }
+}
+
+pub async fn keys_delete(Path(h): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_, user) = match mgmt_auth(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let Some(k) = own_key(&user, &h) else {
+        return not_found();
+    };
+    db::ex("DELETE FROM api_keys WHERE id=?", &[&k.i64("id")]);
+    db::audit("key_delete_api", json!({"id": k.i64("id")}), Some(user.i64("id")));
+    axum::Json(json!({"deleted": true})).into_response()
+}
+
+/// PATCH /keys/{h}: name, disabled, limit, limit_reset, expires_at ändern.
+pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_, user) = match mgmt_auth(&rq) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let Some(k) = own_key(&user, &h) else {
+        return not_found();
+    };
+    let b = match json_body(body).await {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
+    // M4/Kandidat 6: Bei gesperrter Selbstbedienung keine Verbesserungen (Limit höher/ohne, Ablauf
+    // später/ohne, Reaktivierung) – Verschlechterungen/Sperren bleiben erlaubt. Admins ausgenommen.
+    let (self_allowed, _msg, _max) = crate::core::geo::key_create_allowed(&user);
+    let locked = !self_allowed;
+    if locked {
+        let cur_limit = k.opt_f64("limit_cost");
+        let cur_exp = k.opt_f64("expires_at").filter(|e| *e != 0.0);
+        let cur_active = k.bool("active");
+        let improves_limit = b.contains_key("limit")
+            && parse_limit(b.get("limit")).map(|want| match (cur_limit, want) {
+                (Some(cur), Some(w)) => w > cur,
+                (Some(_), None) => true,
+                _ => false,
+            }).unwrap_or(false);
+        let improves_exp = b.contains_key("expires_at")
+            && parse_exp(b.get("expires_at")).map(|want| match (cur_exp, want) {
+                (Some(cur), Some(w)) => w > cur,
+                (Some(_), None) => true,
+                _ => false,
+            }).unwrap_or(false);
+        let improves_active = b.get("disabled") == Some(&Value::Bool(false)) && !cur_active;
+        // F-02: limit_reset-Wechsel, der das Gesamtlimit verbessert (never → daily
+        // u. a.), ist im Lock ebenfalls eine Verbesserung → 403. Erlaubt bleiben
+        // nur Verschlechterungen (periodisch → never/null) und Gleichstand.
+        let improves_reset = b.contains_key("limit_reset")
+            && parse_reset(b.get("limit_reset")).map(|want| {
+                let cur = normalize_reset(k.opt_str("limit_reset"));
+                let w = normalize_reset(want);
+                reset_improves(cur, w)
+            }).unwrap_or(false);
+        if improves_limit || improves_exp || improves_active || improves_reset {
+            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
+        }
+    }
+    let mut sets: Vec<&str> = vec![];
+    let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![];
+    if b.contains_key("name") {
+        let n = clean_name(b.get("name"));
+        if n.is_empty() || n.to_lowercase() == "playground" {
+            return err_typed(400, "name ungültig", None);
+        }
+        sets.push("name=?");
+        args.push(Box::new(n));
+    }
+    if let Some(d) = b.get("disabled") {
+        let Value::Bool(d) = d else {
+            return err_typed(400, "disabled muss true oder false sein", None);
+        };
+        sets.push("active=?");
+        args.push(Box::new(if *d { 0i64 } else { 1i64 }));
+    }
+    if b.contains_key("limit") {
+        match parse_limit(b.get("limit")) {
+            Ok(l) => {
+                sets.push("limit_cost=?");
+                args.push(Box::new(l));
+            }
+            Err(m) => return err_typed(400, m, None),
+        }
+    }
+    if b.contains_key("limit_reset") {
+        match parse_reset(b.get("limit_reset")) {
+            Ok(r) => {
+                sets.push("limit_reset=?");
+                args.push(Box::new(r.unwrap_or("never").to_string()));
+            }
+            Err(m) => return err_typed(400, m, None),
+        }
+    }
+    if b.contains_key("expires_at") {
+        match parse_exp(b.get("expires_at")) {
+            Ok(e) => {
+                sets.push("expires_at=?");
+                args.push(Box::new(e));
+            }
+            Err(m) => return err_typed(400, m, None),
+        }
+    }
+    if b.contains_key("required_geo") {
+        let want = b.get("required_geo").and_then(Value::as_str).unwrap_or("");
+        match crate::core::geo::check_key_geo_set(&user, want) {
+            Ok(g) => { sets.push("required_geo=?"); args.push(Box::new(g.map(str::to_string))); }
+            Err(e) => return err_typed(400, &e, None),
+        }
+    }
+    if !sets.is_empty() {
+        let sql = format!("UPDATE api_keys SET {}, updated_at=? WHERE id=?", sets.join(", "));
+        args.push(Box::new(db::now()));
+        args.push(Box::new(k.i64("id")));
+        let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a.as_ref()).collect();
+        db::ex(&sql, &refs);
+        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at"]
+            .into_iter()
+            .filter(|f| b.contains_key(*f))
+            .collect();
+        fields.sort();
+        db::audit("key_edit_api", json!({"id": k.i64("id"), "fields": fields}), Some(user.i64("id")));
+    }
+    axum::Json(json!({"data": key_json(&key_row_by_id(k.i64("id")))})).into_response()
+}
+
+/// credits_for: postpaid – Gesamtverbrauch vs. bezahlter Verbrauch.
+pub fn credits_for(user: &Row) -> Value {
+    let billed = "(status<400 OR completion_tokens>0)";
+    let uid = user.i64("id");
+    let tot = db::q1(&format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed}"), &[&uid])
+        .map(|r| r.f64("c"))
+        .unwrap_or(0.0);
+    let paid = db::q1(
+        &format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed} AND month IN (SELECT month FROM payments WHERE user_id=?)"),
+        &[&uid, &uid],
+    )
+    .map(|r| r.f64("c"))
+    .unwrap_or(0.0);
+    let eur = db::q1("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE user_id=?", &[&uid]).map(|r| r.f64("s")).unwrap_or(0.0);
+    let r = |x: f64, d: i32| {
+        let m = 10f64.powi(d);
+        (x * m).round() / m
+    };
+    json!({"total_credits": r(paid, 10), "total_usage": r(tot, 10), "open_usage": r((tot - paid).max(0.0), 10),
+           "paid_eur": r(eur, 2), "billing_mode": core::billing_mode()})
+}
+
+pub async fn credits(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let Some((key, user)) = core::key::lookup_key(&crate::proxy::util::raw_key(&rq)) else {
+        return err_typed(401, "Ungültiger API-Key", Some("invalid_api_key"));
+    };
+    if key.opt_f64("expires_at").is_some_and(|e| db::now() >= e) {
+        return err_typed(401, "API-Key abgelaufen", Some("key_expired"));
+    }
+    axum::Json(json!({"data": credits_for(&user)})).into_response()
+}

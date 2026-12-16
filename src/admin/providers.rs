@@ -1,0 +1,377 @@
+//! Provider (Haupt-Keys): Liste, anlegen/ändern, ausblenden, löschen, OpenRouter-Zugang, Modellimport, Preis-Abgleich.
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::response::Response;
+use serde_json::{Map, Value, json};
+
+use super::helpers::{admin, arr, ctx, err_go, fbool, fget, fstr, ok_go, parse_float, parse_int};
+use super::tuples::IdMap;
+use crate::core;
+use crate::db::{self, Row, RowExt};
+use crate::state::AppState;
+use crate::ui::req::{ReqInfo, parse_urlencoded};
+
+/// Preis-Presets mit Zeittarif (Stand Nov. 2026; Python `TIME_PRICING_PRESETS`).
+pub fn time_pricing_preset(name: &str) -> Option<Value> {
+    match name {
+        "qwencloud-deepseek" => Some(json!({"tz": "Asia/Shanghai", "factor": 2.0, "label": "Peak",
+            "windows": [{"days": [0,1,2,3,4,5,6], "from": "08:00", "to": "22:00"}], "holiday_mode": "off", "holidays": []})),
+        "deepseek" => Some(json!({"tz": "Asia/Shanghai", "factor": 2.0, "label": "Peak",
+            "windows": [{"days": [0,1,2,3,4], "from": "09:00", "to": "12:00"}, {"days": [0,1,2,3,4], "from": "14:00", "to": "18:00"}],
+            "holiday_mode": "off", "holidays": DEEPSEEK_HOLIDAYS})),
+        _ => None,
+    }
+}
+
+const DEEPSEEK_HOLIDAYS: &[&str] = &[
+    "2026-01-01", "2026-01-02", "2026-01-03", "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19",
+    "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23", "2026-04-04", "2026-04-05", "2026-04-06", "2026-05-01",
+    "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05", "2026-06-19", "2026-06-20", "2026-06-21", "2026-09-25",
+    "2026-09-26", "2026-09-27", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06",
+    "2026-10-07", "2027-01-01", "2027-01-02", "2027-01-03", "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08",
+    "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13", "2027-04-03", "2027-04-04", "2027-04-05",
+    "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-01",
+    "2027-10-02", "2027-10-03", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
+];
+
+/// Batch-Presets: Provider → (Batch-Typ, Rabatt-Faktor).
+fn batch_preset(name: &str) -> Option<(&'static str, f64)> {
+    match name {
+        "openai" => Some(("openai", 0.5)),
+        "anthropic" => Some(("anthropic", 0.5)),
+        "groq" | "mistral" | "together" | "xai" => Some(("openai", 0.5)),
+        _ => None,
+    }
+}
+
+/// Provider-Vorlagen (Name, Anzeige, Typ, Base-URL, Token-Feld).
+pub const PRESETS: &[(&str, &str, &str, &str, &str)] = &[
+    ("openai", "OpenAI", "openai", "https://api.openai.com/v1", "max_completion_tokens"),
+    ("anthropic", "Anthropic", "anthropic", "https://api.anthropic.com/v1", "max_tokens"),
+    ("bedrock", "AWS Bedrock (Frankfurt)", "bedrock", "https://bedrock-runtime.eu-central-1.amazonaws.com", "max_tokens"),
+    ("kiro", "Kiro (API-Key)", "kiro", "https://q.us-east-1.amazonaws.com", "max_tokens"),
+    ("openrouter", "OpenRouter (echte Anbieter dahinter)", "openrouter", "https://openrouter.ai/api/v1", "max_tokens"),
+    ("google", "Google AI Studio", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "max_tokens"),
+    ("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", "max_tokens"),
+    ("meta", "Meta Model API", "openai", "https://api.meta.ai/v1", "max_tokens"),
+    ("xiaomi", "Xiaomi MiMo", "openai", "https://api.xiaomimimo.com/v1", "max_completion_tokens"),
+    ("xai", "xAI (Grok)", "openai", "https://api.x.ai/v1", "max_tokens"),
+    ("mistral", "Mistral", "openai", "https://api.mistral.ai/v1", "max_tokens"),
+    ("zai", "Z.ai (GLM)", "openai", "https://api.z.ai/api/paas/v4", "max_tokens"),
+    ("moonshot", "Kimi (Moonshot)", "openai", "https://api.moonshot.ai/v1", "max_tokens"),
+    ("qwen", "Qwen Cloud (Frankfurt)", "openai", "https://eu-central-1.maas.qwencloudapi.com/compatible-mode/v1", "max_completion_tokens"),
+    ("qwen-tokenplan", "Qwen Token Plan (Abo)", "openai", "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", "max_completion_tokens"),
+    ("tencent", "Tencent TokenHub (Hunyuan)", "openai", "https://tokenhub-intl.tencentcloudmaas.com/v1", "max_tokens"),
+    ("minimax", "MiniMax", "openai", "https://api.minimax.io/v1", "max_tokens"),
+    ("cohere", "Cohere", "openai", "https://api.cohere.ai/compatibility/v1", "max_tokens"),
+    ("inclusionai", "inclusionAI (Ant Ling)", "openai", "https://api.ant-ling.com/v1", "max_tokens"),
+    ("ollama", "Ollama Cloud", "openai", "https://ollama.com/v1", "max_tokens"),
+    ("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "max_tokens"),
+    ("deepinfra", "DeepInfra", "openai", "https://api.deepinfra.com/v1/openai", "max_tokens"),
+    ("together", "Together", "openai", "https://api.together.xyz/v1", "max_tokens"),
+    ("fireworks", "Fireworks", "openai", "https://api.fireworks.ai/inference/v1", "max_tokens"),
+    ("cerebras", "Cerebras", "openai", "https://api.cerebras.ai/v1", "max_completion_tokens"),
+    ("azure", "Azure / Microsoft Foundry", "azure", "https://<resource>.services.ai.azure.com", "max_tokens"),
+];
+
+/// GET /admin/providers – Liste der Haupt-Provider mit Zeittarif-Info und OpenRouter-Kennzahlen.
+pub async fn list(req: ReqInfo) -> Response {
+    let (u, s) = match admin(&req, None) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let rows = db::q(
+        "SELECT p.*, (SELECT COUNT(*) FROM routes r WHERE r.provider_id=p.id) nroutes FROM providers p WHERE p.via_id IS NULL ORDER BY name",
+        &[],
+    );
+    let mut orinfo = Map::new();
+    let mut tpinfo = Map::new();
+    let mut now_f = Map::new();
+    for p in &rows {
+        if p.str("type") == "openrouter" {
+            let c = db::q1(
+                "SELECT COUNT(DISTINCT p2.id) n, COUNT(r.id) nr, COUNT(DISTINCT r.model_id) nm FROM providers p2 \
+                 LEFT JOIN routes r ON r.provider_id=p2.id AND r.enabled=1 WHERE p2.via_id=? AND p2.enabled=1",
+                &[&p.i64("id")],
+            )
+            .unwrap_or_default();
+            orinfo.insert(
+                p.i64("id").to_string(),
+                json!({"providers": c.i64("n"), "routes": c.i64("nr"), "models": c.i64("nm"),
+                       "stats": crate::openrouter::stats(p), "running": crate::openrouter::sync::running(p.i64("id"))}),
+            );
+        }
+        let tp = core::timepricing::parse_time_pricing(&Value::from(p.opt_str("time_pricing").unwrap_or("")));
+        tpinfo.insert(p.i64("id").to_string(), tp.map(Value::Object).unwrap_or(Value::Null));
+        let (f, lbl) = core::timepricing::price_factor(p, None);
+        now_f.insert(p.i64("id").to_string(), json!([f, lbl])); // Python: Tupel (Faktor, Label)
+    }
+    let presets: Vec<Value> = PRESETS.iter().map(|(n, l, t, b, f)| json!([n, l, t, b, f])).collect();
+    let tp_presets: Map<String, Value> = ["qwencloud-deepseek", "deepseek"]
+        .iter()
+        .filter_map(|n| time_pricing_preset(n).map(|v| (n.to_string(), v)))
+        .collect();
+    let c = ctx(vec![
+        ("rows", arr(rows)),
+        ("presets", Value::Array(presets)),
+        ("tp_presets", Value::Object(tp_presets)),
+        ("tie_presets", json!(["qwen-tokenplan"])),
+    ]);
+    let mut c = super::tuples::ctx_mj(c);
+    c.insert("tpinfo".into(), IdMap::from_json(tpinfo));
+    c.insert("now_f".into(), IdMap::from_json(now_f));
+    c.insert("orinfo".into(), IdMap::from_json(orinfo));
+    super::helpers::page_v(&req, &u, &s, "admin/providers.html", c)
+}
+
+/// POST /admin/providers – anlegen oder ändern (Name, Typ, Base-URL, Key verschlüsselt, Flags).
+pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let mut id = parse_int(&fstr(&f, "id")).unwrap_or(0);
+    let name = fstr(&f, "name").trim().to_lowercase().replace(' ', "-");
+    let base_url = fstr(&f, "base_url").trim().trim_end_matches('/').to_string();
+    if name.is_empty() || !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return err_go("/admin/providers", "Name und Base-URL (http/https) nötig");
+    }
+    let mut ty = fget(&f, "type").unwrap_or("openai").to_string();
+    if !matches!(ty.as_str(), "openai" | "anthropic" | "bedrock" | "kiro" | "openrouter" | "azure") {
+        ty = "openai".into();
+    }
+    let mut base_url = base_url;
+    let mut batch_api = fstr(&f, "batch_api");
+    let mut batch_factor = fstr(&f, "batch_factor");
+    let mut private = fbool(&f, "private");
+    if ty == "openrouter" {
+        if !crate::openrouter::is_openrouter(Some(&base_url)) {
+            return err_go("/admin/providers", "OpenRouter-Base-URL: https://openrouter.ai/api/v1");
+        }
+        base_url = crate::openrouter::base();
+        batch_api = "local".into();
+        batch_factor = "1".into();
+        private = false;
+    }
+    if ty == "kiro" {
+        if !crate::kiro::is_kiro(&base_url) {
+            return err_go(
+                "/admin/providers",
+                "Kiro-Base-URL: https://q.us-east-1.amazonaws.com oder https://q.eu-central-1.amazonaws.com",
+            );
+        }
+        batch_api = "off".into();
+        batch_factor = "1".into();
+    }
+    if ty == "bedrock" {
+        base_url = strip_bedrock_suffix(&base_url);
+        if !crate::bedrock::is_bedrock(&base_url) {
+            return err_go("/admin/providers", "Bedrock-Base-URL: https://bedrock-runtime.<region>.amazonaws.com");
+        }
+    }
+    if ty == "azure" {
+        base_url = strip_azure_suffix(&base_url);
+        // N3: Host exakt prüfen (kein Präfix-/Substring-Vergleich) – Loopback nur als exakter Host.
+        if !crate::azure::azure_secret_ok(&base_url) {
+            return err_go(
+                "/admin/providers",
+                "Azure-Base-URL: https://<resource>.services.ai.azure.com oder https://<resource>.openai.azure.com (ohne Pfad)",
+            );
+        }
+    }
+    // Extra-Header: JSON-Objekt, Werte als Strings (Python: json.dumps der str-Werte)
+    let eh = fstr(&f, "extra_headers");
+    let mut hdr_map: Map<String, Value> = if eh.trim().is_empty() {
+        Map::new()
+    } else {
+        match serde_json::from_str::<Value>(&eh) {
+            Ok(Value::Object(o)) => o
+                .into_iter()
+                .map(|(k, v)| (k, Value::String(match v { Value::String(s) => s, other => other.to_string() })))
+                .collect(),
+            _ => return err_go("/admin/providers", "Extra-Header müssen ein JSON-Objekt sein"),
+        }
+    };
+    // Bedrock: „Globale Profile importieren (global.*)“ – setzt/entfernt x-lr-import-global
+    // in extra_headers (Standard aus = nur EU-Profile; globale Profile verarbeiten Daten weltweit).
+    if ty == "bedrock" {
+        let want_global = fbool(&f, "import_global");
+        hdr_map.retain(|k, _| !k.eq_ignore_ascii_case("x-lr-import-global"));
+        if want_global {
+            hdr_map.insert("x-lr-import-global".into(), json!("1"));
+        }
+    }
+    let hdr = serde_json::to_string(&Value::Object(hdr_map)).unwrap_or_else(|_| "{}".into());
+    let tf_in = fget(&f, "token_field").unwrap_or("max_tokens");
+    let tf = if tf_in == "max_completion_tokens" { "max_completion_tokens" } else { "max_tokens" };
+    let tp_in = fstr(&f, "time_pricing").trim().to_string();
+    let tp: Option<String> = if !tp_in.is_empty() {
+        if core::timepricing::parse_time_pricing(&Value::from(tp_in.as_str())).is_none() {
+            return err_go("/admin/providers", "Zeittarif ungültig – Format siehe Hilfe unter dem Feld");
+        }
+        Some(tp_in)
+    } else if id == 0 {
+        time_pricing_preset(&name).map(|v| v.to_string())
+    } else {
+        None
+    };
+    let mut ba: Option<String> = match batch_api.as_str() {
+        "off" | "local" | "openai" | "anthropic" => Some(batch_api.clone()),
+        _ => None,
+    };
+    let mut bf: Option<f64> = if batch_factor.trim().is_empty() {
+        None
+    } else {
+        match parse_float(&batch_factor) {
+            Some(v) if v > 0.0 && v <= 1.0 => Some(v),
+            _ => return err_go("/admin/providers", "Batch-Faktor zwischen 0 und 1 (0.5 = 50 % Rabatt)"),
+        }
+    };
+    if id == 0
+        && ba.is_none()
+        && let Some((typ, factor)) = batch_preset(&name)
+    {
+        ba = Some(if typ == ty { typ.to_string() } else { "local".into() });
+        bf = Some(factor);
+    }
+    if matches!(ba.as_deref(), None | Some("local") | Some("off")) && bf.is_none() {
+        bf = Some(1.0);
+    }
+    if ba.as_deref() == Some("local") {
+        bf = Some(1.0);
+    }
+    let k = fstr(&f, "api_key").trim().to_string();
+    // Azure-Entra-Formular: tenant/client/secret (+ optional ARM-Felder) → Entra-JSON im Key-Feld.
+    let azure_entra = if ty == "azure" && fget(&f, "auth_mode") == Some("entra") {
+        let tenant = fstr(&f, "tenant_id");
+        let cid = fstr(&f, "client_id");
+        let secret = fstr(&f, "client_secret");
+        if tenant.trim().is_empty() || cid.trim().is_empty() || secret.is_empty() {
+            return err_go("/admin/providers", "Entra: Tenant-ID, Client-ID und Client-Secret nötig (oder Key-Modus wählen)");
+        }
+        Some(crate::azure::creds::entra_json(
+            &tenant,
+            &cid,
+            &secret,
+            &fstr(&f, "subscription_id"),
+            &fstr(&f, "resource_group"),
+            &fstr(&f, "account_name"),
+        ))
+    } else {
+        None
+    };
+    let k = azure_entra.unwrap_or(k);
+    let label = fstr(&f, "label").trim().to_string();
+    let label = if label.is_empty() { name.clone() } else { label };
+    let enabled = fbool(&f, "enabled") as i64;
+    let stream_usage = fbool(&f, "stream_usage") as i64;
+    let now = db::now();
+    let ba_v = ba.clone();
+    if id != 0 {
+        db::ex(
+            "UPDATE providers SET name=?, label=?, type=?, base_url=?, extra_headers=?, token_field=?, stream_usage=?, enabled=?, time_pricing=? WHERE id=?",
+            &[&name, &label, &ty, &base_url, &hdr, &tf, &stream_usage, &enabled, &tp, &id],
+        );
+        if !k.is_empty() {
+            db::ex(
+                "UPDATE providers SET api_key_enc=?, key_hint=?, funds_ok=NULL WHERE id=?",
+                &[&crate::security::encrypt(&k), &crate::security::hint(&k), &id],
+            );
+        }
+        if let Some(b) = &ba_v {
+            db::ex("UPDATE providers SET batch_api=?, batch_factor=? WHERE id=?", &[b, &bf.unwrap_or(1.0), &id]);
+        }
+    } else {
+        let enc = if k.is_empty() { None } else { Some(crate::security::encrypt(&k)) };
+        let hint = if k.is_empty() { None } else { Some(crate::security::hint(&k)) };
+        id = db::ex(
+            "INSERT INTO providers(name, label, type, base_url, api_key_enc, key_hint, extra_headers, token_field, stream_usage, enabled, created_at, time_pricing) \
+             VALUES(?,?,?,?,?,?,?,?,?,1,?,?)",
+            &[&name, &label, &ty, &base_url, &enc, &hint, &hdr, &tf, &stream_usage, &now, &tp],
+        );
+        let ba_new = ba_v.clone().unwrap_or_else(|| "local".into());
+        db::ex("UPDATE providers SET batch_api=?, batch_factor=? WHERE id=?", &[&ba_new, &bf.unwrap_or(1.0), &id]);
+    }
+    let bk = fstr(&f, "billing_key").trim().to_string();
+    if bk == "-" {
+        db::ex("UPDATE providers SET billing_key_enc=NULL WHERE id=?", &[&id]);
+    } else if !bk.is_empty() {
+        db::ex("UPDATE providers SET billing_key_enc=? WHERE id=?", &[&crate::security::encrypt(&bk), &id]);
+    }
+    let owner: Option<i64> = if private { Some(u.i64("id")) } else { None };
+    db::ex(
+        "UPDATE providers SET owner_user_id=?, tie_prefer=?, pin_first=? WHERE id=?",
+        &[&owner, &(fbool(&f, "tie_prefer") as i64), &(fbool(&f, "pin_first") as i64), &id],
+    );
+    let dc = fstr(&f, "data_collection");
+    if dc == "allow" || dc == "deny" || dc.is_empty() {
+        let dc_v: Option<String> = if dc.is_empty() { None } else { Some(dc) };
+        db::ex("UPDATE providers SET data_collection=?, zdr=? WHERE id=?", &[&dc_v, &(fbool(&f, "zdr") as i64), &id]);
+    }
+    // Region/Geo (Datenresidenz): Formular-Felder, Geo normalisiert; leer = ableiten/unbekannt (fail-closed).
+    let region_in = fstr(&f, "region").trim().to_string();
+    let geo_in = fstr(&f, "geo").trim().to_string();
+    if !region_in.is_empty() || !geo_in.is_empty() || ty == "azure" {
+        let region_v: Option<String> = if region_in.is_empty() { None } else { Some(region_in.clone()) };
+        let geo_v: Option<String> = if !geo_in.is_empty() {
+            crate::core::geo::norm(&geo_in).map(str::to_string).or_else(|| Some(crate::core::geo::geo_of_region(&geo_in).to_string()))
+        } else if !region_in.is_empty() {
+            Some(crate::core::geo::geo_of_region(&region_in).to_string())
+        } else {
+            None
+        };
+        db::ex("UPDATE providers SET region=?, geo=? WHERE id=?", &[&region_v, &geo_v, &id]);
+    }
+    if ty == "openrouter" {
+        let fee_in = fstr(&f, "fee_pct").replace(',', ".");
+        let fee_src = if fee_in.trim().is_empty() {
+            db::q1("SELECT fee_pct FROM providers WHERE id=?", &[&id]).and_then(|r| r.opt_f64("fee_pct"))
+        } else {
+            parse_float(&fee_in)
+        };
+        let fee = crate::openrouter::fee_pct(fee_src);
+        db::ex("UPDATE providers SET fee_pct=?, or_scope=COALESCE(or_scope, 'all') WHERE id=?", &[&fee, &id]);
+        if !k.is_empty() {
+            let (_info, ferr) = crate::openrouter::account::check_key(&state.0.client, &k).await;
+            if let Some(e) = ferr {
+                return err_go(&format!("/admin/providers/{id}/openrouter"), &format!("Gespeichert, aber: {e}"));
+            }
+        }
+        db::audit("provider_save", json!({"name": name, "key_changed": !k.is_empty(), "type": "openrouter"}), Some(u.i64("id")));
+        return ok_go(&format!("/admin/providers/{id}/openrouter"), "Gespeichert – Abgleich mit OpenRouter läuft (≈ 1 Minute)");
+    }
+    db::audit("provider_save", json!({"name": name, "key_changed": !k.is_empty(), "private": private}), Some(u.i64("id")));
+    ok_go(&format!("/admin/providers/{id}/import"), &format!("Provider '{name}' gespeichert – jetzt Modelle auswählen"))
+}
+
+/// `base_url` für Bedrock: `/anthropic/v1` bzw. `/openai/v1` am Ende entfernen (Python-Regex).
+fn strip_bedrock_suffix(url: &str) -> String {
+    for suf in ["/anthropic/v1", "/openai/v1"] {
+        if let Some(stripped) = url.strip_suffix(suf) {
+            return stripped.to_string();
+        }
+    }
+    url.to_string()
+}
+
+/// `base_url` für Azure: Host ohne Pfad – `/openai/v1`, `/anthropic/v1` (und Projekt-Pfade) entfernen.
+fn strip_azure_suffix(url: &str) -> String {
+    let mut u = url.trim_end_matches('/').to_string();
+    for suf in ["/anthropic/v1", "/openai/v1", "/anthropic", "/openai"] {
+        if let Some(stripped) = u.strip_suffix(suf) {
+            u = stripped.trim_end_matches('/').to_string();
+            break;
+        }
+    }
+    // Projekt-Endpunkt `…/api/projects/<p>/openai/v1` → Resource-Host
+    if let Some(i) = u.find("/api/projects/") {
+        u.truncate(i);
+        u = u.trim_end_matches('/').to_string();
+    }
+    u
+}
+
+#[allow(dead_code)]
+fn _keep(_: Row, _: Option<Value>) {}

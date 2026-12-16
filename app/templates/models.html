@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% from "_macros.html" import modelcard %}
+{% block title %}Modelle · {{ site }}{% endblock %}
+{% block body %}
+<div class="mlayout">
+  <aside class="fside" aria-label="Filter">
+    <form id="ff" method="get" action="/models">
+      <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="view" value="{{ view }}"><input type="hidden" name="tab" value="{{ tab }}">
+      {% if pinned %}<input type="hidden" name="pinned" value="1">{% endif %}
+      <details class="fsec" open>
+        <summary>{{ icon('layers') }} Modell-Typ <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for k, l, c in kinds %}<label class="fopt"><input type="radio" name="kind" value="{{ k }}" {{ 'checked' if kind == k }} data-autosubmit> {{ l }}<span class="c">{{ c }}</span></label>{% endfor %}
+        </div>
+      </details>
+      <details class="fsec" open>
+        <summary>{{ icon('input') }} Eingabe-Modalitäten <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for k, l in [('text','Text'),('image','Bild'),('file','Datei'),('audio','Audio'),('video','Video')] %}
+          <label class="fopt"><input type="checkbox" name="input" value="{{ k }}" {{ 'checked' if k in f_mod }} data-autosubmit> {{ l }}</label>{% endfor %}
+        </div>
+      </details>
+      <details class="fsec" {{ 'open' if ctx_min or outmin }}>
+        <summary>{{ icon('chip') }} Kontext &amp; Output <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          <input type="range" min="0" max="{{ ctx_steps|length - 1 }}" step="1" value="{{ ctx_steps.index(ctx_min) if ctx_min in ctx_steps else 0 }}" aria-label="Mindest-Kontext"
+                 data-ctx-slider="{{ ctx_steps|join(',') }}">
+          <div class="rangeval"><span>{{ {0:'alle',4000:'4K',16000:'16K',32000:'32K',64000:'64K',128000:'128K',256000:'256K',1000000:'1M'}[ctx_min] if ctx_min in ctx_steps else 'alle' }}</span><span>1M</span></div>
+          <input type="hidden" id="ctxv" name="ctx" value="{{ ctx_min or '' }}">
+          <label class="flab" for="outmin" style="margin-top:10px">Max. Output mindestens</label>
+          <select id="outmin" name="outmin" data-autosubmit><option value="">beliebig</option>{% for v, l in [(16000,'16K'),(32000,'32K'),(64000,'64K'),(128000,'128K')] %}<option value="{{ v }}" {{ 'selected' if outmin == v }}>≥ {{ l }}</option>{% endfor %}</select>
+        </div>
+      </details>
+      {% set chatlike = kind in ('chat', 'embed', 'all') %}
+      {% if chatlike %}
+      <details class="fsec" {{ 'open' if pmax or free or emax is not none or omax is not none }}>
+        <summary>{{ icon('dollar') }} Preis pro 1M Tokens <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body fgrid">
+          <label class="fopt"><input type="checkbox" name="free" value="1" {{ 'checked' if free }} data-autosubmit> Nur kostenlose</label>
+          <label class="flab" for="emax">Effektivpreis höchstens <span class="mut" title="Was ein typischer Request beim bevorzugten Provider kostet, auf 1 Mio. Tokens umgerechnet – inklusive Cache-Treffern. Danach routet {{ site }}.">{{ icon('info','s14') }}</span></label>
+          <select id="emax" name="emax" data-autosubmit><option value="">beliebig</option>{% for v in [0.05, 0.1, 0.25, 0.5, 1, 2, 5] %}<option value="{{ v }}" {{ 'selected' if emax == v }}>bis ${{ '%g'|format(v) }}</option>{% endfor %}</select>
+          <label class="flab" for="pmax">Input höchstens</label>
+          <select id="pmax" name="pmax" data-autosubmit><option value="">beliebig</option>{% for v in ['0.1','0.5','1','3','5','10','20'] %}<option value="{{ v }}" {{ 'selected' if pmax == v }}>bis ${{ v }}</option>{% endfor %}</select>
+          <label class="flab" for="omax">Output höchstens</label>
+          <select id="omax" name="omax" data-autosubmit><option value="">beliebig</option>{% for v in [0.5, 1, 2, 5, 10, 20, 50] %}<option value="{{ v }}" {{ 'selected' if omax == v }}>bis ${{ '%g'|format(v) }}</option>{% endfor %}</select>
+        </div>
+      </details>
+      <details class="fsec" {{ 'open' if aa_min is not none or tcmax is not none or pareto }}>
+        <summary>{{ icon('brain') }} Intelligenz &amp; Effizienz <span class="mut" title="Artificial Analysis Intelligence Index und dessen Kosten pro Task – für {{ n_aa }} Modelle vorhanden">{{ icon('info','s14') }}</span><span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body fgrid">
+          <label class="fopt"><input type="checkbox" name="pareto" value="1" {{ 'checked' if pareto }} data-autosubmit> <span>Nur die effizientesten<span class="xs mut fsub">Kein anderes Modell ist klüger und zugleich pro Task günstiger ({{ front|length }})</span></span></label>
+          <label class="flab" for="aamin">AA-Index mindestens</label>
+          <select id="aamin" name="aa" data-autosubmit><option value="">beliebig</option>{% for v in [20, 30, 40, 50, 55, 60] %}<option value="{{ v }}" {{ 'selected' if aa_min == v }}>≥ {{ v }}</option>{% endfor %}</select>
+          <label class="flab" for="tcmax">Kosten pro Task höchstens</label>
+          <select id="tcmax" name="tcmax" data-autosubmit><option value="">beliebig</option>{% for v in [0.1, 0.25, 0.5, 1, 2, 5] %}<option value="{{ v }}" {{ 'selected' if tcmax == v }}>bis ${{ '%g'|format(v) }}</option>{% endfor %}</select>
+        </div>
+      </details>
+      {% endif %}
+      <details class="fsec" {{ 'open' if params }}>
+        <summary>{{ icon('code') }} Unterstützte Parameter <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for k, l in param_opts %}<label class="fopt"><input type="checkbox" name="param" value="{{ k }}" {{ 'checked' if k in params }} data-autosubmit> {{ l }}</label>{% endfor %}
+        </div>
+      </details>
+      {% if chatlike %}
+      <details class="fsec" {{ 'open' if f_tier }}>
+        <summary>{{ icon('gauge') }} Tarife <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for k, l, h in [('fast','Fast-Mode','schneller, bevorzugt verarbeitet'),('flex','Flex','günstiger, dafür langsamer'),('batch','Batch-API','bis 50 % günstiger, Ergebnis in 24 h')] %}<label class="fopt"><input type="checkbox" name="tier" value="{{ k }}" {{ 'checked' if k in f_tier }} data-autosubmit> <span>{{ l }}<span class="xs mut fsub">{{ h }}</span></span></label>{% endfor %}
+        </div>
+      </details>
+      {% endif %}
+      <details class="fsec" {{ 'open' if tps_min or latmax }}>
+        <summary>{{ icon('zap') }} Geschwindigkeit <span class="mut" title="Gemessen aus echten Requests der letzten 24 h">{{ icon('info','s14') }}</span><span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body fgrid">
+          <label class="flab" for="tpsmin">Durchsatz mindestens</label>
+          <select id="tpsmin" name="tps" data-autosubmit><option value="">beliebig</option>{% for v in [20,50,100,200] %}<option value="{{ v }}" {{ 'selected' if tps_min == v }}>≥ {{ v }} tok/s</option>{% endfor %}</select>
+          <label class="flab" for="latmax">Latenz höchstens</label>
+          <select id="latmax" name="latmax" data-autosubmit><option value="">beliebig</option>{% for v in [0.5, 1, 2, 5] %}<option value="{{ v }}" {{ 'selected' if latmax == v }}>≤ {{ '%g'|format(v)|replace('.', ',') }} s</option>{% endfor %}</select>
+        </div>
+      </details>
+      <details class="fsec" {{ 'open' if age }}>
+        <summary>{{ icon('tag') }} Veröffentlicht <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for v, l in [(0,'egal'),(30,'letzte 30 Tage'),(90,'letzte 3 Monate'),(365,'letztes Jahr')] %}<label class="fopt"><input type="radio" name="age" value="{{ v or '' }}" {{ 'checked' if (age or 0) == v }} data-autosubmit> {{ l }}</label>{% endfor %}
+        </div>
+      </details>
+      <details class="fsec" {{ 'open' if f_prov }}>
+        <summary>{{ icon('server') }} Provider <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for p, c in providers %}<label class="fopt"><input type="checkbox" name="provider" value="{{ p }}" {{ 'checked' if p in f_prov }} data-autosubmit> {{ p }}<span class="c">{{ c }}</span></label>{% endfor %}
+        </div>
+      </details>
+      <details class="fsec" {{ 'open' if f_auth }}>
+        <summary>{{ icon('building') }} Modell-Autoren <span class="chev">{{ icon('chev','s14') }}</span></summary>
+        <div class="body">
+          {% for a, c in authors %}<label class="fopt"><input type="checkbox" name="author" value="{{ a }}" {{ 'checked' if a in f_auth }} data-autosubmit> {{ alogo(a, 16) }} {{ a }}<span class="c">{{ c }}</span></label>{% endfor %}
+        </div>
+      </details>
+      {% if active %}<a class="btn sm" href="/models" style="margin-top:12px">Filter zurücksetzen ({{ active }})</a>{% endif %}
+    </form>
+  </aside>
+
+  <main id="main" class="fmain">
+    <div class="row between" style="margin-bottom:16px">
+      <h1>Modelle</h1>
+      <div class="row"><a class="btn" href="/compare">{{ icon('columns') }} Vergleichen</a><a class="btn" href="/rankings">{{ icon('trophy','s14') }} Rankings</a></div>
+    </div>
+    <form class="toolbar" method="get" action="/models">
+      {% for k, v in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <input type="hidden" name="view" value="{{ view }}">
+      <div class="with-icon grow" style="min-width:220px;max-width:440px">{{ icon('search','s14') }}
+        <label class="sr" for="msearch">Modelle filtern</label>
+        <input id="msearch" {{ "data-focus-end" if q }} name="q" value="{{ q }}" placeholder="Modelle suchen…" autocomplete="off" data-autosubmit-debounce></div>
+      <div class="with-icon" style="width:310px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">Sortierung</label>
+        <select id="sortsel" name="sort" data-autosubmit style="padding-left:34px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <label class="btn" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} Angepinnt</label>
+      <span class="grow"></span>
+      <div class="seg" role="group" aria-label="Ansicht">
+        <button name="view" value="list" class="{{ 'on' if view != 'table' }}">{{ icon('list','s14') }} Liste</button>
+        <button name="view" value="table" class="{{ 'on' if view == 'table' }}">{{ icon('grid','s14') }} Tabelle</button>
+      </div>
+    </form>
+
+    {% if kind in ('chat', 'all') %}
+    <div class="presets" role="group" aria-label="Schnellwahl">
+      {% for k, l, extra in presets %}{% set on = sort == k and (not extra or pareto) %}<a class="preset {{ 'on' if on }}" href="{{ qstr({'q': q, 'view': view, 'kind': kind}, sort=k, **extra) }}">{{ l }}</a>{% endfor %}
+    </div>
+    {% if pareto or sort in ('value', 'value_eff', 'intel', 'task_cost') or aa_min is not none %}
+    <p class="small fg2 eff-note">{{ icon('info','s14') }}<span>{% if pareto or sort == 'value' %}<b>Effizienteste</b> = kein anderes Modell ist klüger <i>und</i> pro Task günstiger. Grundlage sind AA-Index und Kosten pro Task von Artificial Analysis; die Task-Kosten berücksichtigen auch, wie viele Tokens ein Modell verbraucht (Reasoning-Modelle denken länger). Sortiert nach AA-Punkten pro $ Task-Kosten.{% elif sort == 'value_eff' %}<b>AA-Punkte pro $ Effektivpreis</b> nutzt den echten Preis hier bei {{ site }}, ignoriert aber, dass manche Modelle viel mehr Tokens pro Aufgabe verbrauchen.{% else %}Intelligenz-Werte von Artificial Analysis.{% endif %} Werte gibt es für {{ n_aa }} von {{ total }} Modellen, die übrigen stehen hinten.</span></p>
+    {% endif %}
+    {% if chips %}
+    <div class="fchips" aria-label="Aktive Filter">{% for t, href in chips %}<a class="fchip" href="{{ href }}" title="Filter entfernen">{{ t }} {{ icon('x','s14') }}</a>{% endfor %}{% if chips|length > 1 %}<a class="link small" href="/models{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}) if q or sort != 'popular' or view != 'list' or kind != 'chat' else '' }}">Alle entfernen</a>{% endif %}</div>
+    {% endif %}
+    {% endif %}
+    {% set tot_tab = (tabs|selectattr(0, 'equalto', 'all')|list)[0][2] if tabs else 0 %}
+    {% set vis_tabs = tabs|rejectattr(2, 'equalto', 0)|list %}
+    {% set vis_tabs = vis_tabs|selectattr(0, 'equalto', 'all')|list + vis_tabs|rejectattr(0, 'equalto', 'all')|rejectattr(2, 'equalto', tot_tab)|list if tab == 'all' else vis_tabs %}
+    {% if vis_tabs|length > 1 %}
+    <nav class="tabs" style="margin-top:16px" aria-label="Eingabe">
+      {% for k, l, c in vis_tabs %}<a href="{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}, tab=k) }}" class="{{ 'on' if tab == k }}">{{ icon({'all':'layers','text':'text','image':'image','file':'file','audio':'audio','video':'image'}[k],'s14') }} {{ 'Alle Eingaben' if k == 'all' else l }} <span class="cnt">{{ c }}</span></a>{% endfor %}
+    </nav>
+    {% endif %}
+    <p class="small mut" style="margin:12px 0 0">{{ rows|length }} von {{ total }} Modellen{% if q %} für „{{ q }}“{% endif %}{% if kind in ('image', 'video', 'speech', 'transcription', 'rerank') %} · Preise vom günstigsten Anbieter pro Einheit (Bild, Sekunde, Zeichen …) · Requests = letzte 7 Tage{% else %} · Preise pro 1 Mio. Tokens beim bevorzugten Provider, Effektiv = typischer Request inkl. Cache · Tokens = letzte 7 Tage{% endif %}{% if rows|selectattr('aa')|list %} · AA-Index: <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a>{% endif %}</p>
+
+    {% if view == 'table' %}
+    <div class="tbl-card tbl" style="margin-top:12px"><table class="mtable">
+      {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr">{{ '↓' if k in ('intel','value','value_eff','context','max_out','throughput','price_high','popular','newest') else '↑' }}</span>{% endif %}</a></th>{% endmacro %}
+      <thead><tr>{{ sh('popular', 'Modell', '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', 'Effektiv $/M') }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', 'Effizienz') }}{{ sh('context', 'Kontext') }}{{ sh('throughput', 'Durchsatz') }}{{ sh('latency', 'Latenz') }}</tr></thead>
+      <tbody>{% for r in rows %}<tr data-href="/{{ r.slug }}" style="cursor:pointer">
+        <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div style="min-width:0"><a class="ell" href="/{{ r.slug }}" style="font-weight:500" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div></div></div></td>
+        {% if r.media_unit is defined %}<td class="num r" colspan="2">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">nach Verbrauch</span>{% endif %}</td><td class="num r">–</td>
+        {% else %}<td class="num r">{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r">{{ r.price_out|pm }}</td>{% endif %}
+        <td class="num r"><b>{{ r.eff|round(4)|price if r.eff is not none else '–' }}</b></td>
+        <td class="num r">{{ '%.1f'|format(r.aa) if r.aa is not none else '–' }}{% if r.slug in front %} <span class="pill ok xs" title="Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger">effizient</span>{% endif %}</td>
+        <td class="num r">{{ '$%.2f'|format(r.aa_cost) if r.aa_cost else '–' }}</td>
+        <td class="num r" title="AA-Index-Punkte pro $ Task-Kosten">{{ '%.0f'|format(r.value) if r.value else '–' }}</td>
+        <td class="num r">{{ r.ctx|ctxs if r.media_unit is not defined else '–' }}</td>
+        <td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.latency|ms }}</td></tr>
+      {% else %}<tr><td colspan="10" class="empty">Keine Modelle gefunden.</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}
+    <div style="margin-top:12px">
+      {% for r in rows %}{{ modelcard(r) }}{% else %}
+      <div class="card empty" style="margin-top:8px">Keine Modelle gefunden.{% if active or q %} <a class="link" href="/models">Filter zurücksetzen</a>{% endif %}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </main>
+</div>
+{% endblock %}

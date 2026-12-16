@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ 'App verbinden' if not error else 'Verbindung nicht möglich' }} · {{ site }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ asset('ext/api_extra.css') }}">
+<div class="oax">
+  {% if error %}
+  <div class="card pad oax-card">
+    <h1>Verbindung nicht möglich</h1>
+    <div class="flash bad" role="alert">{{ error }}</div>
+    <p class="fg2 small">Die App hat einen fehlerhaften Anmelde-Link geöffnet. Melde das am besten dem Entwickler der App –
+      bei dir ist alles in Ordnung, es wurde kein Key erstellt.</p>
+    <a class="btn" href="/">Zur Startseite</a>
+  </div>
+  {% else %}
+  <form method="post" action="/auth" class="card pad oax-card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="callback_url" value="{{ callback }}">
+    <input type="hidden" name="code_challenge" value="{{ challenge }}">
+    <input type="hidden" name="code_challenge_method" value="{{ method }}">
+    <div class="xs mut oax-k">App verbinden</div>
+    <div class="oax-host">{{ host }}</div>
+    <p class="fg2">möchte Zugriff auf deinen {{ site }}-Account – die App <b>bekommt einen eigenen API-Key für deinen Account</b>
+      und kann damit Modelle auf deine Rechnung nutzen.</p>
+    <table class="kv oax-kv">
+      <tr><td class="fg2">Key-Name</td><td><code>App: {{ host }}</code></td></tr>
+      <tr><td class="fg2">Zurück zu</td><td class="mono small oax-url">{{ callback }}</td></tr>
+      <tr><td class="fg2">Account</td><td>{{ me.email }}</td></tr>
+      <tr><td class="fg2">Absicherung</td><td>{% if pkce %}<span class="pill ok">PKCE {{ method }}</span>{% else %}<span class="pill warn">ohne PKCE</span>{% endif %}</td></tr>
+    </table>
+    {% if local %}<div class="flash info small">Das ist eine <b>lokale App</b> auf deinem Rechner ({{ host }}).</div>{% endif %}
+    {% if foreign %}<div class="flash warn small" role="alert"><b>Unbekannte App:</b> „{{ host }}“ ist nicht als vertrauenswürdig registriert. Erlauben gibt dieser App einen eigenen API-Key für deinen Account (Standard-Limit 10 $). Nur fortfahren, wenn du die App selbst gestartet hast.</div>{% endif %}
+    <label for="oax-limit">Ausgabenlimit für diesen Key ($, optional)</label>
+    <input id="oax-limit" name="limit" inputmode="decimal" placeholder="kein Limit" maxlength="12">
+    <p class="xs mut">Den Key siehst und widerrufst du jederzeit unter <a class="link" href="/settings/keys">Einstellungen → API-Keys</a>.</p>
+    <div class="row oax-btns">
+      <a class="btn ghost" href="/">Abbrechen</a>
+      <button class="btn pri" type="submit">Erlauben</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+# Laufzeitdaten und Secrets – nie ins Repo
+data/
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+# Python / Tests
+__pycache__/
+*.pyc
+.pytest_cache/
+/target/
+.build*.log
+.build.log
+.test*.log
+.clippy.log
+.test-*.log
+.loop15.*

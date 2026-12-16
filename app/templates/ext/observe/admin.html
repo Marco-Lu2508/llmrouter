@@ -1,0 +1,130 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Monitoring & Logging{% endblock %}
+{% block admincontent %}
+<p class="mut small" style="margin-top:0">Prometheus-Metriken zum Abholen und Export jedes Requests an Webhook, Langfuse oder OpenTelemetry. Exportiert werden nur <b>Metadaten</b> (Modell, Provider, Tokens, Kosten, Zeiten, Status, Routing-Grund) – keine Prompts oder Antworten. Ohne aktives Ziel entsteht kein Aufwand. <a class="link" href="/docs#monitoring">Doku</a></p>
+<div class="legend-row" style="margin-bottom:4px"><a class="link" href="#metrics">Prometheus</a><a class="link" href="#status">Status</a><a class="link" href="#webhook">Webhook</a><a class="link" href="#langfuse">Langfuse</a><a class="link" href="#otel">OpenTelemetry</a><a class="link" href="#privacy">Datenschutz</a></div>
+
+<h2 id="metrics">Prometheus <span class="pill {{ 'ok' if metrics_on else '' }}" style="margin-left:6px">{{ 'aktiv' if metrics_on else 'aus' }}</span></h2>
+<div class="card pad">
+  {% if new_token %}
+  <div class="flash ok" role="status">Neuer Token – wird nur jetzt angezeigt. Der alte Token ist ab sofort ungültig.</div>
+  <div class="codebox" style="margin-bottom:14px"><button class="cp" type="button" data-copy="#obs-token">Kopieren</button><pre><code id="obs-token">{{ new_token }}</code></pre></div>
+  {% endif %}
+  <div class="kvgrid" style="margin-bottom:14px">
+    <div class="k">Endpoint</div><div><code>GET {{ base }}/metrics</code></div>
+    <div class="k">Token</div><div>{% if metrics_on %}<code>{{ token_hint }}</code> <span class="xs mut">(gespeichert nur als Hash)</span>{% else %}<span class="mut">keiner – /metrics antwortet mit 404</span>{% endif %}</div>
+    <div class="k">Format</div><div class="small">Prometheus-Text 0.0.4, Ergebnis 12 s gecacht, Header <code>Authorization: Bearer &lt;Token&gt;</code></div>
+  </div>
+  <div class="row wrap" style="gap:8px">
+    <form method="post" action="/admin/observability/token" {% if metrics_on %}data-confirm="Neuen Token erzeugen? Der alte wird sofort ungültig – Prometheus muss den neuen bekommen."{% endif %}>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="new">
+      <button class="btn pri" type="submit">{{ icon('key') }} {{ 'Token rotieren' if metrics_on else 'Token erzeugen' }}</button>
+    </form>
+    {% if metrics_on %}
+    <form method="post" action="/admin/observability/token" data-confirm="Token löschen? /metrics ist danach abgeschaltet.">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">
+      <button class="btn danger" type="submit">Token löschen</button>
+    </form>
+    {% endif %}
+  </div>
+  <form method="post" action="/admin/observability/token" class="row wrap" style="gap:8px;margin-top:16px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="topn">
+    <label for="obs-topn" class="small" style="margin:0">Modelle mit eigenem Label (Top-N)</label>
+    <input id="obs-topn" name="top_n" type="number" min="1" max="200" value="{{ top_n }}" style="width:90px">
+    <button class="btn" type="submit">Speichern</button>
+    <span class="xs mut">Die {{ top_n }} meistgenutzten Modelle bekommen ein eigenes Label, der Rest heißt <code>model="other"</code> (Provider ab Platz 30 ebenso).</span>
+  </form>
+
+  <div class="row between" style="margin-top:18px"><b class="small">Prometheus <code>scrape_config</code></b></div>
+  <div class="codebox" style="margin-top:6px"><button class="cp" type="button" data-copy="#obs-scrape">Kopieren</button><pre><code id="obs-scrape">{{ scrape }}</code></pre></div>
+  {% if not new_token %}<p class="xs mut" style="margin:6px 0 0">Der Token steht nicht im Klartext auf dem Server – in die Datei <code>credentials_file</code> schreiben oder nach dem Erzeugen/Rotieren direkt die angezeigte Konfiguration kopieren.</p>{% endif %}
+  <div class="row wrap" style="gap:8px;margin-top:14px">
+    <a class="btn" href="/admin/observability/grafana.json" download>{{ icon('pie') }} Grafana-Dashboard herunterladen</a>
+    <span class="xs mut">Grafana → Dashboards → Import; Datenquelle wird als Variable gewählt.</span>
+  </div>
+</div>
+
+<h2 id="status">Export-Status</h2>
+<div class="tbl-card tbl"><table>
+  <thead><tr><th>Ziel</th><th>Status</th><th class="num">Gesendet</th><th class="num">Fehler</th><th class="num">Verworfen</th><th class="num">Warteschlange</th><th>Letzter Erfolg</th><th>Letzter Fehler</th></tr></thead>
+  <tbody id="obs-status">
+  {% for n in ['webhook', 'langfuse', 'otel'] %}{% set t = st[n] %}
+  <tr data-obs-target="{{ n }}">
+    <td><a class="link" href="#{{ n }}">{{ labels[n] }}</a></td>
+    <td data-f="on">{% if t.on %}<span class="pill ok">an</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+    <td class="num" data-f="sent">{{ t.sent }}</td>
+    <td class="num" data-f="failed">{{ t.failed }}</td>
+    <td class="num" data-f="dropped">{{ t.dropped }}</td>
+    <td class="num" data-f="queue">{{ t.queue }}</td>
+    <td class="small" data-f="last_ok_ts">{% if t.last_ok_ts %}<time data-localtime="{{ '%d'|format(t.last_ok_ts) }}" data-fmt="short">{{ t.last_ok_ts|date }}</time>{% else %}–{% endif %}</td>
+    <td class="small" data-f="last_error" style="max-width:320px;overflow-wrap:anywhere">{% if t.last_error %}<span style="color:var(--bad)">{{ t.last_error }}</span>{% if t.last_error_ts %} <span class="xs mut">(<time data-localtime="{{ '%d'|format(t.last_error_ts) }}" data-fmt="short">{{ t.last_error_ts|date }}</time>)</span>{% endif %}{% else %}–{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="xs mut" style="margin-top:6px">Zähler seit Prozessstart. Fehlversuche (Netzfehler, 408/429/5xx) werden mit Backoff bis zu 6× wiederholt; je Ziel max. {{ queue_max|int }} wartende Ereignisse, darüber wird verworfen und gezählt. Aktualisiert sich alle 5 s.</p>
+
+<h2 id="webhook">Webhook</h2>
+<div class="card pad">
+  <form method="post" action="/admin/observability/target/webhook">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="chk" style="margin-bottom:12px"><input type="checkbox" name="on" value="1" {{ 'checked' if wh.on }}> Webhook aktiv</label>
+    <div class="fields">
+      <div style="grid-column:1/-1"><label for="wh-url">URL (POST, JSON)</label><input id="wh-url" name="url" value="{{ wh.url }}" placeholder="https://example.org/hooks/llmrouter" autocomplete="off"></div>
+      <div style="grid-column:span 2"><label for="wh-sec">HMAC-Secret (optional) {% if wh.secret_hint %}<span class="pill ok">hinterlegt {{ wh.secret_hint }}</span>{% endif %}</label><input id="wh-sec" name="secret" type="password" autocomplete="new-password" placeholder="{{ 'leer lassen = behalten' if wh.secret_hint else 'z. B. 32 zufällige Zeichen' }}"></div>
+    </div>
+    {% if wh.secret_hint %}<label class="chk" style="margin-top:10px"><input type="checkbox" name="clear_secret" value="1"> Secret entfernen (ohne Signatur senden)</label>{% endif %}
+    <p class="xs mut">Ein POST mit JSON pro Request. Mit Secret trägt der Header <code>X-LLMRouter-Signature</code> die HMAC-SHA256-Signatur des rohen Bodys (<code style="white-space:nowrap">sha256=&lt;hex&gt;</code>). Format und Prüfung: <a class="link" href="/docs#monitoring">Doku</a>.</p>
+    <div class="row" style="gap:8px"><button class="btn pri" type="submit">Speichern</button><button class="btn" type="submit" form="obs-test-webhook">{{ icon('send') }} Test senden</button></div>
+  </form>
+  <form id="obs-test-webhook" method="post" action="/admin/observability/test/webhook"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+
+<h2 id="langfuse">Langfuse</h2>
+<div class="card pad">
+  <form method="post" action="/admin/observability/target/langfuse">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="chk" style="margin-bottom:12px"><input type="checkbox" name="on" value="1" {{ 'checked' if lf.on }}> Langfuse aktiv</label>
+    <div class="fields">
+      <div><label for="lf-host">Host</label><input id="lf-host" name="host" value="{{ lf.host }}" placeholder="https://cloud.langfuse.com" autocomplete="off"></div>
+      <div><label for="lf-pk">Public Key</label><input id="lf-pk" name="public_key" value="{{ lf.public_key }}" placeholder="pk-lf-…" autocomplete="off"></div>
+      <div><label for="lf-sk">Secret Key {% if lf.secret_hint %}<span class="pill ok">hinterlegt {{ lf.secret_hint }}</span>{% endif %}</label><input id="lf-sk" name="secret_key" type="password" autocomplete="new-password" placeholder="{{ 'leer lassen = behalten' if lf.secret_hint else 'sk-lf-…' }}"></div>
+      <div style="grid-column:span 2"><label for="lf-mode">Schnittstelle</label><select id="lf-mode" name="mode">
+        <option value="otel" {{ 'selected' if lf.mode != 'legacy' }}>OpenTelemetry (empfohlen, v4/Cloud)</option>
+        <option value="legacy" {{ 'selected' if lf.mode == 'legacy' }}>Legacy-Ingestion (self-hosted v3)</option></select></div>
+      <div><label for="lf-env">Environment (optional)</label><input id="lf-env" name="env" value="{{ lf.env }}" placeholder="production" maxlength="40"></div>
+    </div>
+    {% if lf.secret_hint %}<label class="chk" style="margin-top:10px"><input type="checkbox" name="clear_secret" value="1"> Secret Key entfernen</label>{% endif %}
+    <p class="xs mut">Je Request eine Generation mit Modell, Usage inkl. Cache, Kosten, Zeiten (inkl. erstes Token), Level ERROR bei Status ≥ 400 und Metadaten (Provider, Routing-Grund, App, Tier, Generation-ID). Die Legacy-Ingestion-API nimmt Langfuse Cloud seit dem 16.11.2026 nicht mehr an – nur für ältere self-hosted Instanzen.</p>
+    <div class="row" style="gap:8px"><button class="btn pri" type="submit">Speichern</button><button class="btn" type="submit" form="obs-test-langfuse">{{ icon('send') }} Test senden</button></div>
+  </form>
+  <form id="obs-test-langfuse" method="post" action="/admin/observability/test/langfuse"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+
+<h2 id="otel">OpenTelemetry (OTLP/HTTP JSON)</h2>
+<div class="card pad">
+  <form method="post" action="/admin/observability/target/otel">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="chk" style="margin-bottom:12px"><input type="checkbox" name="on" value="1" {{ 'checked' if ot.on }}> OpenTelemetry aktiv</label>
+    <div class="fields">
+      <div style="grid-column:span 2"><label for="ot-ep">Endpoint (ohne <code>/v1/traces</code>)</label><input id="ot-ep" name="endpoint" value="{{ ot.endpoint }}" placeholder="http://otel-collector:4318" autocomplete="off"></div>
+      <div><label for="ot-svc">service.name</label><input id="ot-svc" name="service" value="{{ ot.service }}" placeholder="llmrouter" maxlength="60"></div>
+      <div style="grid-column:1/-1"><label for="ot-h">Header (optional, je Zeile <code>Name: Wert</code>)</label><textarea id="ot-h" name="headers" rows="3" autocomplete="off" placeholder="{{ 'leer lassen = behalten' if ot.header_names else 'Authorization: Bearer …' }}"></textarea>
+        {% if ot.header_names %}<div class="xs mut" style="margin-top:4px">Hinterlegt (verschlüsselt): {% for h in ot.header_names %}<code>{{ h }}: {{ ot.header_hints[h] }}</code>{{ ', ' if not loop.last }}{% endfor %} – neue Eingabe ersetzt alle.</div>{% endif %}</div>
+    </div>
+    {% if ot.header_names %}<label class="chk" style="margin-top:10px"><input type="checkbox" name="clear_headers" value="1"> Header entfernen</label>{% endif %}
+    <p class="xs mut">Ein Span pro Request an <code>{endpoint}/v1/traces</code> nach den OpenTelemetry-GenAI-Konventionen (Modell, Provider, Tokens, Status) plus Kosten und Routing-Grund als <code>llmrouter.*</code>. Attributliste: <a class="link" href="/docs#monitoring">Doku</a>.</p>
+    <div class="row" style="gap:8px"><button class="btn pri" type="submit">Speichern</button><button class="btn" type="submit" form="obs-test-otel">{{ icon('send') }} Test senden</button></div>
+  </form>
+  <form id="obs-test-otel" method="post" action="/admin/observability/test/otel"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+
+<h2 id="privacy">Datenschutz</h2>
+<form method="post" action="/admin/observability/target/privacy" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="chk"><input type="checkbox" name="send_email" value="1" {{ 'checked' if send_email }}> E-Mail-Adresse statt Nutzer-ID an die Ziele senden</label>
+  <p class="xs mut">Standard: nur die numerische Nutzer-ID. Prometheus bekommt nie E-Mails (laufende Requests je <code>user</code>-ID). Der „Test senden“-Knopf schickt ein synthetisches Ereignis (Modell <code>{{ brand_slug() }}/test</code>, 0 $) – es wird kein Modell aufgerufen.</p>
+  <button class="btn" type="submit">Speichern</button>
+</form>
+<script src="{{ asset('ext/observe.js') }}" defer></script>
+{% endblock %}

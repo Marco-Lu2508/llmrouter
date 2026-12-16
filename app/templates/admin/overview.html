@@ -1,0 +1,50 @@
+{% extends "admin/_layout.html" %}
+{% from "_macros.html" import statuspill %}
+{% block atitle %}Übersicht{% endblock %}
+{% block admincontent %}
+<div class="grid g4">
+  <div class="card stat"><div class="k">Requests {{ st.month|month }}</div><div class="v">{{ st.requests|int }}</div></div>
+  <div class="card stat"><div class="k">Tokens</div><div class="v">{{ st.tokens|short }}</div></div>
+  <div class="card stat"><div class="k">Verbrauch (API-Preise)</div><div class="v">{{ st.cost|cost }}</div></div>
+  <div class="card stat"><div class="k">Bezahlt für {{ st.bill_month|month }}</div><div class="v">{{ st.received|fee }}</div><div class="small mut">noch offen: {{ (st.expected - st.received if st.expected > st.received else 0)|fee }}</div></div>
+</div>
+<div class="grid g4" style="margin-top:14px">
+  <div class="card stat"><div class="k">Requests 24 h</div><div class="v">{{ st.req24|int }}</div><div class="small">{% if st.err24 %}<a class="badc" href="/admin/logs?errors=1">{{ st.err24 }} Fehler{% if st.req24 %} ({{ '%.1f'|format(st.err24 / st.req24 * 100)|replace('.', ',') }} %){% endif %}</a>{% else %}<span class="mut">keine Fehler</span>{% endif %}{% if st.retry24 %} <span class="mut" title="Anbieter lehnte ab, ein anderer hat den Request dann erledigt – der Nutzer hat davon nichts gemerkt">· {{ st.retry24 }} Fallbacks</span>{% endif %}</div></div>
+  <div class="card stat"><div class="k">Nutzer</div><div class="v">{{ st.users }}</div></div>
+  <div class="card stat"><div class="k">Provider</div><div class="v">{{ st.providers }}</div></div>
+  <div class="card stat"><div class="k">Modelle</div><div class="v">{{ st.models }}</div></div>
+</div>
+
+{% if secret_weak %}<div class="flash bad" style="margin-top:14px"><b>Master-Secret schwach:</b> Das <code>LR_SECRET_KEY</code> hat nur wenige verschiedene Zeichen. Bitte ein starkes Zufalls-Secret setzen (z. B. <code>openssl rand -base64 48</code>) und neu starten – danach sind alle Provider-Keys neu zu hinterlegen.</div>{% endif %}
+{% if acct %}<div class="flash bad" style="margin-top:14px"><b>Provider-Konto prüfen:</b>
+  {% for a in acct %}<div style="margin-top:4px">{{ a.provider }}{% if a.via %} (über {{ a.via }}){% endif %} – {{ a.why }} · {{ a.n }}× HTTP {{ a.status }}, zuletzt <time data-localtime="{{ '%d'|format(a.last) }}" data-fmt="short">{{ a.last|date }}</time> · Requests laufen solange über andere Provider</div>{% endfor %}</div>{% endif %}
+{% if gaps and gaps.open %}<details class="card pad" style="margin-top:14px"><summary><b>Provider-Abgleich:</b> {{ gaps.open|length }} Modell{{ 'e' if gaps.open|length != 1 }} beim Anbieter, aber nicht automatisch übernommen <span class="small mut">· geprüft <time data-localtime="{{ '%d'|format(gaps.ts) }}" data-fmt="short">{{ gaps.ts|date }}</time></span></summary>
+  <div class="tbl" style="margin-top:8px"><table><thead><tr><th>Provider</th><th>Modell beim Anbieter</th><th>bei uns</th><th>Grund</th></tr></thead><tbody>
+  {% for g in gaps.open %}<tr><td>{{ g.provider }}</td><td class="mono">{{ g.upstream }}</td><td class="mono">{{ g.model or '–' }}</td><td class="small">{{ g.why }}</td></tr>{% endfor %}
+  </tbody></table></div><div class="small mut" style="margin-top:6px">Neue Modelle mit offiziellem Preis legt der tägliche Abgleich selbst an; eingestellte Modelle schaltet er ab.</div></details>{% endif %}
+{% if not st.providers %}<div class="flash warn" style="margin-top:14px">Noch kein Provider. <a class="link" href="/admin/providers"><b>Jetzt OpenAI/Anthropic-Key eintragen →</b></a></div>{% endif %}
+
+<div class="card pad" style="margin-top:14px"><div class="row between"><b>Letzte 30 Tage</b><span class="small mut">Requests pro Tag</span></div>
+  <div class="bars" id="ovbars" style="margin-top:10px;height:140px"></div><div class="axis"><span>{{ series[0].day[8:10] }}.{{ series[0].day[5:7] }}.</span><span>heute</span></div></div>
+<script type="application/json" id="overview-data">{{ series|tojson }}</script>
+
+<div class="card pad" style="margin-top:14px">
+  <div class="row between"><b><span class="dot live" id="ld" hidden></span> Live</b><span class="small mut">alle laufenden Generierungen</span></div>
+  <div id="lsum" class="row wrap small lsum" hidden aria-live="polite"></div>
+  <div class="tbl"><table><thead><tr><th>Status</th><th>Nutzer</th><th>Modell</th><th>Provider</th><th class="num">Tokens</th><th class="num">tok/s</th><th class="num">TTFT</th></tr></thead>
+  <tbody id="lr"><tr><td colspan="7" class="mut">–</td></tr></tbody></table></div>
+</div>
+
+<div class="grid g3" style="margin-top:14px">
+  <div class="card pad"><div class="row between"><b>Offene Rechnungen</b><a class="link small" href="/admin/payments">alle →</a></div>
+    <table><tbody>{% for o in unpaid %}<tr><td><a class="link" href="/admin/users/{{ o.u.id }}">{{ o.u.name or o.u.email }}</a><div class="xs mut">{{ o.month|month }}</div></td><td class="num">{{ o.bill.total|fee }}</td>
+      <td class="num"><form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ o.u.id }}"><input type="hidden" name="month" value="{{ o.month }}"><input type="hidden" name="back" value="/admin"><button class="btn pri sm" type="submit" data-confirm="{{ o.u.name or o.u.email }}: {{ o.month|month }} ({{ o.bill.total|fee }}) bezahlt?">Bezahlt</button></form></td></tr>
+    {% else %}<tr><td class="mut">Nichts offen ✓</td></tr>{% endfor %}</tbody></table></div>
+  <div class="card pad"><b>Top-Nutzer</b><table><thead><tr><th>Nutzer</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+    {% for r in top %}<tr><td><a class="link" href="/admin/users/{{ r.id }}">{{ r.name or r.email }}</a></td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
+  <div class="card pad"><b>Provider-Gesundheit (24 h)</b><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Provider</th><th class="num">Req</th><th class="num">Uptime</th><th class="num">tok/s</th></tr></thead><tbody>
+    {% for h in health %}<tr><td><span class="dot {{ 'ok' if h.uptime is none or h.uptime > 0.95 else ('warn' if h.uptime > 0.8 else 'bad') }}"></span> {{ h.p.label or h.p.name }}</td><td class="num">{{ h.n }}</td><td class="num">{{ h.uptime|pct }}</td><td class="num">{{ h.tps|tps }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div></div>
+</div>
+<div class="card pad" style="margin-top:14px"><b>Top-Modelle {{ st.month|month }}</b><table><thead><tr><th>Modell</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+  {% for r in tmodels %}<tr><td><a class="u mono small" href="/{{ r.model }}">{{ r.model }}</a></td><td class="num">{{ r.n|int }}</td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

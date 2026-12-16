@@ -1,0 +1,43 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}Credits{% endblock %}
+{% block settings %}
+<h1>Credits</h1>
+<p class="lead">{% if internal %}Abrechnung über Kostenstelle: Es gibt keine Rechnung und keine Zahlung – dein Verbrauch zählt für das Budget deiner Abteilung.{% elif post %}Du zahlst am Monatsende, was du verbraucht hast – zu den API-Preisen, in € umgerechnet{% if bills[now_month].vat_pct %}, plus {{ ('%g'|format(bills[now_month].vat_pct)).replace('.', ',') }} % MwSt{% endif %}{% if me.monthly_fee %}, plus {{ me.monthly_fee|fee }} Monatsbeitrag{% endif %}.{% else %}Dein Zugang läuft über eine monatliche Freigabe durch den Admin – kein Prepaid-Guthaben.{% endif %}</p>
+<div id="sw-credits" data-swap>
+<div class="grid g3" style="margin-top:18px">
+  <div class="card stat big"><div class="k">Status</div><div class="v">{% if ok %}<span class="pill ok" style="font-size:13px;height:26px">aktiv</span>{% else %}<span class="pill bad" style="font-size:13px;height:26px">gesperrt</span>{% endif %}</div><div class="xs mut" style="margin-top:4px">{{ why }}</div></div>
+  <div class="card stat big"><div class="k">Verbrauch {{ now_month|month }}</div><div class="v">{{ usage.cost|usd }}</div><div class="xs mut">{{ usage.tokens|tok }} Tokens · {{ usage.requests }} Requests{% if usage.cache_hit is not none %} · Cache-Hit {{ usage.cache_hit|pct }}{% endif %}</div></div>
+  <div class="card stat big"><div class="k">{% if internal %}Abteilung{% elif post %}{{ 'Rechnung ' ~ (now_month|month) ~ ' bisher' }}{% else %}Monatsbeitrag{% endif %}</div><div class="v">{% if internal %}{{ dept.name if dept else '–' }}{% elif post %}{{ bills[now_month].total|fee }}{% else %}{{ me.monthly_fee|fee }}{% endif %}</div>{% if internal %}<div class="xs mut">{{ dept_budget.dept.name if dept_budget else 'kein Abteilungsbudget' }}{% if dept_budget and dept_budget.limit_cost %} · Budget {{ dept_budget.limit_cost|usd }}/Monat{% endif %}{% if dept_budget and dept_budget.limit_tokens %} · {{ dept_budget.limit_tokens|tok }} Tokens{% endif %}</div>{% else %}{% if post and bills[now_month].vat %}<div class="xs mut">inkl. {{ bills[now_month].vat|fee }} MwSt</div>{% endif %}<div class="xs mut">{% if me.monthly_cost_limit %}Limit {{ me.monthly_cost_limit|usd }}/Monat{% elif me.monthly_token_limit %}Limit {{ me.monthly_token_limit|tok }} Tokens{% else %}kein Limit{% endif %}</div>{% endif %}</div>
+</div>
+{% if internal and dept_budget %}
+<div class="card pad" style="margin-top:12px"><div class="row between small"><span>Abteilungsbudget {{ dept_budget.dept.name }} · {{ now_month|month }}</span><span class="num">{% if dept_budget.limit_cost %}{{ dept_budget.cost|usd }} / {{ dept_budget.limit_cost|usd }}{% else %}{{ dept_budget.tokens|tok }} / {{ dept_budget.limit_tokens|tok }}{% endif %}</span></div>
+  <div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, dept_budget.pct]|min }}%;background:{{ '#dc2626' if dept_budget.pct >= 100 else ('#f59e0b' if dept_budget.pct >= dept_budget.warn_pct else 'var(--acc)') }}"></div></div>
+  <div class="xs mut" style="margin-top:4px">{{ '%.0f'|format(dept_budget.pct) }} % ausgeschöpft{% if dept.cost_center %} · Kostenstelle {{ dept.cost_center }}{% endif %}</div></div>
+{% endif %}
+{% if me.monthly_cost_limit %}
+<div class="card pad" style="margin-top:12px"><div class="row between small"><span>Kosten-Limit</span><span class="num">{{ usage.cost|usd }} / {{ me.monthly_cost_limit|usd }}</span></div>
+  <div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, (usage.cost / me.monthly_cost_limit * 100)]|min }}%;background:var(--acc)"></div></div></div>
+{% endif %}
+{% if not internal %}
+<h2 style="margin-top:28px">{{ 'Rechnungen' if post else 'Freigaben' }}</h2>
+{% if post %}
+{% if open_months %}<div class="flash warn" style="margin-top:10px">Offen: {% for m in open_months %}<b>{{ m|month }} ({{ bills[m].total|fee if m in bills else '' }})</b>{{ ', ' if not loop.last }}{% endfor %} – bitte beim Admin bezahlen.</div>{% endif %}
+<div class="tbl-card tbl" style="margin-top:10px"><table><thead><tr><th>Monat</th><th class="r">Verbrauch</th><th class="r">Netto</th><th class="r">MwSt</th>{% if me.monthly_fee %}<th class="r">Beitrag</th>{% endif %}<th class="r">Betrag</th><th>Status</th></tr></thead><tbody>
+  {% for m in months|reverse %}{% set b = bills[m] %}{% if b.total > 0 or m in paid or m == now_month %}<tr><td>{{ m|month }}</td><td class="num r">{{ b.usd|usd }}</td><td class="num r">{{ b.net|fee }}</td>
+    <td class="num r">{% if b.vat_pct %}{{ b.vat|fee }} <span class="xs mut">({{ ('%g'|format(b.vat_pct)).replace('.', ',') }} %)</span>{% else %}<span class="mut">–</span>{% endif %}</td>{% if me.monthly_fee %}<td class="num r">{{ b.fee|fee }}</td>{% endif %}<td class="num r"><b>{{ b.total|fee }}</b></td>
+    <td>{% if m == now_month %}<span class="pill">läuft</span>{% elif m in paid %}<span class="pill ok">bezahlt</span>{% elif me.exempt or me.role == 'admin' %}<span class="pill ok">frei</span>{% else %}<span class="pill bad">offen</span>{% endif %}</td></tr>{% endif %}{% endfor %}
+</tbody></table></div>
+<p class="xs mut" style="margin:8px 0 0">Umrechnung zum EZB-Kurs (1 € = {{ ('%.4f'|format(rate)).replace('.', ',') }} $), auf den Cent aufgerundet. Die API-Preise sind netto; die MwSt kommt nur auf den Verbrauch, weil die Anbieter sie beim Kauf der Credits berechnen. Bezahlt? Sag dem Admin Bescheid.</p>
+{% else %}
+<div class="card pad" style="margin-top:10px"><div class="row wrap" style="gap:6px">
+  {% for mo in months %}{% set p = paid.get(mo) %}
+  <span class="pill {{ 'ok' if p or me.exempt or me.role == 'admin' else ('bad' if mo <= now_month else '') }}">{{ mo|month }} {{ '✓' if p or me.exempt or me.role == 'admin' else '–' }}</span>{% endfor %}
+</div><p class="xs mut" style="margin:10px 0 0">Bezahlt? Sag dem Admin Bescheid, er gibt den Monat frei.</p></div>
+{% endif %}
+{% endif %}
+<h2 style="margin-top:28px">Verlauf</h2>
+<div class="tbl-card tbl" style="margin-top:10px"><table><thead><tr><th>Monat</th><th class="r">Requests</th><th class="r">Tokens</th><th class="r">Verbrauch</th></tr></thead><tbody>
+  {% for h in hist %}<tr><td>{{ h.month|month }}</td><td class="num r">{{ h.n|int }}</td><td class="num r">{{ h.t|tok }}</td><td class="num r">{{ h.c|usd }}</td></tr>{% else %}<tr><td colspan="4" class="empty">Noch nichts.</td></tr>{% endfor %}
+</tbody></table></div>
+</div>
+{% endblock %}

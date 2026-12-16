@@ -1,0 +1,404 @@
+{
+ "master": [
+  [
+   "table",
+   "providers",
+   "CREATE TABLE providers(\n  id INTEGER PRIMARY KEY,\n  name TEXT UNIQUE NOT NULL,\n  label TEXT,\n  type TEXT NOT NULL DEFAULT 'openai',             -- openai | anthropic\n  base_url TEXT NOT NULL,\n  api_key_enc TEXT,\n  key_hint TEXT,\n  extra_headers TEXT NOT NULL DEFAULT '{}',\n  token_field TEXT NOT NULL DEFAULT 'max_tokens',   -- max_tokens | max_completion_tokens\n  stream_usage INTEGER NOT NULL DEFAULT 1,\n  enabled INTEGER NOT NULL DEFAULT 1,\n  created_at REAL\n, data_collection TEXT, zdr INTEGER, billing_key_enc TEXT, funds_ok INTEGER, funds_info TEXT, funds_checked REAL, time_pricing TEXT, owner_user_id INTEGER, kiro_profile_arn TEXT, tie_prefer INTEGER NOT NULL DEFAULT 0, pin_first INTEGER NOT NULL DEFAULT 0, via_id INTEGER, or_slug TEXT, fee_pct REAL, or_exclude TEXT, or_scope TEXT, or_synced REAL, or_stats TEXT, or_opts TEXT, batch_api TEXT NOT NULL DEFAULT 'local', batch_factor REAL NOT NULL DEFAULT 1)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_providers_1",
+   null
+  ],
+  [
+   "table",
+   "models",
+   "CREATE TABLE models(\n  id INTEGER PRIMARY KEY,\n  slug TEXT UNIQUE NOT NULL,                        -- z. B. anthropic/claude-sonnet-4.5\n  name TEXT,\n  author TEXT,\n  description TEXT,\n  aliases TEXT,                                     -- kommagetrennt, z. B. claude-sonnet-4-5-20250929\n  input_modalities TEXT NOT NULL DEFAULT 'text',\n  enabled INTEGER NOT NULL DEFAULT 1,\n  created_at REAL\n, released_at TEXT, aa_intel REAL, aa_coding REAL, aa_agentic REAL, aa_slug TEXT, aa_name TEXT, aa_updated REAL, aa_slug_override TEXT, aa_cost_task REAL, reasoning_info TEXT, knowledge_cutoff TEXT, output_modalities TEXT NOT NULL DEFAULT 'text', supported_params TEXT)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_models_1",
+   null
+  ],
+  [
+   "table",
+   "routes",
+   "CREATE TABLE routes(\n  id INTEGER PRIMARY KEY,\n  model_id INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE,\n  provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,\n  upstream_model TEXT NOT NULL,\n  price_in REAL NOT NULL DEFAULT 0,                 -- pro 1 Mio. Tokens\n  price_out REAL NOT NULL DEFAULT 0,\n  context_length INTEGER,\n  max_output INTEGER,\n  priority INTEGER NOT NULL DEFAULT 0,\n  enabled INTEGER NOT NULL DEFAULT 1, price_cache_read REAL, price_cache_write REAL, reasoning_caps TEXT, discount REAL, time_pricing_route TEXT, price_key TEXT, tier_rates TEXT, or_status INTEGER, or_uptime REAL, implicit_cache INTEGER, max_prompt INTEGER, no_images REAL, or_discount REAL, or_batch TEXT, media_pricing TEXT, upstream_api TEXT, max_body INTEGER, max_images INTEGER, discount_checked REAL, quant TEXT, params TEXT, sync_off REAL, deprecated_at REAL, audio_ok INTEGER, replaced_by TEXT, long_threshold INTEGER, price_change_at REAL, price_in_next REAL, price_out_next REAL, price_cache_read_next REAL, price_in_long REAL, price_out_long REAL, price_cache_read_long REAL, price_cache_write_long REAL,\n  UNIQUE(model_id, provider_id, upstream_model)\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_routes_1",
+   null
+  ],
+  [
+   "table",
+   "users",
+   "CREATE TABLE users(\n  id INTEGER PRIMARY KEY,\n  email TEXT UNIQUE NOT NULL COLLATE NOCASE,\n  pw_hash TEXT NOT NULL,\n  name TEXT,\n  role TEXT NOT NULL DEFAULT 'user',                -- admin | user\n  active INTEGER NOT NULL DEFAULT 1,\n  exempt INTEGER NOT NULL DEFAULT 0,\n  monthly_fee REAL NOT NULL DEFAULT 0,\n  monthly_token_limit INTEGER,\n  monthly_cost_limit REAL,\n  allowed_models TEXT,\n  note TEXT,\n  created_at REAL,\n  last_login_at REAL\n, session_epoch INTEGER NOT NULL DEFAULT 0, allowed_tiers TEXT)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_users_1",
+   null
+  ],
+  [
+   "table",
+   "api_keys",
+   "CREATE TABLE api_keys(\n  id INTEGER PRIMARY KEY,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  name TEXT,\n  prefix TEXT,\n  key_hash TEXT UNIQUE NOT NULL,\n  active INTEGER NOT NULL DEFAULT 1,\n  created_at REAL,\n  last_used_at REAL\n, is_mgmt INTEGER NOT NULL DEFAULT 0, tpm INTEGER, updated_at REAL, expires_at REAL, limit_cost REAL, limit_tokens INTEGER, limit_reset TEXT NOT NULL DEFAULT 'never', allowed_models TEXT, rpm INTEGER, team_id INTEGER, team_disabled INTEGER NOT NULL DEFAULT 0)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_api_keys_1",
+   null
+  ],
+  [
+   "table",
+   "payments",
+   "CREATE TABLE payments(\n  id INTEGER PRIMARY KEY,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  month TEXT NOT NULL,\n  amount REAL,\n  note TEXT,\n  created_at REAL,\n  UNIQUE(user_id, month)\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_payments_1",
+   null
+  ],
+  [
+   "table",
+   "usage",
+   "CREATE TABLE usage(\n  id INTEGER PRIMARY KEY,\n  gen_id TEXT,\n  ts REAL NOT NULL,\n  month TEXT NOT NULL,\n  user_id INTEGER,\n  key_id INTEGER,\n  model TEXT,\n  route_id INTEGER,\n  provider TEXT,\n  upstream_model TEXT,\n  api_format TEXT,\n  prompt_tokens INTEGER NOT NULL DEFAULT 0,\n  completion_tokens INTEGER NOT NULL DEFAULT 0,\n  cost REAL NOT NULL DEFAULT 0,\n  status INTEGER,\n  latency_ms INTEGER,\n  ttft_ms INTEGER,\n  gen_ms INTEGER,\n  tps REAL,\n  stream INTEGER NOT NULL DEFAULT 0,\n  finish_reason TEXT,\n  error TEXT\n, prompt_est INTEGER, media_kind TEXT, media_units REAL, media_detail TEXT, service_tier TEXT, route_why TEXT, route_note TEXT, est_route REAL, est_best REAL, best_provider TEXT, conv_key TEXT, conv_turn INTEGER, conv_gap REAL, ur_gap REAL, cost_src TEXT, upstream_cost REAL, cached_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0, price_factor REAL NOT NULL DEFAULT 1, batch_id TEXT, long_context INTEGER NOT NULL DEFAULT 0, cost_input REAL NOT NULL DEFAULT 0, cost_cache_read REAL NOT NULL DEFAULT 0, cost_cache_write REAL NOT NULL DEFAULT 0, cost_output REAL NOT NULL DEFAULT 0, reasoning_tokens INTEGER NOT NULL DEFAULT 0, app_name TEXT, app_url TEXT, tool_calls INTEGER NOT NULL DEFAULT 0, team_id INTEGER)"
+  ],
+  [
+   "index",
+   "idx_usage_user_month",
+   "CREATE INDEX idx_usage_user_month ON usage(user_id, month)"
+  ],
+  [
+   "index",
+   "idx_usage_ts",
+   "CREATE INDEX idx_usage_ts ON usage(ts)"
+  ],
+  [
+   "index",
+   "idx_usage_route_ts",
+   "CREATE INDEX idx_usage_route_ts ON usage(route_id, ts)"
+  ],
+  [
+   "index",
+   "idx_usage_model_ts",
+   "CREATE INDEX idx_usage_model_ts ON usage(model, ts)"
+  ],
+  [
+   "index",
+   "idx_usage_gen",
+   "CREATE INDEX idx_usage_gen ON usage(gen_id)"
+  ],
+  [
+   "table",
+   "settings",
+   "CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_settings_1",
+   null
+  ],
+  [
+   "table",
+   "audit",
+   "CREATE TABLE audit(id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, action TEXT, detail TEXT)"
+  ],
+  [
+   "table",
+   "provider_days",
+   "CREATE TABLE provider_days(provider_id INTEGER, day TEXT, real REAL, ours REAL, diff REAL, booked REAL, note TEXT,\n    done_at REAL, PRIMARY KEY(provider_id, day))"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_provider_days_1",
+   null
+  ],
+  [
+   "table",
+   "provider_meter",
+   "CREATE TABLE provider_meter(provider_id INTEGER, ts REAL, total REAL)"
+  ],
+  [
+   "index",
+   "idx_pmeter",
+   "CREATE INDEX idx_pmeter ON provider_meter(provider_id, ts)"
+  ],
+  [
+   "table",
+   "presets",
+   "CREATE TABLE presets(\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, slug TEXT NOT NULL, name TEXT,\n  config TEXT NOT NULL DEFAULT '{}', uses INTEGER DEFAULT 0, last_used_at REAL, created_at REAL, updated_at REAL,\n  UNIQUE(user_id, slug))"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_presets_1",
+   null
+  ],
+  [
+   "table",
+   "response_cache",
+   "CREATE TABLE response_cache(\n  k TEXT PRIMARY KEY, scope TEXT NOT NULL, user_id INTEGER, model TEXT, endpoint TEXT, in_fmt TEXT, response TEXT NOT NULL,\n  emb TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost REAL, hits INTEGER DEFAULT 0, created_at REAL, expires_at REAL)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_response_cache_1",
+   null
+  ],
+  [
+   "index",
+   "idx_rcache_scope",
+   "CREATE INDEX idx_rcache_scope ON response_cache(scope, expires_at)"
+  ],
+  [
+   "table",
+   "files",
+   "CREATE TABLE files(\n  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, purpose TEXT, filename TEXT,\n  bytes INTEGER, content BLOB, created_at REAL)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_files_1",
+   null
+  ],
+  [
+   "table",
+   "batches",
+   "CREATE TABLE batches(\n  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, key_id INTEGER, api TEXT NOT NULL,\n  endpoint TEXT, status TEXT NOT NULL, input_file_id TEXT, output_file_id TEXT, error_file_id TEXT, metadata TEXT, error TEXT,\n  total INTEGER NOT NULL DEFAULT 0, created_at REAL, in_progress_at REAL, ended_at REAL, cancel_at REAL, expires_at REAL,\n  cost REAL NOT NULL DEFAULT 0, lr_host TEXT NOT NULL DEFAULT '', lr_geo TEXT, submit_token TEXT)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_batches_1",
+   null
+  ],
+  [
+   "index",
+   "idx_batches_user",
+   "CREATE INDEX idx_batches_user ON batches(user_id, created_at)"
+  ],
+  [
+   "table",
+   "batch_jobs",
+   "CREATE TABLE batch_jobs(\n  id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE, route_id INTEGER, provider_id INTEGER,\n  kind TEXT NOT NULL, upstream_id TEXT, status TEXT NOT NULL, error TEXT, created_at REAL, checked_at REAL, submit_token TEXT)"
+  ],
+  [
+   "table",
+   "batch_items",
+   "CREATE TABLE batch_items(\n  id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE, job_id INTEGER, custom_id TEXT NOT NULL,\n  model TEXT, route_id INTEGER, request TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', result TEXT, cost REAL NOT NULL DEFAULT 0,\n  updated_at REAL, usage_id INTEGER, claimed_at REAL)"
+  ],
+  [
+   "index",
+   "idx_bitems_batch",
+   "CREATE INDEX idx_bitems_batch ON batch_items(batch_id, status)"
+  ],
+  [
+   "index",
+   "idx_usage_key_ts",
+   "CREATE INDEX idx_usage_key_ts ON usage(key_id, ts)"
+  ],
+  [
+   "table",
+   "sticky",
+   "CREATE TABLE sticky(          -- Cache-Treue: Gespräch → Route mit warmem Prompt-Cache (überlebt Neustarts)\n  ck TEXT PRIMARY KEY,\n  route_id INTEGER NOT NULL,\n  ts REAL NOT NULL\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_sticky_1",
+   null
+  ],
+  [
+   "table",
+   "favorites",
+   "CREATE TABLE favorites(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  model_id INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE, PRIMARY KEY(user_id, model_id))"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_favorites_1",
+   null
+  ],
+  [
+   "index",
+   "idx_usage_app",
+   "CREATE INDEX idx_usage_app ON usage(app_name, ts)"
+  ],
+  [
+   "table",
+   "videos",
+   "CREATE TABLE videos(          -- Video-Jobs (asynchron): gehören genau einem Nutzer\n  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, key_id INTEGER,\n  model TEXT NOT NULL, route_id INTEGER, upstream_id TEXT, status TEXT NOT NULL, progress REAL, request TEXT,\n  outputs INTEGER NOT NULL DEFAULT 0, est_cost REAL, cost REAL, error TEXT, created_at REAL, checked_at REAL,\n  ended_at REAL, booked INTEGER NOT NULL DEFAULT 0, result_url TEXT)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_videos_1",
+   null
+  ],
+  [
+   "index",
+   "idx_videos_user",
+   "CREATE INDEX idx_videos_user ON videos(user_id, created_at)"
+  ],
+  [
+   "table",
+   "cost_checks",
+   "CREATE TABLE cost_checks(     -- Nachprüfung der echten Kosten (OpenRouter /generation) → nie zu wenig berechnet\n  gen_id TEXT PRIMARY KEY, upstream_gen TEXT NOT NULL, route_id INTEGER, charged REAL NOT NULL, created_at REAL NOT NULL,\n  tries INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_cost_checks_1",
+   null
+  ],
+  [
+   "index",
+   "idx_usage_conv",
+   "CREATE INDEX idx_usage_conv ON usage(conv_key, ts)"
+  ],
+  [
+   "table",
+   "oauth_codes",
+   "CREATE TABLE oauth_codes(      -- OAuth-PKCE: Code → frisch erzeugter Key (Roh-Key nur verschlüsselt bis zum Tausch)\n  code TEXT PRIMARY KEY,                     -- HMAC des Codes (der Code selbst steht nirgends)\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  key_id INTEGER REFERENCES api_keys(id) ON DELETE SET NULL,\n  key_enc TEXT,                              -- security.encrypt(roh-key), nach dem Tausch NULL\n  challenge TEXT,\n  method TEXT,                               -- S256 | plain | NULL (ohne PKCE)\n  callback TEXT NOT NULL,\n  created_at REAL NOT NULL,\n  used_at REAL\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_oauth_codes_1",
+   null
+  ],
+  [
+   "index",
+   "idx_oauth_codes_created",
+   "CREATE INDEX idx_oauth_codes_created ON oauth_codes(created_at)"
+  ],
+  [
+   "index",
+   "idx_obs_usage_ts_route",
+   "CREATE INDEX idx_obs_usage_ts_route ON usage(ts, route_id)"
+  ],
+  [
+   "table",
+   "teams",
+   "CREATE TABLE teams(\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  slug TEXT UNIQUE NOT NULL,\n  monthly_cost_limit REAL,\n  monthly_token_limit INTEGER,\n  created_by INTEGER,\n  created_at REAL\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_teams_1",
+   null
+  ],
+  [
+   "table",
+   "team_members",
+   "CREATE TABLE team_members(\n  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  role TEXT NOT NULL DEFAULT 'member',              -- owner | admin | member\n  added_at REAL,\n  PRIMARY KEY(team_id, user_id)\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_team_members_1",
+   null
+  ],
+  [
+   "index",
+   "idx_team_members_user",
+   "CREATE INDEX idx_team_members_user ON team_members(user_id)"
+  ],
+  [
+   "table",
+   "guardrails",
+   "CREATE TABLE guardrails(\n  scope TEXT PRIMARY KEY,            -- 'global' | 'user:<id>' | 'key:<id>'\n  config TEXT NOT NULL DEFAULT '{}', -- JSON: pii {kind: off|mask|block}, moderation, blocked_terms, max_input_chars\n  updated_at REAL,\n  by_admin INTEGER NOT NULL DEFAULT 1,   -- 1 = vom Admin (überschreibt), 0 = vom Nutzer (kann nur verschärfen)\n  updated_by INTEGER\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_guardrails_1",
+   null
+  ],
+  [
+   "table",
+   "guardrail_events",
+   "CREATE TABLE guardrail_events(\n  id INTEGER PRIMARY KEY, ts REAL NOT NULL, user_id INTEGER, key_id INTEGER,\n  kind TEXT NOT NULL,                -- pii | moderation | terms | length\n  action TEXT NOT NULL,              -- mask | block | error\n  detail TEXT                        -- nur Zähler/Kategorien, nie Inhalte\n)"
+  ],
+  [
+   "index",
+   "idx_gr_events_ts",
+   "CREATE INDEX idx_gr_events_ts ON guardrail_events(ts)"
+  ],
+  [
+   "index",
+   "idx_gr_events_user",
+   "CREATE INDEX idx_gr_events_user ON guardrail_events(user_id, ts)"
+  ],
+  [
+   "table",
+   "mcp_servers",
+   "CREATE TABLE mcp_servers(\n  id INTEGER PRIMARY KEY,\n  name TEXT UNIQUE NOT NULL,         -- Slug in /mcp/<name>\n  label TEXT,\n  url TEXT NOT NULL,\n  auth_header_enc TEXT,              -- verschlüsselt, z. B. 'Authorization: Bearer …'\n  enabled INTEGER NOT NULL DEFAULT 1,\n  allow_all INTEGER NOT NULL DEFAULT 0,\n  allowed_user_ids TEXT NOT NULL DEFAULT '[]',\n  created_at REAL\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_mcp_servers_1",
+   null
+  ],
+  [
+   "table",
+   "mcp_log",
+   "CREATE TABLE mcp_log(\n  id INTEGER PRIMARY KEY, ts REAL NOT NULL, user_id INTEGER, server TEXT, method TEXT, status INTEGER, ms INTEGER\n)"
+  ],
+  [
+   "index",
+   "idx_mcp_log_ts",
+   "CREATE INDEX idx_mcp_log_ts ON mcp_log(ts)"
+  ],
+  [
+   "table",
+   "realtime_models",
+   "CREATE TABLE realtime_models(\n  id INTEGER PRIMARY KEY,\n  slug TEXT UNIQUE NOT NULL,         -- z. B. openai/gpt-realtime\n  provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,\n  upstream_model TEXT NOT NULL,\n  prices TEXT NOT NULL DEFAULT '{}', -- $/1M: text_in, text_cached_in, text_out, audio_in, audio_cached_in, audio_out, image_in\n  fee_pct REAL NOT NULL DEFAULT 5.5, -- Aufschlag in % auf die Listenpreise\n  enabled INTEGER NOT NULL DEFAULT 1,\n  created_at REAL\n)"
+  ],
+  [
+   "index",
+   "sqlite_autoindex_realtime_models_1",
+   null
+  ]
+ ],
+ "settings": [
+  [
+   "billing_mode",
+   "postpaid"
+  ],
+  [
+   "default_sort",
+   "price"
+  ],
+  [
+   "fee_currency",
+   "€"
+  ],
+  [
+   "grace_days",
+   "7"
+  ],
+  [
+   "max_parallel",
+   "32"
+  ],
+  [
+   "price_currency",
+   "$"
+  ],
+  [
+   "public_url",
+   ""
+  ],
+  [
+   "registration_open",
+   "1"
+  ],
+  [
+   "route_cache_rate",
+   "95"
+  ],
+  [
+   "site_name",
+   "LLM Router"
+  ],
+  [
+   "vat_from",
+   "2026-12"
+  ],
+  [
+   "vat_pct",
+   "19"
+  ]
+ ]
+}

@@ -1,0 +1,22 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}SCIM-Token für {{ label }}{% endblock %}
+{% block admincontent %}
+<div class="card pad" style="margin-top:8px">
+  <div class="flash warn" role="alert"><b>Wichtig:</b> Das Token wird nur jetzt angezeigt und danach nicht mehr gezeigt.
+  Kopiere es nun in den Identitätsanbieter (Tenant-URL + Token). Wer es verliert, erzeugt einfach ein neues Token –
+  das ersetzt dieses sofort.</div>
+  <p style="margin-top:24px"><b>Tenant-URL</b> <span class="small mut">– beim Identitätsanbieter als Base-URL eintragen</span></p>
+  <div class="row" style="gap:8px;margin-top:8px">
+    <code id="scimtenant" style="flex:1;word-break:break-all">{{ tenant_url }}</code>
+    <button class="btn sm" type="button" data-copy="#scimtenant">{{ icon('copy', 's14') }} Kopieren</button>
+  </div>
+  <p style="margin-top:24px"><b>Token</b> <span class="small mut">– Bearer-Token für {{ label }} ({{ slug }})</span></p>
+  <div class="row" style="gap:8px;margin-top:8px">
+    <code id="scimtoken" style="flex:1;word-break:break-all">{{ token }}</code>
+    <button class="btn sm" type="button" data-copy="#scimtoken">{{ icon('copy', 's14') }} Kopieren</button>
+  </div>
+  <div class="row" style="gap:8px;margin-top:32px">
+    <a class="btn pri" href="/admin/idp/{{ idp_id }}">Weiter zum Anbieter</a>
+  </div>
+</div>
+{% endblock %}

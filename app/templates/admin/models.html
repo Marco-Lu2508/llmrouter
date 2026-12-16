@@ -1,0 +1,41 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}Modelle{% endblock %}
+{% block admincontent %}
+<form method="post" action="/admin/models/bulk">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row" style="margin-bottom:12px">
+  <label class="sr" for="mq">Filtern</label><input id="mq" placeholder="filtern …" style="max-width:280px" data-filter-rows="tbody tr[data-id]">
+  <label class="sr" for="ba">Aktion</label><select id="ba" name="action" style="width:auto"><option value="enable">aktivieren</option><option value="disable">deaktivieren</option><option value="delete">löschen</option></select>
+  <button class="btn sm" type="submit" data-confirm-if-delete="Ausgewählte Modelle löschen?">Auf Auswahl anwenden</button>
+  <span class="grow"></span><a class="btn pri sm" href="/admin/providers" >+ Von Provider importieren</a>
+</div>
+<div class="tbl-card tbl"><table>
+<thead><tr><th><input type="checkbox" aria-label="alle" data-check-all="input[name=sel]"></th><th>Modell</th><th>Provider</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{% for m in rows %}
+<tr data-id="{{ (m.slug ~ ' ' ~ (m.name or ''))|lower }}">
+  <td><input type="checkbox" name="sel" value="{{ m.id }}" aria-label="{{ m.slug }}"></td>
+  <td><a class="link" href="/admin/models/{{ m.id }}"><b>{{ m.name or m.slug }}</b></a><div class="small mut mono">{{ m.slug }}</div></td>
+  <td class="small">{% if m.provs %}{{ m.provs }}{% else %}<span class="pill bad">keine Route</span>{% endif %}</td>
+  <td>{% if m.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+  <td class="num"><a class="btn sm" href="/{{ m.slug }}">Ansehen</a></td>
+</tr>
+{% else %}<tr><td colspan="5" class="mut">Noch keine Modelle. <a class="link" href="/admin/providers">Provider anlegen und Modelle holen →</a></td></tr>{% endfor %}
+</tbody></table></div>
+</form>
+
+<details style="margin-top:20px"><summary>Modell manuell anlegen</summary>
+<form method="post" action="/admin/models" class="card pad" style="margin-top:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields">
+    <div><label for="ms">Slug (autor/modell)</label><input id="ms" name="slug" placeholder="openai/gpt-5" required></div>
+    <div><label for="mn">Name</label><input id="mn" name="name" placeholder="GPT-5"></div>
+    <div><label for="mp">Provider</label><select id="mp" name="provider_id"><option value="0">– später –</option>{% for p in providers %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="mu">Upstream-ID</label><input id="mu" name="upstream_model" placeholder="gpt-5"></div>
+    <div><label for="mi">$ In / 1M</label><input id="mi" name="price_in" value="0"></div>
+    <div><label for="mo">$ Out / 1M</label><input id="mo" name="price_out" value="0"></div>
+    <div><label for="mc">Kontext</label><input id="mc" name="context_length"></div>
+  </div>
+  <button class="btn" type="submit">Anlegen</button>
+</form></details>
+{% endblock %}

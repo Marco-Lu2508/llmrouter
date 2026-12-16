@@ -1,0 +1,48 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}MCP-Server{% endblock %}
+{% block settings %}
+<h1>MCP-Server</h1>
+<p class="lead">Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. MCP-Aufrufe kosten nichts.</p>
+{% for r in rows %}{% set url = base ~ '/mcp/' ~ r.name %}
+<h2>{{ r.label or r.name }} <span class="xs mut mono">{{ r.name }}</span></h2>
+<div class="tbl-card" style="margin-bottom:12px"><table><tbody>
+  <tr><td style="width:180px"><b>URL</b></td><td><code>{{ url }}</code></td></tr>
+  <tr><td><b>Transport</b></td><td>Streamable HTTP</td></tr>
+  <tr><td><b>Header</b></td><td><code>Authorization: Bearer sk-lr-…</code></td></tr>
+</tbody></table></div>
+<div class="small b" style="margin:10px 0 4px"><b>Claude Code</b></div>
+<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>claude mcp add --transport http {{ r.name }} {{ url }} \
+  --header "Authorization: Bearer ${{ key_env() }}"</code></pre></div>
+<div class="small b" style="margin:10px 0 4px"><b>OpenCode</b> <span class="xs mut">(opencode.json)</span></div>
+<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "{{ r.name }}": {
+      "type": "remote",
+      "url": "{{ url }}",
+      "enabled": true,
+      "headers": { "Authorization": "Bearer {env:{{ key_env() }}}" }
+    }
+  }
+}</code></pre></div>
+<div class="small b" style="margin:10px 0 4px"><b>Cursor</b> <span class="xs mut">(~/.cursor/mcp.json)</span></div>
+<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+  "mcpServers": {
+    "{{ r.name }}": {
+      "url": "{{ url }}",
+      "headers": { "Authorization": "Bearer ${env:{{ key_env() }}}" }
+    }
+  }
+}</code></pre></div>
+{% else %}
+<div class="card pad" style="margin-top:16px"><b class="fg2">Noch keine MCP-Server für dich freigegeben.</b> <span class="mut">Der Admin kann Server unter Admin → MCP-Server hinterlegen und freigeben.</span></div>
+{% endfor %}
+{% if rows %}<p class="small mut" style="margin-top:12px">Vorher den Key als Umgebungsvariable setzen: <code>export {{ key_env() }}="sk-lr-v1-…"</code></p>{% endif %}
+
+<h2>Deine letzten Aufrufe</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Server</th><th>Methode</th><th class="r">Status</th><th class="r">Dauer</th></tr></thead><tbody>
+{% for l in log %}<tr><td class="small">{{ l.ts|ts }}</td><td class="mono small">{{ l.server }}</td><td class="mono small">{{ l.method or '–' }}</td>
+  <td class="r"><span class="pill {{ 'ok' if l.status and l.status < 400 else 'bad' }}">{{ l.status }}</span></td><td class="num r small">{{ l.ms }} ms</td></tr>
+{% else %}<tr><td colspan="5" class="mut">Noch keine Aufrufe.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

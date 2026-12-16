@@ -1,0 +1,97 @@
+{% extends "settings/_layout.html" %}
+{% from "_macros.html" import statuspill %}
+{% block stitle %}Aktivität{% endblock %}
+{% block settings %}
+<div class="row between wrap"><div><h1>Aktivität</h1><p class="lead">Deine Nutzung über alle Modelle.</p></div>
+  <form method="get" class="row">
+    <label class="sr" for="fk">Key</label><select id="fk" name="key" data-autosubmit style="width:170px"><option value="0">Alle Keys</option>{% for k in keys %}<option value="{{ k.id }}" {{ 'selected' if k.id == f_key }}>{{ k.name }}</option>{% endfor %}</select>
+    <label class="sr" for="fm">Modell</label><select id="fm" name="model" data-autosubmit style="width:220px"><option value="">Alle Modelle</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
+    <div class="seg">{% for d, l in [(1,'24 h'),(7,'7 Tage'),(30,'30 Tage'),(90,'90 Tage')] %}<button name="days" value="{{ d }}" class="{{ 'on' if days == d }}">{{ l }}</button>{% endfor %}</div>
+    <a class="btn" href="/settings/activity.csv?model={{ f_model|urlencode }}&amp;key={{ f_key }}&amp;days={{ days }}" title="Alle Requests mit diesen Filtern als CSV herunterladen" download>{{ icon('file','s14') }} CSV</a>
+  </form>
+</div>
+<div id="sw-activity" data-swap>
+{% if not ok %}<div class="flash bad" style="margin-top:14px">Zugang gesperrt – {{ why }}</div>{% endif %}
+{% if not agg.n %}
+<div class="emptyx">
+  {{ icon('activity','s20') }}
+  {% if total %}<h2>Im gewählten Zeitraum nichts los</h2><p>{% if days == 1 %}In den letzten 24 Stunden{% else %}In den letzten {{ days }} Tagen{% endif %} gab es{% if f_model or f_key %} mit diesem Filter{% endif %} keine Requests. Ältere findest du unten in der Liste.</p>
+  <div class="row">{% if days < 90 %}<a class="btn" href="?model={{ f_model|urlencode }}&key={{ f_key }}&days=90">90 Tage ansehen</a>{% endif %}{% if f_model or f_key %}<a class="btn ghost" href="?days={{ days }}">Filter zurücksetzen</a>{% endif %}</div>
+  {% else %}<h2>Noch keine Requests</h2><p>Sobald du einen Key nutzt oder im Chat schreibst, siehst du hier live Ausgaben, Tokens, Cache-Treffer und jeden einzelnen Request.</p>
+  <div class="row"><a class="btn pri" href="/settings/keys">{{ icon('key') }} Key erstellen</a><a class="btn" href="/chat">{{ icon('chat') }} Chat öffnen</a><a class="btn ghost" href="/docs">Doku</a></div>{% endif %}
+</div>
+{% else %}
+<div class="grid g3" style="margin-top:16px">
+  {% for key, title, val in [('cost','Ausgaben', agg.c|usd), ('tokens','Tokens', (agg.pt + agg.ct)|tok), ('requests','Requests', agg.n|int)] %}
+  <div class="card pad">
+    <div class="k small fg2">{{ title }}</div><div style="font-size:22px;font-weight:600;margin:2px 0 10px">{{ val }}</div>
+    <div class="bars" id="ch-{{ key }}" style="height:110px" role="img" aria-label="{{ title }} pro Tag"></div>
+    <div class="axis"><span>{{ labels[0] }}</span><span>heute</span></div>
+  </div>{% endfor %}
+</div>
+<div class="grid g2" style="margin-top:16px">
+  <div class="card pad">
+    <div class="row between"><div class="k small fg2">Cache-Hit-Rate</div><span class="xs mut">Anteil der Input-Tokens aus dem Prompt-Cache</span></div>
+    <div style="font-size:22px;font-weight:600;margin:2px 0 10px">{{ agg.hit|pct if agg.hit is not none else '--' }}</div>
+    {% set tot = agg.pt or 1 %}
+    <div class="stackbar" role="img" aria-label="Input-Aufteilung">
+      <span style="width:{{ (agg.cr / tot * 100)|round(2) }}%;background:#12c7a0" title="Cache-Read"></span>
+      <span style="width:{{ (agg.cw / tot * 100)|round(2) }}%;background:#f5a623" title="Cache-Write"></span>
+      <span style="width:{{ (agg.plain / tot * 100)|round(2) }}%;background:var(--acc)" title="Normaler Input"></span>
+    </div>
+    <div class="legend-row" style="margin-top:8px">
+      <span><span class="dot" style="background:#12c7a0"></span>Cache-Read {{ agg.cr|tok }}</span>
+      <span><span class="dot" style="background:#f5a623"></span>Cache-Write {{ agg.cw|tok }}</span>
+      <span><span class="dot" style="background:var(--acc)"></span>Normal {{ agg.plain|tok }}</span>
+    </div>
+    {% if agg.saved > 0 %}<div class="small" style="margin-top:10px;color:#0e9f7e">Durch Cache gespart: <b>{{ agg.saved|usd }}</b> <span class="mut xs">netto, inkl. Write-Aufschlag</span></div>{% endif %}
+  </div>
+  <div class="card pad">
+    <div class="k small fg2">Kosten-Aufteilung</div>
+    <table class="kv" style="margin-top:6px;width:100%">
+      <tr><td class="fg2">Input (normal)</td><td class="num r mut">{{ agg.plain|tok }} Tok</td><td class="num r">{{ agg.ci|usd }}</td></tr>
+      <tr><td class="fg2">Cache-Read</td><td class="num r mut">{{ agg.cr|tok }} Tok</td><td class="num r">{{ agg.ccr|usd }}</td></tr>
+      <tr><td class="fg2">Cache-Write</td><td class="num r mut">{{ agg.cw|tok }} Tok</td><td class="num r">{{ agg.ccw|usd }}</td></tr>
+      <tr><td class="fg2">Output</td><td class="num r mut">{{ agg.ct|tok }} Tok</td><td class="num r">{{ agg.co|usd }}</td></tr>
+      <tr style="border-top:1px solid var(--line)"><td><b>Gesamt</b></td><td></td><td class="num r"><b>{{ agg.c|usd }}</b></td></tr>
+    </table>
+  </div>
+</div>
+<div class="legend-row" style="margin-top:10px">{% for s in charts.cost %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% endfor %}</div>
+{% if agg.route_n %}
+{% set rl = {'price': 'Günstigster', 'cache': 'Cache-Treue', 'sort': 'Tempo/Latenz (Client-Wunsch)', 'order': 'Eigene Reihenfolge (Client)', 'fallback': 'Fallback nach Fehler', 'probe': 'Test eines gestörten, günstigeren Providers'} %}
+<div class="card pad route-card">
+  <div class="row between"><div class="k small fg2">Provider-Wahl</div><span class="xs mut">warum welcher Provider gewählt wurde</span></div>
+  <div class="stackbar" role="img" aria-label="Provider-Wahl" style="margin-top:10px">{% for r in agg.routing %}<span class="rw-{{ r.why }}" style="width:{{ (r.n / agg.route_n * 100)|round(2) }}%" title="{{ rl.get(r.why, r.why) }}: {{ r.n|int }}"></span>{% endfor %}</div>
+  <div class="legend-row" style="margin-top:8px">{% for r in agg.routing %}<span title="{{ r.note or '' }}"><span class="dot rw-{{ r.why }}"></span>{{ rl.get(r.why, r.why) }} <b class="num">{{ (r.n / agg.route_n * 100)|round|int }} %</b> <span class="mut num">({{ r.n|int }})</span></span>{% endfor %}</div>
+  {% if agg.route_custom %}
+  <div class="route-hint small">
+    {% if agg.route_extra > 0 %}<div><b class="num">≈ {{ agg.route_extra|usd }}</b> Mehrkosten ggü. dem günstigsten Provider</div>{% endif %}
+    <div class="fg2">{{ agg.route_custom|int }} Requests wollten es so: {{ agg.route_note or 'Client-Vorgabe' }}. Ohne <code>:nitro</code>/<code>:fast</code> bzw. <code>provider.sort</code>/<code>provider.order</code> nimmt {{ site }} automatisch den günstigsten.</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<h2 style="margin-top:28px">Nach Modell</h2>
+<div class="tbl-card tbl" style="margin-top:10px"><table>
+  <thead><tr><th>Modell</th><th class="r">Requests</th><th class="r">Input</th><th class="r">Cache-Read</th><th class="r">Cache-Write</th><th class="r">Cache-Hit</th><th class="r">Output</th><th class="r">Ø tok/s</th><th class="r">Kosten</th></tr></thead>
+  <tbody>{% for r in bymodel %}<tr><td>{% if r.model == 'manual' %}<span class="small">Manuelle Buchungen</span>{% else %}<a class="u mono small" href="/{{ r.model }}">{{ r.model }}</a>{% endif %}</td><td class="num r">{{ r.n|int }}</td><td class="num r">{{ r.pt|tok }}</td><td class="num r">{{ r.cr|tok }}</td><td class="num r">{{ r.cw|tok }}</td><td class="num r">{{ r.hit|pct if r.hit is not none else '--' }}</td><td class="num r">{{ r.ct|tok }}</td><td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.c|usd }}</td></tr>
+  {% else %}<tr><td colspan="9" class="empty">Keine Requests im Zeitraum.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+
+{% if total %}
+<h2 style="margin-top:28px">Requests <span class="mut small" style="font-weight:450">{{ total|int }}</span></h2>
+<div class="tbl-card tbl" style="margin-top:10px"><table>
+  <thead><tr><th>Zeit</th><th>Modell</th><th>Provider</th><th>App</th><th class="r">Tokens</th><th class="r">tok/s</th><th class="r">TTFT</th><th class="r">Kosten</th><th>Status</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td class="small fg2 num">{{ r.ts|ts }}</td><td class="mono small">{% if r.model == 'manual' %}<span class="pill">Buchung</span> <span class="small" style="font-family:inherit">{{ r.error }}</span>{% else %}{{ r.model }}{% if r.stream %} <span class="pill">stream</span>{% endif %}{% if r.service_tier and r.service_tier != 'standard' %} <span class="pill {{ 'ok' if r.service_tier == 'flex' else 'warn' }}">{{ r.service_tier }}</span>{% endif %}{% endif %}</td><td class="small"{% if r.route_note %} title="{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · Günstigster wäre {{ r.best_provider }} (≈{{ r.est_best|usd }} statt ≈{{ r.est_route|usd }}){% endif %}"{% endif %}>{{ r.provider or '–' }}{% if r.route_why and r.route_why != 'price' %} <span class="pill rwp-{{ r.route_why }}">{{ {'cache': 'Cache-Treue', 'sort': 'Tempo', 'order': 'Reihenfolge', 'fallback': 'Fallback', 'limit': 'Limit', 'probe': 'Test'}.get(r.route_why, r.route_why) }}</span>{% endif %}</td><td class="small fg2">{{ r.app_name or '–' }}</td>
+    {% if r.media_kind %}<td class="num r small"><span class="pill acc xs">{{ kind_label(r.media_kind) }}</span> {{ media_units_text(r.media_kind, r.media_units) }}</td>{% else %}<td class="num r small" title="Input {{ r.prompt_tokens }} (Cache-Read {{ r.cached_tokens }}, Cache-Write {{ r.cache_write_tokens }}) → Output {{ r.completion_tokens }}">{{ r.prompt_tokens|int }}{% if r.cached_tokens %} <span class="pill ok xs" title="aus dem Cache">{{ (r.cached_tokens / r.prompt_tokens * 100)|round|int if r.prompt_tokens else 0 }}% Cache</span>{% endif %} → {{ r.completion_tokens|int }}</td>{% endif %}<td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.ttft_ms|ms }}</td><td class="num r" title="Input {{ r.cost_input|usd }} · Cache-Read {{ r.cost_cache_read|usd }} · Cache-Write {{ r.cost_cache_write|usd }} · Output {{ r.cost_output|usd }}">{{ r.cost|usd }}</td><td>{{ statuspill(r.status, r.rescued_by) }}</td></tr>
+  {% else %}<tr><td colspan="9" class="empty">Noch keine Requests.</td></tr>{% endfor %}</tbody></table></div>
+<div class="row" style="margin-top:10px">
+  {% if page > 1 %}<a class="btn sm" href="?model={{ f_model|urlencode }}&key={{ f_key }}&days={{ days }}&page={{ page - 1 }}">← Neuer</a>{% endif %}
+  {% if page * per < total %}<a class="btn sm" href="?model={{ f_model|urlencode }}&key={{ f_key }}&days={{ days }}&page={{ page + 1 }}">Älter →</a>{% endif %}
+</div>
+{% endif %}
+{% if agg.n %}<script type="application/json" id="activity-data">{{ {"labels": labels, "charts": charts}|tojson }}</script>{% endif %}
+</div>
+{% endblock %}

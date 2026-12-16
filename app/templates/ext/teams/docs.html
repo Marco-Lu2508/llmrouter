@@ -1,0 +1,14 @@
+    <section class="msec" id="teams"><h2>Teams</h2>
+      <p class="fg2">Mit <b>Teams</b> teilen sich mehrere Accounts ein Monatsbudget und eine gemeinsame Auswertung. Abgerechnet wird weiterhin pro Person: Was ein Team-Key verbraucht, steht auf der Monatsrechnung seines Besitzers.</p>
+      <div class="tbl-card" style="margin-top:12px"><table><tbody>
+        <tr><td style="width:220px"><b>Team anlegen</b></td><td><a class="link" href="/settings/teams">Einstellungen → Teams</a> → „Team erstellen“. Du wirst Owner.</td></tr>
+        <tr><td><b>Mitglieder</b></td><td>Owner und Admins fügen bestehende Accounts per E-Mail hinzu und vergeben Rollen.</td></tr>
+        <tr><td><b>Rollen</b></td><td><b>Owner:</b> alles, auch Team löschen · <b>Admin:</b> Mitglieder, Budget und Keys verwalten · <b>Mitglied:</b> eigene Team-Keys erstellen, Auswertung ansehen</td></tr>
+        <tr><td><b>Team-Keys</b></td><td>Auf der Team-Seite erstellen. Sie funktionieren wie normale Keys (gleiche Base-URL, gleiche Limits pro Key) und zählen zusätzlich aufs Team-Budget.</td></tr>
+        <tr><td><b>Budget</b></td><td>Pro Kalendermonat in $ und/oder Tokens, für alle Team-Keys zusammen. Ist es erreicht, antworten Team-Keys mit <code>429</code> „Team-Budget erreicht“.</td></tr>
+        <tr><td><b>Auswertung</b></td><td>Laufender Monat und Vormonat: Kosten, Tokens und Requests je Mitglied und je Modell.</td></tr>
+      </tbody></table></div>
+      <p class="fg2 small" style="margin-top:10px">Wer ein Team verlässt oder entfernt wird, behält seine Team-Keys, kann sie aber nicht mehr nutzen (<code>403</code>). Owner und Admins können einzelne Team-Keys sperren. Der letzte Owner kann nicht entfernt werden.</p>
+      <h3 style="margin-top:20px">Anmelden mit Identitätsanbieter</h3>
+      <p class="fg2">Hat der Admin einen Identitätsanbieter (OpenID Connect/LDAP) eingerichtet, steht auf der Login-Seite „Mit … anmelden“. Einrichtung und Verknüpfung bestehender Accounts: <a class="link" href="/admin/idp">Admin → Anmeldung &amp; SSO</a> bzw. <a class="link" href="/settings/account">Einstellungen → Account</a>. API-Keys funktionieren unabhängig davon wie gewohnt.</p>
+    </section>

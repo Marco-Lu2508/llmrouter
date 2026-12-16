@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Registrieren' if mode == 'signup' else 'Anmelden' }} · {{ site }}{% endblock %}
+{% block body %}
+{% set buttons = idp_buttons() if idp_buttons is defined else [] %}
+{% set pw_allowed = password_login_allowed if password_login_allowed is defined else true %}
+<main id="main" class="auth">
+  <a class="auth-logo" href="/" aria-label="{{ site }} Startseite">{% include "_logo.html" %}<span>{{ site }}</span></a>
+  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg }}</div>{% endif %}
+  <div class="card">
+    {% if mode == 'closed' %}
+      <h1>Registrierung geschlossen</h1><p class="fg2">Neue Accounts gibt's gerade nicht. Frag den Admin.</p>
+      {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} Mit {{ b.label }} anmelden</a>{% endif %}{% endfor %}
+      <a class="btn" href="/login" style="width:100%">Zum Login</a>
+    {% elif mode == 'signup' %}
+      <h1>{{ 'Admin-Account anlegen' if first else 'Account erstellen' }}</h1>
+      <p class="fg2" style="margin-top:0">{% if first %}Du bist der Erste – dieser Account wird <b>Admin</b>.{% else %}Danach kannst du API-Keys erstellen. Freigeschaltet wirst du, sobald der Monat bezahlt ist.{% endif %}</p>
+      {% if buttons and not first %}
+        {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} Mit {{ b.label }} anmelden</a>{% endif %}{% endfor %}
+        {% for b in buttons %}{% if b.kind == 'ldap' %}<details style="margin-bottom:10px"><summary class="small mut">Mit {{ b.label }} (LDAP) anmelden</summary>
+          <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack" style="margin-top:10px">
+            <div><label>Benutzername</label><input type="text" name="username" autocomplete="username" required></div>
+            <div><label>Passwort</label><input type="password" name="password" autocomplete="current-password" required></div>
+            <button class="btn" type="submit" style="width:100%">Anmelden</button>
+          </form></details>{% endif %}{% endfor %}
+        {% if pw_allowed %}<p class="small mut" style="text-align:center;margin:12px 0">oder mit E-Mail und Passwort</p>{% endif %}
+      {% endif %}
+      {% if first or pw_allowed or not buttons %}
+      <form method="post" action="/signup" class="stack">
+        <div><label for="e">E-Mail</label><input id="e" type="email" name="email" autocomplete="email" required autofocus></div>
+        <div><label for="n">Name (optional)</label><input id="n" name="name" autocomplete="nickname"></div>
+        <div><label for="p">Passwort (min. 10 Zeichen)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required></div>
+        <div><label for="p2">Passwort wiederholen</label><input id="p2" type="password" name="password2" autocomplete="new-password" minlength="10" required></div>
+        <button class="btn pri" type="submit" style="width:100%;height:38px">{{ 'Admin-Account erstellen' if first else 'Registrieren' }}</button>
+      </form>
+      {% endif %}
+      {% if not first %}<p class="small fg2" style="text-align:center;margin-bottom:0">Schon dabei? <a class="link" href="/login">Anmelden</a></p>{% endif %}
+    {% else %}
+      <h1>Anmelden</h1><p class="fg2" style="margin-top:0">Willkommen zurück.</p>
+      {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn{{ '' if pw_allowed else ' pri' }}" href="/auth/oidc/{{ b.slug }}/start?next={{ next|urlencode }}" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} Mit {{ b.label }} anmelden</a>{% endif %}{% endfor %}
+      {% for b in buttons %}{% if b.kind == 'ldap' %}<details style="margin-bottom:10px"><summary class="small mut">Mit {{ b.label }} (LDAP) anmelden</summary>
+        <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack" style="margin-top:10px">
+          <input type="hidden" name="next" value="{{ next }}">
+          <div><label>Benutzername</label><input type="text" name="username" autocomplete="username" required></div>
+          <div><label>Passwort</label><input type="password" name="password" autocomplete="current-password" required></div>
+          <button class="btn" type="submit" style="width:100%">Anmelden</button>
+        </form></details>{% endif %}{% endfor %}
+      {% if buttons and pw_allowed %}<p class="small mut" style="text-align:center;margin:12px 0">oder mit E-Mail und Passwort</p>
+      {% elif buttons and not pw_allowed %}<details style="margin-top:14px"><summary class="small mut">Admin-Login mit Passwort</summary>{% endif %}
+      <form method="post" action="/login" class="stack">
+        <input type="hidden" name="next" value="{{ next }}">
+        <div><label for="e">E-Mail</label><input id="e" type="email" name="email" autocomplete="email" required autofocus></div>
+        <div><label for="p">Passwort</label><input id="p" type="password" name="password" autocomplete="current-password" required></div>
+        <button class="btn{{ ' pri' if pw_allowed or not buttons else '' }}" type="submit" style="width:100%;height:38px">Anmelden</button>
+      </form>
+      {% if buttons and not pw_allowed %}</details>{% endif %}
+      <p class="small fg2" style="text-align:center;margin-bottom:0">Noch kein Account? <a class="link" href="/signup">Registrieren</a></p>
+    {% endif %}
+  </div>
+  <p style="text-align:center"><a class="small mut" href="/models">Modelle ansehen →</a></p>
+</main>
+{% endblock %}
