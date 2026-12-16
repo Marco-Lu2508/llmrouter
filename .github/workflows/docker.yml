@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Image-Name (ghcr verlangt Kleinbuchstaben)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/llmrouter" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3

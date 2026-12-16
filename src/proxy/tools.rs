@@ -315,10 +315,10 @@ pub fn or_can(route: &Route, body: &Value) -> bool {
         return false;
     }
     let rf = obj(body, "response_format");
-    if rf.get("type").and_then(Value::as_str) == Some("json_schema") && !(prm.contains("structured_outputs") || prm.contains("response_format")) {
-        return false;
-    }
-    true
+    // json_schema verlangt Unterstützung für strukturierte Ausgaben; alle anderen Formate gehen
+    rf.get("type").and_then(Value::as_str) != Some("json_schema")
+        || prm.contains("structured_outputs")
+        || prm.contains("response_format")
 }
 
 // --- Inhalte erkennen -----------------------------------------------------------------------------------------------
