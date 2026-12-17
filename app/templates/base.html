@@ -71,7 +71,7 @@
             <div class="row between"><span class="small fg2">{{ now_month|month }}</span>{% if _ok[0] %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
             <div style="font-weight:600;font-size:16px;margin-top:2px">{{ month_usage(me.id).cost|usd }} <span class="small mut" style="font-weight:450">{{ tr('verbraucht', 'spent') }}</span></div>
           </a>
-          <a href="/settings/credits">{{ icon('credit') }} {{ tr('Credits & Abrechnung', 'Credits & billing') }}</a>
+          <a href="/settings/credits">{{ icon('credit') }} {{ tr('Mein Verbrauch & Budget', 'My Usage & Budget') if org_mode else tr('Credits & Abrechnung', 'Credits & billing') }}</a>
           <a href="/settings/activity">{{ icon('activity') }} {{ tr('Meine Aktivität', 'My activity') }}</a>
           <a href="/settings/keys">{{ icon('key') }} API-Keys</a>
           <a href="/settings/account">{{ icon('settings') }} {{ tr('Account & Sicherheit', 'Account & security') }}</a>

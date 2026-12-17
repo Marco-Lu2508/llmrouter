@@ -5,45 +5,51 @@
 {% set nchat = kinds.get('chat', 0) %}
 <section class="hx" aria-labelledby="hx-h">
   <div class="hx-copy">
-    <h1 id="hx-h">Jedes Modell.<br>Ein Key.</h1>
-    <p class="hx-sub">{{ site }} schickt jeden Request an den Anbieter, der gerade am günstigsten ist und zuverlässig läuft. Fällt einer aus, übernimmt der nächste. Abgerechnet wird am Monatsende in Euro.</p>
+    <h1 id="hx-h">{{ tr('Jedes Modell.', 'Every model.') }}<br>{{ tr('Ein Gateway.', 'One gateway.') if org_mode else tr('Ein Key.', 'One key.') }}</h1>
+    <p class="hx-sub">{% if org_mode or internal %}{{ site }} {{ tr('leitet jeden Request regelkonform an den passenden Anbieter weiter – mit automatischem Failover, Kostenstellen-Budgets und strikter Kostentrennung.', 'routes every request to the right compliant provider with automatic failover, cost-center budgets, and strict spend isolation.') }}{% else %}{{ site }} {{ tr('schickt jeden Request an den Anbieter, der gerade am günstigsten ist und zuverlässig läuft. Fällt einer aus, übernimmt der nächste. Abgerechnet wird am Monatsende in Euro.', 'routes every request to the most cost-effective reliable provider with automatic failover and monthly billing.') }}{% endif %}</p>
     <div class="hx-cta">
       {% if me and mine and not mine.nkeys %}
-      <a class="btn pri lg" href="/settings/keys">{{ icon('key','s18') }} Ersten Key erstellen</a>
-      <a class="btn lg" href="/chat">{{ icon('chat','s18') }} Im Browser chatten</a>
+      <a class="btn pri lg" href="/settings/keys">{{ icon('key','s18') }} {{ tr('API-Key erstellen', 'Create API key') if org_mode else tr('Ersten Key erstellen', 'Create first key') }}</a>
+      <a class="btn lg" href="/chat">{{ icon('chat','s18') }} {{ tr('Im Browser chatten', 'Open browser chat') }}</a>
       {% elif me %}
-      <a class="btn pri lg" href="#verbinden">{{ icon('terminal','s18') }} Client verbinden</a>
-      <a class="btn lg" href="/chat">{{ icon('chat','s18') }} Chat öffnen</a>
+      <a class="btn pri lg" href="#verbinden">{{ icon('terminal','s18') }} {{ tr('Client verbinden', 'Connect client') }}</a>
+      <a class="btn lg" href="/chat">{{ icon('chat','s18') }} {{ tr('Chat öffnen', 'Open chat') }}</a>
       {% else %}
-      <a class="btn pri lg" href="/signup">Registrieren</a>
-      <a class="btn lg" href="/models">Modelle ansehen</a>
+      <a class="btn pri lg" href="/signup">{{ tr('Registrieren', 'Sign up') }}</a>
+      <a class="btn lg" href="/models">{{ tr('Modelle ansehen', 'Browse models') }}</a>
       {% endif %}
     </div>
     <dl class="hx-facts">
-      <div><dt>Modelle</dt><dd class="num">{{ nmodels }}</dd></div>
-      <div><dt>Anbieter</dt><dd class="num">{{ provs|length }}</dd></div>
-      {% if month %}<div><dt>Tokens in 30 Tagen</dt><dd class="num">{{ month|tok }}</dd></div>{% endif %}
+      <div><dt>{{ tr('Modelle', 'Models') }}</dt><dd class="num">{{ nmodels }}</dd></div>
+      <div><dt>{{ tr('Anbieter', 'Providers') }}</dt><dd class="num">{{ provs|length }}</dd></div>
+      {% if month %}<div><dt>{{ tr('Tokens (30 Tage)', 'Tokens (30d)') }}</dt><dd class="num">{{ month|tok }}</dd></div>{% endif %}
     </dl>
   </div>
 
   {% if mine %}
-  <aside class="hx-side card" aria-label="Dein Monat" data-live-me data-rev="{{ live_rev(me.id) }}">
+  <aside class="hx-side card" aria-label="{{ tr('Dein Monat', 'Your month') }}" data-live-me data-rev="{{ live_rev(me.id) }}">
     <div id="live-me" class="livestrip" hidden aria-live="polite"></div>
     <div id="sw-home" data-swap>
-      <div class="row between"><span class="hx-k">Rechnung {{ now_month|month }}</span>{% if mine.ok %}<span class="pill ok">Konto aktiv</span>{% else %}<span class="pill bad">Konto gesperrt</span>{% endif %}</div>
+      {% if org_mode or internal %}
+      <div class="row between"><span class="hx-k">{{ tr('Mein Verbrauch', 'My spend') }} · {{ now_month|month }}</span>{% if mine.ok %}<span class="pill ok">{{ tr('Zugang aktiv', 'Access active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
+      <div class="hx-big num">{{ mine.use.cost|usd }}</div>
+      <div class="small fg2">{{ tr('dein persönlicher Verbrauch in diesem Monat', 'your personal usage this month') }}{% if not mine.ok %}. {{ mine.why }}{% endif %}</div>
+      {% else %}
+      <div class="row between"><span class="hx-k">{{ tr('Rechnung', 'Invoice') }} {{ now_month|month }}</span>{% if mine.ok %}<span class="pill ok">{{ tr('Konto aktiv', 'Account active') }}</span>{% else %}<span class="pill bad">{{ tr('Konto gesperrt', 'Account blocked') }}</span>{% endif %}</div>
       <div class="hx-big num">{{ mine.bill.total|fee }}</div>
-      <div class="small fg2">bisher in diesem Monat{% if mine.bill.vat %}, inkl. {{ mine.bill.vat|fee }} MwSt{% endif %}{% if not mine.ok %}. {{ mine.why }}{% endif %}</div>
+      <div class="small fg2">{{ tr('bisher in diesem Monat', 'so far this month') }}{% if mine.bill.vat %}, {{ tr('inkl.', 'incl.') }} {{ mine.bill.vat|fee }} {{ tr('MwSt', 'VAT') }}{% endif %}{% if not mine.ok %}. {{ mine.why }}{% endif %}</div>
+      {% endif %}
       {% if not mine.use.requests %}
-      <div class="hx-empty"><b>Noch keine Requests in diesem Monat.</b><span>{% if not mine.nkeys %}Erstell dir einen Key und verbinde deinen Client, dann siehst du hier live, was du verbrauchst.{% else %}Du hast {{ mine.nkeys }} aktive{{ 'n' if mine.nkeys == 1 }} Key{{ 's' if mine.nkeys != 1 }}. Sobald du ihn nutzt, siehst du hier live, was du verbrauchst.{% endif %}</span></div>
+      <div class="hx-empty"><b>{{ tr('Noch keine Requests in diesem Monat.', 'No requests this month yet.') }}</b><span>{% if not mine.nkeys %}{{ tr('Erstell dir einen Key und verbinde deinen Client, dann siehst du hier live, was du verbrauchst.', 'Create an API key and connect your client to track live usage here.') }}{% else %}{{ tr('Du hast', 'You have') }} {{ mine.nkeys }} {{ tr('aktive Keys. Sobald du sie nutzt, siehst du hier live deinen Verbrauch.', 'active keys. Once used, live usage appears here.') }}{% endif %}</span></div>
       {% else %}
       <dl class="hx-mini">
-        <div><dt>Verbrauch netto</dt><dd class="num" title="Modellpreise sind in Dollar; umgerechnet wird auf der Rechnung">{{ mine.use.cost|usd }}</dd></div>
+        <div><dt>{{ tr('API-Kosten', 'API spend') if (org_mode or internal) else tr('Verbrauch netto', 'Net usage') }}</dt><dd class="num">{{ mine.use.cost|usd }}</dd></div>
         <div><dt>Requests</dt><dd class="num">{{ mine.use.requests|int }}</dd></div>
         <div><dt>Tokens</dt><dd class="num">{{ mine.use.tokens|tok }}</dd></div>
-        <div><dt>Aktive Keys</dt><dd class="num">{{ mine.nkeys }}</dd></div>
+        <div><dt>{{ tr('Aktive Keys', 'Active keys') }}</dt><dd class="num">{{ mine.nkeys }}</dd></div>
       </dl>
       {% endif %}
-      <div class="hx-links"><a href="/settings/activity">{{ icon('activity','s14') }} Aktivität</a><a href="/settings/credits">{{ icon('credit','s14') }} Rechnungen</a><a href="/settings/keys">{{ icon('key','s14') }} Keys</a></div>
+      <div class="hx-links"><a href="/settings/activity">{{ icon('activity','s14') }} {{ tr('Aktivität', 'Activity') }}</a><a href="/settings/credits">{{ icon('credit','s14') }} {{ tr('Mein Budget', 'My Budget') if (org_mode or internal) else tr('Rechnungen', 'Invoices') }}</a><a href="/settings/keys">{{ icon('key','s14') }} Keys</a></div>
     </div>
   </aside>
   {% else %}
@@ -69,7 +75,7 @@
   </div>
   <div class="tbl-card tbl">
     <table class="board-t">
-      <thead><tr><th>Modell</th><th>Günstigster Anbieter</th><th class="r">Input <span class="th-u">$/1M</span></th><th class="r">Output <span class="th-u">$/1M</span></th><th class="r">Kontext</th><th class="r">Durchsatz</th><th class="r">Verfügbar</th></tr></thead>
+      <thead><tr><th>{{ tr('Modell', 'Model') }}</th><th>{{ tr('Gewählter Anbieter', 'Selected provider') if org_mode else tr('Günstigster Anbieter', 'Best provider') }}</th><th class="r">Input <span class="th-u">$/1M</span></th><th class="r">Output <span class="th-u">$/1M</span></th><th class="r">{{ tr('Kontext', 'Context') }}</th><th class="r">{{ tr('Durchsatz', 'Throughput') }}</th><th class="r">{{ tr('Verfügbarkeit', 'Availability') }}</th></tr></thead>
       <tbody>
       {% for b in board %}
       <tr data-slug="{{ b.slug }}">
@@ -153,7 +159,11 @@ print(r.choices[0].message.content)</code></pre></div>
     <div class="fact">{{ icon('route','s20') }}<h3>Der günstigste Weg, pro Request</h3><p>Gerechnet wird mit der echten Prompt-Länge, dem Cache und dem Tarif zur Uhrzeit. Ein Gespräch bleibt beim Anbieter mit dem warmen Cache.</p></div>
     <div class="fact">{{ icon('shield','s20') }}<h3>Ausfälle merkst du nicht</h3><p>Bei Überlast, Rate-Limits oder einem Anbieter, der den Request nicht kann, geht es automatisch weiter.{% if fails %} In den letzten 14 Tagen ist das <span class="nw">{{ fails }}&#8209;mal</span> passiert.{% endif %} Fehlgeschlagene Requests kosten nichts.</p></div>
     <div class="fact">{{ icon('brain','s20') }}<h3>Reasoning in jedem Format</h3><p>Reasoning-Stufe und Fast-Mode funktionieren gleich über OpenAI-, Anthropic- und Responses-API. Die Denkspur bleibt in Tool-Schleifen erhalten, auch wenn der Client sie wegwirft.</p></div>
-    <div class="fact">{{ icon('credit','s20') }}<h3>Eine Rechnung im Monat</h3><p>Kein Guthaben aufladen. Am Monatsende kommt der Verbrauch in Euro, mit MwSt ausgewiesen. Live mitlesen kannst du jederzeit.</p></div>
+    {% if org_mode or internal %}
+    <div class="fact">{{ icon('credit','s20') }}<h3>{{ tr('Kostenstellen & Budgets', 'Cost centers & budgets') }}</h3><p>{{ tr('Keine Privatrechnungen und keine Gutscheincodes. Abteilungs-Budgets mit strikter Kostentrennung – jeder sieht nur seinen eigenen Verbrauch.', 'No personal invoices or voucher codes. Department budgets with strict spend isolation — everyone sees only their own usage.') }}</p></div>
+    {% else %}
+    <div class="fact">{{ icon('credit','s20') }}<h3>{{ tr('Eine Rechnung im Monat', 'One monthly invoice') }}</h3><p>{{ tr('Kein Guthaben aufladen. Am Monatsende kommt der Verbrauch in Euro, mit MwSt ausgewiesen. Live mitlesen kannst du jederzeit.', 'No prepaid wallet required. Monthly usage billed transparently with live tracking at any time.') }}</p></div>
+    {% endif %}
   </div>
 </section>
 

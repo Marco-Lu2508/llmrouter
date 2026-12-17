@@ -134,16 +134,24 @@ pub fn ago(v: &Value) -> String {
     ago_at(v, db::now())
 }
 
-/// „2026-03“ → „Mär 2026“
-pub fn month(m: &Value) -> String {
+pub const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// „2026-03“ → „Mär 2026“ (DE) bzw. „Mar 2026“ (EN)
+pub fn month_lang(m: &Value, en: bool) -> String {
     let s = m.to_string();
+    let names = if en { &MONTHS_EN } else { &MONTHS_DE };
     match s.split_once('-') {
         Some((y, mo)) => match mo.trim().parse::<usize>() {
-            Ok(i) if (1..=12).contains(&i) => format!("{} {y}", MONTHS_DE[i - 1]),
+            Ok(i) if (1..=12).contains(&i) => format!("{} {y}", names[i - 1]),
             _ => s,
         },
         None => s,
     }
+}
+
+/// „2026-03“ → „Mär 2026“
+pub fn month(m: &Value) -> String {
+    month_lang(m, false)
 }
 
 pub fn ms(v: &Value) -> String {

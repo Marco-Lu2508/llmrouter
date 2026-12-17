@@ -18,10 +18,13 @@
   <div class="card stat"><div class="k">Requests {{ now_month|month }}</div><div class="v">{{ usage.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ usage.tokens|short }}</div><div class="small mut">{{ usage.input_plain|short }} in · {{ usage.cache_read|short }} Cache-Read · {{ usage.cache_write|short }} Cache-Write · {{ usage.completion|short }} out</div></div>
   <div class="card stat"><div class="k">Verbrauch</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
-  <div class="card stat"><div class="k">Cache-Hit-Rate</div><div class="v">{{ usage.cache_hit|pct if usage.cache_hit is not none else '--' }}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}</div><div class="v">{{ usage.cache_hit|pct if usage.cache_hit is not none else '--' }}</div></div>
+  {% if not org_mode and not internal %}
   <div class="card stat"><div class="k">Rechnung {{ now_month|month }} bisher</div><div class="v">{{ bills[now_month].total|fee }}</div><div class="small mut">{{ bills[now_month].usd|usd }} = {{ bills[now_month].net|fee }} netto{% if bills[now_month].vat %} + {{ bills[now_month].vat|fee }} MwSt{% endif %}{% if x.monthly_fee %} + {{ x.monthly_fee|fee }} Beitrag{% endif %}</div></div>
+  {% endif %}
 </div>
 
+{% if not org_mode and not internal %}
 <h2>Manuelle Buchung</h2>
 <form method="post" action="/admin/users/{{ x.id }}/adjust" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -49,6 +52,7 @@
   {% else %}<button class="bcell open" type="submit" data-confirm="{{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?" title="Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>offen</span></button>{% endif %}
   </form>{% endif %}
 </td>{% endfor %}</tr></tbody></table></div>
+{% endif %}
 {% endif %}
 
 <h2>Einstellungen</h2>

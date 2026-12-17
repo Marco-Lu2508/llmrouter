@@ -146,6 +146,17 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
     assert!(!admin_ov.contains("href=\"/admin/payments\""), "Admin-Sidebar im Firmenmodus OHNE Abrechnung & Einlösecodes!");
     let admin_pay = c_admin.get(app.url("/admin/payments")).send().await.unwrap().text().await.unwrap();
     assert!(!admin_pay.contains("action=\"/admin/codes\""), "Auf /admin/payments im Firmenmodus KEINE Einlösecode-Erzeugung!");
+    // Auch auf der Startseite und im eigenen Admin-Profil im Firmenmodus KEINE Privatrechnung/Monatsfreigaben!
+    let admin_home = c_admin.get(app.url("/")).send().await.unwrap().text().await.unwrap();
+    assert!(!admin_home.contains("Eine Rechnung im Monat"), "Startseite im Firmenmodus ohne Privat-Rechnungsversprechen");
+    assert!(!admin_home.contains("Credits & Abrechnung"), "Account-Dropdown im Firmenmodus sagt Mein Verbrauch & Budget");
+    let admin_self = c_admin.get(app.url("/admin/users/1")).send().await.unwrap().text().await.unwrap();
+    assert!(!admin_self.contains("Monatsfreigaben") && !admin_self.contains("Rechnung "), "Eigenes Admin-Profil im Firmenmodus ohne Privatrechnung/Monatsfreigaben");
+    // POST /admin/payments/toggle im Firmenmodus serverseitig blockiert
+    let adm_tok = csrf(&c_admin, &app, "/admin/settings").await;
+    let pay_r = c_admin.post(app.url("/admin/payments/toggle")).form(&[("csrf", adm_tok.as_str()), ("user_id", "2"), ("month", "2026-12")]).send().await.unwrap();
+    assert_eq!(st(&pay_r), 303);
+    assert!(pay_r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").contains("err="), "POST /admin/payments/toggle im Firmenmodus abgewiesen");
 
     let admin_user_alice = c_admin.get(app.url(&format!("/admin/users/{alice_id}"))).send().await.unwrap().text().await.unwrap();
     assert!(admin_user_alice.contains("Organisationsmodus aktiv"), "Admin-User-Detail blendet Einzelkosten im Org-Modus aus");

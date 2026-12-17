@@ -264,6 +264,9 @@ pub async fn code_toggle(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Resp
         Ok(x) => x,
         Err(e) => return e,
     };
+    if redeem_disabled() {
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+    }
     let n = db::ex_count("UPDATE redemption_codes SET active=1-active WHERE id=?", &[&id]);
     if n == 0 {
         return (StatusCode::NOT_FOUND, "Code nicht gefunden").into_response();
@@ -279,6 +282,9 @@ pub async fn code_delete(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Resp
         Ok(x) => x,
         Err(e) => return e,
     };
+    if redeem_disabled() {
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+    }
     let n = db::ex_count("DELETE FROM redemption_codes WHERE id=?", &[&id]);
     if n == 0 {
         return (StatusCode::NOT_FOUND, "Code nicht gefunden").into_response();

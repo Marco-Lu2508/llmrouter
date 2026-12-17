@@ -256,7 +256,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
         <tr><td><b>Medien, Embeddings &amp; Rerank</b></td><td class="mono small">POST /v1/embeddings<br>POST /v1/images/generations<br>POST /v1/audio/{speech,transcriptions}<br>POST /v1/videos · POST /v1/rerank</td><td>Transparente Stück-/Sekunden-/Token-Abrechnung über alle angebundenen Anbieter</td></tr>
         <tr><td><b>Dateien, Batches &amp; State</b></td><td class="mono small">POST/GET/DELETE /v1/files<br>POST/GET /v1/batches<br>/v1/vector_stores · /v1/containers<br>/v1/conversations</td><td>Strikte Nutzer-Ownership (fremde IDs → 404), Datei-Brücke mit OpenAI &amp; Anthropic Files, GB-Tage-Speicherabrechnung</td></tr>
         <tr><td><b>Realtime WebSocket</b></td><td class="mono small">GET /v1/realtime (WebSocket)</td><td>Echtzeit-Audio/Speech mit serverseitiger Minuten- und Token-Abrechnung</td></tr>
-        <tr><td><b>Account &amp; Sicherheit</b></td><td class="mono small">/settings/keys · /settings/account<br>/settings/credits · /settings/activity</td><td>TOTP 2FA + 8 Backup-Codes, aktive Session-/Geräteverwaltung, API-Key IP-Allowlist (IPv4/IPv6 + CIDR), Gutschein-/Einlöse-Codes</td></tr>
+        <tr><td><b>Account &amp; Sicherheit</b></td><td class="mono small">/settings/keys · /settings/account<br>/settings/credits · /settings/activity</td><td>TOTP 2FA + 8 Backup-Codes, aktive Session-/Geräteverwaltung, API-Key IP-Allowlist (IPv4/IPv6 + CIDR), Gutschein-Codes (nur Privatmodus)</td></tr>
       </tbody></table></div>
     </section>
 

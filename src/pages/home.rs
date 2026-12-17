@@ -225,5 +225,6 @@ pub async fn home(req: ReqInfo) -> Response {
                "nkeys": db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND active=1", &[&u.i64("id")]).map(|r| r.i64("n")).unwrap_or(0)})
     });
     c.insert("mine".into(), json_value(mine.unwrap_or(J::Null)));
+    c.insert("internal".into(), Value::from(core::billing_mode() == "internal"));
     ui::render_v(&req, "home.html", u, sess, 200, c)
 }

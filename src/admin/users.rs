@@ -44,8 +44,9 @@ pub async fn list(req: ReqInfo) -> Response {
                          "dept": dept.map(Value::Object).unwrap_or(Value::Null)}));
     }
     let depts: Vec<Value> = crate::ext::org::model::list().into_iter().map(Value::Object).collect();
+    let internal = core::billing_mode() == "internal";
     page(&req, &u, &s, "admin/users.html", ctx(vec![
-        ("rows", Value::Array(rows)), ("q", json!(q)),
+        ("rows", Value::Array(rows)), ("q", json!(q)), ("internal", json!(internal)),
         ("depts", Value::Array(depts)), ("dept_filter", json!(dept_filter)), ("dept_none", json!(dept_none)),
     ]))
 }
@@ -124,6 +125,7 @@ pub async fn detail(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         ("hist", arr(hist)),
         ("bills", Value::Object(bills)),
         ("post", json!(post)),
+        ("internal", json!(core::billing_mode() == "internal")),
         ("keys", arr(keys)),
         ("usage", if hide_costs { json!({}) } else { Value::Object(core::month_usage(uid, None)) }),
         ("hide_costs", json!(hide_costs)),

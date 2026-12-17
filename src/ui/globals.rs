@@ -177,7 +177,10 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter("ctx", |v: Value| fmt::ctx(&v));
     env.add_filter("ts", |v: Value| safe(fmt::ts(&v)));
     env.add_filter("ago", |v: Value| fmt::ago(&v));
-    env.add_filter("month", |v: Value| fmt::month(&v));
+    env.add_filter("month", |state: &minijinja::State, v: Value| {
+        let en = state.lookup("is_en").is_some_and(|x| x.is_true());
+        fmt::month_lang(&v, en)
+    });
     env.add_filter("ms", |v: Value| fmt::ms(&v));
     env.add_filter("tps", |v: Value| fmt::tps(&v));
     env.add_filter("pct", |v: Value| fmt::pct(&v));

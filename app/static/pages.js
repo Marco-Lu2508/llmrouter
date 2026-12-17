@@ -103,7 +103,7 @@
     })();
   }
 
-  // ---- Admin-Analysen: ECharts/New-API-Qualität (Stacked Bar / Gradient Area, Multi-Spline / Donut / Ranking) --------
+  // ---- Admin-Analysen: Console-Charts (Stacked Bar / Gradient Area, Multi-Spline / Donut / Ranking) --------
   const msData = json("model-series");
   if (msData && $("#cost-chart-svg")) {
     const C6 = ["#22c55e", "#2563eb", "#f97316", "#06b6d4", "#facc15", "#7c3aed", "#94a3b8"];
@@ -112,13 +112,14 @@
     const shortName = (n) => { const s = String(n || ""); return s.includes("/") ? s.split("/").pop() : s; };
     const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p; return 10 * p; };
     const shortLab = (s) => { const t = String(s || ""); return t.length > 5 && /^\d{4}-\d{2}/.test(t) ? t.slice(5) : t; };
+    const clamp = (v, a, b) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), v));
     const smooth = (pts) => {
       if (pts.length < 2) return pts.length ? `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}` : "";
       let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
       for (let i = 0; i < pts.length - 1; i++) {
         const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
-        const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
-        const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+        const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = clamp(p1[1] + (p2[1] - p0[1]) / 6, p1[1], p2[1]);
+        const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = clamp(p2[1] - (p3[1] - p1[1]) / 6, p1[1], p2[1]);
         d += `C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)} `;
       }
       return d;
@@ -211,10 +212,11 @@
       const labels = msData.labels || [];
       const has = series.some((s) => s.values.some((v) => +v > 0));
       if (legend) legend.innerHTML = mode === "trend" ? series.map((s) => `<span class="leg-item"><span class="leg-sq" style="background:${css(s.color)}"></span>${esc(shortName(s.name))}</span>`).join("") : "";
-      if (dist) dist.hidden = true;
-      rank.hidden = true;
+      if (dist) { dist.hidden = true; dist.style.display = "none"; }
+      rank.hidden = true; rank.style.display = "none";
       if (mode === "dist" && dist) {
-        svg.hidden = true; empty.hidden = true; dist.hidden = false;
+        svg.hidden = true; svg.style.display = "none"; empty.hidden = true; empty.style.display = "none";
+        dist.hidden = false; dist.style.display = "flex";
         const rows = series.map((s) => ({ name: shortName(s.name), color: s.color, n: s.values.reduce((a, v) => a + (+v || 0), 0) })).filter((r) => r.n > 0).sort((a, b) => b.n - a.n);
         const tot = rows.reduce((a, r) => a + r.n, 0);
         if (!tot) { dist.innerHTML = `<div class="chart-empty">${esc(empty.textContent)}</div>`; return; }
@@ -231,15 +233,16 @@
         return;
       }
       if (mode === "rank") {
-        svg.hidden = true; empty.hidden = true; rank.hidden = false;
+        svg.hidden = true; svg.style.display = "none"; empty.hidden = true; empty.style.display = "none";
+        rank.hidden = false; rank.style.display = "";
         const rows = (msData.ranking || []).map((r, i) => ({ ...r, color: C6[i % C6.length] })).sort((a, b) => (b.cost || 0) - (a.cost || 0));
         const mxr = Math.max(0.0001, ...rows.map((r) => r.cost || 0));
         const tot = rows.reduce((a, r) => a + (r.cost || 0), 0) || 1;
         rank.innerHTML = rows.length ? rows.map((r) => `<div class="rank-row"><span class="leg-sq" style="background:${css(r.color)}"></span><span class="rank-name ell" title="${esc(r.name)}">${esc(shortName(r.name))}</span><span class="rank-bar"><i style="width:${Math.max(2, ((r.cost || 0) / mxr) * 100).toFixed(1)}%;background:${css(r.color)}"></i></span><span class="num xs mut">${((r.cost || 0) / tot * 100).toFixed(1)}%</span><span class="num">${esc(fmtUSD(r.cost || 0))}</span></div>`).join("") : `<div class="chart-empty">${esc(empty.textContent)}</div>`;
         return;
       }
-      if (!has) { svg.innerHTML = ""; svg.hidden = true; empty.hidden = false; empty.style.display = "block"; return; }
-      empty.hidden = true; empty.style.display = "none"; svg.hidden = false;
+      if (!has) { svg.innerHTML = ""; svg.hidden = true; svg.style.display = "none"; empty.hidden = false; empty.style.display = "block"; return; }
+      empty.hidden = true; empty.style.display = "none"; svg.hidden = false; svg.style.display = "block";
       const W = Math.max(320, Math.round(svg.clientWidth || 720)), H = 240, PL = 48, PR = 20, PB = 28, PT = 14;
       const mxv = Math.max(1, ...series.flatMap((s) => s.values.map((v) => +v || 0)));
       const yStep = Math.max(1, Math.ceil(niceMax(mxv / 4)));
