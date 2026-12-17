@@ -13,8 +13,8 @@ use crate::db::{self, RowExt};
 use crate::ui::req::ReqInfo;
 use crate::ui;
 
-/// Farbpalette der Modell-Diagramme (Petrol, Blau, Smaragd, Bernstein, Violett, Cyan).
-const MODEL_COLORS: [&str; 6] = ["#0b7a84", "#2f80ed", "#12a150", "#d99100", "#7c5cd6", "#0891b2"];
+/// Farbpalette der Modell-Diagramme (New-API 6-Farben-Skala: Emerald, Royal Blue, Vivid Orange, Cyan, Amber, Violet).
+const MODEL_COLORS: [&str; 6] = ["#22c55e", "#2563eb", "#f97316", "#06b6d4", "#facc15", "#7c3aed"];
 
 /// Zeitraum-Sekunden + Bucket-Anzahl je `range`-Wert (Default 30d).
 fn range_conf(range: &str) -> (f64, i64, &'static str) {

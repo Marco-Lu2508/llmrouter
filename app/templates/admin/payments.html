@@ -1,9 +1,13 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}{% if internal %}Abrechnung{% elif post %}Abrechnung{% else %}Monatsfreigaben{% endif %}{% endblock %}
 {% block admincontent %}
-{% if internal %}
-<div class="flash ok" role="status" style="margin-bottom:16px">Kostenstellen-Modus aktiv: Es gibt keine Rechnungen und keine Zahlungssperren – der Verbrauch wird über die Kostenstellen ausgewertet. Abteilungsbudgets und Kostenansichten unter <a class="link" href="/org">Organisation</a>.</div>
-{% elif post %}
+{% if internal or org_mode %}
+<div class="flash ok" role="status" style="margin-bottom:16px">
+  {{ tr('Organisations- / Kostenstellen-Modus aktiv: Private Nutzerrechnungen, Zahlungssperren und Einlösecodes sind deaktiviert. Abteilungsbudgets, Kostenstellen und aggregierte Kosten stehen unter', 'Organization / cost-center mode active: Personal user invoices, payment locks, and voucher codes are disabled. Manage department budgets and cost centers under') }}
+  <a class="link" href="/org"><b>{{ tr('Organisation', 'Organization') }}</b></a>.
+</div>
+{% else %}
+{% if post %}
 <p class="mut">Abgerechnet wird <b>nach Monatsende</b>: Jede Zelle zeigt, was der Nutzer für den Monat schuldet – Verbrauch zu API-Preisen, in € umgerechnet (1 € = {{ ('%.4f'|format(rate)).replace('.', ',') }} $){% if users|selectattr('monthly_fee')|list %}, plus fester Beitrag{% endif %}. Hat er bezahlt, klick auf <b>„offen“</b> (nochmal klicken nimmt es zurück). Der laufende Monat ist noch nicht abrechenbar. Ist ein abgeschlossener Monat am {{ grace_days + 1 }}. des Folgemonats noch offen, sind seine Keys gesperrt (HTTP <code>402</code>), bis du ihn als bezahlt markierst.</p>
 {% else %}
 <p class="mut">Vorkasse: Klick auf eine Zelle gibt den Monat frei (Betrag = Monatsbeitrag). Ohne Freigabe für den aktuellen Monat liefern alle Keys des Nutzers <code>402</code>.</p>
@@ -74,8 +78,9 @@
 <form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="Code {{ c.prefix }}-… löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form></td></tr>
 {% else %}<tr><td colspan="8" class="mut">Noch keine Codes.</td></tr>{% endfor %}</tbody></table></div>
 <p class="small mut" style="margin-top:8px">Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.</p>
+{% endif %}
 
-<h2 style="margin-top:28px">Anbieter-Abgleich</h2>
+<h2 style="margin-top:28px">{{ tr('Anbieter-Abgleich', 'Upstream Billing Reconciliation') }}</h2>
 <p class="small fg2" style="max-width:780px">Jeden Tag vergleicht {{ site }}, was die Anbieter wirklich berechnet haben, mit dem, was bei uns verbucht ist.
 Fehlt etwas (z. B. abgebrochene Requests ohne Token-Zahlen), wird es bei den betroffenen Nutzern nachgebucht – war es zu viel, gutgeschrieben.
 Abgleich aktiv für: {% for x in recon_src %}<span class="pill">{{ x.name }}</span> {% else %}<span class="mut">–</span>{% endfor %}

@@ -120,6 +120,10 @@ pub fn redeem(user_id: i64, raw_code: &str) -> Result<RedeemOutcome, rusqlite::E
     })
 }
 
+fn redeem_disabled() -> bool {
+    crate::ext::org::org_mode_enabled() || crate::core::billing_mode() == "internal"
+}
+
 /// POST /settings/credits/redeem – Nutzer löst einen Code ein (mit Drossel gegen Brute-Force).
 pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
@@ -127,6 +131,9 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if redeem_disabled() {
+        return go("/settings/credits", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert – Budgets laufen über Abteilungen."));
+    }
     let uid = u.i64("id");
     let ip = client_ip(&req);
     let bucket = format!("redeem:{uid}:{ip}");
@@ -191,6 +198,9 @@ pub async fn codes_create(req: ReqInfo, body: Bytes) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if redeem_disabled() {
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+    }
     let count_raw = f.s("count").trim().to_string();
     let count: i64 = if count_raw.is_empty() { 1 } else { count_raw.parse().unwrap_or(-1) };
     if !(1..=50).contains(&count) {

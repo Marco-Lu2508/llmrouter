@@ -62,7 +62,9 @@
     {% else %}
     <div><label for="dept">Abteilung</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>– keine Abteilung –</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     {% endif %}
+    {% if not org_mode %}
     <div><label for="f">Fester Monatsbeitrag € <span class="mut">(zusätzlich zum Verbrauch, meist 0)</span></label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"></div>
+    {% endif %}
     <div><label for="t">Token-Limit / Monat (leer = ∞)</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
     <div><label for="cl">Kosten-Limit / Monat (leer = ∞)</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
     <div><label for="rg">Datenresidenz-Pflicht</label><select id="rg" name="required_geo"><option value="">– keine –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if x.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">Z. B. EU = nur Anbieter in der EU. Clients können nicht lockern.</div></div>
@@ -81,8 +83,8 @@
     <label class="chk"><input type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in at }}> Ultrafast <span class="xs mut">– bis 6× Preis</span></label>
   </div>
   <div class="row" style="margin:14px 0">
-    <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if x.active }}> Account aktiv</label>
-    <label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> von Zahlung ausgenommen</label>
+    <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if x.active }}> {{ tr('Account aktiv', 'Account active') }}</label>
+    {% if not org_mode %}<label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> {{ tr('von Zahlung ausgenommen', 'exempt from billing') }}</label>{% endif %}
   </div>
   <button class="btn" type="submit">Speichern</button>
 </form>

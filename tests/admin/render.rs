@@ -113,7 +113,7 @@ async fn test_admin_pages_render() {
 
     // Übersicht: Kennzahlen pro Client-Request (gen_id), Fallback ≠ Fehler, Guthaben-Banner, Konto-Problem
     let h = text(&c, &app, "/admin").await;
-    assert!(h.contains("Requests 24 h</div><div class=\"v\">5</div>"), "req24");
+    assert!(h.contains("data-req24>5</b>"), "req24");
     assert!(h.contains("2 Fehler (40,0 %)"), "err24");
     assert!(h.contains("· 1 Fallbacks"), "retry24");
     assert!(h.contains("Guthaben leer:") && h.contains("Leerer Anbieter") && h.contains("Kontostand $0,00"), "Guthaben-Banner");

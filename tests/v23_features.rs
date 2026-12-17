@@ -105,11 +105,19 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
     assert_eq!(st(&r), 303);
     assert_eq!(db::get_setting("org_mode"), "1");
 
-    // 3a) Normaler Nutzer (Alice): sieht nur eigene Kosten unter /settings/credits, /org ist 404
+    // 3a) Normaler Nutzer (Alice): sieht nur eigene Kosten unter /settings/credits, KEINE Einlösecodes im Firmenmodus, /org ist 404
     let c_alice = login(&app, "alice-secret@v23.test").await;
     let alice_credits = c_alice.get(app.url("/settings/credits")).send().await.unwrap().text().await.unwrap();
     assert!(alice_credits.contains("12.34") || alice_credits.contains("12,34"), "Alice sieht ihre eigenen Kosten");
+    assert!(!alice_credits.contains("/settings/credits/redeem"), "Im Firmenmodus KEIN Einlösecode-Formular für Entwickler!");
+    assert!(!alice_credits.contains("Einlöse-Code"), "Im Firmenmodus KEIN Einlösecode-Block!");
+    assert!(alice_credits.contains("Mein Verbrauch") || alice_credits.contains("Kostenstelle"), "Firmenmodus zeigt Mein Verbrauch & Kostenstelle");
     assert_eq!(st(&c_alice.get(app.url("/org")).send().await.unwrap()), 404, "Normaler Nutzer hat kein /org");
+    // Serverseitige Sperre für Einlösecodes im Firmenmodus
+    let alice_tok = csrf(&c_alice, &app, "/settings/account").await;
+    let redeem_r = c_alice.post(app.url("/settings/credits/redeem")).form(&[("csrf", alice_tok.as_str()), ("code", "LR-AAAA-BBBB-CCCC")]).send().await.unwrap();
+    assert_eq!(st(&redeem_r), 303);
+    assert!(redeem_r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").contains("err="), "Redeem-POST im Firmenmodus abgewiesen");
 
     // 3b) Abteilungsleiter (boss_eng): sieht NUR Engineering-Summe, NICHT Sales, NICHT Alice-Einzelkosten!
     let c_boss = login(&app, "boss-eng@v23.test").await;
@@ -135,6 +143,9 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
     assert!(admin_ov.contains("Kosten nach Abteilung"), "Admin-Dashboard zeigt Kosten nach Abteilung statt Top-Nutzer");
     assert!(!admin_ov.contains("alice-secret@v23.test"), "Admin-Dashboard darf im Org-Modus keine Nutzer-Einzelkosten zeigen");
     assert!(!admin_ov.contains("bob-secret@v23.test"));
+    assert!(!admin_ov.contains("href=\"/admin/payments\""), "Admin-Sidebar im Firmenmodus OHNE Abrechnung & Einlösecodes!");
+    let admin_pay = c_admin.get(app.url("/admin/payments")).send().await.unwrap().text().await.unwrap();
+    assert!(!admin_pay.contains("action=\"/admin/codes\""), "Auf /admin/payments im Firmenmodus KEINE Einlösecode-Erzeugung!");
 
     let admin_user_alice = c_admin.get(app.url(&format!("/admin/users/{alice_id}"))).send().await.unwrap().text().await.unwrap();
     assert!(admin_user_alice.contains("Organisationsmodus aktiv"), "Admin-User-Detail blendet Einzelkosten im Org-Modus aus");
@@ -166,14 +177,14 @@ async fn test_server_side_i18n_de_en() {
     assert!(models_en.contains("Model type") && models_en.contains("Cheapest"), "EN Filter & Presets serverseitig");
 
     let admin_en = c.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
-    assert!(admin_en.contains("Analytics") && admin_en.contains("Cost distribution by model"), "Admin EN serverseitig");
-    assert!(admin_en.contains("Avg RPM") && admin_en.contains("Administration"), "Sidebar & KPIs EN serverseitig");
+    assert!(admin_en.contains("Model Call Analytics") && admin_en.contains("Spend Distribution"), "Admin EN serverseitig");
+    assert!(admin_en.contains("AVERAGE RPM") && admin_en.contains("Administration"), "Sidebar & KPIs EN serverseitig");
 
     // Zurück auf DE
     let r2 = c.get(app.url("/lang/de?next=/admin")).send().await.expect("lang de");
     assert_eq!(st(&r2), 303);
     let admin_de = c.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
-    assert!(admin_de.contains("<html lang=\"de\">") && admin_de.contains("Analysen"));
+    assert!(admin_de.contains("<html lang=\"de\">") && admin_de.contains("Modell-Analysen"));
 }
 
 #[tokio::test]

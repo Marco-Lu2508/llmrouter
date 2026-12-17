@@ -658,7 +658,7 @@ section.hcard{display:block}
 .ccard .logos .alogo:first-child{margin-left:0}
 
 /* ==========================================================================================================
-   New-API-Grade Full-Bleed L-Frame App-Shell (54px Topbar + einklappbare 232px Sidebar + Fluid Stage)
+   Console-Grade Full-Bleed L-Frame App-Shell (54px Topbar + einklappbare 232px Sidebar + Fluid Stage)
    ========================================================================================================== */
 header.top{height:54px;background:var(--card);border-bottom:1px solid var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}
 body.has-shell header.top .in{max-width:none;padding:0 16px;gap:14px}
@@ -723,19 +723,131 @@ body.has-shell .fmain{padding:24px 28px 64px}
 body.has-shell .chatwrap{height:calc(100vh - 54px)}
 body.has-shell .sticky-sub{top:54px}
 
-/* New-API-Style Pill-Buttons, Cards & Segmented Controls */
-.btn{border-radius:8px}
-.btn.pri{box-shadow:0 1px 2px rgba(37,99,235,.22)}
-.card,.tbl-card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.025)}
-:root.dark .card,:root.dark .tbl-card{box-shadow:none}
-.kpi-strip{border-radius:12px;background:var(--card);border:1px solid var(--line)}
-.kb-teal{background:#eff6ff;color:#2563eb}:root.dark .kb-teal{background:rgba(59,130,246,.18);color:#60a5fa}
-.ambient-hero{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 6%,var(--card)) 0%,var(--card) 100%)}
-.ambient-hero::before{background:radial-gradient(560px 180px at 18% -40px,color-mix(in srgb,var(--acc) 12%,transparent),transparent 70%)}
-.gcard:hover{border-color:color-mix(in srgb,var(--acc) 55%,var(--line));box-shadow:0 6px 20px -10px rgba(37,99,235,.22)}
-.price-unit-seg,.seg{border-radius:99px;padding:3px}
-.price-unit-seg button,.seg button,.seg a{border-radius:99px}
-.range-pills .rp,.pill-filter{border-radius:99px}
+/* =================================================================================
+   CONSOLE DESIGN SYSTEM — FLAT HAIRLINES, CHARTS, MODEL SQUARE & USAGE LOGS
+   ================================================================================= */
+:root{
+  --bg:#ffffff;--card:#ffffff;--muted:#f5f6f8;--line:#eaecef;--line2:#f1f3f5;
+  --fg:#111827;--fg2:#374151;--mut:#6b7280;
+  --acc:#2563eb;--acc2:#1d4ed8;--acc-bg:#ebf4ff;
+  --ok:#10b981;--ok-bg:#ecfdf5;
+}
+:root.dark{
+  --bg:#0b0e14;--card:#111622;--muted:#171d2c;--line:rgba(255,255,255,.085);--line2:rgba(255,255,255,.05);
+  --fg:#f1f5f9;--fg2:#cbd5e1;--mut:#8b95a8;
+  --acc:#3b82f6;--acc2:#60a5fa;--acc-bg:rgba(59,130,246,.16);
+}
+.hdr,.app-sb{background:var(--card);border-color:var(--line)}
+.app-sb a{height:35px;border-radius:10px;font-size:13.5px}
+.app-sb a.on{background:var(--acc-bg);color:var(--acc);font-weight:600}
+
+/* Cards & Segmented Controls — flat, hairline-defined (Console) */
+.na-card,.card,.tbl-card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:none}
+.pill-btn{border-radius:9999px!important}
+.btn.pri.pill-btn{background:#2563eb;border-color:#2563eb;color:#fff;padding:0 16px}
+.btn.pri.pill-btn:hover{background:#1d4ed8;border-color:#1d4ed8}
+
+/* Subtabs & Header */
+.na-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px!important;flex-wrap:wrap}
+.na-subtabs{display:inline-flex;gap:4px;padding:3px;background:var(--muted);border-radius:9999px;border:1px solid var(--line)}
+.na-tab{padding:5px 14px;border-radius:9999px;font-size:13px;font-weight:500;color:var(--mut);text-decoration:none;transition:background .12s,color .12s}
+.na-tab:hover{color:var(--fg)}
+.na-tab.on{background:var(--card);color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+
+/* 5-Column Unified KPI Strip (Console) */
+.na-kpi{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:14px}
+.na-kpi .kpi-cell{display:flex;flex-direction:column;gap:8px;padding:18px 20px;border-left:1px solid var(--line);min-width:0}
+.na-kpi .kpi-cell:first-child{border-left:0}
+.na-kpi .kpi-top{display:flex;align-items:center;gap:8px}
+.na-kpi .kpi-lab{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mut);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.na-kpi .kpi-val{font-size:28px;font-weight:700;letter-spacing:-.025em;line-height:1.15;color:var(--fg);font-variant-numeric:tabular-nums}
+.na-kpi .kpi-sub{font-size:12px;color:var(--mut)}
+@media(max-width:1040px){.na-kpi{grid-template-columns:repeat(3,minmax(0,1fr))}.na-kpi .kpi-cell:nth-child(4){border-left:0;border-top:1px solid var(--line)}.na-kpi .kpi-cell:nth-child(5){border-top:1px solid var(--line)}}
+@media(max-width:640px){.na-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Pastel Circular Icon Badges (Console) */
+.kpi-badge{width:26px;height:26px;border-radius:9999px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px}
+.kb-blue{background:#eff6ff;color:#2563eb}:root.dark .kb-blue{background:rgba(59,130,246,.18);color:#60a5fa}
+.kb-green{background:#ecfdf5;color:#10b981}:root.dark .kb-green{background:rgba(16,185,129,.18);color:#34d399}
+.kb-violet{background:#f5f3ff;color:#7c3aed}:root.dark .kb-violet{background:rgba(139,92,246,.2);color:#c4b5fd}
+.kb-cyan{background:#ecfeff;color:#0891b2}:root.dark .kb-cyan{background:rgba(6,182,212,.18);color:#22d3ee}
+.kb-amber{background:#fffbeb;color:#d97706}:root.dark .kb-amber{background:rgba(245,158,11,.18);color:#fbbf24}
+
+/* Performance Health Banner (Console) */
+.na-health-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.na-health-title{font-weight:650;font-size:14px;color:var(--fg);margin-right:4px}
+.na-hm{display:inline-flex;align-items:center;gap:8px;font-size:13px}
+.na-hm b{font-size:14px}
+.chart-svg[hidden],.na-donut-wrap[hidden],.trend-rank[hidden]{display:none!important}
+.health-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)}
+.health-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:9999px;background:var(--muted);border:1px solid var(--line);font-size:11.5px;max-width:220px}
+.na-tlines{display:grid;gap:2px;text-align:left}
+.logs-tbl th:nth-child(5),.logs-tbl td:nth-child(5){text-align:left}
+
+/* Chart Cards, Legends & Donut (Console / ECharts style) */
+.cost-chart{margin-top:14px}
+.chart-head{margin-bottom:14px;flex-wrap:wrap;gap:10px}
+.na-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 18px;margin-top:10px;padding-top:6px;font-size:12px;color:var(--fg2)}
+.leg-item{display:inline-flex;align-items:center;gap:6px}
+.leg-sq{width:10px;height:10px;border-radius:3px;display:inline-block;flex:0 0 10px}
+.na-donut-wrap{display:flex;align-items:center;justify-content:center;gap:36px;padding:14px 8px;flex-wrap:wrap}
+.na-donut-svg{flex:0 0 192px}
+.na-dlist{display:grid;gap:8px;min-width:240px;flex:0 1 360px}
+.na-drow{display:grid;grid-template-columns:12px minmax(0,1fr) 52px 64px;align-items:center;gap:10px;font-size:13px;padding:4px 0;border-bottom:1px solid var(--line2)}
+.na-drow:last-child{border-bottom:0}
+.rank-row{display:grid;grid-template-columns:12px minmax(110px,180px) minmax(0,1fr) 50px 76px;align-items:center;gap:10px;font-size:13px;padding:6px 0}
+.rank-bar{height:10px;background:var(--muted);border-radius:9999px;overflow:hidden;display:block}
+.rank-bar i{display:block;height:100%;border-radius:9999px}
+
+/* Model Square — 1:1 Console Hero + White Filter Card + 24-Bar Uptime Cards */
+.na-mhero{background:linear-gradient(135deg,#eaf5ff 0%,#f5faff 48%,#ecfeff 100%)!important;border:1px solid var(--line);border-radius:16px;padding:32px 24px 28px;margin-bottom:16px;text-align:center}
+:root.dark .na-mhero{background:linear-gradient(135deg,rgba(37,99,235,.14) 0%,rgba(17,22,34,.9) 50%,rgba(6,182,212,.12) 100%)!important}
+.na-mhero::before{display:none}
+.na-mhero-in{max-width:600px;margin:0 auto}
+.na-mhero h1{font-size:34px;font-weight:750;letter-spacing:-.03em;margin:0 0 8px}
+.na-mhero-sub{margin:0;font-size:15px;color:var(--fg2)}
+.na-mhero-desc{margin:4px 0 18px;font-size:13px;color:var(--mut)}
+.na-msearch{display:flex;align-items:center;gap:10px;max-width:540px;margin:0 auto;padding:0 14px;height:44px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+.na-msearch:focus-within{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-bg)}
+.na-msearch input{border:0!important;background:transparent!important;box-shadow:none!important;flex:1;min-width:0;height:100%;font-size:14px;padding:0}
+.na-mtool{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.na-mcount{font-size:14px;padding:0 4px}
+.na-viewseg button{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px}
+.na-viewseg button.on{background:#359ee8!important;color:#fff!important}
+body.has-shell .fside{border-right:1px solid var(--line);background:var(--card)}
+.na-mcard{border-radius:16px!important;padding:18px 20px!important;border:1px solid var(--line)!important;background:var(--card)!important;display:flex;flex-direction:column;gap:10px;transition:border-color .15s,transform .15s}
+.na-mcard:hover{border-color:#93c5fd!important;box-shadow:0 6px 20px -12px rgba(37,99,235,.22)}
+.na-mcard .gcard-name{font-family:var(--mono);font-size:14px;font-weight:650}
+.na-mtags{display:flex;gap:8px;font-size:12px;color:var(--fg2)}
+.na-ptype{font-size:12px;font-weight:600;color:#0891b2;margin-top:2px}:root.dark .na-ptype{color:#22d3ee}
+.na-mcard .gcard-prices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0;background:transparent;border:0}
+.na-mcard .gp{display:flex;flex-direction:column;gap:2px}
+.na-mcard .gp-lab{font-size:11.5px;color:var(--mut)}
+.na-mcard .gp-val{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.na-mcard .gp-unit{font-size:11px;color:var(--mut)}
+.na-mmeta{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--fg2)}
+.na-mfoot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding-top:10px;border-top:1px solid var(--line2);margin-top:auto}
+.na-upblock{flex:1;min-width:96px;display:flex;flex-direction:column;gap:4px}
+.uptime-bars{display:flex;gap:2px;height:14px;align-items:flex-end}
+.uptime-bars i{flex:1;height:100%;border-radius:2px;background:#22c55e}
+.uptime-bars i.warn{background:#f59e0b}.uptime-bars i.bad{background:#ef4444}
+.na-metric{display:flex;flex-direction:column;gap:1px;text-align:right;font-size:12.5px}
+
+/* Usage Logs — 1:1 Console Pill Filter Bar + Left-Bar Summary Chips + 2-Line Rows */
+.na-logfilter{display:flex;flex-direction:column;gap:12px}
+.na-lf-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.na-pill-in{border-radius:9999px!important;height:36px!important;padding:0 14px!important;border:1px solid var(--line)!important;background:var(--card)!important;font-size:13px!important;width:auto!important;min-width:130px}
+.na-lf-bot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--line2)}
+.na-lsum{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.na-sumchip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:9999px;background:var(--muted);font-size:12.5px;position:relative;padding-left:16px}
+.na-sumchip::before{content:"";position:absolute;left:8px;top:7px;bottom:7px;width:3px;border-radius:99px;background:#94a3b8}
+.na-sumchip.sc-blue::before{background:#2563eb}
+.na-stream{color:#0ea5e9;font-weight:600}
+.logs-tbl td{padding:11px 12px!important;vertical-align:middle}
+.logs-tbl .timing-box{display:inline-flex;align-items:stretch;gap:8px}
+.logs-tbl .timing-bar{width:3px;border-radius:99px;background:#10b981;flex:0 0 3px}
+.logs-tbl .mpill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:var(--muted);font-size:12.5px;max-width:210px}
+.logs-tbl .cost-pill{display:inline-block;padding:4px 10px;border-radius:9999px;background:var(--muted);font-variant-numeric:tabular-nums;font-weight:600;font-size:12.5px}
 
 /* Mobile Drawer <= 960px */
 .sb-backdrop{position:fixed;inset:54px 0 0 0;background:rgba(15,23,42,.45);z-index:45;backdrop-filter:blur(2px)}
