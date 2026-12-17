@@ -139,6 +139,11 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         return go("/login", None, Some("Account gesperrt – melde dich beim Admin"));
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &u.i64("id")]);
+    // feat-security: Bei aktiver 2FA keine volle Session setzen, sondern Pending-Cookie + Challenge.
+    // (SSO/OIDC/LDAP laufen nicht über diesen Passwort-Login und bleiben unberührt.)
+    if let Some(challenge) = crate::ext::security_ext::totp_handlers::maybe_challenge(req, &u, &next) {
+        return challenge;
+    }
     set_session(redirect(&safe_next(Some(&next)), StatusCode::SEE_OTHER), &u)
 }
 

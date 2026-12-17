@@ -12,6 +12,7 @@
 <meta name="theme-color" content="#0c111a" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='%230b7a84'/><path d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>">
 <script src="{{ asset('theme.js') }}"></script>
+<script src="{{ asset('i18n.js') }}" defer></script>
 <script src="{{ asset('app.js') }}" defer></script>
 <script src="{{ asset('pages.js') }}" defer></script>
 </head>
@@ -30,7 +31,15 @@
       <span class="kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
       <div class="hsugg" id="hsugg" role="listbox"></div>
     </div>
+    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" aria-label="Suche und Schnellnavigation">
+      <div class="cmdk-box">
+        <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="Modelle und Seiten suchen…" autocomplete="off" aria-label="Suche"><kbd class="kbd-mini">esc</kbd></div>
+        <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
+        <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigieren</span><span><kbd>Enter</kbd> öffnen</span><span><kbd>esc</kbd> schließen</span></div>
+      </div>
+    </div>
     <nav class="main" aria-label="Hauptnavigation">
+      <button type="button" class="lang-toggle" data-lang-toggle aria-label="Language: English">DE</button>
       <a href="/models" class="keep {{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">Modelle</a>
       <a href="/rankings" class="hm {{ 'on' if path.startswith('/rankings') }}">Rankings</a>
       <a href="/chat" class="keep {{ 'on' if path.startswith('/chat') }}">Chat</a>

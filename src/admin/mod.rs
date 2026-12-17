@@ -10,6 +10,7 @@ mod logs;
 mod models;
 mod overview;
 mod payments;
+pub use payments::page_with_new_codes;
 mod providers;
 mod providers_ops;
 pub use providers::time_pricing_preset;
@@ -42,6 +43,10 @@ pub fn router() -> Router<AppState> {
         .route("/admin/providers/{pid}/delete", post(providers_ops::delete))
         .route("/admin/providers/{pid}/import", get(import::import_form).post(import::import))
         .route("/admin/providers/{pid}/reprice", post(providers_ops::reprice))
+        .route("/admin/providers/{pid}/test", post(providers_ops::provider_test))
+        .route("/admin/providers/{pid}/keys", post(providers_ops::pool_key_add))
+        .route("/admin/providers/{pid}/keys/{kid}/toggle", post(providers_ops::pool_key_toggle))
+        .route("/admin/providers/{pid}/keys/{kid}/delete", post(providers_ops::pool_key_delete))
         .route("/admin/models", get(models::list).post(models::create))
         .route("/admin/models/bulk", post(models::bulk))
         .route("/admin/models/{mid}", get(models::detail).post(models::update))

@@ -142,4 +142,7 @@ pub const API_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/conversations/{cid}/items/{iid}", &["GET", "DELETE"]),
     ("/v1/files", &["POST", "GET"]),
     ("/api/v1/files", &["POST", "GET"]),
+    // Responses WebSocket Mode: GET /v1/responses als Upgrade neben POST /v1/responses (s. responses/ws.rs)
+    ("/v1/responses", &["GET"]),
+    ("/api/v1/responses", &["GET"]),
 ];

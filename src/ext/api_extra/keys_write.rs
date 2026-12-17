@@ -94,6 +94,17 @@ pub async fn keys_create(req: Request) -> Response {
         Ok(g) => g.map(str::to_string),
         Err(e) => return err_typed(400, &e, None),
     };
+    // feat-security: IP-Allowlist (streng validiert, ungültig → 400)
+    let ip_allow: Option<String> = if b.contains_key("ip_allowlist") {
+        let raw = b.get("ip_allowlist").and_then(Value::as_str).unwrap_or("");
+        match crate::ext::security_ext::ip::parse_allowlist(raw) {
+            Ok(nets) if nets.is_empty() => None,
+            Ok(nets) => Some(crate::ext::security_ext::ip::format_allowlist(&nets)),
+            Err(e) => return err_typed(400, &e, None),
+        }
+    } else {
+        None
+    };
     let n = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=?", &[&user.i64("id")]).map(|r| r.i64("n")).unwrap_or(0);
     if n >= MAX_KEYS {
         return err_typed(400, &format!("Maximal {MAX_KEYS} Keys pro Account"), None);
@@ -105,8 +116,8 @@ pub async fn keys_create(req: Request) -> Response {
     let (lim, exp) = (lim.ok().flatten(), exp.ok().flatten());
     let kid = db::ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
-         limit_reset, is_mgmt, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,0,?)",
-        &[&user.i64("id"), &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo],
+         limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,0,?,?)",
+        &[&user.i64("id"), &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
     );
     db::audit("key_create_api", json!({"name": name}), Some(user.i64("id")));
     let k = key_row_by_id(kid);
@@ -188,8 +199,15 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
                 let w = normalize_reset(want);
                 reset_improves(cur, w)
             }).unwrap_or(false);
-        if improves_limit || improves_exp || improves_active || improves_reset {
-            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
+        // feat-security: IP-Allowlist im Lock nicht lockern → 403 (verschärfen erlaubt)
+        let improves_ip = if b.contains_key("ip_allowlist") {
+            let raw = b.get("ip_allowlist").and_then(Value::as_str).unwrap_or("");
+            crate::ext::security_ext::ip::allowlist_relaxed(k.opt_str("ip_allowlist").unwrap_or(""), raw)
+        } else {
+            false
+        };
+        if improves_limit || improves_exp || improves_active || improves_reset || improves_ip {
+            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
         }
     }
     let mut sets: Vec<&str> = vec![];
@@ -243,13 +261,21 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
             Err(e) => return err_typed(400, &e, None),
         }
     }
+    if b.contains_key("ip_allowlist") {
+        let raw = b.get("ip_allowlist").and_then(Value::as_str).unwrap_or("");
+        match crate::ext::security_ext::ip::parse_allowlist(raw) {
+            Ok(nets) if nets.is_empty() => { sets.push("ip_allowlist=?"); args.push(Box::new(Option::<String>::None)); }
+            Ok(nets) => { sets.push("ip_allowlist=?"); args.push(Box::new(Some(crate::ext::security_ext::ip::format_allowlist(&nets)))); }
+            Err(e) => return err_typed(400, &e, None),
+        }
+    }
     if !sets.is_empty() {
         let sql = format!("UPDATE api_keys SET {}, updated_at=? WHERE id=?", sets.join(", "));
         args.push(Box::new(db::now()));
         args.push(Box::new(k.i64("id")));
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a.as_ref()).collect();
         db::ex(&sql, &refs);
-        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at"]
+        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at", "ip_allowlist"]
             .into_iter()
             .filter(|f| b.contains_key(*f))
             .collect();

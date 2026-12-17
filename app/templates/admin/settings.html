@@ -31,6 +31,11 @@
   <p class="mut small">„Günstigster zuerst“ rechnet pro Request die erwarteten Kosten bei jedem Provider: echte Prompt-Länge (inkl. Langkontext-Stufe), erwarteter Output (Median der letzten Requests des Modells, max. <code>max_tokens</code>) und der wiederverwendbare Prompt-Teil zur <b>gemessenen</b> Cache-Quote aus dem Cache (Nutzer+Modell, letzte 7 Tage, ab 20 Requests; sonst die des Modells; sonst dieser Wert) – zum Cache-Preis des Providers (ohne Cache-Preis = voller Input). Folge-Requests eines Gesprächs bleiben beim Provider mit warmem Cache, solange kein anderer ≥ 25 % günstiger ist.</p>
   <p class="mut small">MwSt: Die API-Preise sind netto (wie bei den Anbietern). Auf der Monatsrechnung kommt der Satz auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet) – der Monatsbeitrag bleibt, wie er ist. Monate vor „gilt ab“ bleiben unverändert. 0 = keine MwSt.</p>
   <div style="margin-top:16px"><label for="gh">Geo-Hosts <span class="xs mut">(eine Zeile je Eintrag: <span class="mono">hostname = eu</span>; EU-Host verschärft, global-Host lockert nie)</span></label>
+  <div class="flash ok" style="margin:8px 0 10px">
+    <b>Standard: Einzel-Endpoint (Privat &amp; Teams).</b> Lass die Felder leer, um alles wie gewohnt über eine einzige URL zu betreiben.
+    Separate <code>eu.</code>/<code>global.</code>-Hosts sind rein <b>optional</b> – sie verschärfen oder lockern nur die Datenresidenz je Host,
+    ändern aber nichts am normalen Betrieb ohne sie.
+  </div>
   <textarea id="gh" name="geo_hosts" rows="3" style="width:100%" placeholder="eu.llm.example.org = eu&#10;global.llm.example.org = global">{{ cfg.geo_hosts or '' }}</textarea></div>
   <p class="mut small">Nach Monatsende: Der abgelaufene Monat muss bis zum Tag N des Folgemonats bezahlt sein, sonst sind die Keys gesperrt, bis du ihn als bezahlt markierst. 0 = gesperrt ab dem 1.</p>
   <button class="btn" type="submit">Speichern</button>
@@ -40,7 +45,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="small mut" style="margin-top:0">Zeigt bei jedem Modell den unabhängigen <b>Intelligence Index</b> (plus Coding- und Agentic-Index) von <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a>. Kostenloser API-Key: dort einloggen → API key management. Die Liste wird alle 12 h geholt (Free-Limit 100/Tag), der Key bleibt verschlüsselt auf dem Server.</p>
   <div class="row" style="gap:8px;align-items:flex-end">
-    <div style="flex:1"><label for="aak">API-Key {% if aa.has_key %}<span class="pill ok">hinterlegt</span>{% endif %}</label><input id="aak" type="password" name="aa_key" autocomplete="off" placeholder="{{ 'leer lassen = behalten, nur aktualisieren' if aa.has_key else 'aa_…' }}"></div>
+    <div><label for="aak">API-Key {% if aa.has_key %}<span class="pill ok">hinterlegt</span>{% endif %}</label><input id="aak" type="password" name="aa_key" autocomplete="off" placeholder="{{ 'leer lassen = behalten, nur aktualisieren' if aa.has_key else 'aa_…' }}"></div>
     <button class="btn pri" type="submit">{{ 'Jetzt aktualisieren' if aa.has_key else 'Speichern & laden' }}</button>
     {% if aa.has_key %}<button class="btn danger" type="submit" name="remove" value="1">Entfernen</button>{% endif %}
   </div>

@@ -192,6 +192,27 @@ CREATE TABLE IF NOT EXISTS oai_file_map(        -- fix-files Datei-Brücke: Rout
 CREATE INDEX IF NOT EXISTS idx_oai_file_map_up ON oai_file_map(upstream_id);
 CREATE INDEX IF NOT EXISTS idx_oai_file_map_pending ON oai_file_map(pending_delete);
 CREATE INDEX IF NOT EXISTS idx_oai_file_map_provider ON oai_file_map(provider_id);
+CREATE TABLE IF NOT EXISTS provider_keys(          -- Multi-Key-Pooling (feat-routing): zusätzliche Keys je Provider
+  id INTEGER PRIMARY KEY, provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+  label TEXT NOT NULL DEFAULT '', api_key_enc TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  weight INTEGER NOT NULL DEFAULT 1, cooldown_until REAL NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT, last_used_at REAL, created_at REAL);
+CREATE INDEX IF NOT EXISTS idx_provider_keys_provider ON provider_keys(provider_id, enabled);
+CREATE TABLE IF NOT EXISTS user_totp(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, secret_enc TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0, backup_hashes TEXT NOT NULL DEFAULT '[]',
+  last_step INTEGER NOT NULL DEFAULT 0, created_at REAL);
+CREATE TABLE IF NOT EXISTS user_sessions(
+  jti TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ip TEXT, user_agent TEXT, created_at REAL, last_seen_at REAL, revoked_at REAL);
+CREATE TABLE IF NOT EXISTS redemption_codes(
+  id INTEGER PRIMARY KEY, code_hash TEXT UNIQUE NOT NULL, prefix TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  amount_usd REAL NOT NULL DEFAULT 0, month_grant TEXT, max_uses INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0, expires_at REAL, active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER, created_at REAL);
+CREATE TABLE IF NOT EXISTS redemption_uses(
+  id INTEGER PRIMARY KEY, code_id INTEGER NOT NULL REFERENCES redemption_codes(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, used_at REAL, UNIQUE(code_id, user_id));
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -326,6 +347,8 @@ pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("batch_jobs", "submit_token", "TEXT"),
     ("batch_items", "usage_id", "INTEGER"),
     ("batch_items", "claimed_at", "REAL"),
+    // Gewichtetes Load Balancing (feat-routing): routes.weight – Verteilung unter gleichwertigen Routen.
+    ("routes", "weight", "INTEGER NOT NULL DEFAULT 1"),
 ];
 
 /// Nach dem Python-Stand dazugekommen (eigene Liste, damit der Schema-Abgleich sie herausrechnen kann).
@@ -350,6 +373,9 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("routes", "geo", "TEXT"),
     ("api_keys", "required_geo", "TEXT"),
     ("users", "required_geo", "TEXT"),
+    // feat-security: IP-Allowlist je API-Key (eigene Liste wie GEO_MIGRATIONS, damit der
+    // Schema-Abgleich die Spalte aus dem Python-Stand herausrechnet).
+    ("api_keys", "ip_allowlist", "TEXT"),
 ];
 
 /// Anbieter (ent-conv): OpenAI-Conversations/Batches + Anthropic-Files.

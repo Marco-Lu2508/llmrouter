@@ -1,266 +1,311 @@
 # LLM Router
 
-> Self-hosted, OpenRouter-compatible LLM gateway in Rust – one binary (`llmrouter`), one SQLite file.
-> One API key for every provider, real cost accounting, budgets, a web UI, and enterprise identity
-> (OIDC SSO, LDAP/Active Directory, SCIM, departments with scoped cost views). UI and docs are in German.
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Marco-Lu2508/llmrouter.svg)](https://github.com/Marco-Lu2508/llmrouter/releases)
+[![Docker](https://img.shields.io/badge/Docker-ghcr.io%2Fmarco-lu2508%2Fllmrouter-2496ED?logo=docker&logoColor=white)](https://github.com/Marco-Lu2508/llmrouter)
 
-Ein selbst gehosteter Gateway für Sprachmodelle: Clients sprechen die OpenAI-, Responses- oder
-Anthropic-API, der Router wählt den passenden Anbieter (günstigster, Cache-bewusst, mit Fallbacks),
-rechnet die echten Kosten ab und setzt Limits durch. Nach außen ist er OpenAI- und Anthropic-kompatibel,
-nach innen bedient er viele Anbieter – für Privatpersonen genauso nutzbar wie für Firmen mit vielen
-Abteilungen. Betrieben wird er als einzelnes statisches Binary (Rust, axum, SQLite, minijinja) im
-distroless-Image; Templates und Assets sind eingebettet.
+> **Single-endpoint personal mode is the default.** Out of the box, LLM Router runs at a
+> single URL with a single SQLite file — no multi-host or EU/global setup is required for
+> personal or small-team use. Multi-host EU/global data residency (`eu.` / `global.` hosts)
+> and Enterprise SSO/departments are completely **optional**.
 
-## Funktionen
+A self-hosted LLM gateway: clients speak the OpenAI, Responses, or Anthropic APIs, the router
+picks the matching provider (cheapest, cache-aware, with fallbacks), bills the real cost, and
+enforces limits. Externally it is OpenAI- and Anthropic-compatible; internally it serves many
+providers — as usable for individuals as for companies with many departments. It runs as a
+single static binary (Rust, axum, SQLite, minijinja) in a distroless image; templates and
+assets are embedded.
 
-### Für Privatpersonen
+Self-hosted, OpenRouter-compatible LLM gateway in Rust — one binary (`llmrouter`), one SQLite
+file. One API key for every provider, real cost accounting, budgets, a modern bilingual (`EN` / `DE`)
+web console, and optional enterprise identity (OIDC SSO, LDAP/Active Directory, SCIM, departments
+with scoped cost views).
 
-- **Ein Key für alles:** Eigene API-Keys (`sk-lr-v1-…`) pro Tool, mit Monatslimit (Kosten oder Tokens),
-  Ablaufdatum, erlaubten Modellen und Rate-Limits (RPM/TPM). Im Prepaid-Modus ist der Zugang aktiv,
-  sobald der Admin deinen Monat freigegeben hat – sonst kommt `402`.
-- **Chat, Playground und Medien:** Chat- und Medien-Playground im Browser; Bilder, Video, Sprache
-  (TTS/STT), Embeddings und Rerank über dieselben Endpunkte wie bei OpenRouter.
-- **Modellkatalog und Rankings:** Alle freigeschalteten Modelle mit Preisen, Kontext, Benchmarks
-  (Intelligence-Index) und Durchsatz; maschinenlesbar über `GET /api/v1/models`.
-- **Presets und Auto-Router:** Modell + Fallbacks + Provider-Vorgaben unter einem Namen
-  (`@preset/coding`); `router/auto` schätzt die Schwierigkeit und wählt ein passendes Modell.
-- **Fallbacks und Routing:** Fällt ein Anbieter aus (429/5xx/Timeout, auch Ablehnung mit 400), geht
-  der Request automatisch zum nächsten; Modell-Fallback über `models: [...]` wie bei OpenRouter.
-  `provider.order/only/ignore/sort/max_price/zdr` wie bei OpenRouter, Tiers (Flex/Priority/Ultrafast),
-  `:nitro`/`:floor`/`:batch`-Suffixe und `~…-latest`.
-- **Realtime und Batch:** Realtime-Gespräche (GPT-Live, Translate, Live-Transcribe, Token-Tarife oder
-  Minuten-Tarife); Batch über `/v1/batches` bzw. `/v1/messages/batches` (meist 50 % billiger, je nach Anbieter).
-- **Aktivität und Kosten:** Pro Request stehen Anbieter, Kosten (Input/Cache/Output getrennt),
-  Cache-Quote und Routing-Grund in der Aktivität; Monatsverbrauch in € (API-Preise netto in $).
-
-### Für Firmen
-
-- **SSO über OIDC** mit beliebig vielen Anbietern: Microsoft Entra ID, Keycloak, Authentik, Google
-  Workspace, Okta, generisch (Code-Flow mit PKCE, strikte Token-Prüfung, Entra-Gruppenüberlauf über
-  Microsoft Graph).
-- **LDAP/LDAPS** für Active Directory, OpenLDAP und Authentik-LDAP: Bind-Konto, verschachtelte
-  Gruppen, eigene CA, regelmäßiger Abgleich mit automatischem Sperren ausgeschiedener Nutzer
-  (mit Schutzschwelle bei > 30 % Sperrungen).
-- **SCIM 2.0** für automatisches Anlegen/Sperren aus Entra ID, Authentik oder Okta (Token einmalig
-  im Klartext, Tenant-URL `/scim/v2/<slug>`).
-- **Abteilungen** (hierarchisch): Mitglieder manuell, aus einem Attribut, aus der OU-Hierarchie
-  (`dept_from_ou`, `ou_root`, DN-Claim bzw. Graph-DN bei Entra hybrid) oder über
-  **Gruppen-Zuordnungen** (Gruppe → Abteilung/Rolle/Team, inkl. OU-DNs). Vorrang:
-  explizite Zuordnung > OU-Automatik > Attribut; manuell gesetzte Abteilung bleibt.
-- **Rollen:** Abteilungsleitung (nur eigene Abteilung inkl. Unterabteilungen), Finanzen (alles sehen,
-  Budgets setzen, CSV exportieren), Viewer (nur lesen), Admin. Gruppen-Rollen gelten nur für den IdP,
-  für den die Zuordnung angelegt ist; der letzte aktive Admin bleibt immer Admin.
-- **Kosten unter `/org`:** Abteilungsleitungen sehen nur ihren Bereich, Finanzen alles. Budgets je
-  Kostenstelle (Kosten/Tokens + Warnschwelle), Key-Sperre durch die Leitung, CSV-Export
-  (`/org/export.csv`, Semikolon + BOM) je Kostenstelle.
-- **Modell-Regeln je Abteilung/Nutzer/Key:** Freigabe- (`allowed_models`) und Sperr-Listen
-  (`blocked_models`, auch pro Nutzer) sowie erlaubte Tiers (`allowed_tiers`) – Muster exakt oder
-  Präfix mit `*` (`anthropic/*`). Regeln vererben sich über die Abteilungskette, Freigabe-Listen
-  werden geschnitten, **Sperren schlagen Freigaben** (Ergebnis `403`).
-- **Datenresidenz „nur EU“:** Pflicht je Key, Nutzer oder Abteilung (wird vererbt) plus globaler
-  Einstellung – unbekannte Geo erfüllt nie eine Pflicht (fail-closed). **Geo-Hosts**
-  (`eu.… = eu`): Anfragen über den EU-Host laufen nur über EU-Anbieter; ein Global-Host lockert
-  keine Pflicht. Client-seitig: `provider.data_residency`/`provider.region` oder Suffix `:eu`.
-- **Key-Regel:** Wer Keys selbst anlegen darf und wie viele (`keys_self_service`,
-  `max_keys_per_user` – global einstellbar, je Abteilung überschreibbar; Admins unbegrenzt).
-- **Datenschutz-Modus:** Einzelauswertung pro Person abschaltbar; Abteilungen unter der Mindestgröße
-  (Standard 3 Personen) zeigen keine Zahlen, damit Summen keine Einzelpersonen verraten.
-
-Schritt für Schritt für Admins: die Seite **`/docs/admin`** in der laufenden App (nur für Admins
-sichtbar; Nicht-Admins erhalten `404`).
-
-## Anbieter
-
-Anbieter legt der Admin unter *Admin → Provider* an (Haupt-Key verschlüsselt, nie wieder angezeigt):
-
-| Typ | Was er ist | Hinweis |
+| Area | Personal mode (default) | Optional Enterprise |
 |---|---|---|
-| OpenAI-kompatibel | Jeder OpenAI-kompatible Endpunkt | Base-URL + Key |
-| Anthropic Messages | Native Claude-API | Thinking, Prompt-Caching, Fast-Mode 1:1 |
-| OpenRouter | Echte Anbieter hinter OpenRouter | Eigener Abgleich unter *Anbieter & Abgleich* |
-| Azure / Microsoft Foundry (`type=azure`) | Foundry-/Azure-OpenAI-Resource | Base = Resource-Host ohne Pfad; Dialekt je Route (`azure-openai`/`azure-anthropic`/`azure-responses`); `model` = Deployment-Name; Preise aus der Azure Retail Prices API (kein Preis = kein Import; PTU und Claude in Foundry manuell) |
-| Vertex (Google) | `llmrouter vertex-setup <projekt> [global\|eu\|us\|<region>] < service-account.json` | Non-global: Google-Modelle +10 % |
-| Bedrock | AWS Bedrock per API-Key | Checkbox „Globale Profile importieren“ (Standard aus = nur EU `eu.`) |
-| Kiro | Kiro per API-Key (`ksk_…`), Base = Region (`q.us-east-1`/`q.eu-central-1`) | Modelle heißen `kiro/<modell>` |
-| OpenAI-kompatibel (eigene) | Lokale Server wie Ollama/Shims | `LR_PLAIN_UPSTREAMS` für reine Text-Upstreams |
+| Deployment | Single endpoint, single SQLite file, one binary | Same binary, plus optional multi-host setup |
+| APIs | OpenAI (Chat, Responses HTTP + WebSocket), Anthropic | Same APIs, plus SSO/LDAP/SCIM identity |
+| Providers | Multi-key pooling, weighted load balancing, 1-click health test | Same providers, plus per-department model rules |
+| Security | TOTP 2FA + backup codes, session management, key IP allowlists | Group role mapping, audit & privacy mode |
+| Billing | Real cost accounting, limits, redemption codes | Department budgets, cost centers, CSV export |
+| Data residency | Not required | Optional EU-only mandates and `eu.`/`global.` geo hosts |
 
-## Abrechnung
-
-- **Grundsatz:** Der Betreiber zahlt nie mehr an den Anbieter, als er dem Nutzer berechnet.
-  Kosten kommen aus echten Anbieterpreisen (inkl. Cache-, Reasoning- und Medien-Tokens); wo der
-  Anbieter keine Kosten-Schnittstelle hat, werden Abbrüche konservativ geschätzt und später
-  korrigiert (Buchung in der Aktivität).
-- **Tool-Gebühren** (Hosted-/Server-Tools laufen beim Anbieter und kosten außerhalb der
-  Token-Preise) werden **nur aus der Anbieter-Antwort gezählt** (`src/core/fees.rs`, Tabelle mit
-  Doc-URLs) – z. B. Web-Suche $10/1.000, Container-Sessions, Bild-Tokens; lässt sich eine Gebühr
-  nicht sicher zählen, gibt es `400` statt zu schätzen.
-- **Background-Rabatte:** `completion_window` `2h` = 30 %, `8h` = 40 % unter Standard (Faktor 0,7/0,6).
-- **Realtime-Minuten:** GPT-Live aktiv $0,05 / Standby $0,02, Translate $0,034, Live-Transcribe
-  $0,017 je Minute (serverseitig gemessen, auf angefangene Sekunden aufgerundet).
-- **Langkontext:** Ab einer Prompt-Länge gilt der höhere Preis für den ganzen Request
-  (steht auf der Modellseite).
-- **Cache-Writes:** Anthropic 1,25× für 5 min, 2× für 1 h; Cache-Reads meist ~10 % des Input-Preises.
-- **Modi:** Nachträglich (Monatsrechnung), Prepaid (Monat vorher freigeben) oder Kostenstellen
-  (keine Rechnungen, nur Budgets) – einstellbar unter *Admin → Einstellungen*. MwSt kommt auf den
-  Verbrauch in € (Satz und Startmonat einstellbar); API-Preise sind netto in $.
-
-## Vector Stores, Container, Conversations & Dateien
-
-Alles wird nur durchgereicht, wo der Anbieter es selbst kann (sonst `400`), und gehört immer dem Nutzer,
-der es angelegt hat: fremde IDs ergeben `404` und gehen nie an den Anbieter.
-
-- **OpenAI Vector Stores** (`/v1/vector_stores` inkl. `/files`, `/file_batches`, `/search`) und
-  **Containers** (`/v1/containers` inkl. `/files`): nur über eine OpenAI-Route direkt (Azure: `400`),
-  nur mit eigenen Dateien aus `/v1/files`.
-  - Speicher: **$0,10 pro GB und Tag**, stündlich aus `usage_bytes`, aufgerundet; das freie erste GB
-    gilt bei OpenAI pro Organisation und wird nicht an Nutzer weitergegeben. Beim Löschen wird der Rest
-    gebucht; Nutzer mit offenen Stores lassen sich erst löschen, wenn die Stores bei OpenAI aufgeräumt sind.
-  - `file_search` in Responses: nur mit eigenen `vector_store_ids`, **$2,50 je 1.000 Aufrufe**.
-  - Container-Erstellung bucht die Session-Gebühr nach `memory_limit` (1/4/16/64 GB); Wiederverwendung
-    im selben 20-Minuten-Zeitraum zählt nicht doppelt.
-- **Dateien zu OpenAI:** `POST /v1/files` speichert lokal; erst wenn eine eigene Datei in einem nativen
-  Responses-Request (`input_file`/`input_image`/`input_audio`), einem Vector Store oder Container genutzt wird,
-  lädt der Router sie zum dafür gewählten OpenAI-Konto hoch (einmal je Konto, IDs werden hin und zurück
-  übersetzt). `DELETE /v1/files/{id}` löscht auch diese Kopien. Rohe Anbieter-Datei-IDs werden abgelehnt;
-  im Chat-Format und in Batch-Zeilen Inhalte bitte inline senden (`file_data`).
-- **OpenAI Conversations** (`/v1/conversations` inkl. `/items`): `conversation` in `/v1/responses` nur
-  mit eigener ID und über dasselbe OpenAI-Konto; gespeicherte Items kosten laut OpenAI nichts extra.
-- **Batch** auch für `endpoint: "/v1/responses"`: Batch-Rabatt nur auf Tokens, Tool-Gebühren immer voll;
-  Zeilen mit Gebühren, die sich nicht aus dem Ergebnis zählen lassen, werden abgelehnt.
-- **Anthropic Files** (`/v1/files` mit `anthropic-version`-Header bzw. `x-api-key`; ohne diese Header gilt
-  die OpenAI-Files-API): Upload, Liste, Abruf, Löschen – nur Anthropic direkt. Datei-Referenzen
-  (`source.type: "file"`) in Messages nur mit eigener Datei und über dasselbe Anbieter-Konto; Speicher
-  laut Anthropic kostenlos.
-
-## Schnellstart
+## Quick Start
 
 ### Docker
 
-Fertiges Image aus der GitHub Container Registry (gebaut von [`.github/workflows/docker.yml`](.github/workflows/docker.yml)):
-`ghcr.io/marco-lu2508/llmrouter:latest` (bzw. eine feste Version wie `:2.1.0`).
+Prebuilt image from the GitHub Container Registry (built by
+[`.github/workflows/docker.yml`](.github/workflows/docker.yml)):
+`ghcr.io/marco-lu2508/llmrouter:latest` (or a pinned version such as `:2.1.0`).
 
 ```bash
 mkdir llmrouter && cd llmrouter
 curl -fsSLO https://raw.githubusercontent.com/Marco-Lu2508/llmrouter/main/docker-compose.yml
 curl -fsSL  https://raw.githubusercontent.com/Marco-Lu2508/llmrouter/main/.env.example -o .env
-# LR_SECRET_KEY setzen (mindestens 32 Zeichen, NIE wieder ändern – damit sind Anbieter-Keys verschlüsselt):
+# Set LR_SECRET_KEY (at least 32 characters, NEVER change it again - provider keys are encrypted with it):
 sed -i "s|^LR_SECRET_KEY=.*|LR_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')|" .env
 docker compose up -d
 ```
 
-Selbst bauen statt Image ziehen: Repository klonen und `docker compose up -d --build`
-(in `docker-compose.yml` dafür `build: .` einkommentieren).
+Build it yourself instead of pulling the image: clone the repository and run
+`docker compose up -d --build` (uncomment `build: .` in `docker-compose.yml`).
 
-Dann `http://localhost:8000` öffnen: **der erste Account, der sich registriert, wird Admin.**
-Danach unter *Admin → Provider* einen Anbieter mit API-Key anlegen, unter *Admin → Modelle*
-Modelle freischalten und unter *Einstellungen → API-Keys* einen Key erzeugen. Die Compose-Datei
-bindet nur an `127.0.0.1:8000`; für den Betrieb im Netz einen Reverse Proxy mit TLS davor setzen
-(Beispiele in [`deploy/`](deploy/README.md)).
+Then open `http://localhost:8000`: **the first account to register becomes the admin.**
+Afterwards create a provider with an API key under *Admin → Providers*, enable models under
+*Admin → Models*, and create a key under *Settings → API Keys*. The Compose file binds only to
+`127.0.0.1:8000`; for operation on a network, put a reverse proxy with TLS in front (examples
+in [`deploy/`](deploy/README.md)).
 
 ```bash
 curl http://localhost:8000/api/v1/chat/completions \
   -H "Authorization: Bearer $LLMROUTER_API_KEY" -H "content-type: application/json" \
-  -d '{"model": "openai/gpt-5-mini", "messages": [{"role": "user", "content": "Hallo!"}]}'
+  -d '{"model": "openai/gpt-5-mini", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
-### Lokal (ohne Container)
+### Local (without container)
 
 ```bash
 cargo build --release
-echo "LR_SECRET_KEY=$(openssl rand -hex 32)" > .env.dev   # einmal erzeugen und behalten!
+echo "LR_SECRET_KEY=$(openssl rand -hex 32)" > .env.dev   # generate once and keep it!
 set -a; . ./.env.dev; set +a
 LR_SECURE_COOKIES=0 LR_BIND=127.0.0.1 LR_DB_PATH=./dev.db cargo run --release -- serve
 ```
 
-Unterbefehle des Binaries: `serve` (Standard), `health` (Healthcheck), `selfcheck` (prüft
-Konfiguration und DB nur lesend), `vertex-setup`, `merge-models`.
-## Konfiguration (Umgebung)
+Binary subcommands: `serve` (default), `health` (health check), `selfcheck` (checks
+configuration and DB read-only), `vertex-setup`, `merge-models`.
 
-Alle `LR_*`-Variablen werden beim Start gelesen. Pflicht ist nur `LR_SECRET_KEY`; alles andere hat
-einen Standard und kann über die Oberfläche (*Admin → Einstellungen*) teils feiner eingestellt
-werden (z. B. `max_parallel` – die Admin-Einstellung schlägt den Env-Wert, siehe Fußnote).
+## Features
 
-| Variable | Standard | Bedeutung |
+### Personal features (default)
+
+- **One key for everything:** your own API keys (`sk-lr-v1-...`) per tool, with a monthly
+  limit (costs or tokens), expiry date, allowed models, rate limits (RPM/TPM), and optional
+  **IPv4/IPv6 CIDR IP allowlists**. In prepaid mode access becomes active as soon as the admin
+  has approved your month (or you redeem a voucher code) — otherwise you get `402`.
+- **Account security & redemption codes:** built-in **TOTP 2FA** with one-time backup codes,
+  **active session management** (view devices/IPs and revoke individual sessions), and
+  admin-generated **redemption codes** for credits or monthly access grants.
+- **Web console & analytics:** bilingual (`EN` / `DE`) light & dark interface with a `⌘K`
+  command palette, an **Admin Analytics Dashboard** (5-KPI strip, per-model health banner,
+  stacked cost/call charts over `24h` / `7d` / `30d`), a **Model Square** card grid with
+  1-click slug copy, `/1M` ↔ `/1K` pricing toggle, and uptime bars, plus filtered **Usage Logs**
+  with live KPI summaries, cache indicators, and CSV export.
+- **Chat, playground, and media:** chat and media playground in the browser; images, video,
+  speech (TTS/STT), embeddings, and reranking through the same endpoints as OpenRouter.
+- **Model catalog and rankings:** all enabled models with prices, context, benchmarks
+  (Intelligence Index), and throughput; machine-readable via `GET /api/v1/models`.
+- **Presets and auto-router:** model + fallbacks + provider preferences under one name
+  (`@preset/coding`); `router/auto` estimates the difficulty and picks a suitable model.
+- **Fallbacks, multi-key pooling, and weighted routing:** if a provider fails (429/5xx/timeout,
+  including rejection with 400), the request automatically moves on to the next one; **multi-key
+  pools** per provider rotate keys with automatic 429 cooldown and 401/403 auto-disable;
+  **weighted load balancing** (`routes.weight`) splits traffic across equal-rank routes; free
+  **1-click provider health checks** test connectivity and latency without paid inference calls.
+  Model fallback via `models: [...]`, `provider.order/only/ignore/sort/max_price/zdr`, tiers
+  (Flex/Priority/Ultrafast), `:nitro`/`:floor`/`:batch` suffixes, and `~...-latest`.
+- **Realtime, Responses WebSocket, and batch:** realtime conversations (GPT-Live, Translate,
+  Live-Transcribe, token or minute tariffs), **OpenAI Responses WebSocket mode**
+  (`GET /v1/responses` upgrade) with full ownership and per-turn fee accounting, and batch via
+  `/v1/batches` resp. `/v1/messages/batches` (usually 50% cheaper, depending on the provider).
+- **Activity and costs:** for every request, the activity view shows provider, costs
+  (input/cache/output separately), cache hit rate, and routing reason; monthly consumption in
+  € (API prices net in $).
+
+### Optional Enterprise features
+
+Completely optional — nothing in this section is required for personal or small-team use.
+
+- **SSO via OIDC** with any number of providers: Microsoft Entra ID, Keycloak, Authentik,
+  Google Workspace, Okta, generic (code flow with PKCE, strict token verification, Entra
+  group overage via Microsoft Graph).
+- **LDAP/LDAPS** for Active Directory, OpenLDAP, and Authentik LDAP: bind account, nested
+  groups, own CA, regular sync with automatic locking of departed users (with a protection
+  threshold at > 30% lockouts).
+- **SCIM 2.0** for automatic provisioning/deprovisioning from Entra ID, Authentik, or Okta
+  (token shown in plaintext once, tenant URL `/scim/v2/<slug>`).
+- **Departments** (hierarchical): members manually, from an attribute, from the OU hierarchy
+  (`dept_from_ou`, `ou_root`, DN claim resp. Graph DN for Entra hybrid), or via **group
+  mappings** (group → department/role/team, incl. OU DNs). Priority: explicit mapping >
+  OU automation > attribute; a manually set department sticks.
+- **Roles:** department head (own department incl. sub-departments only), Finance (see
+  everything, set budgets, export CSV), Viewer (read-only), Admin. Group roles apply only to
+  the IdP for which the mapping was created; the last active admin always remains admin.
+- **Costs under `/org`:** department heads see only their area, Finance sees everything.
+  Budgets per cost center (costs/tokens + warning threshold), key blocking by the head, CSV
+  export (`/org/export.csv`, semicolon + BOM) per cost center.
+- **Model rules per department/user/key:** allow lists (`allowed_models`) and block lists
+  (`blocked_models`, also per user) plus allowed tiers (`allowed_tiers`) — patterns are exact
+  or a prefix with `*` (`anthropic/*`). Rules inherit down the department chain, allow lists
+  are intersected, **blocks beat allows** (result `403`).
+- **EU-only data residency:** mandatory per key, user, or department (inherited) plus a global
+  setting — unknown geo never satisfies a mandate (fail-closed). **Geo hosts**
+  (`eu.… = eu`): requests via the EU host run only over EU providers; a global host relaxes no
+  mandate. Client-side: `provider.data_residency`/`provider.region` or suffix `:eu`.
+- **Key rule:** who may create keys themselves and how many (`keys_self_service`,
+  `max_keys_per_user` — globally adjustable, overridable per department; admins unlimited).
+- **Privacy mode:** per-person individual reporting can be disabled centrally; departments
+  below the minimum size (default 3 people) show no numbers, so totals do not reveal
+  individuals.
+
+Step by step for admins: the **`/docs/admin`** page in the running app (visible to admins
+only; non-admins receive `404`).
+
+## Upstream providers
+
+The admin creates providers under *Admin → Providers* (main key encrypted, never shown again):
+
+| Type | What it is | Notes |
 |---|---|---|
-| `LR_SECRET_KEY` | – (**Pflicht**, ≥ 32 Zeichen) | Schlüssel für Sessions, Key-HMAC und alle verschlüsselten Geheimnisse (Anbieter-Keys, SSO-Secrets). Nie wieder ändern, sonst sind gespeicherte Keys unlesbar; mit `.env` sichern. |
-| `LR_DB_PATH` | `/data/llmrouter.db` | SQLite-Datei (WAL). |
-| `LR_PORT` | `8000` | HTTP-Port. |
-| `LR_BIND` | `0.0.0.0` | Listen-Adresse. Ohne Container hinter einem lokalen Reverse Proxy: `127.0.0.1`. |
-| `LR_SECURE_COOKIES` | `1` | Cookies nur über HTTPS (`1/true/yes/on` an, `0/false/no/off` aus, sonst Startfehler). Für reinen HTTP-Test lokal `0`. |
-| `LR_PROXY_SECRET` | leer | Gemeinsames Geheimnis mit dem Reverse Proxy (Header `X-LR-Proxy`). Nur dann gelten `X-Real-IP` als Client-IP (Drosselung, Logs) und `X-Forwarded-Host` für Geo-Hosts. |
-| `LR_MAX_PARALLEL` | `32` | Parallele Upstream-Requests pro Account (Obergrenze; wird von der Admin-Einstellung überstimmt, s. u.). |
-| `LR_NO_BACKGROUND` | leer | Gesetzt (nicht leer) = keine Hintergrund-Jobs (Sync, Abgleiche, Icon-Laden) – für Tests/Staging. |
-| `LR_EGRESS_RELAYS` | leer | `host=ip:port,…` – ausgehende TLS-Verbindungen zu `host` (klein) über eine feste Adresse (nur Ziele auf Port 443). |
-| `LR_CA_CERT` | leer | Pfad zu einer eigenen CA (PEM, < 64 KB). Wird unter `/ca.crt` angeboten; die Doku zeigt dann Zertifikats-Hinweise. |
-| `LR_CA_NAME` | `<slug>-ca.crt` | Dateiname der CA in der Doku. |
-| `LR_PLAIN_UPSTREAMS` | leer | Kommagetrennte Teile von Base-URLs, die nur Text ohne Reasoning-Parameter vertragen (z. B. `203.0.113.5:8765,shim.example.local`). |
-| `LR_FETCH_ALLOW_HOSTS` | leer | Hosts im eigenen Netz, von denen der Router Ergebnis-URLs (Bilder/Videos) laden darf, z. B. `bild.example.local,192.0.2.20`. Sonst lädt er nur öffentliche `https`-Ziele. |
-| `LR_PAGE_CACHE` | `1` | `0` schaltet den Seiten-Cache für teure GET-Seiten ab. |
-| `LR_ALLOW_PRIVATE_FETCH` | aus | **Nur Debug-/Test-Builds:** `1`/`true`/`yes` erlaubt `http` und private Ziele als Fetch-Ziele (`LR_FETCH_ALLOW_HOSTS` gilt trotzdem/weiter; im Release wirkungslos). |
-| `LR_FETCH_CA` | leer | **Nur Debug-/Test-Builds:** Pfad zu einer PEM-CA, die der Fetch-Client zusätzlich vertraut (Fake-Upstreams in Tests). |
-| `LR_AZURE_TOKEN_BASE` | leer | **Nur Tests:** Basis-URL (nur `http://127.0.0.1…`/`http://localhost…` wird akzeptiert), auf die die feste Entra-Token-URL umgeschrieben wird. Produktion: leer (echte Entra-URL). |
-| `LR_DI_API` | `https://api.deepinfra.com` | Basis-URL der DeepInfra-API für direkte Medien-Routen (Tests setzen einen Fake-Server). |
-| `LR_OR_SITE` | `https://openrouter.ai` | Website-Basis von OpenRouter (Icons/Links; Tests setzen einen Fake-Server). |
-| `LR_OR_BASE` | `https://openrouter.ai/api/v1` | API-Basis von OpenRouter (Tests setzen einen Fake-Server). |
-| `LR_OR_MIN_MODELS` | `50` | Mindestzahl Modelle für einen gültigen OpenRouter-Abgleich (Tests senken den Wert). |
-| `TZ` | `Europe/Berlin` | Zeitzone für Monatsgrenzen und Anzeigen. |
+| OpenAI-compatible | Any OpenAI-compatible endpoint | Base URL + key |
+| Anthropic Messages | Native Claude API | Thinking, prompt caching, fast mode 1:1 |
+| OpenRouter | Real providers behind OpenRouter | Own reconciliation under *Providers & Reconciliation* |
+| Azure / Microsoft Foundry (`type=azure`) | Foundry/Azure OpenAI resource | Base = resource host without path; dialect per route (`azure-openai`/`azure-anthropic`/`azure-responses`); `model` = deployment name; prices from the Azure Retail Prices API (no price = no import; PTU and Claude in Foundry manually) |
+| Vertex AI (Google) | `llmrouter vertex-setup <project> [global\|eu\|us\|<region>] < service-account.json` | Non-global: Google models +10% |
+| AWS Bedrock | AWS Bedrock via API key | Checkbox "Import global profiles" (default off = EU `eu.` only) |
+| Kiro | Kiro via API key (`ksk_...`), base = region (`q.us-east-1`/`q.eu-central-1`) | Models are named `kiro/<model>` |
+| OpenAI-compatible (own) | Local servers such as Ollama/shims | `LR_PLAIN_UPSTREAMS` for plain-text upstreams |
 
-**Fußnote zu `LR_MAX_PARALLEL`:** Der parallel aktive Wert kommt aus der Admin-Einstellung
-`max_parallel` (Standard 32, Bereich 1–1000); der Env-Wert ist nur der Start-Standard, den die
-Oberfläche überschreibt. `LR_INDEXES` in `src/db/init.rs` ist kein Env-Schalter, sondern die
-SQL-Indexdefinition beim DB-Start.
+## Billing & strict cost accounting
 
-Name, öffentliche URL, Registrierung, Abrechnungsmodus und alles Weitere stellt der Admin in der
-Oberfläche ein (*Admin → Einstellungen*). Der Name (`site_name`) bestimmt auch die Beispiele in
-der Doku (z. B. `LLMROUTER_API_KEY`, Provider-ID `llmrouter` in Client-Konfigurationen).
+- **Principle:** the operator never pays more to the provider than is charged to the user.
+  Costs come from real provider prices (incl. cache, reasoning, and media tokens); where the
+  provider has no cost interface, aborted requests are estimated conservatively and corrected
+  later (booking in the activity view).
+- **Tool fees** (hosted/server tools run at the provider and cost money outside the token
+  prices) are **counted only from the provider response** (`src/core/fees.rs`, table with
+  doc URLs) — e.g. web search $10/1,000, container sessions, image tokens; if a fee cannot be
+  counted safely, you get `400` instead of a guess.
+- **Background discounts:** `completion_window` `2h` = 30% (factor 0.7), `8h` = 40%
+  (factor 0.6) below standard.
+- **Realtime minutes:** GPT-Live active $0.05 / standby $0.02, Translate $0.034,
+  Live-Transcribe $0.017 per minute (measured server-side, rounded up to started seconds).
+- **Long context:** from a prompt-length threshold, the higher price applies to the whole
+  request (stated on the model page).
+- **Cache writes:** Anthropic 1.25x for 5 min, 2x for 1 h; cache reads usually ~10% of the
+  input price.
+- **Modes:** postpaid (monthly invoice), prepaid (approve the month in advance), or cost
+  centers (no invoices, budgets only) — configurable under *Admin → Settings*. VAT is added on
+  consumption in € (rate and start month configurable); API prices are net in $.
 
-## Enterprise einrichten (Kurzfassung)
+## Vector Stores, Containers, Conversations & Files
 
-Ausführlich: **`/docs/admin`** in der App (nur für Admins). Kurz:
+Everything is passed through only where the provider itself supports it (otherwise `400`), and
+always belongs to the user who created it: foreign IDs yield `404` and never reach the provider.
 
-1. *Admin → Anmeldung & SSO → Neuer Anbieter*: Vorlage wählen (Microsoft Entra ID, Keycloak,
-   Authentik, Google, Okta, generisch; Active Directory, OpenLDAP, Authentik-LDAP). Die Seite
-   zeigt die Redirect-URI für die App-Registrierung (`<öffentliche-url>/auth/oidc/<slug>/callback`).
-2. Bei Entra ID: App-Registrierung (Web), Redirect-URI eintragen, Client-Secret anlegen, unter
-   *Token-Konfiguration* den Gruppen-Claim (Sicherheitsgruppen, Objekt-IDs) hinzufügen. Issuer:
-   `https://login.microsoftonline.com/<tenant-id>/v2.0`. Bei vielen Gruppen den Graph-Überlauf
-   aktivieren (Berechtigung `GroupMember.Read.All`).
-3. Bei Authentik: OAuth2/OpenID-Provider + Anwendung anlegen, Scope `openid profile email` und
-   ein Property-Mapping für `groups`. Issuer: `https://authentik.example.org/application/o/<slug>/`.
-4. Bei Active Directory: Service-Account (Bind-Konto) mit Leserechten, `ldaps://dc.firma.example:636`,
-   Basis-DN, Filter `(&(objectClass=user)(sAMAccountName={u}))`, verschachtelte Gruppen an.
-   Optional „Abteilung aus der OU übernehmen“ (`dept_from_ou`) + `ou_root`
-   (z. B. `OU=Firma,DC=firma,DC=example`) – Hierarchie folgt der OU-Struktur.
-5. *Admin → Organisation*: Abteilungen anlegen (mit Kostenstelle und Budget) und
-   **Gruppen-Zuordnungen** setzen, z. B. `GG-LLM-Vertrieb → Abteilung Vertrieb`,
-   `GG-LLM-Vertrieb-Leitung → Abteilungsleitung Vertrieb`, `GG-LLM-Admins → Admin`.
-   Die zuletzt gelieferten Gruppen werden zum Anklicken angezeigt. Admin- und Finanzen-Rollen
-   gelten nur für den Anbieter, für den die Zuordnung angelegt ist; bei mehreren passenden
-   Zuordnungen gilt die höchste Rolle, für die Abteilung die höchste Priorität.
-   **Vorrang:** explizite Zuordnung > OU-Automatik > Attribut; manuell gesetzte Abteilung bleibt.
-6. Optional SCIM: im Anbieter ein SCIM-Token erzeugen (Klartext wird einmal gezeigt) und
-   Tenant-URL (`/scim/v2/<slug>`) + Token im IdP eintragen.
-7. **Datenresidenz:** Pflicht je Key/Nutzer/Abteilung oder global (`default_required_geo`) setzen;
-   Geo-Hosts unter *Admin → Einstellungen* eintragen (`eu.llm.example.org = eu`). Dazu den
-   Reverse Proxy so einstellen, dass er `Host` oder `X-Forwarded-Host` plus `X-LR-Proxy`
-   (`LR_PROXY_SECRET`) durchreicht.
-8. Passwort-Login für Nicht-Admins abschalten, sobald SSO läuft.
+- **OpenAI Vector Stores** (`/v1/vector_stores` incl. `/files`, `/file_batches`, `/search`) and
+  **Containers** (`/v1/containers` incl. `/files`): only via an OpenAI route directly (Azure:
+  `400`), only with your own files from `/v1/files`.
+  - Storage: **$0.10 per GB and day**, hourly from `usage_bytes`, rounded up; the first free GB
+    applies at OpenAI per organization and is not passed on to users. On deletion the remainder
+    is booked; users with open stores can only be deleted once the stores have been cleaned up
+    at OpenAI.
+  - `file_search` in Responses: only with your own `vector_store_ids`, **$2.50 per 1,000 calls**.
+  - Container creation books the session fee by `memory_limit` (1/4/16/64 GB); reuse within the
+    same 20-minute period is not double-counted.
+- **Files to OpenAI:** `POST /v1/files` stores locally; only when your own file is used in a
+  native Responses request (`input_file`/`input_image`/`input_audio`), a Vector Store, or a
+  Container does the router upload it to the OpenAI account chosen for that purpose (once per
+  account, IDs translated back and forth). `DELETE /v1/files/{id}` also deletes those copies.
+  Raw provider file IDs are rejected; in Chat format and in batch rows, please send contents
+  inline (`file_data`).
+- **OpenAI Conversations** (`/v1/conversations` incl. `/items`): `conversation` in
+  `/v1/responses` only with your own ID and via the same OpenAI account; stored items cost
+  nothing extra according to OpenAI.
+- **Batch** also for `endpoint: "/v1/responses"`: batch discount only on tokens, tool fees
+  always in full; rows with fees that cannot be counted from the result are rejected.
+- **Anthropic Files** (`/v1/files` with `anthropic-version` header resp. `x-api-key`; without
+  these headers the OpenAI Files API applies): upload, list, retrieve, delete — Anthropic
+  direct only. File references (`source.type: "file"`) in Messages only with your own file and
+  via the same provider account; storage is free according to Anthropic.
 
-## Sicherheit
+## Configuration (environment variables)
 
-Siehe [SECURITY.md](SECURITY.md).
+All `LR_*` variables are read at startup. Only `LR_SECRET_KEY` is required; everything else has
+a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.g.
+`max_parallel` — the admin setting beats the env value, see footnote).
 
-## Entwicklung
+| Variable | Default | Meaning |
+|---|---|---|
+| `LR_SECRET_KEY` | - (**required**, ≥ 32 characters) | Key for sessions, key HMAC, and all encrypted secrets (provider keys, SSO secrets). Never change it again, otherwise stored keys become unreadable; back it up with `.env`. |
+| `LR_DB_PATH` | `/data/llmrouter.db` | SQLite file (WAL). |
+| `LR_PORT` | `8000` | HTTP port. |
+| `LR_BIND` | `0.0.0.0` | Listen address. Without a container, behind a local reverse proxy: `127.0.0.1`. |
+| `LR_SECURE_COOKIES` | `1` | Cookies only over HTTPS (`1/true/yes/on` = on, `0/false/no/off` = off, otherwise startup error). For a pure HTTP test locally: `0`. |
+| `LR_PROXY_SECRET` | empty | Shared secret with the reverse proxy (header `X-LR-Proxy`). Only then does `X-Real-IP` count as the client IP (throttling, logs) and `X-Forwarded-Host` count for geo hosts. |
+| `LR_MAX_PARALLEL` | `32` | Parallel upstream requests per account (upper limit; overridden by the admin setting, see below). |
+| `LR_NO_BACKGROUND` | empty | Set (non-empty) = no background jobs (sync, reconciliation, icon loading) - for tests/staging. |
+| `LR_EGRESS_RELAYS` | empty | `host=ip:port,...` - outbound TLS connections to `host` (lowercased) via a fixed address (only destinations on port 443). |
+| `LR_CA_CERT` | empty | Path to your own CA (PEM, < 64 KB). Served under `/ca.crt`; the docs then show certificate hints. |
+| `LR_CA_NAME` | `<slug>-ca.crt` | File name of the CA in the docs. |
+| `LR_PLAIN_UPSTREAMS` | empty | Comma-separated parts of base URLs that only tolerate text without reasoning parameters (e.g. `shim.example.org:8765,other.example.org`). |
+| `LR_FETCH_ALLOW_HOSTS` | empty | Hosts on your own network from which the router may load result URLs (images/videos), e.g. `media.example.org,files.example.org`. Otherwise it only loads public `https` destinations. |
+| `LR_PAGE_CACHE` | `1` | `0` disables the page cache for expensive GET pages. |
+| `LR_ALLOW_PRIVATE_FETCH` | off | **Debug/test builds only:** `1`/`true`/`yes` allows `http` and private destinations as fetch targets (`LR_FETCH_ALLOW_HOSTS` still applies; ineffective in release builds). |
+| `LR_FETCH_CA` | empty | **Debug/test builds only:** Path to a PEM CA additionally trusted by the fetch client (fake upstreams in tests). |
+| `LR_AZURE_TOKEN_BASE` | empty | **Tests only:** Base URL (only `http://127.0.0.1...`/`http://localhost...` is accepted) to which the fixed Entra token URL is rewritten. Production: empty (real Entra URL). |
+| `LR_DI_API` | `https://api.deepinfra.com` | Base URL of the DeepInfra API for direct media routes (tests set a fake server). |
+| `LR_OR_SITE` | `https://openrouter.ai` | OpenRouter website base (icons/links; tests set a fake server). |
+| `LR_OR_BASE` | `https://openrouter.ai/api/v1` | OpenRouter API base (tests set a fake server). |
+| `LR_OR_MIN_MODELS` | `50` | Minimum number of models for a valid OpenRouter reconciliation (tests lower the value). |
+| `TZ` | `Europe/Berlin` | Time zone for month boundaries and displays. |
+
+**Footnote on `LR_MAX_PARALLEL`:** the active parallel value comes from the admin setting
+`max_parallel` (default 32, range 1-1000); the env value is only the startup default that the
+UI overwrites. `LR_INDEXES` in `src/db/init.rs` is not an env switch, but the SQL index
+definition at DB startup.
+
+The admin sets the name, public URL, registration, billing mode, and everything else in the UI
+(*Admin → Settings*). The name (`site_name`) also determines the examples in the docs (e.g.
+`LLMROUTER_API_KEY`, provider ID `llmrouter` in client configurations).
+
+## Enterprise quick setup (optional)
+
+In detail: **`/docs/admin`** in the app (admins only). In short:
+
+1. *Admin → Sign-in & SSO → New provider*: pick a template (Microsoft Entra ID, Keycloak,
+   Authentik, Google, Okta, generic; Active Directory, OpenLDAP, Authentik LDAP). The page
+   shows the redirect URI for the app registration (`<public-url>/auth/oidc/<slug>/callback`).
+2. For Entra ID: app registration (Web), enter the redirect URI, create a client secret, and
+   under *Token configuration* add the groups claim (security groups, object IDs). Issuer:
+   `https://login.microsoftonline.com/<tenant-id>/v2.0`. With many groups, enable the Graph
+   overage (permission `GroupMember.Read.All`).
+3. For Authentik: create an OAuth2/OpenID provider + application, scope
+   `openid profile email` and a property mapping for `groups`. Issuer:
+   `https://authentik.example.org/application/o/<slug>/`.
+4. For Active Directory: service account (bind account) with read rights,
+   `ldaps://dc.example.org:636`, base DN, filter `(&(objectClass=user)(sAMAccountName={u}))`,
+   nested groups on. Optional "take department from OU" (`dept_from_ou`) + `ou_root`
+   (e.g. `OU=Company,DC=example,DC=org`) — the hierarchy follows the OU structure.
+5. *Admin → Organization*: create departments (with cost center and budget) and set **group
+   mappings**, e.g. `GG-LLM-Sales → Sales department`,
+   `GG-LLM-Sales-Leads → Sales department lead`, `GG-LLM-Admins → Admin`.
+   The most recently delivered groups are shown for clicking. Admin and Finance roles apply
+   only to the provider for which the mapping was created; with several matching mappings the
+   highest role wins, for the department the highest priority.
+   **Priority:** explicit mapping > OU automation > attribute; a manually set department sticks.
+6. Optional SCIM: generate a SCIM token in the provider (plaintext is shown once) and enter
+   the tenant URL (`/scim/v2/<slug>`) + token in the IdP.
+7. **Data residency:** set a mandate per key/user/department or globally
+   (`default_required_geo`); enter geo hosts under *Admin → Settings*
+   (`eu.llm.example.org = eu`). Also configure the reverse proxy to pass `Host` or
+   `X-Forwarded-Host` plus `X-LR-Proxy` (`LR_PROXY_SECRET`).
+8. Turn off password login for non-admins once SSO is running.
+
+## Security
+
+See [SECURITY.md](SECURITY.md).
+
+## Development & Testing
 
 ```bash
-cargo test            # alle Tests (Fake-Upstreams auf 127.0.0.1, keine echten Anbieter-Calls)
+cargo test            # all tests (fake upstreams on 127.0.0.1, no real provider calls)
 cargo clippy --all-targets -- -D warnings
-echo "LR_SECRET_KEY=$(openssl rand -hex 32)" > .env.dev   # einmal erzeugen und behalten
+echo "LR_SECRET_KEY=$(openssl rand -hex 32)" > .env.dev   # generate once and keep it!
 set -a; . ./.env.dev; set +a
 LR_SECURE_COOKIES=0 LR_BIND=127.0.0.1 LR_DB_PATH=./dev.db cargo run -- serve
 ```
 
-## Lizenz
+## License
 
-Apache-2.0. Crate/Binary: `llmrouter`. Sicherheitslücken bitte vertraulich melden, siehe
+Apache-2.0. Crate/binary: `llmrouter`. Please report vulnerabilities confidentially, see
 [SECURITY.md](SECURITY.md).

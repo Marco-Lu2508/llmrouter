@@ -1,40 +1,44 @@
-# Betrieb
+# Operations
 
-Das Image enthält nur das Binary `/usr/local/bin/llmrouter` (Templates und Assets sind eingebettet) und läuft als
-uid 10001 ohne Shell (distroless). Auf Platte liegt nur das Volume `/data`:
+The image contains only the binary `/usr/local/bin/llmrouter` (templates and assets are
+embedded) and runs as uid 10001 without a shell (distroless). On disk there is only the
+`/data` volume:
 
-| Pfad | Zweck |
+| Path | Purpose |
 |---|---|
-| `/data/llmrouter.db` (+ `-wal`, `-shm`) | SQLite-Datenbank (`LR_DB_PATH`) |
-| `/data/or_icons/` | nachgeladene Anbieter-Icons (Cache, darf fehlen) |
+| `/data/llmrouter.db` (+ `-wal`, `-shm`) | SQLite database (`LR_DB_PATH`) |
+| `/data/or_icons/` | Downloaded provider icons (cache, may be missing) |
 
-`./data` muss uid 10001 gehören: `mkdir -p data && sudo chown -R 10001:10001 data`.
+`./data` must belong to uid 10001: `mkdir -p data && sudo chown -R 10001:10001 data`.
 
-Unterbefehle: `serve` (Standard), `health` (für den Docker-Healthcheck), `selfcheck` (prüft `.env` und DB nur
-lesend: entschlüsselbare Geheimnisse, Passwort-Hashes, Sessions – Exit 0 = alles ok).
+Subcommands: `serve` (default), `health` (for the Docker health check), `selfcheck` (checks
+`.env` and DB read-only: decryptable secrets, password hashes, sessions — exit 0 = everything
+OK), `vertex-setup` (creates/updates Vertex AI providers from a service-account JSON passed on
+stdin).
 
-## Reverse Proxy
+## Reverse proxy
 
-Der Router spricht nur HTTP. Davor gehört ein Proxy mit TLS. Wichtig: Streaming (SSE) ohne Puffer, lange Timeouts
-(Reasoning-Modelle denken mehrere Minuten), WebSockets für `/v1/realtime` und das Proxy-Geheimnis
-(`LR_PROXY_SECRET` als Header `X-LR-Proxy`), damit die App der weitergereichten Client-IP (`X-Real-IP`) vertraut.
+The router speaks only HTTP. A proxy with TLS belongs in front of it. Important: streaming
+(SSE) without buffering, long timeouts (reasoning models think for several minutes), WebSockets
+for `/v1/realtime`, and the proxy secret (`LR_PROXY_SECRET` as header `X-LR-Proxy`) so the app
+trusts the forwarded client IP (`X-Real-IP`).
 
-- [`nginx.conf`](nginx.conf) – nginx mit Login-Drossel, SSE und WebSockets
-- [`Caddyfile`](Caddyfile) – Caddy mit automatischem Zertifikat
+- [`nginx.conf`](nginx.conf) — nginx with login throttling, SSE, and WebSockets
+- [`Caddyfile`](Caddyfile) — Caddy with automatic certificate
 
-Danach in *Admin → Einstellungen* die **öffentliche URL** setzen (z. B. `https://llm.example.org`). Sie wird für
-Doku-Beispiele, Client-Konfigurationen und die Redirect-URIs der SSO-Anbieter benutzt.
+Afterwards, set the **public URL** in *Admin → Settings* (e.g. `https://llm.example.org`). It
+is used for doc examples, client configurations, and the redirect URIs of the SSO providers.
 
 ## Backup
 
-SQLite im WAL-Modus nie per `cp` im laufenden Betrieb sichern, sondern über die Backup-API:
+Never back up SQLite in WAL mode with `cp` during operation; use the backup API instead:
 
 ```bash
 python3 -c "import sqlite3; a=sqlite3.connect('data/llmrouter.db'); b=sqlite3.connect('backup.db'); a.backup(b); b.close()"
 ```
 
-Die `.env` gehört mit ins Backup: ohne `LR_SECRET_KEY` sind gespeicherte Anbieter-Keys und SSO-Geheimnisse nicht
-mehr lesbar.
+The `.env` belongs in the backup: without `LR_SECRET_KEY`, stored provider keys and SSO secrets
+are no longer readable.
 
 ## Update
 
@@ -43,14 +47,15 @@ git pull && docker compose build && docker compose up -d
 docker compose exec llmrouter /usr/local/bin/llmrouter health; echo "exit=$?"
 ```
 
-Beim Start migriert das Binary das Schema nur additiv (neue Tabellen/Spalten). Vor großen Updates: Backup wie oben,
-dann `selfcheck` gegen eine Kopie: `docker run --rm --env-file .env -v $PWD/kopie:/data llmrouter:latest selfcheck`.
+At startup the binary migrates the schema additively only (new tables/columns). Before major
+updates: back up as above, then run `selfcheck` against a copy:
+`docker run --rm --env-file .env -v $PWD/copy:/data llmrouter:latest selfcheck`.
 
 ## Staging
 
 ```bash
 docker run -d --name llmrouter-stg --env-file .env -e LR_NO_BACKGROUND=1 -e LR_SECURE_COOKIES=0 \
-  -v $PWD/kopie:/data -p 127.0.0.1:8001:8000 llmrouter:latest
+  -v $PWD/copy:/data -p 127.0.0.1:8001:8000 llmrouter:latest
 ```
 
-`LR_NO_BACKGROUND=1` schaltet alle Hintergrund-Jobs ab (keine Anbieter-Calls, kein LDAP-Abgleich).
+`LR_NO_BACKGROUND=1` disables all background jobs (no provider calls, no LDAP sync).

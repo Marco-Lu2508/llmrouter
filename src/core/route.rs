@@ -34,6 +34,8 @@ pub struct Route {
     pub context_length: Option<i64>,
     pub max_output: Option<i64>,
     pub priority: i64,
+    /// Gewichtete Verteilung unter gleichwertigen Routen (routes.weight, Default 1).
+    pub weight: i64,
     pub enabled: i64,
     pub discount: Option<f64>,
     pub discount_checked: Option<f64>,
@@ -118,6 +120,7 @@ impl Route {
             context_length: r.opt_i64("context_length"),
             max_output: r.opt_i64("max_output"),
             priority: r.i64("priority"),
+            weight: { let w = r.opt_i64("weight").unwrap_or(1); if w < 1 { 1 } else { w } },
             enabled: r.i64("enabled"),
             discount: r.opt_f64("discount"),
             discount_checked: r.opt_f64("discount_checked"),

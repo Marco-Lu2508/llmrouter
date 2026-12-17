@@ -194,6 +194,32 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
     keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut rs: Vec<Route> = keyed.into_iter().map(|(_, r)| r).collect();
 
+    // Gewichtetes Load Balancing (feat-routing): Laufen mehrere gesunde Routen auf demselben Rang
+    // (gleiche Priorität und Preis-nahe – bzw. bei sort=priority gleiche Priorität) und hat mind.
+    // eine davon weight > 1, rotiert ein gewichteter Zähler fair nach weight statt starr route_id
+    // aufsteigend. Bei allen weight <= 1 bleibt die Reihenfolge 100 % deterministisch wie bisher.
+    {
+        let mut i = 0usize;
+        while i < rs.len() {
+            let mut j = i + 1;
+            while j < rs.len() && same_rank(&rs[i], &rs[j], &rank, sort.as_str()) {
+                j += 1;
+            }
+            if j - i > 1 && rs[i..j].iter().any(|r| r.weight.max(1) > 1) && sick_of[&rs[i].route_id] == 0 {
+                let weights: Vec<i64> = rs[i..j].iter().map(|r| r.weight.max(1)).collect();
+                let ids: Vec<i64> = rs[i..j].iter().map(|r| r.route_id).collect();
+                let gkey = crate::provider_keys::route_group_key(&ids, sort.as_str());
+                let pick = crate::provider_keys::next_weighted_index(&weights, gkey);
+                if pick > 0 {
+                    let chosen = rs[i + pick].clone();
+                    rs[i..j].rotate_left(pick);
+                    let _ = chosen;
+                }
+            }
+            i = j;
+        }
+    }
+
     // OpenRouter: preferred_min_throughput / preferred_max_latency
     let mt = thr(prefs.get("preferred_min_throughput"));
     let ml = thr(prefs.get("preferred_max_latency"));
@@ -280,6 +306,25 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
     meta.sick = sick_of.into_iter().filter(|(_, v)| *v != 0).map(|(k, _)| k).collect();
     meta.pin_override = pin_override;
     (rs, meta)
+}
+
+/// Liegen zwei Routen auf demselben Rang? Gleiche Priorität und (bei Preis-Sortierung) Preis
+/// innerhalb von 0,1 %; bei sort=priority genügt gleiche Priorität. Kranke Routen/Abos/Ties
+/// bleiben außen vor (die Gewichtung gilt nur für gesunde Standard-Routen).
+fn same_rank(a: &Route, b: &Route, rank: &HashMap<i64, f64>, sort: &str) -> bool {
+    if a.priority != b.priority || pin_first(a) != pin_first(b) || tie_prefer(a) != tie_prefer(b) {
+        return false;
+    }
+    if sort == "priority" {
+        return true;
+    }
+    let ra = rank.get(&a.route_id).copied().unwrap_or(0.0);
+    let rb = rank.get(&b.route_id).copied().unwrap_or(0.0);
+    if ra == 0.0 && rb == 0.0 {
+        return true; // beide kostenlos
+    }
+    let hi = ra.max(rb);
+    hi > 0.0 && (hi - ra.min(rb)) / hi <= 0.001
 }
 
 fn num(v: &Value) -> Option<f64> {

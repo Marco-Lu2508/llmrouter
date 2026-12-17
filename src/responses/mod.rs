@@ -15,6 +15,7 @@ pub mod native_call;
 pub mod out;
 pub mod request;
 pub mod routes;
+pub mod ws;
 
 use serde_json::Value;
 

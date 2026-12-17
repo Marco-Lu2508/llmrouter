@@ -1,8 +1,96 @@
 {% extends "admin/_layout.html" %}
 {% from "_macros.html" import statuspill %}
-{% block atitle %}Übersicht{% endblock %}
+{% block atitle %}Analysen{% endblock %}
 {% block admincontent %}
-<div class="grid g4">
+<div class="pagehead">
+  <div>
+    <p class="mut small" style="margin:0">Nutzung, Kosten und Gesundheit im Überblick</p>
+  </div>
+  <nav class="seg seg-range" aria-label="Zeitraum">
+    <a href="/admin?range=24h" class="{{ 'on' if range == '24h' }}">24h</a><a href="/admin?range=7d" class="{{ 'on' if range == '7d' }}">7d</a><a href="/admin?range=30d" class="{{ 'on' if range == '30d' }}">30d</a>
+  </nav>
+</div>
+
+<section class="kpi-strip" aria-label="Kennzahlen">
+  <div class="kpi-cell">
+    <span class="kpi-badge kb-blue">{{ icon('activity','s14') }}</span>
+    <div class="kpi-main"><span class="kpi-lab">Requests</span><span class="kpi-val">{{ span.requests|int }}</span><span class="kpi-sub">im Zeitraum {{ range }}</span></div>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-badge kb-green">{{ icon('dollar','s14') }}</span>
+    <div class="kpi-main"><span class="kpi-lab">Ausgaben</span><span class="kpi-val">{{ span.cost|cost }}</span><span class="kpi-sub">API-Preise, Erfolg</span></div>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-badge kb-teal">{{ icon('layers','s14') }}</span>
+    <div class="kpi-main"><span class="kpi-lab">Tokens</span><span class="kpi-val">{{ span.tokens|short }}</span><span class="kpi-sub">Input + Output</span></div>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-badge kb-amber">{{ icon('gauge','s14') }}</span>
+    <div class="kpi-main"><span class="kpi-lab">Ø RPM</span><span class="kpi-val">{{ '%.2f'|format(span.rpm) if span.rpm < 10 else ('%.1f'|format(span.rpm) if span.rpm < 100 else '%.0f'|format(span.rpm)) }}</span><span class="kpi-sub">Requests pro Minute</span></div>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-badge kb-violet">{{ icon('zap','s14') }}</span>
+    <div class="kpi-main"><span class="kpi-lab">Ø TPM</span><span class="kpi-val">{{ span.tpm|short }}</span><span class="kpi-sub">Tokens pro Minute</span></div>
+  </div>
+</section>
+
+<section class="card pad health-banner" aria-label="Performance-Gesundheit">
+  <div class="health-row">
+    {% set succ = span.success %}
+    <div class="health-item"><span class="small mut">Erfolgsrate ({{ range }})</span><b class="mono num {{ 'okc' if succ is not none and succ >= 0.99 else ('warnc' if succ is not none and succ >= 0.95 else ('badc' if succ is not none else '')) }}">{{ (succ * 100)|round(1) ~ ' %' if succ is not none else '–' }}</b></div>
+    <div class="health-item"><span class="small mut">Ø Latenz ({{ range }})</span><b class="mono num">{{ (span.latency_s * 1000)|round(0)|ms if span.latency_s is not none else '–' }}</b></div>
+    <div class="health-item"><span class="small mut">Ø Durchsatz ({{ range }})</span><b class="mono num">{{ span.tps|tps }}</b></div>
+    <div class="health-item"><span class="small mut">24h Fehler / Fallbacks</span><b class="mono num">{% if span.err24 or span.retry24 %}{{ span.err24 }} / {{ span.retry24 }}{% else %}–{% endif %}</b></div>
+    <div class="health-item health-note"><span class="small mut">Hinweis</span><span class="small">Fehler und Fallbacks der letzten 24 Stunden, siehe <a class="link" href="/admin/logs?errors=1">Logs</a>.</span></div>
+  </div>
+  {% if model_health %}
+  <div class="health-pills" aria-label="Gesundheit je Modell">
+    {% for mh in model_health %}
+    <span class="health-pill"><span class="dot {{ 'ok' if mh.uptime is none or mh.uptime >= 0.99 else ('warn' if mh.uptime >= 0.95 else 'bad') }}"></span><span class="mono ell">{{ mh.model }}</span><span class="num mut">{{ mh.uptime|pct }}</span></span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="card pad cost-chart" aria-label="Kostenverteilung nach Modell">
+  <div class="row between chart-head">
+    <div><b>Kostenverteilung nach Modell</b><div class="small mut">Gestapelter Verlauf der Tages- bzw. Stundenkosten</div></div>
+    <div class="seg seg-chart" role="group" aria-label="Darstellung">
+      <button type="button" data-chart-mode="bar" class="on">Balken</button><button type="button" data-chart-mode="area">Fläche</button>
+    </div>
+  </div>
+  <div class="chart-wrap">
+    <svg id="cost-chart-svg" class="chart-svg" role="img" aria-label="Kosten je Modell im Zeitraum"></svg>
+    <div class="chart-empty" id="cost-chart-empty" hidden>Keine Daten in diesem Zeitraum – sobald Requests laufen, erscheinen die Kosten hier je Modell.</div>
+  </div>
+  <div class="chart-legend" id="cost-chart-legend"></div>
+</section>
+
+<section class="card pad cost-chart" aria-label="Aufruf-Trend nach Modell">
+  <div class="row between chart-head">
+    <div><b>Aufruf-Trend nach Modell</b><div class="small mut">Verlauf der Requests je Modell</div></div>
+    <div class="seg seg-chart" role="group" aria-label="Ansicht">
+      <button type="button" data-trend-mode="trend" class="on">Trend</button><button type="button" data-trend-mode="rank">Rangliste</button>
+    </div>
+  </div>
+  <div class="chart-wrap">
+    <svg id="trend-chart-svg" class="chart-svg" role="img" aria-label="Requests je Modell im Zeitraum"></svg>
+    <div class="chart-empty" id="trend-chart-empty" hidden>Keine Daten in diesem Zeitraum.</div>
+    <div id="trend-rank" class="trend-rank" hidden></div>
+  </div>
+</section>
+<script type="application/json" id="model-series">{{ model_series|tojson }}</script>
+
+{% if secret_weak %}<div class="flash bad" style="margin-top:14px"><b>Master-Secret schwach:</b> Das <code>LR_SECRET_KEY</code> hat nur wenige verschiedene Zeichen. Bitte ein starkes Zufalls-Secret setzen (z. B. <code>openssl rand -base64 48</code>) und neu starten – danach sind alle Provider-Keys neu zu hinterlegen.</div>{% endif %}
+{% if acct %}<div class="flash bad" style="margin-top:14px"><b>Provider-Konto prüfen:</b>
+  {% for a in acct %}<div style="margin-top:4px">{{ a.provider }}{% if a.via %} (über {{ a.via }}){% endif %} – {{ a.why }} · {{ a.n }}× HTTP {{ a.status }}, zuletzt <time data-localtime="{{ '%d'|format(a.last) }}" data-fmt="short">{{ a.last|date }}</time> · Requests laufen solange über andere Provider</div>{% endfor %}</div>{% endif %}
+{% if gaps and gaps.open %}<details class="card pad" style="margin-top:14px"><summary><b>Provider-Abgleich:</b> {{ gaps.open|length }} Modell{{ 'e' if gaps.open|length != 1 }} beim Anbieter, aber nicht automatisch übernommen <span class="small mut">· geprüft <time data-localtime="{{ '%d'|format(gaps.ts) }}" data-fmt="short">{{ gaps.ts|date }}</time></span></summary>
+  <div class="tbl" style="margin-top:8px"><table><thead><tr><th>Provider</th><th>Modell beim Anbieter</th><th>bei uns</th><th>Grund</th></tr></thead><tbody>
+  {% for g in gaps.open %}<tr><td>{{ g.provider }}</td><td class="mono">{{ g.upstream }}</td><td class="mono">{{ g.model or '–' }}</td><td class="small">{{ g.why }}</td></tr>{% endfor %}
+  </tbody></table></div><div class="small mut" style="margin-top:6px">Neue Modelle mit offiziellem Preis legt der tägliche Abgleich selbst an; eingestellte Modelle schaltet er ab.</div></details>{% endif %}
+{% if not st.providers %}<div class="flash warn" style="margin-top:14px">Noch kein Provider. <a class="link" href="/admin/providers"><b>Jetzt OpenAI/Anthropic-Key eintragen →</b></a></div>{% endif %}
+
+<div class="grid g4" style="margin-top:14px">
   <div class="card stat"><div class="k">Requests {{ st.month|month }}</div><div class="v">{{ st.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ st.tokens|short }}</div></div>
   <div class="card stat"><div class="k">Verbrauch (API-Preise)</div><div class="v">{{ st.cost|cost }}</div></div>
@@ -14,15 +102,6 @@
   <div class="card stat"><div class="k">Provider</div><div class="v">{{ st.providers }}</div></div>
   <div class="card stat"><div class="k">Modelle</div><div class="v">{{ st.models }}</div></div>
 </div>
-
-{% if secret_weak %}<div class="flash bad" style="margin-top:14px"><b>Master-Secret schwach:</b> Das <code>LR_SECRET_KEY</code> hat nur wenige verschiedene Zeichen. Bitte ein starkes Zufalls-Secret setzen (z. B. <code>openssl rand -base64 48</code>) und neu starten – danach sind alle Provider-Keys neu zu hinterlegen.</div>{% endif %}
-{% if acct %}<div class="flash bad" style="margin-top:14px"><b>Provider-Konto prüfen:</b>
-  {% for a in acct %}<div style="margin-top:4px">{{ a.provider }}{% if a.via %} (über {{ a.via }}){% endif %} – {{ a.why }} · {{ a.n }}× HTTP {{ a.status }}, zuletzt <time data-localtime="{{ '%d'|format(a.last) }}" data-fmt="short">{{ a.last|date }}</time> · Requests laufen solange über andere Provider</div>{% endfor %}</div>{% endif %}
-{% if gaps and gaps.open %}<details class="card pad" style="margin-top:14px"><summary><b>Provider-Abgleich:</b> {{ gaps.open|length }} Modell{{ 'e' if gaps.open|length != 1 }} beim Anbieter, aber nicht automatisch übernommen <span class="small mut">· geprüft <time data-localtime="{{ '%d'|format(gaps.ts) }}" data-fmt="short">{{ gaps.ts|date }}</time></span></summary>
-  <div class="tbl" style="margin-top:8px"><table><thead><tr><th>Provider</th><th>Modell beim Anbieter</th><th>bei uns</th><th>Grund</th></tr></thead><tbody>
-  {% for g in gaps.open %}<tr><td>{{ g.provider }}</td><td class="mono">{{ g.upstream }}</td><td class="mono">{{ g.model or '–' }}</td><td class="small">{{ g.why }}</td></tr>{% endfor %}
-  </tbody></table></div><div class="small mut" style="margin-top:6px">Neue Modelle mit offiziellem Preis legt der tägliche Abgleich selbst an; eingestellte Modelle schaltet er ab.</div></details>{% endif %}
-{% if not st.providers %}<div class="flash warn" style="margin-top:14px">Noch kein Provider. <a class="link" href="/admin/providers"><b>Jetzt OpenAI/Anthropic-Key eintragen →</b></a></div>{% endif %}
 
 <div class="card pad" style="margin-top:14px"><div class="row between"><b>Letzte 30 Tage</b><span class="small mut">Requests pro Tag</span></div>
   <div class="bars" id="ovbars" style="margin-top:10px;height:140px"></div><div class="axis"><span>{{ series[0].day[8:10] }}.{{ series[0].day[5:7] }}.</span><span>heute</span></div></div>

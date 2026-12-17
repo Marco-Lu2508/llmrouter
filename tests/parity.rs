@@ -188,7 +188,7 @@ async fn test_parity_macros_have_no_site_or_me() {
     usage_row(uid, "anthropic/claude-sonnet-4.5", fix::now() - 600.0, 900, 60.0);
     llmrouter::pages::invalidate();
     let c = client_for(&app, "par-macro@example.org").await;
-    let (st, html) = page(&c, &app, "/models").await;
+    let (st, html) = page(&c, &app, "/models?view=list").await;
     assert_eq!(st, 200);
     // Jinja2: importierte Makros sehen weder `site` noch `me` (Titel leer, kein Anpinnen-Stern)
     assert!(html.contains("Tokens der letzten 7 Tage über \""), "Titel mit Seitenname?");

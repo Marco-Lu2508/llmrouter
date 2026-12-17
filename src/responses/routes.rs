@@ -960,7 +960,7 @@ pub fn router() -> Router<AppState> {
     let mut r = Router::new();
     for root in ["/v1", "/api/v1"] {
         r = r
-            .route(&format!("{root}/responses"), post(create_response))
+            .route(&format!("{root}/responses"), post(create_response).get(super::ws::upgrade))
             .route(&format!("{root}/responses/{{rid}}"), get(get_response).delete(delete_response))
             .route(&format!("{root}/responses/{{rid}}/cancel"), post(cancel_response))
             .route(&format!("{root}/responses/{{rid}}/input_items"), get(response_items))

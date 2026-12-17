@@ -179,6 +179,13 @@ pub fn current(req: &ReqInfo) -> Option<(Row, Session)> {
     if is_revoked(&s) {
         return None;
     }
+    // feat-security (Sessions): Einzelwiderruf über `user_sessions.revoked_at` (zusätzlich zu
+    // `session_revoked` oben). Fehlende Zeile = vor Einführung ausgestellte Session → erlaubt.
+    let jti = crate::ext::security_ext::sessions::jti_of(&s);
+    if crate::ext::security_ext::sessions::is_revoked(&jti) {
+        return None;
+    }
+    crate::ext::security_ext::sessions::touch(&jti);
     let u = db::q1("SELECT * FROM users WHERE id=?", &[&s.uid])?;
     if !u.bool("active") || !compare_digest(security::pw_version(u.str("pw_hash"), u.i64("session_epoch")).as_bytes(), s.pwv.as_bytes()) {
         return None;

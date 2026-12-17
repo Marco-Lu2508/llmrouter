@@ -1,0 +1,180 @@
+//! UI-Politur: Admin-Analytics (Zeitraum, KPI-Streifen, Health-Banner, Modell-Serien),
+//! Model-Square-Grid (Copy-Slug, Preis-Umschalter), Logs (Zeitraumfilter + Summary),
+//! Single-Endpoint-Hinweis, Command Palette + Sprachumschalter in der Shell.
+
+mod common;
+#[path = "proxy/fix.rs"]
+mod fix;
+
+use llmrouter::db::{self, RowExt};
+
+use common::{PW, TestApp};
+use fix::serial;
+
+fn st(r: &reqwest::Response) -> u16 {
+    r.status().as_u16()
+}
+
+async fn client_for(app: &TestApp, email: &str) -> reqwest::Client {
+    let c = app.new_client(false);
+    let r = c.post(app.url("/login")).form(&[("email", email), ("password", PW)]).send().await.expect("login");
+    assert_eq!(st(&r), 303, "Login {email}");
+    c
+}
+
+async fn text(c: &reqwest::Client, app: &TestApp, path: &str) -> String {
+    c.get(app.url(path)).send().await.expect("GET").text().await.unwrap_or_default()
+}
+
+fn mkuser(email: &str, role: &str) -> i64 {
+    match db::q1("SELECT id FROM users WHERE email=?", &[&email]) {
+        Some(u) => u.i64("id"),
+        None => db::ex(
+            "INSERT INTO users(email,pw_hash,role,active,exempt,created_at) VALUES(?,?,?,1,1,?)",
+            &[&email, &llmrouter::security::hash_password(PW), &role, &fix::now()],
+        ),
+    }
+}
+
+async fn world() -> (TestApp, i64) {
+    let app = TestApp::spawn().await;
+    let _sc = fix::scenario().await;
+    let admin = mkuser("ui-admin@example.org", "admin");
+    mkuser("ui-user@example.org", "user");
+    llmrouter::pages::invalidate();
+    (app, admin)
+}
+
+/// usage-Zeile mit vollem Satz (Kosten, Tokens, Cache, Zeiten).
+#[allow(clippy::too_many_arguments)]
+fn use_row(ts: f64, uid: i64, model: &str, prov: &str, cost: f64, gid: &str) {
+    let month = llmrouter::core::month_of(Some(ts));
+    db::ex(
+        "INSERT INTO usage(ts, month, user_id, model, provider, prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, cost, status, latency_ms, ttft_ms, tps, stream, gen_id) \
+         VALUES(?,?,?,?,?,?,?,?,?,?,200,900,300,60.0,1,?)",
+        &[&ts, &month, &uid, &model, &prov, &1000i64, &500i64, &200i64, &50i64, &cost, &gid],
+    );
+}
+
+#[tokio::test]
+async fn admin_overview_range_kpi_health_and_series() {
+    let _g = serial().await;
+    let (app, admin) = world().await;
+    let now = fix::now();
+    use_row(now - 3600.0, admin, "openai/gpt-x", "openai", 1.25, "ui-a1");
+    use_row(now - 7200.0, admin, "anthropic/claude-sonnet-4.5", "anthropic", 2.5, "ui-a2");
+    use_row(now - 10.0 * 86400.0, admin, "openai/gpt-x", "openai", 3.0, "ui-a3");
+    let c = client_for(&app, "ui-admin@example.org").await;
+
+    for range in ["24h", "7d", "30d"] {
+        let h = text(&c, &app, &format!("/admin?range={range}")).await;
+        assert!(h.contains("kpi-strip"), "{range}: KPI-Streifen fehlt");
+        assert!(h.contains("health-banner"), "{range}: Health-Banner fehlt");
+        assert!(h.contains("model-series"), "{range}: Modell-Serie fehlt");
+        assert!(h.contains("&range=24h") || h.contains("range=24h"), "{range}: Umschalter fehlt");
+        assert!(h.contains("\"labels\""), "{range}: buckets-JSON fehlt");
+    }
+    // Default = 30d; die Serie trägt echte Modellnamen aus usage
+    let h = text(&c, &app, "/admin").await;
+    assert!(h.contains("openai/gpt-x"), "Modellname in der Serie fehlt");
+    assert!(h.contains("anthropic/claude-sonnet-4.5"), "zweites Modell in der Serie fehlt");
+    assert!(h.contains("logs-summary") || h.contains("cost-chart"), "Visualisierungskarte fehlt");
+}
+
+#[tokio::test]
+async fn models_grid_is_default_with_copy_and_price_toggle() {
+    let _g = serial().await;
+    let (app, _admin) = world().await;
+    let c = app.new_client(false);
+
+    // Ohne view-Parameter: Grid ist Standard
+    let h = text(&c, &app, "/models").await;
+    assert!(h.contains("mgrid"), "Grid-Ansicht fehlt im Default");
+    assert!(h.contains("data-copy-text"), "Copy-Slug-Button fehlt");
+    assert!(h.contains("openai/gpt-x"), "Modell-Slug fehlt auf der Karte");
+    assert!(h.contains("data-price-unit"), "Preis-Umschalter /1M|/1K fehlt");
+    assert!(h.contains("/ 1M") || h.contains("/1M"), "Preis pro 1M fehlt");
+
+    // Liste bleibt funktionsfähig
+    let h = text(&c, &app, "/models?view=list").await;
+    assert!(h.contains("mcard"), "Listenansicht (mcard) fehlt");
+    assert!(!h.contains("mgrid"), "Grid darf in der Listenansicht nicht auftauchen");
+
+    // Tabelle bleibt funktionsfähig
+    let h = text(&c, &app, "/models?view=table").await;
+    assert!(h.contains("mtable"), "Tabellenansicht fehlt");
+}
+
+#[tokio::test]
+async fn admin_logs_date_filter_and_summary() {
+    let _g = serial().await;
+    let (app, admin) = world().await;
+    let now = fix::now();
+    let today = llmrouter::core::local_day(now);
+    let old_ts = now - 10.0 * 86400.0;
+    let old_day = llmrouter::core::local_day(old_ts);
+    use_row(now - 120.0, admin, "openai/gpt-x", "openai", 0.5, "ui-l1");
+    use_row(old_ts, admin, "openai/gpt-x", "openai", 9.0, "ui-l2");
+    let c = client_for(&app, "ui-admin@example.org").await;
+
+    let h = text(&c, &app, &format!("/admin/logs?from={today}&to={today}")).await;
+    assert!(h.contains("logs-summary"), "KPI-Summary-Streifen fehlt");
+    assert!(h.contains("ui-admin@example.org"), "Nutzer bzw. Avatar fehlt");
+    assert!(h.contains("gpt-x"), "heutige Zeile fehlt");
+
+    // Alter Zeitraum: nur die alte (teure) Zeile – Kosten-Summe 9,00 statt 9,50
+    let h = text(&c, &app, &format!("/admin/logs?from={old_day}&to={old_day}")).await;
+    assert!(h.contains("logs-summary"), "Summary fehlt auch im alten Zeitraum");
+    assert!(h.contains("9"), "alte Kosten-Summe fehlt");
+    assert!(!h.contains("\"ui-l1\""), "heutige Zeile darf im alten Zeitraum nicht stehen");
+}
+
+#[tokio::test]
+async fn settings_single_endpoint_hint_and_shell_chrome() {
+    let _g = serial().await;
+    let (app, _admin) = world().await;
+    let c = client_for(&app, "ui-admin@example.org").await;
+
+    let h = text(&c, &app, "/admin/settings").await;
+    assert!(h.contains("Einzel-Endpoint"), "Single-Endpoint-Hinweis fehlt");
+    assert!(h.contains("optional"), "Hinweis zur Optionalität fehlt");
+
+    // Shell: i18n.js, Sprachumschalter, Command Palette
+    let h = text(&c, &app, "/").await;
+    assert!(h.contains("i18n.js"), "i18n.js wird nicht eingebunden");
+    assert!(h.contains("data-lang-toggle"), "Sprachumschalter fehlt");
+    assert!(h.contains("cmdk"), "Command-Palette-Markup fehlt");
+    assert!(h.contains("gsearch"), "bestehende globale Suche muss bleiben");
+}
+
+#[test]
+fn no_foreign_branding_in_ui_files() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let bad = ["New", " API"].concat();
+    let files = [
+        "app/templates/base.html",
+        "app/templates/models.html",
+        "app/templates/_macros.html",
+        "app/templates/chat.html",
+        "app/templates/home.html",
+        "app/templates/admin/overview.html",
+        "app/templates/admin/logs.html",
+        "app/templates/admin/settings.html",
+        "app/templates/admin/_layout.html",
+        "app/static/app.js",
+        "app/static/pages.js",
+        "app/static/chat.js",
+        "app/static/i18n.js",
+        "app/static/refine.css",
+        "src/admin/overview.rs",
+        "src/admin/logs.rs",
+        "src/pages/catalog.rs",
+        "src/pages/models.rs",
+        "design-system/stellwerk/MASTER.md",
+    ];
+    for f in files {
+        let p = format!("{root}/{f}");
+        let content = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{f}: {e}"));
+        assert!(!content.contains(&bad), "fremdes Branding in {f}");
+    }
+}

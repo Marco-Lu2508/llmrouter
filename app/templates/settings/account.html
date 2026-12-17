@@ -45,6 +45,66 @@
   </div>
   <button class="btn" type="submit" style="margin-top:12px">Passwort ändern</button>
 </form>
+<h2 style="margin-top:28px">Zwei-Faktor-Anmeldung (2FA)</h2>
+<div class="card pad" style="margin-top:10px">
+  {% if totp_enabled %}
+    <p class="small" style="margin:0 0 10px">Aktiv. Beim Login mit Passwort ist zusätzlich ein Code aus deiner Authenticator-App nötig (oder ein Backup-Code – noch {{ totp_backup_count }} übrig).</p>
+    <form method="post" action="/settings/account/2fa/disable" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="fields">
+        <div><label>Passwort</label><input type="password" name="password" autocomplete="current-password" required></div>
+        <div><label>Code (App oder Backup-Code)</label><input type="text" name="code" autocomplete="one-time-code" required></div>
+      </div>
+      <button class="btn danger" type="submit" style="margin-top:10px" data-confirm="Zwei-Faktor deaktivieren?">2FA deaktivieren</button>
+    </form>
+  {% else %}
+    <p class="small" style="margin:0 0 10px">Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:</p>
+    {% if totp_otpauth is defined and totp_otpauth %}
+      <p class="small">Öffne diese Adresse in deiner Authenticator-App oder gib den Schlüssel von Hand ein:</p>
+      <p class="mono small" style="word-break:break-all">{{ totp_otpauth }}</p>
+      <p class="mono" id="totp-secret">{{ totp_secret }}</p>
+      <form method="post" action="/settings/account/2fa/confirm" class="stack" style="margin-top:10px">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div><label>Code aus der App</label><input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" required></div>
+        <button class="btn pri" type="submit" style="margin-top:10px">2FA aktivieren</button>
+      </form>
+    {% else %}
+      <form method="post" action="/settings/account/2fa/start">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn" type="submit">Einrichten starten</button>
+      </form>
+    {% endif %}
+  {% endif %}
+  {% if totp_backup_codes %}
+    <div class="keybox" role="status" style="margin-top:16px">
+      <b>Backup-Codes – nur jetzt sichtbar, bitte sofort sicher aufbewahren!</b>
+      <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in totp_backup_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+      <p class="small mut" style="margin:8px 0 0">Jeder Code funktioniert einmal. Ohne sie und ohne App bleibt nur der Admin-Weg.</p>
+    </div>
+  {% endif %}
+</div>
+<h2 style="margin-top:28px">Aktive Sitzungen &amp; Geräte</h2>
+<div class="card pad" style="margin-top:10px">
+  {% if active_sessions %}
+  <div class="tbl-card tbl" style="margin:0"><table>
+    <thead><tr><th>Gerät / Browser</th><th>IP-Adresse</th><th>Angemeldet am</th><th>Zuletzt aktiv</th><th><span class="sr">Aktion</span></th></tr></thead>
+    <tbody>
+    {% for x in active_sessions %}
+      <tr><td>{% if x.is_current %}<span class="pill ok">Aktuelle Sitzung</span> {% endif %}{{ x.device or 'Unbekannt' }}<div class="xs mut">{{ x.user_agent or '' }}</div></td>
+      <td class="mono small">{{ x.ip or '–' }}</td>
+      <td class="small">{{ x.created_at|tsplain if x.created_at else '–' }}</td>
+      <td class="small">{{ x.last_seen_at|ago if x.last_seen_at else '–' }}</td>
+      <td class="r">{% if not x.is_current %}<form class="inline" method="post" action="/settings/account/sessions/{{ x.jti }}/revoke" data-confirm="Diese Sitzung widerrufen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Widerrufen</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}
+    <p class="small fg2" style="margin:0">Keine registrierten Sitzungen.</p>
+  {% endif %}
+  <form method="post" action="/settings/account/sessions/revoke-others" style="margin-top:12px" data-confirm="Alle anderen Sitzungen abmelden?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn sm danger" type="submit">Alle anderen abmelden</button>
+  </form>
+</div>
 <h2 style="margin-top:28px">Darstellung</h2>
 <div class="card pad row between" style="margin-top:10px"><span>Hell / Dunkel</span><button class="btn" data-theme-toggle>{{ icon('moon') }} Umschalten</button></div>
 {% endblock %}

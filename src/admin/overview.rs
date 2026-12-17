@@ -1,4 +1,8 @@
-//! Übersicht `/admin`: Kennzahlen (req24/err24/retry24), Guthaben-Banner, Konto-Probleme, Gesundheit je Provider.
+//! Übersicht `/admin`: Zeitraum-Auswahl (`?range=24h|7d|30d`), 5er-KPI-Streifen,
+//! Performance-Health-Banner, Modell-Serien für die Diagramme, plus die bestehenden
+//! Blöcke (Offene Rechnungen, Top-Nutzer, Provider-Gesundheit, Konto-Warnungen).
+
+use std::collections::HashMap;
 
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -9,7 +13,19 @@ use crate::db::{self, RowExt};
 use crate::ui::req::ReqInfo;
 use crate::ui;
 
-/// GET /admin
+/// Farbpalette der Modell-Diagramme (Petrol, Blau, Smaragd, Bernstein, Violett, Cyan).
+const MODEL_COLORS: [&str; 6] = ["#0b7a84", "#2f80ed", "#12a150", "#d99100", "#7c5cd6", "#0891b2"];
+
+/// Zeitraum-Sekunden + Bucket-Anzahl je `range`-Wert (Default 30d).
+fn range_conf(range: &str) -> (f64, i64, &'static str) {
+    match range {
+        "24h" => (86400.0, 24, "24h"),
+        "7d" => (7.0 * 86400.0, 7, "7d"),
+        _ => (30.0 * 86400.0, 30, "30d"),
+    }
+}
+
+/// GET /admin?range=24h|7d|30d
 pub async fn page(req: ReqInfo) -> Response {
     let (u, s) = match admin(&req, None) {
         Ok(x) => x,
@@ -76,6 +92,46 @@ pub async fn page(req: ReqInfo) -> Response {
     let acct = account_problems();
     let gaps = crate::direct_sync::open_gaps();
 
+    // --- Zeitraum-Kennzahlen, Health-Banner und Modell-Serien -------------------------------
+    let range_raw = req.query_param("range").unwrap_or("30d").to_string();
+    let (span_s, n_buckets, range) = range_conf(&range_raw);
+    let now = db::now();
+    let since = now - span_s;
+    let minutes = (span_s / 60.0).max(1.0);
+    let kpi = db::q1(
+        "SELECT COUNT(*) n, COALESCE(SUM(cost),0) c, COALESCE(SUM(prompt_tokens+completion_tokens),0) t FROM usage WHERE ts>=? AND status<400 AND model!='manual'",
+        &[&since],
+    )
+    .unwrap_or_default();
+    let req_n = kpi.i64("n");
+    let tok_n = kpi.i64("t");
+    let perf = db::q1(
+        "SELECT AVG(latency_ms) lat, AVG(tps) tps FROM usage WHERE ts>=? AND status<400 AND model!='manual' AND latency_ms IS NOT NULL AND tps IS NOT NULL AND tps!=0",
+        &[&since],
+    )
+    .unwrap_or_default();
+    let success = if req_n + d.i64("e") > 0 {
+        Some(req_n as f64 / (req_n + d.i64("e")) as f64)
+    } else {
+        None
+    };
+    let model_series = build_model_series(since, span_s, n_buckets, now);
+    let model_health = model_health_pills();
+
+    let span = json!({
+        "range": range,
+        "requests": req_n,
+        "cost": kpi.f64("c"),
+        "tokens": tok_n,
+        "rpm": req_n as f64 / minutes,
+        "tpm": tok_n as f64 / minutes,
+        "success": success,
+        "latency_s": perf.opt_f64("lat").map(|x| x / 1000.0),
+        "tps": perf.opt_f64("tps"),
+        "err24": d.i64("e"),
+        "retry24": d_try.max(0),
+    });
+
     let st = json!({
         "month": m, "bill_month": pm, "requests": r.i64("n"), "cost": r.f64("c"), "tokens": r.i64("t"),
         "req24": d.i64("n"), "err24": d.i64("e"), "retry24": d_try.max(0),
@@ -95,6 +151,10 @@ pub async fn page(req: ReqInfo) -> Response {
         ("health", Value::Array(health)),
         ("version", Value::from(crate::config::VERSION)),
         ("secret_weak", json!(crate::config::secret_weak(&crate::config::get().secret))),
+        ("span", span),
+        ("model_series", model_series),
+        ("model_health", Value::Array(model_health)),
+        ("range", Value::from(range)),
     ]);
     ui::render(&req, "admin/overview.html", Some(&u), Some(&s), 200, ctx)
 }
@@ -173,6 +233,109 @@ fn account_problems() -> Vec<Value> {
             out.push(json!({"provider": label.unwrap_or_else(|| prov.clone()), "via": via, "status": status,
                             "n": x.i64("n"), "last": x.f64("last"), "why": why}));
         }
+    }
+    out
+}
+
+/// Buckets für `model_series`: `24h` = Stunden, `7d`/`30d` = Tage (App-Zeitzone).
+fn bucket_label(ts: f64, span_s: f64) -> String {
+    if span_s <= 86400.0 {
+        core::local_hm(ts)
+    } else {
+        core::local_day(ts)
+    }
+}
+
+/// Zeitreihe je Top-6-Modell (+ „Sonstige“) über echte `usage`-Daten: Kosten und Requests
+/// je Bucket. Fehlende Buckets werden mit 0 aufgefüllt; ohne Daten bleibt die Serie leer
+/// (das Frontend zeigt dann einen Empty-State statt leerer Achsen).
+fn build_model_series(since: f64, span_s: f64, n_buckets: i64, now: f64) -> Value {
+    let width = span_s / n_buckets.max(1) as f64;
+    let mut labels: Vec<String> = Vec::new();
+    for i in (0..n_buckets).rev() {
+        labels.push(bucket_label(now - i as f64 * width - width / 2.0, span_s));
+    }
+
+    let totals = db::q(
+        "SELECT model, COALESCE(SUM(cost),0) c, COUNT(*) n FROM usage WHERE ts>=? AND status<400 AND model!='manual' GROUP BY model ORDER BY c DESC, n DESC LIMIT 6",
+        &[&since],
+    );
+    let top: Vec<String> = totals.iter().map(|r| r.str("model").to_string()).collect();
+    let top_set: std::collections::HashSet<&str> = top.iter().map(String::as_str).collect();
+
+    let mut cost_by: HashMap<(String, usize), f64> = HashMap::new();
+    let mut req_by: HashMap<(String, usize), i64> = HashMap::new();
+    let mut other_cost = vec![0.0f64; labels.len()];
+    let mut other_req = vec![0i64; labels.len()];
+    for r in db::q(
+        "SELECT model, ts, COALESCE(SUM(cost),0) c, COUNT(*) n FROM usage WHERE ts>=? AND status<400 AND model!='manual' GROUP BY model, CAST((ts-?)/? AS INTEGER)",
+        &[&since, &since, &width],
+    ) {
+        let idx = (((r.f64("ts") - since) / width).floor() as i64).clamp(0, n_buckets - 1) as usize;
+        let model = r.str("model").to_string();
+        if top_set.contains(model.as_str()) {
+            *cost_by.entry((model.clone(), idx)).or_default() += r.f64("c");
+            *req_by.entry((model.clone(), idx)).or_default() += r.i64("n");
+        } else {
+            other_cost[idx] += r.f64("c");
+            other_req[idx] += r.i64("n");
+        }
+    }
+
+    let mk = |name: &str, color: &str, is_req: bool| -> Value {
+        let vals: Vec<Value> = (0..labels.len())
+            .map(|i| {
+                if name == "Sonstige" {
+                    if is_req { json!(other_req[i]) } else { json!(other_cost[i]) }
+                } else if is_req {
+                    json!(req_by.get(&(name.to_string(), i)).copied().unwrap_or(0))
+                } else {
+                    json!(cost_by.get(&(name.to_string(), i)).copied().unwrap_or(0.0))
+                }
+            })
+            .collect();
+        json!({"name": name, "color": color, "values": vals})
+    };
+    let mut cost_series: Vec<Value> = Vec::new();
+    let mut req_series: Vec<Value> = Vec::new();
+    for (i, name) in top.iter().enumerate() {
+        cost_series.push(mk(name, MODEL_COLORS[i % MODEL_COLORS.len()], false));
+        req_series.push(mk(name, MODEL_COLORS[i % MODEL_COLORS.len()], true));
+    }
+    let has_other = other_cost.iter().any(|v| *v != 0.0) || other_req.iter().any(|v| *v != 0);
+    if has_other {
+        cost_series.push(mk("Sonstige", "#8a95a5", false));
+        req_series.push(mk("Sonstige", "#8a95a5", true));
+    }
+    let ranking: Vec<Value> = cost_series
+        .iter()
+        .map(|s| {
+            let total: f64 = s["values"].as_array().map(|a| a.iter().filter_map(Value::as_f64).sum()).unwrap_or(0.0);
+            json!({"name": s["name"], "color": s["color"], "cost": total})
+        })
+        .collect();
+    json!({
+        "labels": labels,
+        "cost": cost_series,
+        "requests": req_series,
+        "ranking": ranking,
+        "range": if span_s <= 86400.0 { "24h" } else if span_s <= 7.0 * 86400.0 { "7d" } else { "30d" },
+    })
+}
+
+/// Per-Model Health Pills: Uptime je Top-Modell (24 h, echte Requests).
+fn model_health_pills() -> Vec<Value> {
+    let since = db::now() - 86400.0;
+    let mut out = Vec::new();
+    for r in db::q(
+        "SELECT model, COUNT(*) n, COALESCE(SUM(CASE WHEN status<400 THEN 1 ELSE 0 END),0) ok \
+         FROM usage WHERE ts>=? AND model!='manual' GROUP BY model ORDER BY n DESC LIMIT 8",
+        &[&since],
+    ) {
+        let n = r.i64("n");
+        let ok = r.i64("ok");
+        let uptime = if n > 0 { Some(ok as f64 / n as f64) } else { None };
+        out.push(json!({"model": r.str("model"), "n": n, "ok": ok, "uptime": uptime}));
     }
     out
 }

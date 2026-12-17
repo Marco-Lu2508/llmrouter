@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import modelcard %}
+{% from "_macros.html" import modelcard, gridcard %}
 {% block title %}Modelle · {{ site }}{% endblock %}
 {% block body %}
 <div class="mlayout">
@@ -102,22 +102,31 @@
   </aside>
 
   <main id="main" class="fmain">
-    <div class="row between" style="margin-bottom:16px">
-      <h1>Modelle</h1>
-      <div class="row"><a class="btn" href="/compare">{{ icon('columns') }} Vergleichen</a><a class="btn" href="/rankings">{{ icon('trophy','s14') }} Rankings</a></div>
-    </div>
+    <header class="ambient-hero">
+      <div class="row between" style="position:relative;gap:12px;flex-wrap:wrap">
+        <div>
+          <h1>Modelle</h1>
+          <p class="ambient-sub" style="margin:3px 0 0">{{ visible_total }} Modelle verfügbar{% if q %} für „{{ q }}“{% endif %}{% if kind in ('image', 'video', 'speech', 'transcription', 'rerank') %} · Preise pro Einheit{% else %} · Preise pro 1 Mio. Tokens{% endif %}</p>
+        </div>
+        <div class="row" style="gap:8px"><a class="btn" href="/compare">{{ icon('columns') }} Vergleichen</a><a class="btn" href="/rankings">{{ icon('trophy','s14') }} Rankings</a></div>
+      </div>
+    </header>
     <form class="toolbar" method="get" action="/models">
       {% for k, v in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
       <input type="hidden" name="view" value="{{ view }}">
-      <div class="with-icon grow" style="min-width:220px;max-width:440px">{{ icon('search','s14') }}
+      <div class="with-icon grow" style="min-width:200px;max-width:380px">{{ icon('search','s14') }}
         <label class="sr" for="msearch">Modelle filtern</label>
         <input id="msearch" {{ "data-focus-end" if q }} name="q" value="{{ q }}" placeholder="Modelle suchen…" autocomplete="off" data-autosubmit-debounce></div>
-      <div class="with-icon" style="width:310px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">Sortierung</label>
+      <div class="with-icon" style="width:240px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">Sortierung</label>
         <select id="sortsel" name="sort" data-autosubmit style="padding-left:34px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
       <label class="btn" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} Angepinnt</label>
       <span class="grow"></span>
+      <div class="price-unit-seg" role="group" aria-label="Preiseinheit">
+        <button type="button" data-price-unit-btn="1M" class="on">/ 1M</button><button type="button" data-price-unit-btn="1K">/ 1K</button>
+      </div>
       <div class="seg" role="group" aria-label="Ansicht">
-        <button name="view" value="list" class="{{ 'on' if view != 'table' }}">{{ icon('list','s14') }} Liste</button>
+        <button name="view" value="grid" class="{{ 'on' if view == 'grid' }}">{{ icon('grid','s14') }} Raster</button>
+        <button name="view" value="list" class="{{ 'on' if view == 'list' }}">{{ icon('list','s14') }} Liste</button>
         <button name="view" value="table" class="{{ 'on' if view == 'table' }}">{{ icon('grid','s14') }} Tabelle</button>
       </div>
     </form>
@@ -143,21 +152,27 @@
     {% endif %}
     <p class="small mut" style="margin:12px 0 0">{{ rows|length }} von {{ total }} Modellen{% if q %} für „{{ q }}“{% endif %}{% if kind in ('image', 'video', 'speech', 'transcription', 'rerank') %} · Preise vom günstigsten Anbieter pro Einheit (Bild, Sekunde, Zeichen …) · Requests = letzte 7 Tage{% else %} · Preise pro 1 Mio. Tokens beim bevorzugten Provider, Effektiv = typischer Request inkl. Cache · Tokens = letzte 7 Tage{% endif %}{% if rows|selectattr('aa')|list %} · AA-Index: <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a>{% endif %}</p>
 
-    {% if view == 'table' %}
+    {% if view == 'grid' %}
+    <div class="mgrid" style="margin-top:12px">
+      {% for r in rows %}{{ gridcard(r, me) }}{% else %}
+      <div class="card empty" style="grid-column:1/-1">Keine Modelle gefunden.{% if active or q %} <a class="link" href="/models">Filter zurücksetzen</a>{% endif %}</div>
+      {% endfor %}
+    </div>
+    {% elif view == 'table' %}
     <div class="tbl-card tbl" style="margin-top:12px"><table class="mtable">
       {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr">{{ '↓' if k in ('intel','value','value_eff','context','max_out','throughput','price_high','popular','newest') else '↑' }}</span>{% endif %}</a></th>{% endmacro %}
       <thead><tr>{{ sh('popular', 'Modell', '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', 'Effektiv $/M') }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', 'Effizienz') }}{{ sh('context', 'Kontext') }}{{ sh('throughput', 'Durchsatz') }}{{ sh('latency', 'Latenz') }}</tr></thead>
       <tbody>{% for r in rows %}<tr data-href="/{{ r.slug }}" style="cursor:pointer">
         <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div style="min-width:0"><a class="ell" href="/{{ r.slug }}" style="font-weight:500" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div></div></div></td>
-        {% if r.media_unit is defined %}<td class="num r" colspan="2">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">nach Verbrauch</span>{% endif %}</td><td class="num r">–</td>
-        {% else %}<td class="num r">{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r">{{ r.price_out|pm }}</td>{% endif %}
+        {% if r.media_unit is defined %}<td class="num r" colspan="3">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">nach Verbrauch</span>{% endif %}</td><td class="num r">–</td>
+        {% else %}<td class="num r" data-price-unit-txt>{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r" data-price-unit-txt>{{ r.price_out|pm }}</td><td class="num r" data-price-unit-txt>{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}</td>{% endif %}
         <td class="num r"><b>{{ r.eff|round(4)|price if r.eff is not none else '–' }}</b></td>
         <td class="num r">{{ '%.1f'|format(r.aa) if r.aa is not none else '–' }}{% if r.slug in front %} <span class="pill ok xs" title="Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger">effizient</span>{% endif %}</td>
         <td class="num r">{{ '$%.2f'|format(r.aa_cost) if r.aa_cost else '–' }}</td>
         <td class="num r" title="AA-Index-Punkte pro $ Task-Kosten">{{ '%.0f'|format(r.value) if r.value else '–' }}</td>
         <td class="num r">{{ r.ctx|ctxs if r.media_unit is not defined else '–' }}</td>
         <td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.latency|ms }}</td></tr>
-      {% else %}<tr><td colspan="10" class="empty">Keine Modelle gefunden.</td></tr>{% endfor %}</tbody></table></div>
+      {% else %}<tr><td colspan="11" class="empty">Keine Modelle gefunden.</td></tr>{% endfor %}</tbody></table></div>
     {% else %}
     <div style="margin-top:12px">
       {% for r in rows %}{{ modelcard(r) }}{% else %}

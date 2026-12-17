@@ -29,6 +29,8 @@
   </details>
   <div style="margin-top:12px"><label>Datenresidenz <span class="xs mut">(Clients können strenger wählen, aber nie lockern{% if eff_geo %} – deine Pflicht: {{ eff_geo|upper }}{% if eff_conflict %} (widersprüchlich){% endif %}{% endif %})</span></label>
     <select name="required_geo"><option value="">– keine eigene Pflicht –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if k and k.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select></div>
+  <div style="margin-top:12px"><label>IP-Allowlist <span class="xs mut">– nur diese IPs dürfen den Key nutzen (leer = alle). IPv4, IPv6 oder CIDR, durch Kommas getrennt, z. B. 192.168.0.0/16, 2001:db8::/32</span></label>
+    <input name="ip_allowlist" placeholder="leer = alle IPs erlaubt" value="{{ k.ip_allowlist or '' if k else '' }}" maxlength="2000"></div>
   {% if not k %}
   <label class="chk small" style="display:flex;margin-top:10px;gap:6px;align-items:flex-start"><input type="checkbox" name="is_mgmt" value="1">
     <span>Management-Key (nur Key-Verwaltung per API, keine Modell-Requests)</span></label>
@@ -58,7 +60,8 @@
       {% if km %}<div class="xs mut" title="{{ km|join(', ') }}">nur {{ km|length }} Modell{{ 'e' if km|length != 1 }}</div>{% endif %}
       {% if k.required_geo %}<div class="xs mut">Datenresidenz: {{ k.required_geo|upper }}</div>{% endif %}
       {% if k.rpm %}<div class="xs mut">max. {{ k.rpm }}/min</div>{% endif %}
-      {% if k.tpm %}<div class="xs mut">max. {{ k.tpm|tok }} Tokens/min</div>{% endif %}</td>
+      {% if k.tpm %}<div class="xs mut">max. {{ k.tpm|tok }} Tokens/min</div>{% endif %}
+      {% if k.ip_allowlist %}<div class="xs mut" title="{{ k.ip_allowlist }}">IP-Allowlist: <span class="mono">{{ k.ip_allowlist[:60] }}{% if k.ip_allowlist|length > 60 %}…{% endif %}</span></div>{% endif %}</td>
     <td class="mono small" style="white-space:nowrap">{{ k.prefix }}</td>
     <td class="small fg2">{{ k.last_used_at|ago }}</td>
     <td class="num r">{{ (ku.c if ku else 0)|usd }}<div class="xs mut">{{ (ku.t if ku else 0)|tok }} Tokens</div></td>

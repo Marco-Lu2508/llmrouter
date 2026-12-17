@@ -246,7 +246,7 @@ pub async fn models_page(req: ReqInfo) -> Response {
     let (u, sess) = (cur.as_ref().map(|c| &c.0), cur.as_ref().map(|c| &c.1));
     let q = last(&req, "q").unwrap_or("").to_string();
     let sort = last(&req, "sort").unwrap_or("popular").to_string();
-    let view = last(&req, "view").unwrap_or("list").to_string();
+    let view = last(&req, "view").filter(|v| matches!(*v, "grid" | "list" | "table")).unwrap_or("grid").to_string();
     let tab = last(&req, "tab").unwrap_or("all").to_string();
     let kind = last(&req, "kind").filter(|k| KIND_TABS.iter().any(|(a, _)| a == k)).unwrap_or("chat").to_string();
     let cat: std::sync::Arc<Catalog> = cache::catalog_for(u);
@@ -336,7 +336,7 @@ pub async fn models_page(req: ReqInfo) -> Response {
     let mut put = |k: &str, v: Value| {
         c.insert(k.to_string(), v);
     };
-    put("rows", json_value(J::Array(rows.into_iter().map(J::Object).collect())));
+    put("rows", json_value(J::Array(rows.clone().into_iter().map(J::Object).collect())));
     put("q", Value::from(q));
     put("sort", Value::from(sort));
     put("view", Value::from(view));
@@ -357,6 +357,7 @@ pub async fn models_page(req: ReqInfo) -> Response {
     put("ctx_steps", json_value(json!(CTX_STEPS)));
     put("active", Value::from(active as i64));
     put("total", Value::from(all_rows.len() as i64));
+    put("visible_total", Value::from(rows.len() as i64));
     put("kind", Value::from(kind));
     put("kinds", json_value(J::Array(kinds)));
     put("emax", json_value(json!(fl.emax)));

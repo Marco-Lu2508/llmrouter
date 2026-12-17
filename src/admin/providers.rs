@@ -88,7 +88,24 @@ pub async fn list(req: ReqInfo) -> Response {
     let mut orinfo = Map::new();
     let mut tpinfo = Map::new();
     let mut now_f = Map::new();
+    let mut poolinfo = Map::new();
+    let mut testinfo = Map::new();
     for p in &rows {
+        // Multi-Key-Pooling (feat-routing): Pool-Keys (nur Maske/Label/Status) + letztes Testergebnis.
+        let keys: Vec<Value> = crate::provider_keys::list_keys(p.i64("id"))
+            .into_iter()
+            .map(|k| {
+                json!({
+                    "id": k.id, "label": k.label, "mask": k.mask,
+                    "enabled": k.enabled, "cooldown": k.cooldown,
+                    "weight": k.weight, "fail_count": k.fail_count, "last_error": k.last_error,
+                })
+            })
+            .collect();
+        poolinfo.insert(p.i64("id").to_string(), Value::Array(keys));
+        if let Some(t) = crate::provider_keys::last_test(p.i64("id")) {
+            testinfo.insert(p.i64("id").to_string(), json!({"ok": t.ok, "status": t.status, "latency_ms": t.latency_ms, "models": t.models, "message": t.message}));
+        }
         if p.str("type") == "openrouter" {
             let c = db::q1(
                 "SELECT COUNT(DISTINCT p2.id) n, COUNT(r.id) nr, COUNT(DISTINCT r.model_id) nm FROM providers p2 \
@@ -122,6 +139,8 @@ pub async fn list(req: ReqInfo) -> Response {
     c.insert("tpinfo".into(), IdMap::from_json(tpinfo));
     c.insert("now_f".into(), IdMap::from_json(now_f));
     c.insert("orinfo".into(), IdMap::from_json(orinfo));
+    c.insert("poolinfo".into(), IdMap::from_json(poolinfo));
+    c.insert("testinfo".into(), IdMap::from_json(testinfo));
     super::helpers::page_v(&req, &u, &s, "admin/providers.html", c)
 }
 

@@ -102,6 +102,147 @@
     })();
   }
 
+  // ---- Admin-Analysen: Inline-SVG-Diagramme (gestapelt / Fläche, Trend / Rangliste) --------
+  const msData = json("model-series");
+  if (msData && $("#cost-chart-svg")) {
+    const C6 = ["#0b7a84", "#2f80ed", "#12a150", "#d99100", "#7c5cd6", "#0891b2", "#8a95a5"];
+    const fmtUSD = (v) => lrFmt.usd(v);
+    const fmtInt = (v) => lrFmt.int(v);
+    const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p; return 10 * p; };
+    const shortLab = (s) => { const t = String(s || ""); return t.length > 5 && /^\d{4}-\d{2}/.test(t) ? t.slice(5) : t; };
+    const attachTip = (svg, rows) => {
+      const hit = svg.querySelector(".hit");
+      if (!hit) return;
+      hit.onmousemove = (ev) => { const r = rows(ev, svg); if (r) lrTip(ev, r); };
+      hit.onmouseleave = () => { lrTip(null, null); const h = svg.querySelector(".hov"); if (h) h.setAttribute("opacity", "0"); };
+    };
+    const drawStack = (mode) => {
+      const svg = $("#cost-chart-svg"), empty = $("#cost-chart-empty"), legend = $("#cost-chart-legend");
+      const series = (msData.cost || []).map((s, i) => ({ ...s, color: s.color || C6[i % C6.length] }));
+      const labels = msData.labels || [];
+      const totals = labels.map((_, i) => series.reduce((a, s) => a + (+s.values[i] || 0), 0));
+      const has = totals.some((v) => v > 0);
+      legend.innerHTML = series.map((s) => `<span class="leg-item"><span class="leg-dot" style="background:${css(s.color)}"></span>${esc(s.name)}</span>`).join("");
+      if (!has) { svg.innerHTML = ""; empty.hidden = false; empty.style.display = "block"; svg.hidden = true; return; }
+      empty.hidden = true; empty.style.display = "none"; svg.hidden = false;
+      const W = Math.max(320, Math.round(svg.clientWidth || 640)), H = 230, PL = 50, PR = 18, PB = 24, PT = 12;
+      const mx = niceMax(Math.max(...totals, 0));
+      const plotW = Math.max(80, W - PL - PR);
+      const slot = plotW / Math.max(1, labels.length);
+      const X = (i) => mode === "area"
+        ? PL + (i * plotW) / Math.max(1, labels.length - 1)
+        : PL + slot * (i + 0.5);
+      const Y = (v) => H - PB - (v / mx) * (H - PB - PT);
+      const step = Math.max(1, Math.ceil(labels.length / 7));
+      let out = "";
+      for (let k = 0; k <= 4; k++) { const v = (mx * k) / 4, yy = Y(v); const lbl = mx >= 1 ? "$" + v.toFixed(2) : fmtUSD(v); out += `<line x1="${PL}" x2="${W - PR}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="var(--line2)" stroke-width="1"/><text x="${PL - 8}" y="${(yy + 3.5).toFixed(1)}" font-size="10.5" text-anchor="end" fill="var(--mut)">${esc(lbl)}</text>`; }
+      labels.forEach((l, i) => { if (i % step === 0 || i === labels.length - 1) out += `<text x="${X(i).toFixed(1)}" y="${H - 6}" font-size="10.5" text-anchor="middle" fill="var(--mut)">${esc(shortLab(l))}</text>`; });
+      if (mode === "area") {
+        let cum = labels.map(() => 0);
+        series.forEach((s) => {
+          let d = "";
+          labels.forEach((_, i) => { const y = Y(cum[i] + (+s.values[i] || 0)); d += `${i ? "L" : "M"}${X(i).toFixed(1)} ${y.toFixed(1)} `; });
+          for (let i = labels.length - 1; i >= 0; i--) d += `L${X(i).toFixed(1)} ${Y(cum[i]).toFixed(1)} `;
+          d += "Z";
+          out += `<path d="${d}" fill="${css(s.color)}" fill-opacity="0.28" stroke="${css(s.color)}" stroke-width="1.5" stroke-linejoin="round"/>`;
+          cum = cum.map((v, i) => v + (+s.values[i] || 0));
+        });
+      } else {
+        const bw = Math.max(8, Math.min(54, slot * 0.62));
+        let cum = labels.map(() => 0);
+        series.forEach((s) => {
+          labels.forEach((_, i) => {
+            const v = +s.values[i] || 0; if (!v) return;
+            const y1 = Y(cum[i] + v), y0 = Y(cum[i]), h = Math.max(1.5, y0 - y1);
+            const top = cum[i] + v >= totals[i] - 1e-9;
+            out += `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="${top ? 3 : 0}" fill="${css(s.color)}"/>`;
+            cum[i] += v;
+          });
+        });
+      }
+      out += `<line class="hov" x1="0" x2="0" y1="${PT}" y2="${H - PB}" stroke="var(--fg2)" stroke-dasharray="3 3" opacity="0"/><rect class="hit" x="${PL}" y="0" width="${plotW}" height="${H}" fill="transparent"/>`;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px"; svg.innerHTML = out;
+      attachTip(svg, (ev) => {
+        const r = svg.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W;
+        const i = mode === "area"
+          ? Math.max(0, Math.min(labels.length - 1, Math.round(((px - PL) / plotW) * (labels.length - 1))))
+          : Math.max(0, Math.min(labels.length - 1, Math.floor((px - PL) / slot)));
+        const hov = svg.querySelector(".hov"); if (hov) { hov.setAttribute("x1", X(i)); hov.setAttribute("x2", X(i)); hov.setAttribute("opacity", ".5"); }
+        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span>${esc(s.name)}</span><span>${esc(fmtUSD(+s.values[i] || 0))}</span></div>`).join("");
+        return `<div class="h">${esc(labels[i])} · ${esc(fmtUSD(totals[i]))}</div>${rows}`;
+      });
+    };
+    $$("[data-chart-mode]").forEach((b) => b.addEventListener("click", () => { $$("[data-chart-mode]").forEach((x) => x.classList.toggle("on", x === b)); drawStack(b.dataset.chartMode); }));
+    addEventListener("resize", () => { const b = $("[data-chart-mode].on"); drawStack(b ? b.dataset.chartMode : "bar"); });
+
+    const drawTrend = (mode) => {
+      const svg = $("#trend-chart-svg"), empty = $("#trend-chart-empty"), rank = $("#trend-rank");
+      const series = (msData.requests || []).map((s, i) => ({ ...s, color: s.color || C6[i % C6.length] }));
+      const labels = msData.labels || [];
+      const has = series.some((s) => s.values.some((v) => +v > 0));
+      if (mode === "rank") {
+        svg.hidden = true; empty.hidden = true; rank.hidden = false;
+        const rows = (msData.ranking || []).slice().sort((a, b) => (b.cost || 0) - (a.cost || 0));
+        const mxr = Math.max(0.0001, ...rows.map((r) => r.cost || 0));
+        rank.innerHTML = rows.length ? rows.map((r) => `<div class="rank-row"><span class="leg-dot" style="background:${css(r.color)}"></span><span class="rank-name ell" title="${esc(r.name)}">${esc(r.name)}</span><span class="rank-bar"><i style="width:${Math.max(2, ((r.cost || 0) / mxr) * 100).toFixed(1)}%;background:${css(r.color)}"></i></span><span class="num mut">${esc(fmtUSD(r.cost || 0))}</span></div>`).join("") : `<div class="chart-empty">Keine Daten in diesem Zeitraum.</div>`;
+        return;
+      }
+      rank.hidden = true;
+      if (!has) { svg.innerHTML = ""; svg.hidden = true; empty.hidden = false; empty.style.display = "block"; return; }
+      empty.hidden = true; empty.style.display = "none"; svg.hidden = false;
+      const W = Math.max(320, Math.round(svg.clientWidth || 640)), H = 210, PL = 42, PR = 20, PB = 24, PT = 12;
+      const mxv = Math.max(1, ...series.flatMap((s) => s.values.map((v) => +v || 0)));
+      const mx = niceMax(mxv);
+      const plotW = Math.max(80, W - PL - PR);
+      const X = (i) => PL + (i * plotW) / Math.max(1, labels.length - 1);
+      const Y = (v) => H - PB - (v / mx) * (H - PB - PT);
+      const step = Math.max(1, Math.ceil(labels.length / 7));
+      let out = "";
+      for (let k = 0; k <= 3; k++) { const v = (mx * k) / 3, yy = Y(v); out += `<line x1="${PL}" x2="${W - PR}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="var(--line2)" stroke-width="1"/><text x="${PL - 6}" y="${(yy + 3.5).toFixed(1)}" font-size="10.5" text-anchor="end" fill="var(--mut)">${esc(fmtInt(v))}</text>`; }
+      labels.forEach((l, i) => { if (i % step === 0 || i === labels.length - 1) out += `<text x="${X(i).toFixed(1)}" y="${H - 6}" font-size="10.5" text-anchor="middle" fill="var(--mut)">${esc(shortLab(l))}</text>`; });
+      const smooth = (pts) => {
+        if (pts.length < 2) return pts.length ? `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}` : "";
+        let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+          const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+          const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+          d += `C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)} `;
+        }
+        return d;
+      };
+      series.forEach((s) => {
+        const pts = labels.map((_, i) => [X(i), Y(+s.values[i] || 0)]);
+        out += `<path d="${smooth(pts)}" fill="none" stroke="${css(s.color)}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(1)}" r="2.6" fill="${css(s.color)}"/>`;
+      });
+      out += `<line class="hov" x1="0" x2="0" y1="${PT}" y2="${H - PB}" stroke="var(--fg2)" stroke-dasharray="3 3" opacity="0"/><rect class="hit" x="${PL}" y="0" width="${W - PL}" height="${H}" fill="transparent"/>`;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px"; svg.innerHTML = out;
+      attachTip(svg, (ev) => {
+        const r = svg.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W;
+        const i = Math.max(0, Math.min(labels.length - 1, Math.round(((px - PL) / Math.max(1, W - PL - 8)) * (labels.length - 1))));
+        const hov = svg.querySelector(".hov"); if (hov) { hov.setAttribute("x1", X(i)); hov.setAttribute("x2", X(i)); hov.setAttribute("opacity", ".5"); }
+        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span>${esc(s.name)}</span><span>${esc(fmtInt(+s.values[i] || 0))}</span></div>`).join("");
+        return `<div class="h">${esc(labels[i])}</div>${rows || '<span class="mut">keine Daten</span>'}`;
+      });
+    };
+    $$("[data-trend-mode]").forEach((b) => b.addEventListener("click", () => { $$("[data-trend-mode]").forEach((x) => x.classList.toggle("on", x === b)); drawTrend(b.dataset.trendMode); }));
+    drawStack("bar");
+    drawTrend("trend");
+  }
+
+  // ---- Modelle: Preis-Einheit /1M ↔ /1K (ohne Reload) ---------------------------------------
+  const priceBtns = $$("[data-price-unit-btn]");
+  if (priceBtns.length) {
+    const fmtK = (v) => { const n = parseFloat(String(v).replace(/[^0-9.,-]/g, "").replace(",", ".")) || 0; return "$" + (n / 1000).toFixed(n / 1000 >= 1 ? 2 : 4).replace(/0+$/, "").replace(/\.$/, ".0"); };
+    priceBtns.forEach((b) => b.addEventListener("click", () => {
+      priceBtns.forEach((x) => x.classList.toggle("on", x === b));
+      const k = b.dataset.priceUnitBtn === "1K";
+      $$("[data-price]").forEach((el) => { el.textContent = k ? fmtK(el.dataset.price1m) : el.dataset.price1m; });
+      $$("[data-price-unit]").forEach((el) => { el.textContent = k ? "/ 1K" : "/ 1M"; });
+      $$("[data-price-unit-txt]").forEach((el) => { el.dataset.pv = el.dataset.pv || el.textContent.trim(); if (k) el.textContent = fmtK(el.dataset.pv); else el.textContent = el.dataset.pv; });
+    }));
+  }
+
   // ---- Admin: Provider-Vorlagen + Import -------------------------------------------
   const pre = $("#preset");
   if (pre) pre.addEventListener("change", () => {

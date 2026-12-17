@@ -144,6 +144,10 @@ pub async fn chat_api(State(st): State<AppState>, req: Request) -> Response {
     let Some(k) = pg_key(&u) else {
         return proxy::err("openai", 500, "Playground-Key fehlt", None).into_response();
     };
+    // feat-security: IP-Allowlist direkt (hier ist die Client-IP aus ReqInfo bekannt, ohne Layer-Kontext).
+    if let Some(deny) = crate::ext::security_ext::ip_deny(&k, &crate::ui::client_ip(&info)) {
+        return deny;
+    }
     // R8-6: auch der Playground läuft über die zentrale Key-Prüfung (Team-/Org-Sperren inklusive)
     if let Err(d) = core::gate::gate(&k, &u, core::gate::Use::Playground, None, false) {
         return proxy::err("openai", d.status, &d.why, Some(d.kind)).into_response();

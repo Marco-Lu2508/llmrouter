@@ -139,16 +139,18 @@ fn init_db_schema_identical_to_python() {
         .collect();
     // Enterprise-Module (ext::idp, ext::org) sind nach dem Python-Stand dazugekommen: eigene Tabellen/Indizes
     // zulassen und die von ihnen angehängten Spalten aus dem SQL der Kern-Tabellen herausrechnen.
-    const ENTERPRISE: &[&str] = &["idps", "user_identities", "departments", "dept_roles", "group_maps", "session_revoked", "bg_jobs", "fee_containers", "oai_vector_stores", "oai_containers", "conv_owners", "an_files", "oai_file_map"];
+    const ENTERPRISE: &[&str] = &["idps", "user_identities", "departments", "dept_roles", "group_maps", "session_revoked", "bg_jobs", "fee_containers", "oai_vector_stores", "oai_containers", "conv_owners", "an_files", "oai_file_map", "provider_keys", "user_totp", "user_sessions", "redemption_codes", "redemption_uses"];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden
-    let added: Vec<(String, String)> = llmrouter::ext::idp::MIGRATIONS
+    let mut added: Vec<(String, String)> = llmrouter::ext::idp::MIGRATIONS
         .iter()
         .chain(llmrouter::ext::org::MIGRATIONS.iter())
         .chain(llmrouter::db::schema::GEO_MIGRATIONS.iter())
         .chain(llmrouter::db::schema::FEES_MIGRATIONS.iter())
         .map(|(t, c, d)| (t.to_string(), format!(", {c} {d}")))
         .collect();
+    // feat-routing: routes.weight kommt per EXTRA_MIGRATIONS (die älteren EXTRA-Einträge stehen schon im Python-SQL).
+    added.push(("routes".into(), ", weight INTEGER NOT NULL DEFAULT 1".into()));
     let got: BTreeSet<(String, String, String)> = db::q("SELECT type, name, COALESCE(sql, '') sql, tbl_name FROM sqlite_master", &[])
         .iter()
         .filter(|r| !r.str("name").starts_with("h_t") && !r.str("name").starts_with("mig_t")) // Probe-Tabellen anderer Tests

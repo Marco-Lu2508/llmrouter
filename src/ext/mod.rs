@@ -11,6 +11,7 @@ pub mod gw_realtime;
 pub mod idp;
 pub mod observe;
 pub mod org;
+pub mod security_ext;
 pub mod teams;
 
 use rusqlite::Connection;
@@ -48,7 +49,15 @@ pub fn apply_schema(c: &Connection) -> rusqlite::Result<()> {
 
 /// ext.routers() → ein Router (Python: je Modul `include_router`, in MODULES-Reihenfolge, vor proxy.router).
 pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
-    vec![api_extra::router(), observe::router(), teams::router(), idp::router(), org::router(), gateway_extra::router()]
+    vec![
+        api_extra::router(),
+        observe::router(),
+        teams::router(),
+        idp::router(),
+        org::router(),
+        gateway_extra::router(),
+        security_ext::router(),
+    ]
 }
 
 /// ext.admin_links() → (Label, URL, Icon)

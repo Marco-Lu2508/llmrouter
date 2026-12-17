@@ -59,6 +59,18 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
         };
         return Err(deny(st, crate::brand::msg(&why), kind));
     }
+    // IP-Allowlist des Keys (feat-security): Client-IP kommt über den Request-Kontext
+    // (`security_ext::CLIENT_IP`, gesetzt per Layer in `security_ext::router`). Ohne Kontext
+    // (Worker ohne Request) wird nur geprüft, wenn eine IP bekannt ist — Rückwärtskompatibilität
+    // der Signatur bleibt erhalten; Eingänge mit Request setzen den Kontext.
+    if u != Use::Playground
+        && let Some(ip) = crate::ext::security_ext::current_ip()
+    {
+        let raw = key.opt_str("ip_allowlist").unwrap_or("");
+        if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
+            return Err(deny(403, "IP-Adresse nicht in der Allowlist dieses API-Keys".into(), "ip_not_allowed"));
+        }
+    }
     let (ok, why) = access_state(user);
     if !ok {
         return Err(deny(402, crate::brand::msg(&format!("{why}. Zahlung beim Admin melden.")), "payment_required"));

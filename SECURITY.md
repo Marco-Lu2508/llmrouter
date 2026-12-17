@@ -1,49 +1,56 @@
-# Sicherheit
+# Security
 
-## Lücken melden
+## Reporting a vulnerability
 
-Bitte Sicherheitslücken **nicht** als öffentliches Issue melden, sondern vertraulich über die Security-Advisories
-des Repositories („Report a vulnerability“). Wir antworten innerhalb weniger Tage und veröffentlichen einen Fix
-zusammen mit einem Advisory.
+Please do **not** report security vulnerabilities as a public issue — report them
+confidentially via the repository's Security Advisories ("Report a vulnerability"). We reply
+within a few days and publish a fix together with an advisory.
 
-## Betriebshinweise
+## Operational guidance
 
-- `LR_SECRET_KEY` geheim halten und sichern – er schützt Sessions, API-Key-Hashes und alle gespeicherten Geheimnisse.
-- Den Router nur hinter einem Reverse Proxy mit TLS betreiben (`LR_SECURE_COOKIES=1`) und `LR_PROXY_SECRET` setzen.
-- Registrierung (*Admin → Einstellungen*) schließen, wenn nicht jeder einen Account anlegen soll. Im Firmennetz
-  zusätzlich *Nur für angemeldete Nutzer* einschalten: Katalog, Rankings, Statistiken und Doku sind dann erst nach
-  dem Login sichtbar (die API mit Bearer-Key bleibt erreichbar).
-- Abmelden widerruft die Session serverseitig; *Überall abmelden* bzw. ein Passwortwechsel beendet alle Sessions.
-  Neue Passwörter brauchen mindestens 10 Zeichen, offensichtliche Passwörter werden abgelehnt.
-- Mit SSO: Passwort-Login für Nicht-Admins abschalten, `link_by_email` nur aktivieren, wenn der Anbieter verifizierte
-  E-Mail-Adressen liefert, und bei LDAP ausschließlich `ldaps://` oder StartTLS verwenden.
-- Abteilungs-Admins sehen nur ihre Abteilung; die Einzelauswertung pro Person lässt sich zentral abschalten.
-  Im Datenschutz-Modus zeigen Abteilungen unter der Mindestgröße (Standard 3 Personen) keine Zahlen.
-- URLs aus Anbieter-Antworten (Bild-/Video-Ergebnisse, Icons) lädt der Router nur von öffentlichen `https`-Zielen:
-  private, Loopback- und Link-Local-Adressen werden nach der DNS-Auflösung abgelehnt, auch nach Weiterleitungen.
-  Eigene Server im Heimnetz gezielt mit `LR_FETCH_ALLOW_HOSTS` freigeben.
-- Admin-konfigurierte Ziele (Anbieter-Base-URLs, Identitätsanbieter, MCP-Server) dürfen bewusst im internen Netz
-  liegen – Admin-Rechte entsprechen deshalb Netzwerkzugriff aus dem Router heraus.
-- Gruppen-Zuordnungen auf Admin/Finanzen gelten nur für den Identitätsanbieter, für den sie angelegt wurden.
+- Keep `LR_SECRET_KEY` secret and backed up — it protects sessions, API-key hashes, and all
+  stored secrets.
+- Run the router only behind a reverse proxy with TLS (`LR_SECURE_COOKIES=1`) and set
+  `LR_PROXY_SECRET`.
+- Close registration (*Admin → Settings*) if not everyone should be able to create an account.
+  On corporate networks, additionally enable *Signed-in users only*: catalog, rankings,
+  statistics, and docs are then visible only after login (the API with a bearer key remains
+  reachable).
+- Signing out revokes the session server-side; *Sign out everywhere* resp. a password change
+  ends all sessions. New passwords need at least 10 characters; obvious passwords are rejected.
+- With SSO: turn off password login for non-admins, enable `link_by_email` only if the provider
+  delivers verified email addresses, and with LDAP use exclusively `ldaps://` or StartTLS.
+- Department admins see only their department; per-person individual reporting can be disabled
+  centrally. In privacy mode, departments below the minimum size (default 3 people) show no
+  numbers.
+- URLs from provider responses (image/video results, icons) are loaded by the router only from
+  public `https` destinations: private, loopback, and link-local addresses are rejected after
+  DNS resolution, also after redirects. Explicitly allow your own servers on your home network
+  with `LR_FETCH_ALLOW_HOSTS`.
+- Admin-configured destinations (provider base URLs, identity providers, MCP servers) may
+  deliberately be inside the internal network — admin rights therefore correspond to network
+  access from the router.
+- Group mappings to Admin/Finance apply only to the identity provider they were created for.
 
-## Eingebaute Garantien
+## Built-in security guarantees
 
-- **Datenresidenz fail-closed:** Eine Geo-Pflicht („nur EU“) wird nur von Anbietern erfüllt, deren Geo
-  bekannt und gleich ist – unbekannte Geo, `global` und andere Jurisdiktionen (z. B. UK) erfüllen sie nie.
-  Widersprechen sich Pflichten (Key/Nutzer/Abteilung/global), erfüllt sie kein Anbieter: Der Request endet
-  mit `404`/`no_endpoints`, statt still in eine andere Region zu laufen. Client-Wünsche
-  (`provider.data_residency`, Suffix `:eu`) dürfen Pflichten nur verschärfen.
-- **Geo-Host nur über nachgewiesenen Proxy:** `X-Forwarded-Host` wird nur ausgewertet, wenn der Request
-  über den eigenen Reverse Proxy kommt (Header `X-LR-Proxy` mit `LR_PROXY_SECRET`, konstantzeitlich
-  verglichen) – sonst zählt nur der `Host`-Header der direkten Verbindung. Fälschen lässt sich ein
-  Geo-Host von außen nicht. `X-Real-IP` wird entsprechend nur vom nachgewiesenen Proxy vertraut.
-- **Ownership für Background-Jobs und Dateien:** Background-Responses (Abrufen, Fortsetzen, Abbrechen)
-  gehören nur dem Ersteller – fremde IDs geben `404`, unabhängig von der Route. Hochgeladene Dateien
-  (`files`) sind je Nutzer abgegrenzt (Abruf/Inhalt/Referenz nur mit eigener `user_id`); fremde oder
-  unbekannte `file_id`s werden abgewiesen, Router-eigene IDs müssen in der Router-DB existieren.
-- **Gebühren nur aus der Anbieter-Antwort:** Tool-Gebühren werden aus Usage/Output-Items des Anbieters
-  gezählt, nie aus dem Request. Familien ohne belegte Sätze (Bedrock, Azure-Foundry-Gebühren-Tools,
-  fremde Anthropic-kompatible Anbieter, OpenRouter) erhalten für gebührenpflichtige Server-Tools ein
-  `400` mit Feldname, statt zu schätzen – der Betreiber zahlt nie mehr an den Anbieter, als dem Nutzer
-  berechnet wird. Background-Jobs werden terminal genau einmal gebucht (atomarer Claim, auch über
-  Neustarts hinweg).
+- **Data residency fail-closed:** a geo mandate ("EU only") is satisfied only by providers
+  whose geo is known and equal — unknown geo, `global`, and other jurisdictions (e.g. UK)
+  never satisfy it. If mandates conflict (key/user/department/global), no provider satisfies
+  them: the request ends with `404`/`no_endpoints` instead of silently running in another
+  region. Client wishes (`provider.data_residency`, suffix `:eu`) may only tighten mandates.
+- **Geo host only via proven proxy:** `X-Forwarded-Host` is evaluated only if the request came
+  via your own reverse proxy (header `X-LR-Proxy` with `LR_PROXY_SECRET`, compared in constant
+  time) — otherwise only the `Host` header of the direct connection counts. A geo host cannot
+  be forged from outside. `X-Real-IP` is trusted accordingly only from the proven proxy.
+- **Ownership for background jobs and files:** background responses (retrieve, continue, cancel)
+  belong only to their creator — foreign IDs give `404`, regardless of the route. Uploaded
+  files (`files`) are partitioned per user (retrieve/content/reference only with your own
+  `user_id`); foreign or unknown `file_id`s are rejected, router-owned IDs must exist in the
+  router DB.
+- **Fees only from the provider response:** tool fees are counted from the provider's
+  usage/output items, never from the request. Families without documented rates (Bedrock,
+  Azure Foundry fee tools, third-party Anthropic-compatible providers, OpenRouter) receive a
+  `400` with the field name for fee-bearing server tools instead of a guess — the operator
+  never pays more to the provider than is charged to the user. Background jobs are booked
+  terminally exactly once (atomic claim, also across restarts).

@@ -35,6 +35,64 @@
 </a>
 {%- endmacro %}
 
+{%- macro gridcard(r, me=none) -%}
+<article class="gcard">
+  <div class="gcard-head">
+    <span class="gcard-logo">{{ alogo(r.author, 36) }}</span>
+    <div class="gcard-titles">
+      <a class="gcard-name ell" href="/{{ r.slug }}" title="{{ r.name }}">{{ r.name }}</a>
+      <span class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</span>
+    </div>
+    <button type="button" class="slug-copy" data-copy data-copy-text="{{ r.slug }}" title="Slug kopieren: {{ r.slug }}" aria-label="Slug {{ r.slug }} kopieren">{{ icon('copy','s14') }}</button>
+    {% if me %}<button class="star {{ 'on' if r.fav }}" data-fav="{{ r.slug }}" title="Anpinnen" aria-label="{{ r.name }} anpinnen">{{ icon('star','s14') }}</button>{% endif %}
+  </div>
+  <p class="gcard-desc">{{ r.desc or ('Modell von ' ~ r.author ~ '.') }}</p>
+  <div class="gcard-tags">
+    {% for mm in r.modalities|sortmods %}{{ modchip(mm) }}{% endfor %}
+    {% if r.media_unit is defined %}<span class="pill">{{ kind_label(r.kind) }}</span>{% endif %}
+    {% if r.pareto %}<span class="pill ok" title="Pareto-effizient (Artificial Analysis)">effizient</span>{% endif %}
+    {% if r.tools %}<span class="pill mini">Tools</span>{% endif %}
+    {% if r.reasoning %}<span class="pill mini acc">Reasoning</span>{% endif %}
+  </div>
+  {% if r.media_unit is defined %}
+  <div class="gcard-prices gcard-prices-media">
+    <div class="gp"><span class="gp-lab">Preis</span><b class="gp-val">{% if r.media_price is not none %}{{ r.media_price|mprice }}{% else %}nach Verbrauch{% endif %}</b><span class="gp-unit">pro {{ r.media_unit }}</span></div>
+  </div>
+  {% elif r.price_in == 0 and r.price_out == 0 %}
+  <div class="gcard-prices gcard-prices-free">
+    <div class="gp"><span class="gp-lab">Input</span><b class="gp-val okc">kostenlos</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+    <div class="gp"><span class="gp-lab">Output</span><b class="gp-val okc">kostenlos</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+    <div class="gp"><span class="gp-lab">Cache</span><b class="gp-val okc">kostenlos</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+  </div>
+  {% else %}
+  <div class="gcard-prices" role="table" aria-label="Preise pro 1 Mio. Tokens">
+    <div class="gp" role="cell"><span class="gp-lab">Input</span><b class="gp-val" data-price data-price-1m="{{ r.price_in|pm }}">{{ r.price_in|pm }}</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+    <div class="gp" role="cell"><span class="gp-lab">Output</span><b class="gp-val" data-price data-price-1m="{{ r.price_out|pm }}">{{ r.price_out|pm }}</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+    <div class="gp" role="cell"><span class="gp-lab">Cache{% if r.price_cache_read %} <span class="mut xs" title="Cache-Read ↓ / Cache-Write ↑">↓↑</span>{% endif %}</span><b class="gp-val" data-price data-price-1m="{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}">{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}</b><span class="gp-unit" data-price-unit>/ 1M</span></div>
+  </div>
+  {% endif %}
+  <div class="gcard-ctx">
+    {% if r.ctx %}<span>{{ r.ctx|ctxs }} Kontext</span>{% endif %}
+    {% if r.max_out %}<span>Out {{ r.max_out|ctxs }}</span>{% endif %}
+    {% for t in r.tiers %}<span class="pill mini">{{ {'fast': 'Fast', 'flex': 'Flex', 'ultrafast': 'Ultrafast'}.get(t, t) }}</span>{% endfor %}
+    {% if r.batch %}<span class="pill mini ok">Batch −50&nbsp;%</span>{% endif %}
+    {% if r.eff is not none %}<span class="mut" title="Effektivpreis inkl. Cache, pro 1M">Eff. {{ r.eff|pm }}</span>{% endif %}
+  </div>
+  {% if r.price_notes %}<div class="pnotes">{% for n in r.price_notes %}<em class="pnote {{ n.k }}" title="{{ n.h }}">{{ n.t }}</em>{% endfor %}</div>{% endif %}
+  <div class="gcard-foot">
+    {% if r.uptime is not none %}
+    <span class="uptime-bars" title="{{ (r.uptime * 100)|round(1) ~ ' % Uptime (24h)' }}" aria-label="Uptime der letzten 24 Stunden">
+      {% for i in range(18) %}<i class="{{ 'ok' if r.uptime >= 0.99 else ('warn' if r.uptime >= 0.95 else 'bad') }}"></i>{% endfor %}
+    </span>
+    {% endif %}
+    {% if r.latency %}<span class="small mut num" title="Median-Latenz (24h)">{{ r.latency|ms }}</span>{% endif %}
+    {% if r.tps %}<span class="small mut num" title="Median-Durchsatz (24h)">{{ r.tps|tps }}</span>{% endif %}
+    {% if r.uptime is none and not r.latency and not r.tps %}<span class="xs mut">Noch keine 24h-Messwerte</span>{% endif %}
+    <a class="gcard-more" href="/{{ r.slug }}">Details ›</a>
+  </div>
+</article>
+{%- endmacro %}
+
 {%- macro statuspill(st, rescued=none) -%}
 {% if st and st < 400 %}<span class="pill ok">{{ st }}</span>{% elif st == 499 %}<span class="pill warn">abgebrochen</span>{% elif rescued %}<span class="pill" title="Nur ein Fehlversuch bei diesem Anbieter – die Anfrage lief automatisch über {{ rescued }} weiter und war erfolgreich">{{ st }} → umgeleitet</span>{% else %}<span class="pill bad">{{ st }}</span>{% endif %}
 {%- endmacro %}

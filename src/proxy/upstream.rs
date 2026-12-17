@@ -91,6 +91,13 @@ pub fn headers(ptype: &str, api_key_enc: Option<&str>, extra_headers: Option<&st
 }
 
 pub fn route_headers(route: &Route, client_beta: Option<&str>) -> Hdrs {
+    route_headers_key(route, client_beta, None)
+}
+
+/// Header für eine Route, optionally mit einem konkreten Schlüssel (Multi-Key-Pooling).
+/// `override_key = Some(plain)` ersetzt den primären Provider-Key für diesen Versuch
+/// (Azure-Routen nutzen weiterhin ihren eigenen Creds-Hook, Pool gilt dort nicht).
+pub fn route_headers_key(route: &Route, client_beta: Option<&str>, override_key: Option<&str>) -> Hdrs {
     // Azure: EIN Hook – Dialekt/Auth komplett in crate::azure (api-key/x-api-key/Entra-Bearer).
     if crate::azure::is_azure_route(route) {
         let mut h = crate::azure::azure_headers(route);
@@ -102,7 +109,13 @@ pub fn route_headers(route: &Route, client_beta: Option<&str>) -> Hdrs {
         }
         return h;
     }
-    headers(&route.ptype, route.api_key_enc.as_deref(), route.extra_headers.as_deref(), &route.base_url, client_beta)
+    match override_key {
+        Some(p) if !p.is_empty() => {
+            let enc = crate::security::encrypt(p);
+            headers(&route.ptype, Some(&enc), route.extra_headers.as_deref(), &route.base_url, client_beta)
+        }
+        _ => headers(&route.ptype, route.api_key_enc.as_deref(), route.extra_headers.as_deref(), &route.base_url, client_beta),
+    }
 }
 
 /// Erlaubte Betas aus dem Client-Header-Argument in einen Header-Wert (leer auf

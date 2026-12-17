@@ -93,6 +93,7 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
 
 struct Opts {
     required_geo: Option<String>,
+    ip_allowlist: Option<String>,
     expires_at: Option<f64>,
     limit_cost: Option<f64>,
     limit_tokens: Option<i64>,
@@ -152,6 +153,15 @@ fn key_opts(f: &Form) -> Result<Opts, String> {
             let g = f.s("required_geo");
             if g.trim().is_empty() { None } else { Some(g.trim().to_string()) }
         },
+        ip_allowlist: {
+            // feat-security: IP-Allowlist streng validieren (ungültige CIDR → klare Fehlermeldung).
+            let raw = f.s("ip_allowlist");
+            match crate::ext::security_ext::ip::parse_allowlist(raw) {
+                Ok(nets) if nets.is_empty() => None,
+                Ok(nets) => Some(crate::ext::security_ext::ip::format_allowlist(&nets)),
+                Err(e) => return Err(e),
+            }
+        },
         expires_at: exp,
         limit_cost: num(f, "limit_cost").map_err(|_| bad())?,
         limit_tokens: num(f, "limit_tokens").map_err(|_| bad())?.map(|x| x as i64),
@@ -208,8 +218,8 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
     let prefix = format!("{}…{}", chars[..13.min(chars.len())].iter().collect::<String>(), chars[chars.len().saturating_sub(4)..].iter().collect::<String>());
     db::ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
-         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)",
-        &[&uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo],
+         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
+        &[&uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist],
     );
     let detail = if mgmt == 1 { json!({"name": kname, "mgmt": true}) } else { json!({"name": kname}) };
     db::audit("key_create", detail, Some(uid));
@@ -257,9 +267,12 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                 || crate::ext::api_extra::keys_write::reset_improves(
                     crate::ext::api_extra::keys_write::normalize_reset(k.opt_str("limit_reset")),
                     crate::ext::api_extra::keys_write::normalize_reset(Some(o.limit_reset.as_str())),
-                );
+                )
+                // feat-security: IP-Allowlist im Lock nicht lockern (entfernen/erweitern verboten,
+                // verschärfen erlaubt). Ein Eintrag mehr = Erweiterung.
+                || crate::ext::security_ext::ip::allowlist_relaxed(k.opt_str("ip_allowlist").unwrap_or(""), o.ip_allowlist.as_deref().unwrap_or(""));
             if better {
-                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits und Ablauf kann nur ein Admin verbessern"));
+                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf und IP-Allowlist kann nur ein Admin verbessern"));
             }
         }
     }
@@ -274,8 +287,8 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
     db::ex(
-        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=? WHERE id=?",
-        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &kid],
+        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=? WHERE id=?",
+        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &kid],
     );
     db::audit("key_edit", json!({"id": kid}), Some(uid));
     go("/settings/keys", Some("Key gespeichert"), None)

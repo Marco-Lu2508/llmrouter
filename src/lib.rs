@@ -50,6 +50,7 @@ pub mod openrouter;
 pub mod or_icons;
 pub mod pages;
 pub mod presets;
+pub mod provider_keys;
 pub mod provider_sync;
 pub mod proxy;
 pub mod rcache;
@@ -112,6 +113,7 @@ pub fn app(state: AppState) -> Router {
     r = r.fallback(web::not_found);
     // innen → außen; PathFix zuletzt = äußerste Schicht
     let inner = r
+        .layer(middleware::from_fn(ext::security_ext::client_ip_layer))
         .layer(middleware::from_fn(web::normalize_errors))
         .layer(middleware::from_fn(web::login_wall))
         .layer(middleware::from_fn(web::security_headers))

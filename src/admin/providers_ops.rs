@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use super::helpers::{admin, ctx, err_go, fall, fget, fstr, ok_go, page, parse_float};
+use super::helpers::{admin, ctx, err_go, fall, fget, fstr, ok_go, page, parse_float, parse_int};
 use crate::catalog;
 use crate::db::{self, Row, RowExt};
 use crate::openrouter;
@@ -289,4 +290,81 @@ pub fn nonempty(v: Option<&Value>) -> bool {
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(o)) => !o.is_empty(),
     }
+}
+
+// --- Multi-Key-Pooling + Provider-Test (feat-routing) --------------------------------------
+
+/// POST /admin/providers/{pid}/keys – Pool-Key hinzufügen (verschlüsselt, nur Admin + CSRF).
+pub async fn pool_key_add(req: ReqInfo, Path(pid): Path<i64>, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if db::q1("SELECT 1 FROM providers WHERE id=?", &[&pid]).is_none() {
+        return err_go("/admin/providers", "Provider nicht gefunden");
+    }
+    let plain = fstr(&f, "api_key");
+    let weight = parse_int(&fstr(&f, "weight")).unwrap_or(1).clamp(1, 1000);
+    match crate::provider_keys::add_key(pid, &fstr(&f, "label"), &plain, weight) {
+        Ok(_) => {
+            db::audit("provider_key_add", json!({"provider": pid, "weight": weight}), Some(u.i64("id")));
+            ok_go("/admin/providers", "Pool-Key hinzugefügt")
+        }
+        Err(e) => err_go("/admin/providers", &e),
+    }
+}
+
+/// POST /admin/providers/{pid}/keys/{kid}/toggle – Pool-Key ein-/ausschalten.
+pub async fn pool_key_toggle(req: ReqInfo, Path((pid, kid)): Path<(i64, i64)>, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if db::q1("SELECT 1 FROM provider_keys WHERE id=? AND provider_id=?", &[&kid, &pid]).is_none() {
+        return err_go("/admin/providers", "Pool-Key nicht gefunden");
+    }
+    crate::provider_keys::toggle_key(kid);
+    db::audit("provider_key_toggle", json!({"provider": pid, "key": kid}), Some(u.i64("id")));
+    ok_go("/admin/providers", "Pool-Key umgeschaltet")
+}
+
+/// POST /admin/providers/{pid}/keys/{kid}/delete – Pool-Key löschen.
+pub async fn pool_key_delete(req: ReqInfo, Path((pid, kid)): Path<(i64, i64)>, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if db::q1("SELECT 1 FROM provider_keys WHERE id=? AND provider_id=?", &[&kid, &pid]).is_none() {
+        return err_go("/admin/providers", "Pool-Key nicht gefunden");
+    }
+    crate::provider_keys::delete_key(kid);
+    db::audit("provider_key_delete", json!({"provider": pid, "key": kid}), Some(u.i64("id")));
+    ok_go("/admin/providers", "Pool-Key gelöscht")
+}
+
+/// POST /admin/providers/{pid}/test – kostenloser Konnektivitäts- & Auth-Check als JSON.
+/// Kein Inferenz-Call (nur GET /models bzw. Token-/Config-Check), CSRF per Formularfeld
+/// oder `x-csrf-token`-Header (für den „Testen“-Button im UI).
+pub async fn provider_test(State(state): State<AppState>, req: ReqInfo, Path(pid): Path<i64>, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let Some(p) = db::q1("SELECT * FROM providers WHERE id=?", &[&pid]) else {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"ok": false, "status": 404, "latency_ms": 0, "models": 0, "message": "Provider nicht gefunden"}))).into_response();
+    };
+    let t = crate::provider_keys::test_provider(&state, &p).await;
+    db::audit("provider_test", json!({"provider": pid, "ok": t.ok, "status": t.status, "models": t.models}), Some(u.i64("id")));
+    axum::Json(json!({
+        "ok": t.ok,
+        "status": t.status,
+        "latency_ms": t.latency_ms,
+        "models": t.models,
+        "message": t.message,
+    }))
+    .into_response()
 }

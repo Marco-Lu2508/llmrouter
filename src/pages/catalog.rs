@@ -107,6 +107,10 @@ fn media_row(m: &Row, rs: &[Route], kind: &str, st: &[RouteStats], t7: i64, req7
     put("max_out", json!(0));
     put("price_in", json!(hl.0.unwrap_or(0.0)));
     put("price_out", json!(0.0));
+    put("price_cache_read", json!(0.0));
+    put("price_cache_write", json!(0.0));
+    put("uptime", J::Null);
+    put("tpsNow", J::Null);
     put("media_price", json!(hl.0));
     put("media_unit", json!(hl.1));
     put("price_notes", json!([]));
@@ -274,6 +278,19 @@ pub fn build_host(user: Option<&Row>, host: &str) -> Catalog {
         put("max_out", json!(max_i(&rs, |r| r.max_output)));
         put("price_in", json!(ep.in_));
         put("price_out", json!(ep.out));
+        put("price_cache_read", json!(ep.cache_read));
+        put("price_cache_write", json!(ep.cache_write));
+        // Uptime/TPS der besten Route (Median-Logik wie RouteStats) für die Grid-Telemetrie
+        let best_up = rs
+            .iter()
+            .filter_map(|r| stats.get(&r.route_id).and_then(|s| s.uptime))
+            .fold(None::<f64>, |a, x| Some(a.map_or(x, |y| y.max(x))));
+        put("uptime", json!(best_up));
+        let best_tps_now = rs
+            .iter()
+            .filter_map(|r| stats.get(&r.route_id).and_then(|s| s.tps_now))
+            .fold(None::<f64>, |a, x| Some(a.map_or(x, |y| y.max(x))));
+        put("tpsNow", json!(best_tps_now));
         put("price_notes", J::Array(notes.into_iter().map(J::Object).collect()));
         put("aa", json!(aa));
         put("aa_coding", json!(m.opt_f64("aa_coding")));

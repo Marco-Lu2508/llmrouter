@@ -14,9 +14,14 @@
   <td class="mono small"><span class="ell url" title="{{ p.base_url }}">{{ p.base_url|replace('https://', '') }}</span></td>
   <td class="mono small" style="white-space:nowrap">{{ p.key_hint or '– kein Key –' }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} Anbieter · {{ oi.models }} Modelle</div>{% else %}{{ p.nroutes }}{% endif %}</td>
   <td>{% if p.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}
+    {% set ti = testinfo[p.id] %}{% if ti %}<div class="xs" style="margin-top:4px">{% if ti.ok %}<span class="pill ok">✓ {{ ti.latency_ms }} ms · {{ ti.models }} Modelle</span>{% else %}<span class="pill bad">✗ HTTP {{ ti.status or '–' }}</span>{% endif %}</div>{% endif %}
+    {% set ks = poolinfo[p.id] %}{% if ks %}<div class="xs mut" style="margin-top:4px">{{ ks|length }} Pool-Keys</div>{% endif %}
     {% set tpi = tpinfo[p.id] %}{% if tpi %}{% set nf = now_f[p.id] %}<div class="xs" style="margin-top:4px" title="Zeittarif: {{ tpi.label }} = Preise × {{ tpi.factor }}">
       {% if nf[1] %}<span class="pill warn">jetzt {{ nf[1] }} ×{{ '%g'|format(nf[0]) }}</span>{% else %}<span class="pill">Zeittarif ×{{ '%g'|format(tpi.factor) }}</span>{% endif %}</div>{% endif %}</td>
   <td class="r" style="white-space:nowrap">
+    <form method="post" action="/admin/providers/{{ p.id }}/test" class="inline-block">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn sm" type="submit" title="Kostenloser Verbindungs- &amp; Key-Check (GET /models, keine Inferenz)">Testen</button></form>
     {% if p.type == 'openrouter' %}<a class="btn pri sm" href="/admin/providers/{{ p.id }}/openrouter">Anbieter &amp; Abgleich</a>{% if orinfo[p.id].running %} <span class="pill warn">läuft …</span>{% endif %}
     {% else %}<a class="btn pri sm" href="/admin/providers/{{ p.id }}/import">Modelle holen</a>{% endif %}
     <button class="btn sm" type="button" data-open-dialog="pedit{{ p.id }}">Bearbeiten</button>
@@ -100,7 +105,43 @@
 </dialog>
 {% endfor %}
 
-<h2>Provider hinzufügen</h2>
+{% for p in rows %}
+<section style="margin-top:36px">
+  <h2>Pool-Keys – {{ p.label or p.name }}</h2>
+  <p class="mut small">Zusätzliche Keys dieses Providers (verschlüsselt gespeichert, nie angezeigt). Mit Einträgen hier rotiert der Router gewichtet über alle gesunden Pool-Keys plus dem primären Key; ohne Einträge gilt nur der primäre Key. Bei 429 kühlt ein Key ab (60–300 s), bei 401/403 wird er nach 3 Fehlern deaktiviert.</p>
+  {% set ks = poolinfo[p.id] %}
+  {% if ks %}<div class="tbl-card tbl"><table class="ptable">
+  <thead><tr><th>Label</th><th>Key</th><th>Status</th><th class="num">Fehler</th><th class="num">Gewicht</th><th>Letzte Fehlermeldung</th><th class="r">Aktionen</th></tr></thead>
+  <tbody>
+  {% for k in ks %}
+  <tr>
+    <td>{{ k.label or '–' }}</td>
+    <td class="mono small">{{ k.mask }}</td>
+    <td>{% if not k.enabled %}<span class="pill bad">deaktiviert</span>{% elif k.cooldown %}<span class="pill warn">Abkühlung</span>{% else %}<span class="pill ok">aktiv</span>{% endif %}</td>
+    <td class="num">{{ k.fail_count }}</td>
+    <td class="num">{{ k.weight }}</td>
+    <td class="small mut">{{ k.last_error or '–' }}</td>
+    <td class="r" style="white-space:nowrap">
+      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/toggle" class="inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if k.enabled else 'Aktivieren' }}</button></form>
+      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/delete" class="inline-block" data-confirm="Pool-Key {{ k.label or k.mask }} löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="mut small">Noch keine Pool-Keys – es gilt der primäre Key.</p>{% endif %}
+  <form method="post" action="/admin/providers/{{ p.id }}/keys" class="card pad" style="margin-top:16px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="fields">
+      <div><label>Label (optional)</label><input name="label" placeholder="z. B. Zweiter Key"></div>
+      <div><label>API-Key</label><input type="password" name="api_key" autocomplete="off" required placeholder="sk-…"></div>
+      <div><label>Gewicht</label><input name="weight" value="1" inputmode="numeric" placeholder="1"></div>
+    </div>
+    <button class="btn pri" type="submit">Pool-Key hinzufügen</button>
+  </form>
+</section>
+{% endfor %}
+
+<h2 style="margin-top:36px">Provider hinzufügen</h2>
 <form method="post" action="/admin/providers" class="card pad" id="newp">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="preset">Vorlage</label>

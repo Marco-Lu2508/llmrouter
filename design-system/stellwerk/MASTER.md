@@ -13,10 +13,10 @@ Der Router ist das Stellwerk, das jeden Request auf das richtige Gleis (Anbieter
 ## Farben (Tokens, alte Namen bleiben)
 | Token | Hell | Dunkel | Wofür |
 |---|---|---|---|
-| `--bg` | `#f5f6f8` | `#0c111a` | Seite |
+| `--bg` | `#f7f8fa` | `#0c111a` | Seite |
 | `--card` | `#ffffff` | `#121925` | Flächen |
 | `--fg` / `--fg2` / `--mut` | `#111a2b` / `#3d475a` / `#5f6a7f` | `#e8edf4` / `#bac4d1` / `#97a2b3` | Text 1/2/3 |
-| `--line` / `--line2` | `#e1e5eb` / `#ebeef2` | `#232c3a` / `#1b2330` | Linien |
+| `--line` / `--line2` | `#e8ebf0` / `#eef0f4` | `#232c3a` / `#1b2330` | Linien (feine Haarlinien `#e8ebf0`, Card-Rahmen etwas stärker) |
 | `--acc` | `#0b7a84` (Petrol) | `#3cb5be` | Aktionen, aktive Zustände, Links |
 | `--acc-fg` | `#fff` | `#06262a` | Text auf Akzent |
 | `--sig` | `#d99100` | `#f0b542` | **nur** „läuft gerade“ (Live-Punkte, Live-Leiste) |
@@ -42,6 +42,16 @@ Controls 7 px, Flächen 10 px, große Panels 14 px, Pills 6 px. Kopfzeile 60 px,
   Nie sechs Kästen mit „0“.
 - **Modellkarte:** links Name/Beschreibung/Meta, rechts Preisblock (Input, Output, AA-Index) bündig.
 - **Preise:** `pm`-Filter: ab $1 immer zwei Nachkommastellen ($2.00), darunter mindestens zwei ($0.10, $0.042).
+- **Admin-Analysen:** eine Report-Karte mit 5 KPI-Zellen (haarfeine Trennlinien), darunter Health-Banner
+  (Erfolgsrate, Ø Latenz, Ø Durchsatz) und gestapelte Modell-Diagramme (Inline-SVG, 6-Farben-Palette).
+- **Model Square:** 3-Spalten-Grid mit 5 Bändern (Kopf, Beschreibung, Dreier-Preisblock Input/Output/Cache
+  mit `/1M`–`/1K`-Umschalter, Kontext/Tarife, Telemetrie mit 18-Segment-Uptime).
+- **Logs:** KPI-Summary-Chips mit linkem Akzentbalken; Tabelle ohne Vertikallinien, farbige Initial-Avatare,
+  Cache-Pfeile (↓ Read / ↑ Write), Timing-Akzent links neben TTFT.
+- **Command Palette (⌘K):** Overlay-Modal (`max-height: calc(100vh - 32px)`), Live-Modell-Suche + Schnellnavigation.
+- **Sprache:** `DE/EN`-Umschalter im Header (`i18n.js`, `lr_lang`), Standard `de`.
+- **Dark Mode:** Obsidian `#0c111a`/`#121925`, Kontraste ≥ WCAG AA, kein weißer Scrollbar-
+  Button (`*::-webkit-scrollbar-button{display:none}`), keine Schatten auf ruhenden Karten.
 
 ## Verboten (Tells)
 Eyebrow-Großbuchstaben über Überschriften, Verlaufs-Text, Glas-Karten, Schatten auf ruhenden Karten,

@@ -11,7 +11,7 @@ use super::reply::{JsonIn, finish_json};
 use crate::responses::{chat_to_responses, responses_only};
 use super::stream::{Bill, StreamIn, err_name, peek, prompt_obj, stream_response};
 use super::tools::{excl, has_image_input};
-use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_upstream, route_headers, take_extra_betas, via_responses};
+use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_upstream, route_headers_key, take_extra_betas, via_responses};
 use super::util::{Rq, Rsp, clean_title, clean_url, err, now, plabel, redact, redact_cut, route_row, ua_app};
 use crate::core::conv::Ctx;
 use crate::core::limits::Ticket;
@@ -134,6 +134,11 @@ fn rec(kv: Vec<(&str, Value)>) -> Row {
     kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
+/// Ob ein Fehlstatus einen sofortigen Key-Failover innerhalb derselben Route auslöst (Pool aktiv vorausgesetzt).
+fn pool_retry_status(status: u16) -> bool {
+    status == 429 || status == 401 || status == 403 || status >= 500
+}
+
 pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<Route>, ticket: Option<Ticket>, dec: &Decision, cctx: Option<&Ctx>) -> Rsp {
     let (in_fmt, endpoint, user, key) = (c.in_fmt, c.endpoint, c.user, c.key);
     let stream = truthy_b(body.get("stream")) && endpoint != "embeddings";
@@ -160,6 +165,9 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
     let mut busy: Vec<(Route, bool)> = Vec::new(); // Routen, die mit 429/503 abgelehnt haben (→ ggf. zweiter Durchgang)
     let mut retried = false;
     let mut retried_402 = false; // vereinzelter 402 (Metas Billing-Prüfung) → gleiche Route einmal neu
+    // Multi-Key-Pooling (feat-routing): je Route gezählte Key-Retries (max. 2) + zuletzt genutzter Key.
+    let mut key_retries: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
+    let mut used_key: std::collections::HashMap<i64, crate::provider_keys::PickedKey> = std::collections::HashMap::new();
     let t_start = now();
     let mut i: isize = -1;
     while ((i + 1) as usize) < routes.len() {
@@ -214,7 +222,17 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         crate::vertex::warm(route.api_key_enc.as_deref()).await; // Vertex: OAuth-Token async holen statt im Header-Bau
         crate::azure::warm(route.api_key_enc.as_deref()).await; // Azure-Entra: Daten-Token async holen (Key-Routen: nein)
         let t0 = now();
-        let mut hdrs = route_headers(&route, client_beta);
+        // Multi-Key-Pooling: Pool-Key (oder primärer Key) für diesen Versuch wählen.
+        // Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
+        let pool_primary = crate::security::decrypt(route.api_key_enc.as_deref());
+        let picked = match used_key.get(&route.route_id) {
+            Some(pk) if key_retries.get(&route.route_id).copied().unwrap_or(0) > 0 => Some(pk.clone()),
+            _ => crate::provider_keys::pick_key(route.provider_id, Some(&pool_primary)),
+        };
+        if let Some(pk) = &picked {
+            used_key.insert(route.route_id, pk.clone());
+        }
+        let mut hdrs = route_headers_key(&route, client_beta, picked.as_ref().map(|p| p.plain.as_str()));
         take_extra_betas(&mut payload, &mut hdrs);
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);
@@ -275,6 +293,13 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             }
             let msg = tr::upstream_error_message(&raw);
             let msg = redact_cut(&msg, 1000);
+            // Multi-Key-Pooling: Fehler an den verwendeten Pool-Key melden (Cooldown/Auto-Disable).
+            let failed_key = used_key.get(&route.route_id).cloned();
+            if let Some(fk) = &failed_key
+                && fk.id > 0
+            {
+                crate::provider_keys::report_key_error(fk.id, status, &format!("HTTP {status}: {msg}"));
+            }
             if !via_resp && status == 404 && endpoint == "chat" && route.ptype == "openai" && responses_only(&msg) {
                 RESP_ONLY.lock().insert(route.route_id);
                 db::ex("UPDATE routes SET upstream_api='responses' WHERE id=?", &[&route.route_id]);
@@ -292,6 +317,23 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                 db::ex("UPDATE routes SET no_images=? WHERE id=?", &[&now(), &route.route_id]); // künftig bei Bildern überspringen
             }
             learn_limits(&route, i64::from(status), &text2, &payload);
+            // Multi-Key-Pooling: Pool-Key scheitert bei 429/401/403/5xx → sofort nächsten gesunden
+            // Key desselben Providers probieren (max. 2 Key-Retries je Route), bevor der Router
+            // auf den nächsten Provider ausweicht.
+            if pool_retry_status(status) && crate::provider_keys::has_pool(route.provider_id) {
+                let used = *key_retries.entry(route.route_id).or_insert(0);
+                if used < 2 {
+                    let exclude = failed_key.as_ref().map(|f| f.id).unwrap_or(0);
+                    if let Some(nx) = crate::provider_keys::pick_next_key(route.provider_id, Some(&pool_primary), exclude) {
+                        if let Some(c) = key_retries.get_mut(&route.route_id) {
+                            *c += 1;
+                        }
+                        used_key.insert(route.route_id, nx);
+                        routes.insert(iu + 1, (route.clone(), maxtok_retry));
+                        continue;
+                    }
+                }
+            }
             if status == 400 && !maxtok_retry {
                 let n = maxtok_limit(&text2);
                 if n > 0 && route.max_output.is_none_or(|m| m == 0 || n < m) {
@@ -411,6 +453,12 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             source = Some(pk.src);
             up_id = pk.up_id;
             upstream_seen = pk.seen_event;
+        }
+        // Multi-Key-Pooling: Erfolg → Fehlerzähler des verwendeten Pool-Keys zurücksetzen.
+        if let Some(pk) = used_key.get(&route.route_id)
+            && pk.id > 0
+        {
+            crate::provider_keys::report_key_ok(pk.id);
         }
         core::sticky::sticky_set(ck, route.route_id); // dieser Provider hat jetzt den warmen Cache
         core::sticky::note_use(Some(user.i64("id")), Some(&slug), route.route_id);

@@ -40,11 +40,9 @@
     const cp = e.target.closest("[data-copy]");
     if (cp) {
       e.preventDefault();
-      const sel = cp.getAttribute("data-copy");
-      const el = sel ? D.querySelector(sel) : cp.parentElement.querySelector("pre,code");
-      const txt = el ? (el.value || el.innerText).trim() : cp.dataset.text;
-      await navigator.clipboard.writeText(txt);
-      const o = cp.innerHTML; cp.innerHTML = cp.classList.contains("icon") ? "✓" : "Kopiert ✓"; setTimeout(() => (cp.innerHTML = o), 1300);
+      const txt = cp.dataset.copyText || (() => { const sel = cp.getAttribute("data-copy"); const el = sel ? D.querySelector(sel) : cp.parentElement.querySelector("pre,code"); return el ? (el.value || el.innerText).trim() : cp.dataset.text; })();
+      try { await navigator.clipboard.writeText(txt); } catch { const ta = D.createElement("textarea"); ta.value = txt; D.body.appendChild(ta); ta.select(); D.execCommand("copy"); ta.remove(); }
+      const o = cp.innerHTML; cp.innerHTML = cp.classList.contains("icon") ? "✓" : "Kopiert ✓"; cp.classList.add("copied"); setTimeout(() => { cp.innerHTML = o; cp.classList.remove("copied"); }, 1300);
     }
     const ct = e.target.closest("[data-codetab]");
     if (ct) {
@@ -107,6 +105,66 @@
     const typing = /INPUT|TEXTAREA|SELECT/.test(D.activeElement.tagName);
     if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) { if (inp) { e.preventDefault(); inp.focus(); inp.select(); } }
   });
+
+  // ---- Command Palette (⌘K / Ctrl+K): Modal mit Live-Modell-Suche + Schnellnavigation ----
+  const cmdk = D.getElementById("cmdk"), cmdkIn = D.getElementById("cmdk-input"), cmdkList = D.getElementById("cmdk-list");
+  if (cmdk && cmdkIn && cmdkList) {
+    const NAV = [
+      ["Modelle", "/models"], ["Chat", "/chat"], ["Playground", "/playground"], ["Rankings", "/rankings"],
+      ["Keys", "/settings/keys"], ["Aktivität", "/settings/activity"], ["Doku", "/docs"], ["Admin", "/admin"],
+    ];
+    let cIdx = 0, cItems = [];
+    const navMatches = (q) => NAV.filter(([label]) => label.toLowerCase().includes(q));
+    const drawCmdk = async () => {
+      const q = cmdkIn.value.trim().toLowerCase();
+      const ms = await loadModels().catch(() => []);
+      const wantEmb = /embed|e5|bge|minilm|mpnet|gte|clip/.test(q);
+      const models = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0)).filter((m) => wantEmb || m.kind !== "embed")).slice(0, 7);
+      const pages = navMatches(q);
+      cItems = [
+        ...models.map((m) => ({ href: "/" + m.slug, title: m.name, sub: m.slug, logo: m.logo || "" })),
+        ...pages.map(([label, href]) => ({ href, title: label, sub: "Seite", logo: "" })),
+      ];
+      cIdx = 0;
+      if (!cItems.length) { cmdkList.innerHTML = `<div class="cmdk-empty">Keine Treffer</div>`; return; }
+      const grp = (label) => `<div class="cmdk-grp">${label}</div>`;
+      let html = "";
+      if (models.length) html += grp("Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
+      if (pages.length) html += grp("Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="grow" style="font-weight:500">${E(label)}</span><span class="xs mut">Seite</span></a>`; }).join("");
+      cmdkList.innerHTML = html;
+      cmdkList.querySelectorAll("a[data-i]").forEach((a) => {
+        a.addEventListener("mousemove", () => { cIdx = +a.dataset.i; cmdkList.querySelectorAll("a").forEach((x) => x.classList.toggle("on", +x.dataset.i === cIdx)); });
+        a.addEventListener("click", (ev) => { ev.preventDefault(); goCmdk(cItems[cIdx]?.href); });
+      });
+    };
+    const goCmdk = (href) => { if (href) location.href = href; };
+    const openCmdk = () => { cmdk.hidden = false; cmdkIn.value = ""; drawCmdk(); requestAnimationFrame(() => cmdkIn.focus()); };
+    const closeCmdk = () => { cmdk.hidden = true; };
+    window.lrCmdk = { open: openCmdk, close: closeCmdk };
+    cmdkIn.addEventListener("input", drawCmdk);
+    cmdkIn.addEventListener("keydown", (e) => {
+      const as = [...cmdkList.querySelectorAll("a[data-i]")];
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        cIdx = (cIdx + (e.key === "ArrowDown" ? 1 : -1) + as.length) % Math.max(1, as.length);
+        as.forEach((a) => a.classList.toggle("on", +a.dataset.i === cIdx));
+        as[cIdx]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const a = as[cIdx] || cItems[cIdx];
+        if (a?.href) goCmdk(a.href);
+      } else if (e.key === "Escape") { e.preventDefault(); closeCmdk(); }
+    });
+    cmdk.addEventListener("click", (e) => { if (e.target === cmdk) closeCmdk(); });
+    D.addEventListener("keydown", (e) => {
+      if (e.key === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cmdk.hidden ? openCmdk() : closeCmdk(); }
+      if (e.key === "Escape" && !cmdk.hidden) closeCmdk();
+    });
+    // Klick auf die globale Suche öffnet die Palette; das Feld selbst bleibt (Kompatibilität)
+    if (inp) inp.addEventListener("focus", () => { if (!cmdk.hidden) return; });
+    const hs = D.querySelector(".hsearch");
+    if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) openCmdk(); });
+  }
 
   // ---- Scroll-Spy für .sidenav + sticky Sub-Header + "nach oben" ---------------
   window.addEventListener("load", () => {

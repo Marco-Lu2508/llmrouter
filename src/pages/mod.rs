@@ -87,6 +87,15 @@ pub fn set_session(mut resp: Response, user: &Row) -> Response {
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
+    // feat-security (Sessions): Diese Session in der Geräteverwaltung registrieren. IP/User-Agent
+    // stehen nur im Request-Kontext (`security_ext::CLIENT_IP` bzw. gespeicherter UA-Local) zur
+    // Verfügung; ohne Kontext (z. B. interner Aufruf) wird „?“/leer eingetragen — die JTI bleibt
+    // gültig, Widerruf funktioniert trotzdem.
+    if let Some(s) = crate::security::read_session(Some(&tok)) {
+        let ip = crate::ext::security_ext::current_ip().unwrap_or_else(|| "?".into());
+        let ua = crate::ext::security_ext::current_ua();
+        crate::ext::security_ext::sessions::register(user.i64("id"), &crate::ext::security_ext::sessions::jti_of(&s), &ip, &ua);
+    }
     resp
 }
 
@@ -186,7 +195,7 @@ pub fn router() -> Router<AppState> {
     r = r.route("/settings/activity", get(settings::activity));
     r = r.route("/settings/batches", get(settings::batches_page));
     r = r.route("/settings/batches/{bid}/cancel", post(settings::batch_cancel_ui));
-    r = r.route("/settings/account", get(settings::account_page).post(settings::settings_save));
+    r = r.route("/settings/account", get(settings::account_page_with_security).post(settings::settings_save));
     r = r.route("/settings/identities/{idp_id}/unlink", post(settings::identity_unlink));
     r = r.route("/settings/password", post(settings::settings_password));
     r = r.route("/chat", get(chat::chat_page));

@@ -48,6 +48,33 @@
 <div class="tbl-card tbl"><table><thead><tr><th>Wann</th><th>Nutzer</th><th>Monat</th><th class="num">Betrag</th><th>Notiz</th></tr></thead><tbody>
 {% for p in log %}<tr><td>{{ p.created_at|ts }}</td><td>{{ p.name or p.email }}</td><td>{{ p.month|month }}</td><td class="num">{{ p.amount|fee }}</td><td>{{ p.note or '' }}</td></tr>{% else %}<tr><td colspan="5" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
 
+<h2 style="margin-top:28px">Einlöse-Codes</h2>
+{% if new_codes %}
+<div class="keybox" role="status" style="margin-bottom:12px">
+  <b>Neue Codes – nur jetzt sichtbar, bitte sofort kopieren!</b>
+  <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in new_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+</div>
+{% endif %}
+<form method="post" action="/admin/codes" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="fields">
+    <div><label for="cl">Bezeichnung</label><input id="cl" name="label" placeholder="z. B. Gutschein Weihnachten" maxlength="80"></div>
+    <div><label for="ca">Betrag pro Code ($)</label><input id="ca" name="amount_usd" inputmode="decimal" value="0"></div>
+    <div><label for="cm">Monats-Freischaltung (JJJJ-MM, optional)</label><input id="cm" name="month_grant" placeholder="leer = keine"></div>
+    <div><label for="cn">Anzahl (1–50)</label><input id="cn" name="count" inputmode="numeric" value="1"></div>
+    <div><label for="cu">Max. Einlösungen je Code</label><input id="cu" name="max_uses" inputmode="numeric" value="1"></div>
+    <div><label for="ce">Gültig (Tage, leer = unbegrenzt)</label><input id="ce" name="expires_days" inputmode="numeric" placeholder="leer"></div>
+  </div>
+  <button class="btn" type="submit" style="margin-top:12px">Codes erzeugen</button>
+</form>
+<div class="tbl-card tbl" style="margin-top:12px"><table><thead><tr><th>Präfix</th><th>Bezeichnung</th><th class="num">Betrag</th><th>Monat</th><th class="num">Genutzt</th><th>Läuft ab</th><th>Status</th><th><span class="sr">Aktion</span></th></tr></thead><tbody>
+{% for c in codes %}<tr><td class="mono small">{{ c.prefix }}-…</td><td>{{ c.label or '–' }}</td><td class="num">{{ c.amount_usd|usd if c.amount_usd else '–' }}</td><td>{{ c.month_grant or '–' }}</td><td class="num">{{ c.used_count }} / {{ c.max_uses }}</td><td class="small">{{ c.expires_at|ago if c.expires_at and c.expires_at > now_ts else ('abgelaufen' if c.expires_at else '–') }}</td>
+<td>{% if c.active %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">deaktiviert</span>{% endif %}</td>
+<td class="r" style="white-space:nowrap"><form class="inline" method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if c.active else 'Aktivieren' }}</button></form>
+<form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="Code {{ c.prefix }}-… löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form></td></tr>
+{% else %}<tr><td colspan="8" class="mut">Noch keine Codes.</td></tr>{% endfor %}</tbody></table></div>
+<p class="small mut" style="margin-top:8px">Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.</p>
+
 <h2 style="margin-top:28px">Anbieter-Abgleich</h2>
 <p class="small fg2" style="max-width:780px">Jeden Tag vergleicht {{ site }}, was die Anbieter wirklich berechnet haben, mit dem, was bei uns verbucht ist.
 Fehlt etwas (z. B. abgebrochene Requests ohne Token-Zahlen), wird es bei den betroffenen Nutzern nachgebucht – war es zu viel, gutgeschrieben.

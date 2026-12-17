@@ -18,6 +18,13 @@
 <div class="card pad" style="margin-top:12px"><div class="row between small"><span>Kosten-Limit</span><span class="num">{{ usage.cost|usd }} / {{ me.monthly_cost_limit|usd }}</span></div>
   <div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, (usage.cost / me.monthly_cost_limit * 100)]|min }}%;background:var(--acc)"></div></div></div>
 {% endif %}
+<h2 style="margin-top:28px">Einlöse-Code</h2>
+<form method="post" action="/settings/credits/redeem" class="card pad" style="margin-top:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="small fg2" style="margin:0 0 10px">Code eingeben – der Betrag wird gutgeschrieben bzw. der Monat freigeschaltet.</p>
+  <div class="fields"><div><label for="rcode">Einlöse-Code</label><input id="rcode" name="code" placeholder="LR-XXXX-XXXX-XXXX" autocomplete="off" required maxlength="64"></div></div>
+  <button class="btn pri" type="submit" style="margin-top:12px">Einlösen</button>
+</form>
 {% if not internal %}
 <h2 style="margin-top:28px">{{ 'Rechnungen' if post else 'Freigaben' }}</h2>
 {% if post %}

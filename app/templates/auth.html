@@ -35,6 +35,14 @@
       </form>
       {% endif %}
       {% if not first %}<p class="small fg2" style="text-align:center;margin-bottom:0">Schon dabei? <a class="link" href="/login">Anmelden</a></p>{% endif %}
+    {% elif mode == '2fa' %}
+      <h1>Zwei-Faktor-Bestätigung</h1>
+      <p class="fg2" style="margin-top:0">Bitte gib den 6-stelligen Code aus deiner Authenticator-App ein – oder einen Backup-Code.</p>
+      <form method="post" action="/login/2fa" class="stack">
+        <div><label for="code">Code</label><input id="code" type="text" name="code" autocomplete="one-time-code" inputmode="text" required autofocus></div>
+        <button class="btn pri" type="submit" style="width:100%;height:38px">Bestätigen</button>
+      </form>
+      <p class="small fg2" style="text-align:center;margin-bottom:0">Code verloren? Melde dich beim Admin.</p>
     {% else %}
       <h1>Anmelden</h1><p class="fg2" style="margin-top:0">Willkommen zurück.</p>
       {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn{{ '' if pw_allowed else ' pri' }}" href="/auth/oidc/{{ b.slug }}/start?next={{ next|urlencode }}" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} Mit {{ b.label }} anmelden</a>{% endif %}{% endfor %}

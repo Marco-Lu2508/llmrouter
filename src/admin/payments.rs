@@ -14,6 +14,7 @@ use super::tuples::{Pairs, ctx_mj};
 use crate::billing_sync;
 use crate::core;
 use crate::db::{self, Row, RowExt};
+use crate::security::Session;
 use crate::ui;
 use crate::ui::req::{ReqInfo, parse_urlencoded};
 
@@ -86,6 +87,8 @@ pub async fn page(req: ReqInfo) -> Response {
     .map(Value::Object)
     .unwrap_or(Value::Null);
     let grace_days = db::get_setting("grace_days").parse::<i64>().unwrap_or(0);
+    // feat-security: Einlöse-Codes (Gutscheine) — nur Hash + Präfix, nie Klartext.
+    let codes = db::q("SELECT * FROM redemption_codes ORDER BY created_at DESC, id DESC LIMIT 100", &[]);
 
     let totals_j: serde_json::Map<String, Value> = totals.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let owed_j: serde_json::Map<String, Value> = owed.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -104,10 +107,39 @@ pub async fn page(req: ReqInfo) -> Response {
         ("prev_month", json!(core::prev_month(&m_now))),
         ("grace_days", json!(grace_days)),
         ("now_month", json!(m_now)),
+        ("codes", Value::Array(codes.into_iter().map(Value::Object).collect())),
     ]));
     c.insert("paid".into(), paid.into_value());
     c.insert("bills".into(), bills.into_value());
     page_v(&req, &u, &s, "admin/payments.html", c)
+}
+
+/// GET/POST-Anzeige nach dem Erzeugen: Payments-Seite mit einmaliger Code-Liste (feat-security).
+/// Wird von `security_ext::redeem::codes_create` nach dem Anlegen aufgerufen (die Routen
+/// `/admin/codes*` liegen im Security-Router, die Seite hier rendert das Template).
+pub fn page_with_new_codes(req: &ReqInfo, u: &Row, s: &Session, plains: &[String]) -> Response {
+    let codes = db::q("SELECT * FROM redemption_codes ORDER BY created_at DESC, id DESC LIMIT 100", &[]);
+    let mut c = ctx_mj(ctx(vec![
+        ("months", json!(core::month_range(&core::month_of(None), 5, 0))),
+        ("users", Value::Array(vec![])),
+        ("log", Value::Array(vec![])),
+        ("recon", Value::Array(vec![])),
+        ("recon_src", Value::Array(vec![])),
+        ("est_open", Value::Null),
+        ("totals", json!({})),
+        ("owed", json!({})),
+        ("post", json!(false)),
+        ("internal", json!(false)),
+        ("rate", json!(core::eur_rate())),
+        ("prev_month", json!(core::prev_month(&core::month_of(None)))),
+        ("grace_days", json!(db::get_setting("grace_days").parse::<i64>().unwrap_or(0))),
+        ("now_month", json!(core::month_of(None))),
+        ("codes", Value::Array(codes.into_iter().map(Value::Object).collect())),
+        ("new_codes", json!(plains)),
+    ]));
+    c.insert("paid".into(), Pairs::default().into_value());
+    c.insert("bills".into(), Pairs::default().into_value());
+    page_v(req, u, s, "admin/payments.html", c)
 }
 
 /// POST /admin/payments/toggle – Monat als bezahlt markieren bzw. Freigabe zurücknehmen.
