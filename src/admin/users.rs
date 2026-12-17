@@ -22,6 +22,7 @@ pub async fn list(req: ReqInfo) -> Response {
     let dept_raw = req.query_param("dept").unwrap_or("").trim().to_string();
     let dept_none = dept_raw == "0" || dept_raw.eq_ignore_ascii_case("none");
     let dept_filter: i64 = if dept_none { 0 } else { dept_raw.parse::<i64>().unwrap_or(0) };
+    let strict = crate::ext::org::strict_cost_privacy();
     let m = core::month_of(None);
     let mut rows = Vec::new();
     for x in db::q("SELECT * FROM users ORDER BY role='admin' DESC, created_at", &[]) {
@@ -37,8 +38,9 @@ pub async fn list(req: ReqInfo) -> Response {
         let (ok, why) = core::access_state(&x);
         let nkeys = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND active=1", &[&x.i64("id")]).map(|r| r.i64("n")).unwrap_or(0);
         let dept = x.opt_i64("department_id").and_then(crate::ext::org::model::get);
+        let usage = if strict { json!({}) } else { Value::Object(core::month_usage(x.i64("id"), None)) };
         rows.push(json!({"u": x, "ok": ok, "why": why, "paid": core::is_paid(x.i64("id"), &m),
-                         "usage": core::month_usage(x.i64("id"), None), "nkeys": nkeys,
+                         "usage": usage, "nkeys": nkeys,
                          "dept": dept.map(Value::Object).unwrap_or(Value::Null)}));
     }
     let depts: Vec<Value> = crate::ext::org::model::list().into_iter().map(Value::Object).collect();
@@ -68,13 +70,27 @@ pub async fn detail(req: ReqInfo, Path(uid): Path<i64>) -> Response {
     for mm in &months {
         bills.insert(mm.clone(), Value::Object(core::month_bill(&x, mm)));
     }
-    let hist = db::q(
-        "SELECT month, COUNT(*) n, COALESCE(SUM(prompt_tokens+completion_tokens),0) t, COALESCE(SUM(cost),0) c \
-         FROM usage WHERE user_id=? AND status<400 GROUP BY month ORDER BY month DESC LIMIT 12",
-        &[&uid],
-    );
-    let recent = db::q("SELECT * FROM usage WHERE user_id=? AND model!='manual' ORDER BY id DESC LIMIT 25", &[&uid]);
-    let manual = db::q("SELECT * FROM usage WHERE user_id=? AND model='manual' ORDER BY id DESC", &[&uid]);
+    let strict = crate::ext::org::strict_cost_privacy();
+    let hide_costs = strict && x.i64("id") != u.i64("id");
+    let hist = if hide_costs {
+        Vec::new()
+    } else {
+        db::q(
+            "SELECT month, COUNT(*) n, COALESCE(SUM(prompt_tokens+completion_tokens),0) t, COALESCE(SUM(cost),0) c \
+             FROM usage WHERE user_id=? AND status<400 GROUP BY month ORDER BY month DESC LIMIT 12",
+            &[&uid],
+        )
+    };
+    let recent = if hide_costs {
+        Vec::new()
+    } else {
+        db::q("SELECT * FROM usage WHERE user_id=? AND model!='manual' ORDER BY id DESC LIMIT 25", &[&uid])
+    };
+    let manual = if hide_costs {
+        Vec::new()
+    } else {
+        db::q("SELECT * FROM usage WHERE user_id=? AND model='manual' ORDER BY id DESC", &[&uid])
+    };
     let keys = db::q("SELECT * FROM api_keys WHERE user_id=? ORDER BY id DESC", &[&uid]);
     let all_models: Vec<Value> = db::q("SELECT slug FROM models WHERE enabled=1 ORDER BY slug", &[])
         .iter()
@@ -109,7 +125,8 @@ pub async fn detail(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         ("bills", Value::Object(bills)),
         ("post", json!(post)),
         ("keys", arr(keys)),
-        ("usage", Value::Object(core::month_usage(uid, None))),
+        ("usage", if hide_costs { json!({}) } else { Value::Object(core::month_usage(uid, None)) }),
+        ("hide_costs", json!(hide_costs)),
         ("recent", arr(recent)),
         ("manual", arr(manual)),
         ("eur_usd", json!(eur_usd)),

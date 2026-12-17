@@ -210,6 +210,9 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter("e", esc);
 
     env.add_function("qstr", |cur: Value, kw: Kwargs| qstr(cur, kw));
+    env.add_function("tr", |state: &minijinja::State, de: String, en: String| {
+        if state.lookup("lang").is_some_and(|v| v.as_str() == Some("en")) { en } else { de }
+    });
     env.add_function("asset", |p: String| crate::assets::asset_url(&p));
     // Instanz-Name und abgeleitete Kennungen (Doku-Beispiele, Client-Konfigs, eigene CA)
     env.add_function("site_name", crate::brand::site_name);

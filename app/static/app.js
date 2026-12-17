@@ -13,7 +13,10 @@
     localStorage.setItem("lr-theme", dark ? "dark" : "light");
   };
   // Tastenkürzel-Hinweis passend zum System (⌘ nur auf Apple-Geräten)
-  if (!/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)) D.addEventListener("DOMContentLoaded", () => D.querySelectorAll(".kbd kbd").forEach((k) => { if (k.textContent === "⌘") k.textContent = "Strg"; }));
+  if (!/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)) D.addEventListener("DOMContentLoaded", () => {
+    const klabel = (D.documentElement.lang || "de").toLowerCase().startsWith("en") ? "Ctrl" : "Strg";
+    D.querySelectorAll(".kbd kbd").forEach((k) => { if (k.textContent === "⌘") k.textContent = klabel; });
+  });
   const CSRF = () => (D.querySelector('meta[name="csrf"]') || {}).content || "";
   window.lrCSRF = CSRF;
 
@@ -164,6 +167,26 @@
     if (inp) inp.addEventListener("focus", () => { if (!cmdk.hidden) return; });
     const hs = D.querySelector(".hsearch");
     if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) openCmdk(); });
+  }
+
+  // ---- L-Frame Sidebar Toggle (Desktop einklappen + Mobile Drawer) -----------
+  const sbBtn = D.getElementById("sb-toggle"), shell = D.getElementById("app-shell"), sbDrop = D.getElementById("sb-backdrop");
+  if (sbBtn && shell) {
+    const isMob = () => innerWidth <= 960;
+    try { if (!isMob() && localStorage.getItem("lr-sb") === "1") shell.classList.add("sb-collapsed"); } catch {}
+    const setOpen = (on) => {
+      shell.classList.toggle("sb-open", on);
+      if (sbDrop) sbDrop.hidden = !on;
+      sbBtn.setAttribute("aria-expanded", String(on));
+    };
+    sbBtn.addEventListener("click", () => {
+      if (isMob()) { setOpen(!shell.classList.contains("sb-open")); return; }
+      const col = shell.classList.toggle("sb-collapsed");
+      sbBtn.setAttribute("aria-expanded", String(!col));
+      try { localStorage.setItem("lr-sb", col ? "1" : "0"); } catch {}
+    });
+    if (sbDrop) sbDrop.addEventListener("click", () => setOpen(false));
+    D.addEventListener("keydown", (e) => { if (e.key === "Escape" && shell.classList.contains("sb-open")) setOpen(false); });
   }
 
   // ---- Scroll-Spy für .sidenav + sticky Sub-Header + "nach oben" ---------------

@@ -3,36 +3,66 @@
 {% block content %}
 <div class="two">
   <nav class="sidenav docnav" data-spy aria-label="Admin-Anleitung">
-    <div class="grp">Einrichtung</div>
-    <a href="#provider">{{ icon('server') }} Anbieter</a>
+    <div class="grp">{{ tr('Architektur & Einrichtung', 'Architecture & Setup') }}</div>
+    <a href="#betriebsmodi">{{ icon('shield') }} <b>{{ tr('Betriebsmodi & Datenschutz', 'Modes & Cost Privacy') }}</b></a>
+    <a href="#provider">{{ icon('server') }} {{ tr('Anbieter & Pooling', 'Providers & Pooling') }}</a>
+    <a href="#google-providers">{{ icon('layers') }} <b>AI Studio vs. Vertex AI</b></a>
     <a href="#azure">{{ icon('microsoft') }} Azure / Foundry</a>
-    <a href="#vertex">{{ icon('google') }} Vertex</a>
-    <a href="#bedrock">{{ icon('amazon') }} Bedrock</a>
+    <a href="#vertex">{{ icon('google') }} Google Vertex AI</a>
+    <a href="#bedrock">{{ icon('amazon') }} AWS Bedrock</a>
     <a href="#sso">{{ icon('key') }} SSO: OIDC, LDAP, SCIM</a>
-    <div class="grp">Organisation</div>
+    <div class="grp">{{ tr('Organisation', 'Organization') }}</div>
     <a href="#abteilungen">{{ icon('building') }} Abteilungen &amp; OU</a>
     <a href="#rollen">{{ icon('shield') }} Rollen</a>
     <a href="#regeln">{{ icon('list') }} Modell-Regeln</a>
     <a href="#residenz">{{ icon('lock') }} Datenresidenz</a>
-    <a href="#keys">{{ icon('key') }} Key-Regel</a>
+    <a href="#keys">{{ icon('key') }} Key-Regel &amp; IP-Allowlist</a>
     <a href="#budget">{{ icon('dollar') }} Budgets &amp; Kosten</a>
-    <div class="grp">Betrieb</div>
+    <div class="grp">{{ tr('Enterprise-Betrieb', 'Enterprise Operations') }}</div>
     <a href="#gebuehren">{{ icon('dollar') }} Tool-Gebühren</a>
-    <a href="#background">{{ icon('clock') }} Background &amp; Realtime</a>
+    <a href="#background">{{ icon('clock') }} Background, WS &amp; Realtime</a>
     <a href="#vektoren">{{ icon('layers') }} Vector Stores &amp; Dateien</a>
+    <a href="#enterprise-ops">{{ icon('wrench') }} Backup, Monitoring &amp; Security</a>
     <a href="/docs" class="mut">{{ icon('book') }} Zur Nutzer-Doku</a>
   </nav>
   <article class="prose" style="min-width:0;max-width:820px">
+    <section class="msec" id="betriebsmodi">
+      <h1>{{ tr('Admin- & Enterprise-Architektur-Handbuch', 'Admin & Enterprise Operations Guide') }}</h1>
+      <p class="lead">Vollständiges Betriebshandbuch für {{ site }}: Privatmodus vs. Organisationsmodus, Datenschutz-Kostenmodell, getrennte Google-Provider (AI Studio vs. Vertex AI), Multi-Key-Pooling, SSO/SCIM, Abrechnung und Produktionsbetrieb.</p>
+      <h2 style="margin-top:20px">Betriebsmodi: Privatbetrieb vs. Organisationsmodus</h2>
+      <p class="fg2 small">Unter <a class="link" href="/admin/settings">Admin → Einstellungen</a> lässt sich der <b>Organisationsmodus</b> jederzeit ein- und ausschalten:</p>
+      <div class="tbl-card tbl"><table><thead><tr><th>Modus</th><th>Zielgruppe</th><th>Navigation &amp; Features</th><th>Kosten-Sichtbarkeit</th></tr></thead><tbody>
+        <tr><td><b>Privatmodus</b> <span class="pill">Standard</span></td><td>Einzelpersonen, Homelab, kleine Teams</td><td>Ein Endpoint, keine Organisations-/SSO-/Abteilungs-Menüs, voller Überblick für den Betreiber</td><td>Jeder sieht seine Kosten; Admin sieht Gesamt-, Modell- und Nutzer-Übersicht</td></tr>
+        <tr><td><b>Organisationsmodus</b> <span class="pill acc">org_mode = 1</span></td><td>Unternehmen, Schulen, Behörden (DSGVO / Betriebsrat)</td><td>Schaltet Abteilungen, OU-Hierarchie, SSO (OIDC/LDAP/SCIM), Teams und <code>/org</code> frei</td><td><b>Strikte Kosten-Isolation:</b> siehe Matrix unten</td></tr>
+      </tbody></table></div>
+      <h3 style="margin-top:16px">Kosten-Sichtbarkeits-Matrix im Organisationsmodus</h3>
+      <div class="tbl-card tbl"><table><thead><tr><th>Rolle</th><th>Eigene Kosten</th><th>Einzelkosten anderer Personen</th><th>Abteilungskosten</th><th>Gesamtkosten</th></tr></thead><tbody>
+        <tr><td><b>Nutzer</b></td><td><span class="pill ok">Ja</span> (<code>/settings/credits</code>, <code>/settings/activity</code>)</td><td><span class="pill bad">Nein</span></td><td><span class="pill bad">Nein</span></td><td><span class="pill bad">Nein</span></td></tr>
+        <tr><td><b>Abteilungsleiter</b> (<code>dept_roles</code>)</td><td><span class="pill ok">Ja</span></td><td><span class="pill bad">Nein</span> (weder UI noch CSV)</td><td><span class="pill ok">Nur eigene Abteilung</span> (+ Unterabteilungen als Summe)</td><td><span class="pill bad">Nein</span></td></tr>
+        <tr><td><b>Admin &amp; Finanzen</b></td><td><span class="pill ok">Ja</span></td><td><span class="pill bad">Nein</span> (Logs, Nutzerliste, Dashboard &amp; CSV ohne Personen-Kosten)</td><td><span class="pill ok">Alle Abteilungen</span> (<code>/org</code> &amp; <code>/admin</code>)</td><td><span class="pill ok">Ja</span></td></tr>
+      </tbody></table></div>
+    </section>
+
     <section class="msec" id="provider">
-      <h1>Admin-Anleitung</h1>
-      <p class="lead">Schritt für Schritt für die Einrichtung von {{ site }}: Anbieter, Anmeldung (SSO), Abteilungen und Rollen, Modell-Regeln, Datenresidenz, Budgets und Gebühren. Diese Seite sehen nur Admins.</p>
-      <h2 style="margin-top:24px">Anbieter einrichten</h2>
+      <h2>Anbieter einrichten, Multi-Key Pooling &amp; Routing</h2>
       <ol class="fg2" style="line-height:1.7">
-        <li>Unter <a class="link" href="/admin/providers">Admin → Provider</a> einen Anbieter anlegen: Name, Typ und Base-URL wählen, API-Key eintragen (wird verschlüsselt gespeichert und nie wieder angezeigt).</li>
-        <li>Typen: <b>OpenAI-kompatibel</b> (jeder kompatible Endpunkt), <b>Anthropic Messages</b> (native Claude-API), <b>OpenRouter</b> (echte Anbieter dahinter, eigener Abgleich unter <i>Anbieter &amp; Abgleich</i>), <b>Bedrock</b>, <b>Kiro</b>, <b>Azure / Microsoft Foundry</b>.</li>
-        <li>Mit <i>Modelle holen</i> die Modelle des Anbieters übernehmen und unter <a class="link" href="/admin/models">Admin → Modelle</a> freischalten und Preise prüfen.</li>
-        <li>Spezialfälle: <i>immer zuerst</i> (Abo mit festen Kosten – kommt vor allen anderen, auch gegen Client-Vorgaben) und <i>bei gleichem Preis bevorzugen</i> (Tie-Breaker) sind je Anbieter einstellbar. Private Anbieter (nur ein Nutzer, ohne Abrechnung) sind möglich.</li>
+        <li>Unter <a class="link" href="/admin/providers">Admin → Provider</a> einen Anbieter anlegen: Name, Typ und Base-URL wählen, API-Key eintragen (AES-256-GCM verschlüsselt, nie wieder im Klartext angezeigt).</li>
+        <li><b>Multi-Key Pooling:</b> Pro Provider beliebig viele zusätzliche Pool-Keys mit Gewicht hinterlegen. Der Router rotiert gewichtet über alle gesunden Keys, kühlt bei <code>429</code> automatisch ab (60–300 s), deaktiviert nach 3× <code>401/403</code> und macht sofortigen Key-Failover innerhalb desselben Anbieters.</li>
+        <li><b>Weighted Load Balancing:</b> Gleichwertige Routen können über <code>routes.weight</code> anteilig verteilt werden.</li>
+        <li><b>Kostenloser 1-Klick Provider-Test:</b> Der Button <i>Testen</i> prüft Verbindung, Key, Latenz und verfügbare Modelle ausschließlich über kostenlose Read-Endpunkte (<code>GET /models</code>) – niemals bezahlte Inferenz-Calls.</li>
       </ol>
+    </section>
+
+    <section class="msec" id="google-providers"><h2>Google AI Studio vs. Google Vertex AI (zwei getrennte Provider!)</h2>
+      <p class="fg2 small">Beide Google-Plattformen sind technisch, vertraglich und abrechnungstechnisch <b>komplett verschiedene Provider</b> und können parallel nebeneinander betrieben werden:</p>
+      <div class="tbl-card tbl"><table><thead><tr><th>Merkmal</th><th>Google AI Studio</th><th>Google Vertex AI</th></tr></thead><tbody>
+        <tr><td><b>Provider-ID / Badge</b></td><td><code>google-ai-studio</code> / <code>google</code> · <span class="pill acc">AI Studio</span></td><td><code>vertex</code>, <code>vertex-eu</code>, <code>vertex-claude</code>, <code>vertex-meta</code> · <span class="pill ok">Vertex AI</span></td></tr>
+        <tr><td><b>Endpoint</b></td><td class="mono small">generativelanguage.googleapis.com/v1beta/openai</td><td class="mono small">aiplatform.googleapis.com / aiplatform.eu.rep.googleapis.com</td></tr>
+        <tr><td><b>Authentifizierung</b></td><td>Einfacher Gemini API-Key</td><td>GCP Service-Account JSON (OAuth2 RS256 Token)</td></tr>
+        <tr><td><b>Einrichtung</b></td><td>Admin → Provider → Vorlage <i>Google AI Studio (API-Key)</i></td><td>Admin → Provider → Karte <i>Google Vertex AI einrichten</i> (oder CLI <code>vertex-setup</code>)</td></tr>
+        <tr><td><b>Modelle</b></td><td>Google Gemini-Modelle</td><td>Gemini + Partnermodelle (Anthropic Claude, Meta)</td></tr>
+        <tr><td><b>EU-Datenresidenz</b></td><td>Nein (global)</td><td>Ja: <code>eu</code> Multi-Region oder Einzelregionen (z. B. <code>europe-west3</code> Frankfurt; +10 % Regional-Aufschlag für Gemini 3+ wird automatisch mitberechnet)</td></tr>
+      </tbody></table></div>
     </section>
 
     <section class="msec" id="azure"><h2>Azure / Microsoft Foundry</h2>
@@ -45,8 +75,8 @@
         <li>Region und Geo der Resource unter <i>Resource-Region</i> bzw. <i>Geo (Datenresidenz)</i> pflegen – daraus wird die Datenresidenz abgeleitet.</li>
       </ul></section>
 
-    <section class="msec" id="vertex"><h2>Vertex (Google)</h2>
-      <p class="fg2 small">Vertex wird per Kommandozeile eingerichtet. Das Service-Account-JSON kommt über stdin; der Key wird verschlüsselt gespeichert und nie ausgegeben:</p>
+    <section class="msec" id="vertex"><h2>Google Vertex AI einrichten</h2>
+      <p class="fg2 small">Direkt im Web-UI unter <a class="link" href="/admin/providers#vertex-setup">Admin → Provider → Google Vertex AI</a> (Region wählen, GCP Service-Account-JSON einfügen) oder per Kommandozeile (Key verschlüsselt gespeichert, nie ausgegeben):</p>
       <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>llmrouter vertex-setup &lt;gcp-projekt&gt; [global|eu|us|&lt;region&gt;] [owner_user_id|-] &lt; service-account.json</code></pre></div>
       <ul class="fg2 small">
         <li>Region <code>global</code> (Standard), <code>eu</code>, <code>us</code> oder eine konkrete Google-Region (z. B. <code>europe-west3</code>). Je Einrichtung werden die drei Zugänge angelegt bzw. aktualisiert und Region/Geo gesetzt.</li>
@@ -164,6 +194,15 @@
         <li><b>Batch für <code>/v1/responses</code>:</b> Rabatt nur auf Tokens, Tool-Gebühren voll; nicht zählbare Gebühren → Zeile abgelehnt.</li>
         <li><b>Anthropic Files:</b> <code>/v1/files</code> mit <code>anthropic-version</code>-Header bzw. <code>x-api-key</code> (sonst OpenAI-Files-API) – nur Anthropic direkt; <code>source.type: "file"</code> in Messages nur mit eigener Datei und über dasselbe Konto.</li>
       </ul></section>
+
+    <section class="msec" id="enterprise-ops"><h2>Enterprise-Betrieb: Sicherheit, Backup &amp; Monitoring</h2>
+      <div class="tbl-card tbl"><table><thead><tr><th style="width:210px">Bereich</th><th>Empfohlene Produktions-Konfiguration</th></tr></thead><tbody>
+        <tr><td><b>Reverse Proxy &amp; IP-Allowlist</b></td><td><code>LR_SECURE_COOKIES=1</code>, <code>LR_PROXY_SECRET=&lt;shared-secret&gt;</code> am Reverse Proxy als <code>X-Proxy-Secret</code> mitsenden, damit <code>X-Forwarded-For</code> für API-Key IP-Allowlists (IPv4/IPv6 + CIDR) und Session-IPs vertrauenswürdig ausgewertet wird. WebSocket-Upgrade (<code>Upgrade</code>/<code>Connection</code>) für <code>/v1/responses</code> und <code>/v1/realtime</code> durchreichen.</td></tr>
+        <tr><td><b>Account-Sicherheit</b></td><td>TOTP 2FA (RFC 6238) + 8 einmalige Backup-Codes sowie aktive Session-/Geräteverwaltung unter <code>/settings/account</code>. Einlöse-Codes (Gutscheine/Freigaben) unter <code>/admin/payments</code>.</td></tr>
+        <tr><td><b>WAL-sicheres Backup</b></td><td>SQLite läuft im WAL-Modus – niemals rohes <code>cp</code> auf die laufende DB! Immer über SQLite Backup-API sichern (z. B. <code>sqlite3 /data/llmrouter.db ".backup '/backup/llmrouter-$(date +%F).db'"</code>) und vor jedem Major-Upgrade mit <code>llmrouter selfcheck</code> gegen eine Kopie prüfen.</td></tr>
+        <tr><td><b>Observability</b></td><td>Healthcheck <code>GET /health</code>, Prometheus-Metriken unter <code>/metrics</code> (optional mit Bearer-Token), OpenTelemetry-Export, strukturiertes Audit-Log unter <code>/admin/settings</code> und <code>/admin/monitoring</code>.</td></tr>
+      </tbody></table></div>
+    </section>
   </article>
 </div>
 {% endblock %}

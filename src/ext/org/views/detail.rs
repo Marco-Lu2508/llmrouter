@@ -18,6 +18,9 @@ pub async fn dept_page(req: ReqInfo, Path(id): Path<i64>) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if !crate::ext::org::org_mode_enabled() {
+        return helpers::not_found(&req, &u, &s);
+    }
     let sc = scope(&u);
     let Some(dept) = model::get(id) else {
         return helpers::not_found(&req, &u, &s);

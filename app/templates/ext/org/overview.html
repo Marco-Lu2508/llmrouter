@@ -1,23 +1,27 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
 <div class="row between wrap" style="gap:12px">
-  <h1 style="margin:0">Organisation</h1>
+  <h1 style="margin:0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
   <form method="get" action="/org" class="row" style="gap:8px;align-items:flex-end">
-    <div><label for="om">Monat</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
-    <a class="btn" href="/org?m={{ prev_m }}">← Vormonat</a>
-    <a class="btn" href="/org?m={{ next_m }}">Fol­ge­monat →</a>
+    <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
+    <a class="btn" href="/org?m={{ prev_m }}">← {{ tr('Vormonat', 'Previous') }}</a>
+    <a class="btn" href="/org?m={{ next_m }}">{{ tr('Folgemonat', 'Next') }} →</a>
   </form>
 </div>
 
 <div class="grid g4" style="margin-top:20px">
-  <div class="card stat"><div class="k">Kosten {{ month|month }}</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_cost|usd }}{% endif %}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Gesamtkosten', 'Total spend') }} {{ month|month }}</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_cost|usd }}{% endif %}</div></div>
   <div class="card stat"><div class="k">Requests</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_requests|int }}{% endif %}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_tokens|short }}{% endif %}</div></div>
-  <div class="card stat"><div class="k">Mitglieder im Bereich</div><div class="v">{{ tot_members|int }}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Mitglieder im Bereich', 'Members in scope') }}</div><div class="v">{{ tot_members|int }}</div></div>
 </div>
 
 {% if not detail_allowed %}
-<div class="flash warn" role="status" style="margin-top:16px">Einzelauswertung ausgeschaltet (Datenschutz/Betriebsrat) – es werden nur Summen je Abteilung gezeigt, keine Personen-Kosten.{% if min_group %} Abteilungen mit weniger als {{ min_group }} Personen zeigen keine Zahlen{% if tot_masked %}, deshalb auch keine Gesamtsumme{% endif %}.{% endif %}</div>
+<div class="flash ok" role="status" style="margin-top:16px">
+  {{ tr('Kosten-Datenschutz aktiv: Es werden nur Summen je Abteilung und Gesamtkosten gezeigt – keine Einzelpersonen-Kosten. Jeder Nutzer sieht nur seine eigenen Kosten unter Credits.',
+        'Cost privacy active: Only per-department and total spend are shown — never individual user costs. Each user sees only their own spend under Credits.') }}
+  {% if min_group %} {{ tr('Abteilungen mit weniger als', 'Departments with fewer than') }} {{ min_group }} {{ tr('Personen zeigen keine Zahlen', 'members are masked') }}{% if tot_masked %}, {{ tr('deshalb auch keine Gesamtsumme', 'therefore no total sum either') }}{% endif %}.{% endif %}
+</div>
 {% endif %}
 
 <p style="margin-top:32px">

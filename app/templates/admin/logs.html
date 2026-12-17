@@ -3,32 +3,38 @@
 {% block atitle %}Request-Logs{% endblock %}
 {% block admincontent %}
 <form method="get" class="card pad row logs-filter">
-  <select name="user" style="width:auto" aria-label="Nutzer"><option value="0">alle Nutzer</option>{% for x in users %}<option value="{{ x.id }}" {{ 'selected' if x.id == f_user }}>{{ x.email }}</option>{% endfor %}</select>
-  <select name="model" style="width:auto" aria-label="Modell"><option value="">alle Modelle</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
-  <select name="provider" style="width:auto" aria-label="Provider"><option value="">alle Provider</option>{% for x in provs %}<option {{ 'selected' if x.provider == f_provider }}>{{ x.provider }}</option>{% endfor %}</select>
-  <label class="flab" for="f-from">Von</label><input id="f-from" type="date" name="from" value="{{ f_from }}" style="width:auto">
-  <label class="flab" for="f-to">bis</label><input id="f-to" type="date" name="to" value="{{ f_to }}" style="width:auto">
-  <label class="chk"><input type="checkbox" name="errors" value="1" {{ 'checked' if f_errors }}> nur Fehler <span class="mut xs" title="Fehlversuche, nach denen ein anderer Anbieter erfolgreich übernommen hat, sind keine Fehler">(ohne umgeleitete)</span></label>
-  <button class="btn pri" type="submit">Filtern</button>
-  <a class="btn" href="/admin/logs">Zurücksetzen</a>
+  {% if not strict_cost_privacy %}
+  <select name="user" style="width:auto" aria-label="{{ tr('Nutzer', 'User') }}"><option value="0">{{ tr('alle Nutzer', 'All users') }}</option>{% for x in users %}<option value="{{ x.id }}" {{ 'selected' if x.id == f_user }}>{{ x.email }}</option>{% endfor %}</select>
+  {% endif %}
+  <select name="model" style="width:auto" aria-label="{{ tr('Modell', 'Model') }}"><option value="">{{ tr('alle Modelle', 'All models') }}</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
+  <select name="provider" style="width:auto" aria-label="Provider"><option value="">{{ tr('alle Provider', 'All providers') }}</option>{% for x in provs %}<option {{ 'selected' if x.provider == f_provider }}>{{ x.provider }}</option>{% endfor %}</select>
+  <label class="flab" for="f-from">{{ tr('Von', 'From') }}</label><input id="f-from" type="date" name="from" value="{{ f_from }}" style="width:auto">
+  <label class="flab" for="f-to">{{ tr('bis', 'to') }}</label><input id="f-to" type="date" name="to" value="{{ f_to }}" style="width:auto">
+  <label class="chk"><input type="checkbox" name="errors" value="1" {{ 'checked' if f_errors }}> {{ tr('nur Fehler', 'Errors only') }} <span class="mut xs" title="Fehlversuche, nach denen ein anderer Anbieter erfolgreich übernommen hat, sind keine Fehler">{{ tr('(ohne umgeleitete)', '(excl. fallbacks)') }}</span></label>
+  <button class="btn pri" type="submit">{{ tr('Filtern', 'Filter') }}</button>
+  <a class="btn" href="/admin/logs">{{ tr('Zurücksetzen', 'Reset') }}</a>
   <span class="grow"></span>
   <a class="btn sm" href="/admin/logs.csv?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}" title="Gefilterte Logs als CSV (max. 200.000 Zeilen)" download>{{ icon('file','s14') }} CSV</a>
 </form>
 
-<section class="logs-summary" aria-label="Auswertung des gefilterten Ausschnitts">
-  <span class="log-chip lc-cost"><span class="log-chip-lab">Gesamt-Kosten</span><b class="num log-chip-val">{{ summary.cost|cost }}</b></span>
-  <span class="log-chip lc-hits"><span class="log-chip-lab">Treffer</span><b class="num log-chip-val">{{ summary.hits|int }}</b></span>
-  <span class="log-chip lc-rpm"><span class="log-chip-lab">Ø RPM</span><b class="num log-chip-val">{{ '%.2f'|format(summary.rpm) if summary.rpm < 10 else ('%.1f'|format(summary.rpm) if summary.rpm < 100 else '%.0f'|format(summary.rpm)) }}</b></span>
-  <span class="log-chip lc-tpm"><span class="log-chip-lab">Ø TPM</span><b class="num log-chip-val">{{ summary.tpm|short }}</b></span>
+<section class="logs-summary" aria-label="{{ tr('Auswertung des gefilterten Ausschnitts', 'Filtered summary') }}">
+  <span class="log-chip lc-cost"><span class="log-chip-lab">{{ tr('Gesamt-Kosten', 'Total spend') }}</span><b class="num log-chip-val">{{ summary.cost|cost }}</b></span>
+  <span class="log-chip lc-hits"><span class="log-chip-lab">{{ tr('Treffer', 'Matches') }}</span><b class="num log-chip-val">{{ summary.hits|int }}</b></span>
+  <span class="log-chip lc-rpm"><span class="log-chip-lab">{{ tr('Ø RPM', 'Avg RPM') }}</span><b class="num log-chip-val">{{ '%.2f'|format(summary.rpm) if summary.rpm < 10 else ('%.1f'|format(summary.rpm) if summary.rpm < 100 else '%.0f'|format(summary.rpm)) }}</b></span>
+  <span class="log-chip lc-tpm"><span class="log-chip-lab">{{ tr('Ø TPM', 'Avg TPM') }}</span><b class="num log-chip-val">{{ summary.tpm|short }}</b></span>
 </section>
 
 <div class="tbl-card tbl logs-tbl" style="margin-top:12px"><table>
-<thead><tr><th>Zeit</th><th>Nutzer</th><th>Modell</th><th>Provider</th><th class="num">Tokens (In / Out)</th><th class="num">Tempo</th><th class="num">Timing</th><th class="num">Kosten</th><th>Status</th></tr></thead>
+<thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Abteilung', 'Department') if strict_cost_privacy else tr('Nutzer', 'User') }}</th><th>{{ tr('Modell', 'Model') }}</th><th>Provider</th><th class="num">Tokens (In / Out)</th><th class="num">{{ tr('Tempo', 'Speed') }}</th><th class="num">Timing</th><th class="num">{{ tr('Kosten', 'Spend') }}</th><th>Status</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr>
 <td class="small nw"><time data-localtime="{{ '%d'|format(r.ts) }}" data-fmt="datetime">{{ r.ts|ts }}</time></td>
+{% if strict_cost_privacy %}
+<td class="small"><span class="pill">{{ r.dept_name or tr('Ohne Abteilung', 'Unassigned') }}</span></td>
+{% else %}
 <td class="small"><span class="uinline" title="{{ r.email or '' }}"><span class="uavatar uav-{{ r._initial or 0 }}" aria-hidden="true">{{ (r.email or '?')[0]|upper }}</span><span class="ell uemail">{{ r.email or '–' }}</span></span></td>
+{% endif %}
 <td class="small"><span class="mpill">{{ alogo(r._author or r.model, 16) }}<span class="mono ell" title="{{ r.model }}">{{ r.model.split('/')[-1] if '/' in r.model else r.model }}</span></span></td>
 <td class="small"><div class="nw">{{ r.provider }}{% if r.route_why and r.route_why != 'price' %} <span class="pill rwp-{{ r.route_why }}">{{ {'cache': 'Cache-Treue', 'sort': 'Tempo', 'order': 'Reihenfolge', 'fallback': 'Fallback', 'limit': 'Limit', 'probe': 'Test'}.get(r.route_why, r.route_why) }}</span>{% endif %}</div>{% if r.api_format and '>' in r.api_format and r.api_format.split('>')[0] != r.api_format.split('>')[1] %}<div class="mut xs mono">{{ r.api_format }}</div>{% endif %}{% if r.route_note %}<div class="mut xs" style="max-width:220px;white-space:normal">{{ r.route_note }}</div>{% endif %}</td>
 <td class="num small"><div class="nw">{{ r.prompt_tokens|int }} / {{ r.completion_tokens|int }}</div>{% if r.cached_tokens or r.cache_write_tokens %}<div class="xs cache-arrow">{% if r.cached_tokens %}↓ {{ r.cached_tokens|int }}{% endif %}{% if r.cache_write_tokens %} ↑ {{ r.cache_write_tokens|int }}{% endif %}</div>{% endif %}</td>

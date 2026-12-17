@@ -504,6 +504,60 @@ pub fn sync() -> Value {
     res
 }
 
+/// Gemeinsame Einrichtung für CLI (`vertex-setup`) und Admin-UI (`POST /admin/providers/vertex`):
+/// Prüft das Service-Account-JSON, liest `project_id` (falls nicht explizit übergeben), legt die
+/// drei Vertex-Zugänge (`vertex[-region]`, `vertex-claude[-region]`, `vertex-meta[-region]`) an
+/// oder aktualisiert sie (Key verschlüsselt), setzt Region/Geo und synchronisiert den Katalog.
+pub fn setup_providers(
+    project_override: Option<&str>,
+    region: &str,
+    sa_raw: &str,
+    owner: Option<i64>,
+    actor_uid: Option<i64>,
+) -> Result<Value, String> {
+    if !is_sa(sa_raw) {
+        return Err("Ungültiges GCP Service-Account-JSON (erwartet type=service_account, client_email, private_key).".into());
+    }
+    let sa_val: Value = serde_json::from_str(sa_raw.trim()).map_err(|e| format!("JSON ungültig: {e}"))?;
+    let project = project_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| sa_val.get("project_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+        .ok_or_else(|| "Projekt-ID fehlt (weder im Feld noch als project_id im Service-Account-JSON).".to_string())?;
+    if !project.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || project.len() > 64 {
+        return Err("Projekt-ID enthält ungültige Zeichen.".into());
+    }
+    let region_owned = region.trim().to_ascii_lowercase();
+    let region = if region_owned.is_empty() { "global" } else { region_owned.as_str() };
+    if !region.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || region.len() > 32 {
+        return Err("Region enthält ungültige Zeichen.".into());
+    }
+    let sa_min = sa_val.to_string();
+    let enc = crate::security::encrypt(&sa_min);
+    let now = crate::core::now_ts();
+    let geo = crate::core::geo::geo_of_region(region);
+    let mut names = Vec::new();
+    for (name, label, ptype, base) in bases(project, region) {
+        if let Some(p) = db::q1("SELECT id FROM providers WHERE name=?", &[&name]) {
+            db::ex(
+                "UPDATE providers SET label=?, type=?, base_url=?, api_key_enc=?, owner_user_id=?, region=?, geo=?, enabled=1 WHERE id=?",
+                &[&label, &ptype, &base, &enc, &owner, &region, &geo, &p.i64("id")],
+            );
+        } else {
+            db::ex(
+                "INSERT INTO providers(name, label, type, base_url, api_key_enc, enabled, created_at, owner_user_id, region, geo) VALUES(?,?,?,?,?,1,?,?,?,?)",
+                &[&name, &label, &ptype, &base, &enc, &now, &owner, &region, &geo],
+            );
+        }
+        names.push(name);
+    }
+    db::audit("vertex_setup", json!({"project": project, "region": region, "owner_user_id": owner}), actor_uid);
+    let synced = sync();
+    crate::proxy::models::invalidate();
+    crate::pages::cache::invalidate();
+    Ok(json!({"project": project, "region": region, "geo": geo, "providers": names, "sync": synced}))
+}
+
 /// CLI `vertex-setup <projekt> [region=global|eu|us|<region>] [owner_user_id|-]`: Service-Account-JSON von stdin, legt die
 /// drei Zugänge der Einrichtung an bzw. aktualisiert sie (Key verschlüsselt, nie ausgegeben; Namen je Region
 /// s. `bases`, `region`/`geo` werden gesetzt). owner_user_id = privat (nur dieser Nutzer), `-` = für alle.
@@ -528,33 +582,19 @@ pub fn setup_cli(args: &[String]) -> i32 {
         eprintln!("stdin ist keine Service-Account-JSON");
         return 2;
     }
-    let sa_min = serde_json::from_str::<Value>(sa.trim()).map(|v| v.to_string()).unwrap_or_default();
     let cfg = crate::config::get();
     if let Err(e) = db::init(&cfg.db_path).and_then(|_| db::init_db().map_err(|e| e.to_string())) {
         eprintln!("DB: {e}");
         return 1;
     }
-    let enc = crate::security::encrypt(&sa_min);
-    let now = crate::core::now_ts();
-    let region_owned = region.trim().to_ascii_lowercase();
-    let region = if region_owned.is_empty() { "global" } else { region_owned.as_str() };
-    let geo = crate::core::geo::geo_of_region(region);
-    for (name, label, ptype, base) in bases(project, region) {
-        if let Some(p) = db::q1("SELECT id FROM providers WHERE name=?", &[&name]) {
-            db::ex(
-                "UPDATE providers SET label=?, type=?, base_url=?, api_key_enc=?, owner_user_id=?, region=?, geo=?, enabled=1 WHERE id=?",
-                &[&label, &ptype, &base, &enc, &owner, &region, &geo, &p.i64("id")],
-            );
-            println!("{name}: aktualisiert (id {})", p.i64("id"));
-        } else {
-            let id = db::ex(
-                "INSERT INTO providers(name, label, type, base_url, api_key_enc, enabled, created_at, owner_user_id, region, geo) VALUES(?,?,?,?,?,1,?,?,?,?)",
-                &[&name, &label, &ptype, &base, &enc, &now, &owner, &region, &geo],
-            );
-            println!("{name}: angelegt (id {id})");
+    match setup_providers(Some(project), region, &sa, owner, None) {
+        Ok(res) => {
+            println!("vertex eingerichtet: {res}");
+            0
+        }
+        Err(e) => {
+            eprintln!("Fehler: {e}");
+            1
         }
     }
-    db::audit("vertex_setup", json!({"project": project, "region": region, "owner_user_id": owner}), None);
-    println!("routen: {}", sync());
-    0
 }

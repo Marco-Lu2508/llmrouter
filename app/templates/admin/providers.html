@@ -8,8 +8,19 @@
 {% for p in rows %}
 <tr>
   <td><div class="prow-name">{{ alogo(p.name, 22) }}<div><b>{{ p.label or p.name }}</b>{% if p.owner_user_id %} <span class="pill">privat · nur du · ohne Abrechnung</span>{% endif %}{% if p.tie_prefer %} <span class="pill ok" title="Kostet gleich viel wie ein anderer Provider → dieser kommt zuerst">bevorzugt bei gleichem Preis</span>{% endif %}{% if p.pin_first %} <span class="pill ok" title="Kommt immer zuerst, egal wie billig andere sind – auch wenn ein Client ihn mit only/ignore/order ausschließt. Fällt er aus oder ist das Kontingent leer, übernehmen die anderen.">immer zuerst</span>{% endif %}<div class="small mut mono">{{ p.name }}</div></div></div></td>
-  <td><span class="pill {{ 'warn' if p.type == 'anthropic' else 'ok' if p.type in ('bedrock', 'kiro', 'openrouter', 'azure') else 'acc' }}">{{ 'Anthropic' if p.type == 'anthropic' else 'Bedrock' if p.type == 'bedrock' else 'Kiro' if p.type == 'kiro' else 'OpenRouter' if p.type == 'openrouter' else 'Azure/Foundry' if p.type == 'azure' else 'OpenAI' }}</span>
-    {% if p.type == 'azure' %}<div class="xs mut" style="margin-top:4px">{{ p.region or '?' }} · Geo {{ p.geo or 'unbekannt' }}</div>{% endif %}
+  <td>{% set is_vertex = 'aiplatform.googleapis.com' in (p.base_url or '') or p.name.startswith('vertex') %}
+    {% set is_aistudio = 'generativelanguage.googleapis.com' in (p.base_url or '') or p.name in ('google', 'google-ai-studio', 'aistudio') %}
+    <span class="pill {{ 'indigo' if is_aistudio else 'warn' if p.type == 'anthropic' and not is_vertex else 'ok' if p.type in ('bedrock', 'kiro', 'openrouter', 'azure') or is_vertex else 'acc' }}">
+      {%- if is_vertex -%}Vertex AI{% if p.type == 'anthropic' %} · Claude{% endif %}
+      {%- elif is_aistudio -%}AI Studio
+      {%- elif p.type == 'anthropic' -%}Anthropic
+      {%- elif p.type == 'bedrock' -%}Bedrock
+      {%- elif p.type == 'kiro' -%}Kiro
+      {%- elif p.type == 'openrouter' -%}OpenRouter
+      {%- elif p.type == 'azure' -%}Azure/Foundry
+      {%- else -%}OpenAI{%- endif -%}
+    </span>
+    {% if p.type == 'azure' or is_vertex %}<div class="xs mut" style="margin-top:4px">{{ p.region or 'global' }} · Geo {{ p.geo or 'global' }}</div>{% endif %}
     {% if p.batch_api in ('openai','anthropic') %}<div class="xs mut" style="margin-top:4px">Batch −{{ ((1 - (p.batch_factor or 1)) * 100)|round|int }} %</div>{% elif p.batch_api == 'local' %}<div class="xs mut" style="margin-top:4px">Batch lokal</div>{% endif %}</td>
   <td class="mono small"><span class="ell url" title="{{ p.base_url }}">{{ p.base_url|replace('https://', '') }}</span></td>
   <td class="mono small" style="white-space:nowrap">{{ p.key_hint or '– kein Key –' }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} Anbieter · {{ oi.models }} Modelle</div>{% else %}{{ p.nroutes }}{% endif %}</td>
@@ -191,6 +202,37 @@
   <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="private" value="1" id="pprivate"> privat – nur ich sehe und nutze den Provider, ohne Abrechnung, nicht in Statistiken</label>
   <div class="xs mut" id="orhint" style="margin:0 0 12px" hidden>OpenRouter: Key von openrouter.ai/keys (am besten mit Ausgabelimit am Key). {{ site }} legt jeden Anbieter dahinter (Baidu, Novita, Together …) als eigenen Provider an, nagelt jeden Request auf genau diesen Anbieter fest und rechnet OpenRouters Preis + 5,5 % Gebühr (aufgerundet). Anbieter, die du schon direkt hast, bleiben standardmäßig weg.</div>
   <div class="xs mut" id="kirohint" style="margin:0 0 12px" hidden>Kiro: API-Key (<code>ksk_…</code>) aus app.kiro.dev → API Keys (nur Pro, Pro+, Pro Max, Power). Base-URL = Region deines Kiro-Profils (<code>q.us-east-1</code> oder <code>q.eu-central-1</code>), {{ site }} probiert beim Speichern beide. Modelle heißen <code>kiro/&lt;modell&gt;</code>, damit normale Anfragen nie still Kiro-Credits verbrauchen. Kiro erlaubt die Nutzung nur in eigenen Kiro-Apps – Sperr-Risiko für den Account.</div>
-  <button class="btn pri" type="submit">Speichern &amp; Modelle holen →</button>
+  <button class="btn pri" type="submit">{{ tr('Speichern & Modelle holen →', 'Save & fetch models →') }}</button>
+</form>
+
+<h2 id="vertex-setup" style="margin-top:36px">{{ tr('Google Vertex AI einrichten (GCP Service-Account)', 'Set up Google Vertex AI (GCP Service Account)') }}</h2>
+<form method="post" action="/admin/providers/vertex" class="card pad">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="small mut" style="margin-top:0;line-height:1.5">
+    {{ tr('Google Vertex AI ist ein eigenständiger Cloud-Provider (aiplatform.googleapis.com mit GCP Service-Account, EU-Datenresidenz & Partnermodellen wie Claude und Meta) — komplett getrennt von Google AI Studio (API-Key über generativelanguage.googleapis.com oben). Beide können parallel betrieben werden.',
+          'Google Vertex AI is a separate cloud provider (aiplatform.googleapis.com with GCP Service Account, EU data residency & partner models like Claude and Meta) — completely separate from Google AI Studio (API key via generativelanguage.googleapis.com above). Both can run side by side.') }}
+  </p>
+  <div class="fields">
+    <div>
+      <label for="vx-reg">{{ tr('Region / Datenresidenz', 'Region / Data residency') }}</label>
+      <select id="vx-reg" name="region">
+        <option value="global">global (aiplatform.googleapis.com)</option>
+        <option value="eu">eu – EU Multi-Region (aiplatform.eu.rep.googleapis.com)</option>
+        <option value="us">us – US Multi-Region (aiplatform.us.rep.googleapis.com)</option>
+        <option value="europe-west3">europe-west3 (Frankfurt, EU)</option>
+        <option value="europe-west4">europe-west4 (Netherlands, EU)</option>
+        <option value="europe-west1">europe-west1 (Belgium, EU)</option>
+        <option value="us-central1">us-central1 (Iowa, US)</option>
+      </select>
+    </div>
+    <div>
+      <label for="vx-proj">{{ tr('GCP Projekt-ID (optional – wird sonst aus dem JSON gelesen)', 'GCP Project ID (optional – auto-read from JSON)') }}</label>
+      <input id="vx-proj" name="project" placeholder="my-gcp-project-123" autocomplete="off">
+    </div>
+  </div>
+  <label for="vx-sa" style="margin-top:10px">{{ tr('Service-Account-JSON (verschlüsselt gespeichert, nie wieder angezeigt)', 'Service Account JSON (stored encrypted, never shown again)') }}</label>
+  <textarea id="vx-sa" name="service_account_json" class="mono" rows="5" required placeholder='{"type": "service_account", "project_id": "...", "client_email": "...", "private_key": "..."}'></textarea>
+  <label class="chk" style="margin:10px 0 12px"><input type="checkbox" name="private" value="1"> {{ tr('privat – nur ich sehe und nutze diesen Vertex-Zugang (ohne Abrechnung)', 'private – only visible and usable by me (unbilled)') }}</label>
+  <button class="btn pri" type="submit">{{ tr('Google Vertex AI einrichten & Katalog synchronisieren', 'Set up Google Vertex AI & sync catalog') }}</button>
 </form>
 {% endblock %}

@@ -24,7 +24,7 @@ use crate::openrouter::dec::Dec;
 fn builtin_plan(name: &str) -> Option<(Option<&'static str>, &'static [&'static str])> {
     Some(match name {
         "openai" => (Some("openai"), &["openai"][..]),
-        "google" => (Some("google"), &["google-ai-studio"][..]),
+        "google" | "google-ai-studio" | "aistudio" => (Some("google"), &["google-ai-studio"][..]),
         "meta" => (Some("meta"), &["meta"][..]),
         "xiaomi" => (Some("xiaomi"), &["xiaomi"][..]),
         "qwen-tokenplan" => (None, &[][..]),

@@ -25,6 +25,18 @@ pub const SORTS: &[(&str, &str)] = &[
     ("context", "Kontext: hoch → niedrig"), ("max_out", "Max. Output: hoch → niedrig"),
     ("throughput", "Durchsatz: hoch → niedrig"), ("latency", "Latenz: niedrig → hoch"),
 ];
+pub const SORTS_EN: &[(&str, &str)] = &[
+    ("popular", "Popularity"), ("newest", "Newest"), ("eff_low", "Effective price: low → high"),
+    ("price_low", "List price: low → high"), ("price_high", "List price: high → low"), ("out_low", "Output price: low → high"),
+    ("intel", "Intelligence (AA index)"), ("value", "Efficiency: AA points per $ / task"),
+    ("value_eff", "Efficiency: AA points per $ effective"), ("task_cost", "Cost per task (AA)"),
+    ("context", "Context: high → low"), ("max_out", "Max output: high → low"),
+    ("throughput", "Throughput: high → low"), ("latency", "Latency: low → high"),
+];
+pub const PARAM_OPTS_EN: &[(&str, &str)] = &[
+    ("tools", "Tool calls"), ("reasoning", "Reasoning"), ("reasoning_effort", "Reasoning effort"), ("structured_outputs", "Structured outputs"),
+    ("response_format", "JSON mode"), ("web_search_options", "Web search"), ("logprobs", "Logprobs"), ("seed", "Seed"),
+];
 pub const PARAM_OPTS: &[(&str, &str)] = &[
     ("tools", "Tool-Calls"), ("reasoning", "Reasoning"), ("reasoning_effort", "Reasoning-Stufen"), ("structured_outputs", "Structured Outputs"),
     ("response_format", "JSON-Modus"), ("web_search_options", "Websuche"), ("logprobs", "Logprobs"), ("seed", "Seed"),
@@ -352,14 +364,27 @@ pub async fn models_page(req: ReqInfo) -> Response {
     put("free", Value::from(fl.free));
     put("authors", json_value(J::Array(authors.iter().map(|a| json!([a, cnt("author", a)])).collect())));
     put("providers", json_value(J::Array(providers.iter().map(|p| json!([p, cnt("providers", p)])).collect())));
+    let en = crate::ui::i18n::detect_lang(&req.headers) == "en";
+    let kinds_loc: Vec<J> = if en {
+        kinds.into_iter().map(|v| {
+            if let Some(a) = v.as_array() && a.len() == 3 {
+                let k = a[0].as_str().unwrap_or("");
+                let lbl = match k {
+                    "image" => "Image", "speech" => "Speech", "transcription" => "Transcription", "all" => "All",
+                    _ => a[1].as_str().unwrap_or(""),
+                };
+                json!([k, lbl, a[2]])
+            } else { v }
+        }).collect()
+    } else { kinds };
     put("tabs", json_value(J::Array(tabs)));
-    put("sorts", json_value(json!(SORTS)));
+    put("sorts", json_value(if en { json!(SORTS_EN) } else { json!(SORTS) }));
     put("ctx_steps", json_value(json!(CTX_STEPS)));
     put("active", Value::from(active as i64));
     put("total", Value::from(all_rows.len() as i64));
     put("visible_total", Value::from(rows.len() as i64));
     put("kind", Value::from(kind));
-    put("kinds", json_value(J::Array(kinds)));
+    put("kinds", json_value(J::Array(kinds_loc)));
     put("emax", json_value(json!(fl.emax)));
     put("omax", json_value(json!(fl.omax)));
     put("aa_min", json_value(json!(fl.aa_min)));
@@ -371,8 +396,12 @@ pub async fn models_page(req: ReqInfo) -> Response {
     put("age", Value::from(fl.age));
     put("keep", json_value(J::Array(keep.iter().map(|(k, v)| json!([k, v])).collect())));
     put("chips", json_value(J::Array(chips)));
-    put("presets", json_value(json!([["eff_low", "Günstigste", {}], ["intel", "Klügste", {}], ["value", "Effizienteste", {"pareto": "1"}], ["throughput", "Schnellste", {}], ["newest", "Neueste", {}]])));
-    put("param_opts", json_value(json!(PARAM_OPTS)));
+    put("presets", json_value(if en {
+        json!([["eff_low", "Cheapest", {}], ["intel", "Smartest", {}], ["value", "Most efficient", {"pareto": "1"}], ["throughput", "Fastest", {}], ["newest", "Newest", {}]])
+    } else {
+        json!([["eff_low", "Günstigste", {}], ["intel", "Klügste", {}], ["value", "Effizienteste", {"pareto": "1"}], ["throughput", "Schnellste", {}], ["newest", "Neueste", {}]])
+    }));
+    put("param_opts", json_value(if en { json!(PARAM_OPTS_EN) } else { json!(PARAM_OPTS) }));
     put("front", json_value(json!(front)));
     put("n_aa", Value::from(n_aa as i64));
     ui::render_v(&req, "models.html", u, sess, 200, c)

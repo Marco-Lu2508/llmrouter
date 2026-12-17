@@ -16,7 +16,6 @@ pub mod teams;
 
 use rusqlite::Connection;
 
-type Links = &'static [(&'static str, &'static str, &'static str)];
 type Migrations = &'static [(&'static str, &'static str, &'static str)];
 type Docs = &'static [(&'static str, &'static str, &'static str, &'static str)];
 
@@ -62,14 +61,26 @@ pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
 
 /// ext.admin_links() → (Label, URL, Icon)
 pub fn admin_links() -> Vec<(&'static str, &'static str, &'static str)> {
-    let l: [Links; 6] = [api_extra::ADMIN_LINKS, observe::ADMIN_LINKS, teams::ADMIN_LINKS, idp::ADMIN_LINKS, org::ADMIN_LINKS, gateway_extra::ADMIN_LINKS];
-    l.iter().flat_map(|x| x.iter().copied()).collect()
+    let mut out = Vec::new();
+    out.extend_from_slice(api_extra::ADMIN_LINKS);
+    out.extend_from_slice(observe::ADMIN_LINKS);
+    out.extend_from_slice(teams::ADMIN_LINKS);
+    out.extend_from_slice(idp::ADMIN_LINKS);
+    out.extend_from_slice(org::ADMIN_LINKS);
+    out.extend_from_slice(gateway_extra::ADMIN_LINKS);
+    out
 }
 
 /// ext.settings_links()
 pub fn settings_links() -> Vec<(&'static str, &'static str, &'static str)> {
-    let l: [Links; 6] = [api_extra::SETTINGS_LINKS, observe::SETTINGS_LINKS, teams::SETTINGS_LINKS, idp::SETTINGS_LINKS, org::SETTINGS_LINKS, gateway_extra::SETTINGS_LINKS];
-    l.iter().flat_map(|x| x.iter().copied()).collect()
+    let mut out = Vec::new();
+    out.extend_from_slice(api_extra::SETTINGS_LINKS);
+    out.extend_from_slice(observe::SETTINGS_LINKS);
+    out.extend_from_slice(teams::SETTINGS_LINKS);
+    out.extend_from_slice(idp::SETTINGS_LINKS);
+    out.extend_from_slice(org::SETTINGS_LINKS);
+    out.extend_from_slice(gateway_extra::SETTINGS_LINKS);
+    out
 }
 
 /// ext.docs() → (Template, Anker-ID, Titel, Icon)

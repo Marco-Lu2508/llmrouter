@@ -3,6 +3,17 @@
 {% block admincontent %}
 <form method="post" action="/admin/settings" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="org_mode_present" value="1">
+  <div class="org-mode-box" style="margin-bottom:18px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--muted)">
+    <label class="chk" style="margin:0;font-weight:600;font-size:14.5px">
+      <input type="checkbox" name="org_mode" value="1" {{ 'checked' if cfg.org_mode == '1' }}>
+      {{ tr('Organisationsmodus aktivieren (Abteilungen, SSO & strikter Kosten-Datenschutz)', 'Enable Organization Mode (departments, SSO & strict cost privacy)') }}
+    </label>
+    <p class="small mut" style="margin:8px 0 0 26px;line-height:1.5">
+      {{ tr('Aus (Standard): Schlanker Privat- oder Team-Betrieb ohne Enterprise-Menüs. An: Aktiviert Abteilungen, SSO/LDAP/SCIM und strikte Kosten-Trennung — jeder Nutzer sieht nur seine eigenen Kosten, Abteilungsleiter nur die Gesamtkosten ihrer Abteilung, Admins nur die Kosten pro Abteilung und die Gesamtkosten (keine Einzelpersonen-Kosten).',
+            'Off (default): Clean personal or small-team mode without enterprise menus. On: Enables departments, SSO/LDAP/SCIM, and strict cost isolation — users only see their own spend, department managers only see their department total, and admins only see per-department and total spend (never individual user spend).') }}
+    </p>
+  </div>
   <div class="fields">
     <div><label for="sn">Name</label><input id="sn" name="site_name" value="{{ cfg.site_name }}"></div>
     <div><label for="pu">Öffentliche URL</label><input id="pu" name="public_url" value="{{ cfg.public_url }}" placeholder="https://llm.example.org"></div>

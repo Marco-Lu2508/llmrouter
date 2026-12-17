@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/payments", get(payments::page))
         .route("/admin/payments/toggle", post(payments::toggle))
         .route("/admin/providers", get(providers::list).post(providers::save))
+        .route("/admin/providers/vertex", post(providers::vertex_setup))
         .route("/admin/providers/{pid}/openrouter", get(providers_ops::or_page).post(providers_ops::or_save))
         .route("/admin/providers/{pid}/openrouter/sync", post(providers_ops::or_sync))
         .route("/admin/providers/{pid}/toggle", post(providers_ops::toggle))

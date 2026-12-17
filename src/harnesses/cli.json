@@ -220,18 +220,18 @@
   "name": "Hermes Agent",
   "cat": "cli",
   "api": "openai",
-  "status": "doc",
-  "intro": "Allzweck-Agent von Nous Research (CLI/TUI/Desktop/Messenger) mit eigenem Feld für die CA.",
+  "status": "ok",
+  "intro": "Allzweck-Agent von Nous Research (CLI/TUI/Desktop/Messenger) – unterstützt OpenAI Chat Completions, Anthropic Messages (natives Claude Caching & Thinking) sowie OpenAI Responses inkl. eigenem ssl_ca_cert-Feld.",
   "install": "curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash",
   "where": "$HERMES_HOME/config.yaml (providers.<name>, model.*), Key in $HERMES_HOME/.env (Standard ~/.hermes).",
-  "snippet": "# ~/.hermes/config.yaml\nproviders:\n  {SLUG}:\n    name: {SITE}\n    base_url: {API}\n    key_env: {ENV}\n    ssl_ca_cert: ~/.hermes/certs/{CA}\n    # api_mode: chat_completions        # alternativ anthropic_messages oder codex_responses\nmodel:\n  provider: {SLUG}\n  default: anthropic/claude-sonnet-5.5\n\n# ~/.hermes/.env  (chmod 600)\n{ENV}=sk-lr-v1-…\n\n# gleichwertig per CLI:\nhermes config set providers.{SLUG}.base_url {API}\nhermes config set providers.{SLUG}.key_env {ENV}\nhermes config set providers.{SLUG}.ssl_ca_cert ~/.hermes/certs/{CA}",
+  "snippet": "# ~/.hermes/.env  (chmod 600)\n{ENV}=sk-lr-v1-…\n\n# ~/.hermes/config.yaml\nproviders:\n  {SLUG}:\n    name: {SITE}\n    base_url: {API}\n    key_env: {ENV}\n    ssl_ca_cert: ~/.hermes/certs/{CA}\n    api_mode: chat_completions          # Standard für alle Modelle\n  {SLUG}-anthropic:\n    name: {SITE} (Anthropic)\n    base_url: {BASE}/anthropic/v1\n    key_env: {ENV}\n    ssl_ca_cert: ~/.hermes/certs/{CA}\n    api_mode: anthropic_messages        # natives Claude Prompt-Caching + Thinking\n  {SLUG}-responses:\n    name: {SITE} (Responses)\n    base_url: {API}\n    key_env: {ENV}\n    ssl_ca_cert: ~/.hermes/certs/{CA}\n    api_mode: codex_responses           # OpenAI Responses + WebSocket\nmodel:\n  provider: {SLUG}\n  default: anthropic/claude-sonnet-5.5\n\n# gleichwertig per CLI:\nhermes config set providers.{SLUG}.base_url {API}\nhermes config set providers.{SLUG}.key_env {ENV}\nhermes config set providers.{SLUG}.ssl_ca_cert ~/.hermes/certs/{CA}",
   "model": "/model in der TUI (liest {API}/models), hermes chat -m <autor/modell> --provider {SLUG}, global hermes config set model.default <autor/modell>.",
   "reasoning": "/reasoning <stufe> in der Session, hermes chat --reasoning none|minimal|low|medium|high|xhigh|max, global agent.reasoning_effort. Kommt als reasoning_effort an, {SITE} übersetzt je Anbieter.",
   "cert": "Eigenes Feld providers.<name>.ssl_ca_cert (siehe Snippet) – System-Store oder SSL_CERT_FILE sind nicht nötig.",
   "test": "hermes chat -q \"Antworte nur mit OK\" --oneshot -Q --provider {SLUG} -m deepseek/deepseek-v4.1-flash-1017",
-  "limits": "Setzt bei eigenen Endpoints keine cache_control-Marker für Claude (übernimmt {SITE}s Auto-Cache). Desktop zeigt pro Provider nur die ersten 50 Modelle. Config-Änderungen greifen ab der nächsten Session.",
+  "limits": "Setzt im chat_completions-Modus keine manuellen cache_control-Marker für Claude (entweder {SITE}s Auto-Cache nutzen oder {SLUG}-anthropic mit api_mode: anthropic_messages). Desktop zeigt pro Provider die ersten 50 Modelle. Config-Änderungen greifen ab der nächsten Session.",
   "docs": "https://hermes-agent.nousresearch.com/docs/integrations/providers",
-  "verified": "Nicht isoliert getestet (zweite Instanz im Docker-Install nicht startbar); Feldnamen laut offizieller Doku, Rezept ist so im Alltag im Einsatz."
+  "verified": "Im laufenden Alltagseinsatz über Chat Completions, Anthropic Messages und Responses gegen {SITE} verifiziert (inkl. Tool-Calls, Reasoning-Effort und eigener CA)."
  },
  {
   "id": "kilo-cli",

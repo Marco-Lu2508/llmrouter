@@ -1,24 +1,24 @@
 {% extends "admin/_layout.html" %}
 {% from "_macros.html" import statuspill %}
-{% block atitle %}Analysen{% endblock %}
+{% block atitle %}{{ tr('Analysen', 'Analytics') }}{% endblock %}
 {% block admincontent %}
 <div class="pagehead">
   <div>
-    <p class="mut small" style="margin:0">Nutzung, Kosten und Gesundheit im Überblick</p>
+    <p class="mut small" style="margin:0">{{ tr('Nutzung, Kosten und Gesundheit im Überblick', 'Usage, spend, and reliability at a glance') }}</p>
   </div>
-  <nav class="seg seg-range" aria-label="Zeitraum">
+  <nav class="seg seg-range" aria-label="{{ tr('Zeitraum', 'Time range') }}">
     <a href="/admin?range=24h" class="{{ 'on' if range == '24h' }}">24h</a><a href="/admin?range=7d" class="{{ 'on' if range == '7d' }}">7d</a><a href="/admin?range=30d" class="{{ 'on' if range == '30d' }}">30d</a>
   </nav>
 </div>
 
-<section class="kpi-strip" aria-label="Kennzahlen">
+<section class="kpi-strip" aria-label="{{ tr('Kennzahlen', 'Metrics') }}">
   <div class="kpi-cell">
     <span class="kpi-badge kb-blue">{{ icon('activity','s14') }}</span>
-    <div class="kpi-main"><span class="kpi-lab">Requests</span><span class="kpi-val">{{ span.requests|int }}</span><span class="kpi-sub">im Zeitraum {{ range }}</span></div>
+    <div class="kpi-main"><span class="kpi-lab">Requests</span><span class="kpi-val">{{ span.requests|int }}</span><span class="kpi-sub">{{ tr('im Zeitraum', 'in last') }} {{ range }}</span></div>
   </div>
   <div class="kpi-cell">
     <span class="kpi-badge kb-green">{{ icon('dollar','s14') }}</span>
-    <div class="kpi-main"><span class="kpi-lab">Ausgaben</span><span class="kpi-val">{{ span.cost|cost }}</span><span class="kpi-sub">API-Preise, Erfolg</span></div>
+    <div class="kpi-main"><span class="kpi-lab">{{ tr('Ausgaben', 'Spend') }}</span><span class="kpi-val">{{ span.cost|cost }}</span><span class="kpi-sub">{{ tr('API-Preise, Erfolg', 'API prices, succeeded') }}</span></div>
   </div>
   <div class="kpi-cell">
     <span class="kpi-badge kb-teal">{{ icon('layers','s14') }}</span>
@@ -26,25 +26,25 @@
   </div>
   <div class="kpi-cell">
     <span class="kpi-badge kb-amber">{{ icon('gauge','s14') }}</span>
-    <div class="kpi-main"><span class="kpi-lab">Ø RPM</span><span class="kpi-val">{{ '%.2f'|format(span.rpm) if span.rpm < 10 else ('%.1f'|format(span.rpm) if span.rpm < 100 else '%.0f'|format(span.rpm)) }}</span><span class="kpi-sub">Requests pro Minute</span></div>
+    <div class="kpi-main"><span class="kpi-lab">{{ tr('Ø RPM', 'Avg RPM') }}</span><span class="kpi-val">{{ '%.2f'|format(span.rpm) if span.rpm < 10 else ('%.1f'|format(span.rpm) if span.rpm < 100 else '%.0f'|format(span.rpm)) }}</span><span class="kpi-sub">{{ tr('Requests pro Minute', 'Requests per minute') }}</span></div>
   </div>
   <div class="kpi-cell">
     <span class="kpi-badge kb-violet">{{ icon('zap','s14') }}</span>
-    <div class="kpi-main"><span class="kpi-lab">Ø TPM</span><span class="kpi-val">{{ span.tpm|short }}</span><span class="kpi-sub">Tokens pro Minute</span></div>
+    <div class="kpi-main"><span class="kpi-lab">{{ tr('Ø TPM', 'Avg TPM') }}</span><span class="kpi-val">{{ span.tpm|short }}</span><span class="kpi-sub">{{ tr('Tokens pro Minute', 'Tokens per minute') }}</span></div>
   </div>
 </section>
 
-<section class="card pad health-banner" aria-label="Performance-Gesundheit">
+<section class="card pad health-banner" aria-label="{{ tr('Performance-Gesundheit', 'Performance health') }}">
   <div class="health-row">
     {% set succ = span.success %}
-    <div class="health-item"><span class="small mut">Erfolgsrate ({{ range }})</span><b class="mono num {{ 'okc' if succ is not none and succ >= 0.99 else ('warnc' if succ is not none and succ >= 0.95 else ('badc' if succ is not none else '')) }}">{{ (succ * 100)|round(1) ~ ' %' if succ is not none else '–' }}</b></div>
-    <div class="health-item"><span class="small mut">Ø Latenz ({{ range }})</span><b class="mono num">{{ (span.latency_s * 1000)|round(0)|ms if span.latency_s is not none else '–' }}</b></div>
-    <div class="health-item"><span class="small mut">Ø Durchsatz ({{ range }})</span><b class="mono num">{{ span.tps|tps }}</b></div>
-    <div class="health-item"><span class="small mut">24h Fehler / Fallbacks</span><b class="mono num">{% if span.err24 or span.retry24 %}{{ span.err24 }} / {{ span.retry24 }}{% else %}–{% endif %}</b></div>
-    <div class="health-item health-note"><span class="small mut">Hinweis</span><span class="small">Fehler und Fallbacks der letzten 24 Stunden, siehe <a class="link" href="/admin/logs?errors=1">Logs</a>.</span></div>
+    <div class="health-item"><span class="small mut">{{ tr('Erfolgsrate', 'Success rate') }} ({{ range }})</span><b class="mono num {{ 'okc' if succ is not none and succ >= 0.99 else ('warnc' if succ is not none and succ >= 0.95 else ('badc' if succ is not none else '')) }}">{{ (succ * 100)|round(1) ~ ' %' if succ is not none else '–' }}</b></div>
+    <div class="health-item"><span class="small mut">{{ tr('Ø Latenz', 'Avg latency') }} ({{ range }})</span><b class="mono num">{{ (span.latency_s * 1000)|round(0)|ms if span.latency_s is not none else '–' }}</b></div>
+    <div class="health-item"><span class="small mut">{{ tr('Ø Durchsatz', 'Avg throughput') }} ({{ range }})</span><b class="mono num">{{ span.tps|tps }}</b></div>
+    <div class="health-item"><span class="small mut">{{ tr('24h Fehler / Fallbacks', '24h errors / fallbacks') }}</span><b class="mono num">{% if span.err24 or span.retry24 %}{{ span.err24 }} / {{ span.retry24 }}{% else %}–{% endif %}</b></div>
+    <div class="health-item health-note"><span class="small mut">{{ tr('Hinweis', 'Note') }}</span><span class="small">{{ tr('Fehler und Fallbacks der letzten 24 Stunden, siehe', 'Errors and fallbacks from the last 24 hours, see') }} <a class="link" href="/admin/logs?errors=1">{{ tr('Logs', 'Logs') }}</a>.</span></div>
   </div>
   {% if model_health %}
-  <div class="health-pills" aria-label="Gesundheit je Modell">
+  <div class="health-pills" aria-label="{{ tr('Gesundheit je Modell', 'Health per model') }}">
     {% for mh in model_health %}
     <span class="health-pill"><span class="dot {{ 'ok' if mh.uptime is none or mh.uptime >= 0.99 else ('warn' if mh.uptime >= 0.95 else 'bad') }}"></span><span class="mono ell">{{ mh.model }}</span><span class="num mut">{{ mh.uptime|pct }}</span></span>
     {% endfor %}
@@ -52,30 +52,30 @@
   {% endif %}
 </section>
 
-<section class="card pad cost-chart" aria-label="Kostenverteilung nach Modell">
+<section class="card pad cost-chart" aria-label="{{ tr('Kostenverteilung nach Modell', 'Cost distribution by model') }}">
   <div class="row between chart-head">
-    <div><b>Kostenverteilung nach Modell</b><div class="small mut">Gestapelter Verlauf der Tages- bzw. Stundenkosten</div></div>
-    <div class="seg seg-chart" role="group" aria-label="Darstellung">
-      <button type="button" data-chart-mode="bar" class="on">Balken</button><button type="button" data-chart-mode="area">Fläche</button>
+    <div><b>{{ tr('Kostenverteilung nach Modell', 'Cost distribution by model') }}</b><div class="small mut">{{ tr('Gestapelter Verlauf der Tages- bzw. Stundenkosten', 'Stacked daily or hourly spend by model') }}</div></div>
+    <div class="seg seg-chart" role="group" aria-label="{{ tr('Darstellung', 'Chart mode') }}">
+      <button type="button" data-chart-mode="bar" class="on">{{ tr('Balken', 'Bars') }}</button><button type="button" data-chart-mode="area">{{ tr('Fläche', 'Area') }}</button>
     </div>
   </div>
   <div class="chart-wrap">
-    <svg id="cost-chart-svg" class="chart-svg" role="img" aria-label="Kosten je Modell im Zeitraum"></svg>
-    <div class="chart-empty" id="cost-chart-empty" hidden>Keine Daten in diesem Zeitraum – sobald Requests laufen, erscheinen die Kosten hier je Modell.</div>
+    <svg id="cost-chart-svg" class="chart-svg" role="img" aria-label="{{ tr('Kosten je Modell im Zeitraum', 'Spend per model over time') }}"></svg>
+    <div class="chart-empty" id="cost-chart-empty" hidden>{{ tr('Keine Daten in diesem Zeitraum – sobald Requests laufen, erscheinen die Kosten hier je Modell.', 'No data in this time range yet — spend per model will appear once requests flow.') }}</div>
   </div>
   <div class="chart-legend" id="cost-chart-legend"></div>
 </section>
 
-<section class="card pad cost-chart" aria-label="Aufruf-Trend nach Modell">
+<section class="card pad cost-chart" aria-label="{{ tr('Aufruf-Trend nach Modell', 'Request trend by model') }}">
   <div class="row between chart-head">
-    <div><b>Aufruf-Trend nach Modell</b><div class="small mut">Verlauf der Requests je Modell</div></div>
-    <div class="seg seg-chart" role="group" aria-label="Ansicht">
-      <button type="button" data-trend-mode="trend" class="on">Trend</button><button type="button" data-trend-mode="rank">Rangliste</button>
+    <div><b>{{ tr('Aufruf-Trend nach Modell', 'Request trend by model') }}</b><div class="small mut">{{ tr('Verlauf der Requests je Modell', 'Requests per model over time') }}</div></div>
+    <div class="seg seg-chart" role="group" aria-label="{{ tr('Ansicht', 'View') }}">
+      <button type="button" data-trend-mode="trend" class="on">Trend</button><button type="button" data-trend-mode="rank">{{ tr('Rangliste', 'Ranking') }}</button>
     </div>
   </div>
   <div class="chart-wrap">
-    <svg id="trend-chart-svg" class="chart-svg" role="img" aria-label="Requests je Modell im Zeitraum"></svg>
-    <div class="chart-empty" id="trend-chart-empty" hidden>Keine Daten in diesem Zeitraum.</div>
+    <svg id="trend-chart-svg" class="chart-svg" role="img" aria-label="{{ tr('Requests je Modell im Zeitraum', 'Requests per model over time') }}"></svg>
+    <div class="chart-empty" id="trend-chart-empty" hidden>{{ tr('Keine Daten in diesem Zeitraum.', 'No data in this time range.') }}</div>
     <div id="trend-rank" class="trend-rank" hidden></div>
   </div>
 </section>
@@ -115,12 +115,19 @@
 </div>
 
 <div class="grid g3" style="margin-top:14px">
-  <div class="card pad"><div class="row between"><b>Offene Rechnungen</b><a class="link small" href="/admin/payments">alle →</a></div>
+  {% if strict_cost_privacy %}
+  <div class="card pad"><div class="row between"><b>{{ tr('Kosten nach Abteilung', 'Spend by department') }}</b><a class="link small" href="/org">{{ tr('alle →', 'all →') }}</a></div>
+    <p class="xs mut" style="margin:4px 0 8px">{{ tr('Organisationsmodus aktiv: nur Abteilungs- und Gesamtkosten (keine Einzelpersonen).', 'Organization mode active: per-department and total spend only (no individual user costs).') }}</p>
+    <table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
+    {% for r in dept_costs %}<tr><td>{% if r.id %}<a class="link" href="/org/d/{{ r.id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.cc %}<div class="xs mut mono">{{ r.cc }}</div>{% endif %}</td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}
+  <div class="card pad"><div class="row between"><b>{{ tr('Offene Rechnungen', 'Open invoices') }}</b><a class="link small" href="/admin/payments">{{ tr('alle →', 'all →') }}</a></div>
     <table><tbody>{% for o in unpaid %}<tr><td><a class="link" href="/admin/users/{{ o.u.id }}">{{ o.u.name or o.u.email }}</a><div class="xs mut">{{ o.month|month }}</div></td><td class="num">{{ o.bill.total|fee }}</td>
-      <td class="num"><form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ o.u.id }}"><input type="hidden" name="month" value="{{ o.month }}"><input type="hidden" name="back" value="/admin"><button class="btn pri sm" type="submit" data-confirm="{{ o.u.name or o.u.email }}: {{ o.month|month }} ({{ o.bill.total|fee }}) bezahlt?">Bezahlt</button></form></td></tr>
-    {% else %}<tr><td class="mut">Nichts offen ✓</td></tr>{% endfor %}</tbody></table></div>
-  <div class="card pad"><b>Top-Nutzer</b><table><thead><tr><th>Nutzer</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+      <td class="num"><form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ o.u.id }}"><input type="hidden" name="month" value="{{ o.month }}"><input type="hidden" name="back" value="/admin"><button class="btn pri sm" type="submit" data-confirm="{{ o.u.name or o.u.email }}: {{ o.month|month }} ({{ o.bill.total|fee }}) bezahlt?">{{ tr('Bezahlt', 'Paid') }}</button></form></td></tr>
+    {% else %}<tr><td class="mut">{{ tr('Nichts offen ✓', 'All settled ✓') }}</td></tr>{% endfor %}</tbody></table></div>
+  <div class="card pad"><b>{{ tr('Top-Nutzer', 'Top users') }}</b><table><thead><tr><th>{{ tr('Nutzer', 'User') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
     {% for r in top %}<tr><td><a class="link" href="/admin/users/{{ r.id }}">{{ r.name or r.email }}</a></td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
+  {% endif %}
   <div class="card pad"><b>Provider-Gesundheit (24 h)</b><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Provider</th><th class="num">Req</th><th class="num">Uptime</th><th class="num">tok/s</th></tr></thead><tbody>
     {% for h in health %}<tr><td><span class="dot {{ 'ok' if h.uptime is none or h.uptime > 0.95 else ('warn' if h.uptime > 0.8 else 'bad') }}"></span> {{ h.p.label or h.p.name }}</td><td class="num">{{ h.n }}</td><td class="num">{{ h.uptime|pct }}</td><td class="num">{{ h.tps|tps }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div></div>
 </div>

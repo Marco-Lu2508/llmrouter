@@ -78,11 +78,27 @@ pub async fn page(req: ReqInfo) -> Response {
     let received = db::q1("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE month=?", &[&pm])
         .map(|x| x.f64("s"))
         .unwrap_or(0.0);
-    let top = db::q(
-        "SELECT u.id, u.email, u.name, COUNT(x.id) n, COALESCE(SUM(x.cost),0) c, COALESCE(SUM(x.prompt_tokens+x.completion_tokens),0) t \
-         FROM usage x JOIN users u ON u.id=x.user_id WHERE x.month=? AND x.status<400 GROUP BY u.id ORDER BY c DESC, t DESC LIMIT 8",
-        &[&m],
-    );
+    let strict = crate::ext::org::strict_cost_privacy();
+    let top = if strict {
+        Vec::new()
+    } else {
+        db::q(
+            "SELECT u.id, u.email, u.name, COUNT(x.id) n, COALESCE(SUM(x.cost),0) c, COALESCE(SUM(x.prompt_tokens+completion_tokens),0) t \
+             FROM usage x JOIN users u ON u.id=x.user_id WHERE x.month=? AND x.status<400 GROUP BY u.id ORDER BY c DESC, t DESC LIMIT 8",
+            &[&m],
+        )
+    };
+    let dept_costs = if strict {
+        db::q(
+            "SELECT COALESCE(d.id,0) id, COALESCE(d.name,'Ohne Abteilung') name, COALESCE(d.cost_center,'') cc, \
+             COUNT(x.id) n, COALESCE(SUM(x.cost),0) c, COALESCE(SUM(x.prompt_tokens+completion_tokens),0) t \
+             FROM usage x LEFT JOIN departments d ON d.id=x.department_id WHERE x.month=? AND x.status<400 \
+             GROUP BY COALESCE(d.id,0) ORDER BY c DESC, t DESC LIMIT 12",
+            &[&m],
+        )
+    } else {
+        Vec::new()
+    };
     let tmodels = db::q(
         "SELECT model, COUNT(*) n, COALESCE(SUM(cost),0) c, COALESCE(SUM(prompt_tokens+completion_tokens),0) t \
          FROM usage WHERE month=? AND status<400 AND model!='manual' GROUP BY model ORDER BY t DESC LIMIT 8",
@@ -144,8 +160,9 @@ pub async fn page(req: ReqInfo) -> Response {
         ("acct", Value::Array(acct)),
         ("gaps", gaps),
         ("st", st),
-        ("unpaid", Value::Array(unpaid)),
+        ("unpaid", Value::Array(if strict { Vec::new() } else { unpaid })),
         ("top", Value::Array(top.into_iter().map(Value::Object).collect())),
+        ("dept_costs", Value::Array(dept_costs.into_iter().map(Value::Object).collect())),
         ("tmodels", Value::Array(tmodels.into_iter().map(Value::Object).collect())),
         ("series", Value::Array(core::live::daily_series(30, None).into_iter().map(Value::Object).collect())),
         ("health", Value::Array(health)),

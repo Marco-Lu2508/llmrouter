@@ -23,6 +23,9 @@ pub async fn user_page(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if !crate::ext::org::org_mode_enabled() {
+        return helpers::not_found(&req, &u, &s);
+    }
     let sc = scope(&u);
     let Some(target) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else {
         return helpers::not_found(&req, &u, &s);

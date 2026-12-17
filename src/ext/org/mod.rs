@@ -123,8 +123,33 @@ pub fn on_usage(kw: &Value) {
     budget::on_usage(kw);
 }
 
-/// Darf der Nutzer /org sehen? (Admin, Finanzen oder mindestens eine Abteilungsrolle) – für die Navigation.
+/// Organisationsmodus an oder aus?
+/// - Explizit gesetzt: `"1"` → an, `"0"` → aus.
+/// - Noch nicht gesetzt (`""`): Standard ist AUS (schlanker Privatbetrieb), außer die DB hat bereits
+///   Abteilungen oder Identitätsanbieter (Abwärtskompatibilität für bestehende Enterprise-Instanzen/Tests).
+pub fn org_mode_enabled() -> bool {
+    match db::get_setting("org_mode").trim() {
+        "1" => true,
+        "0" => false,
+        _ => db::q1("SELECT 1 x FROM departments LIMIT 1", &[]).is_some()
+            || db::q1("SELECT 1 x FROM idps LIMIT 1", &[]).is_some(),
+    }
+}
+
+/// Strikte Kosten-Isolation im Organisationsmodus (Betriebsrat/DSGVO):
+/// - Aktiv, sobald `org_mode == "1"` explizit eingeschaltet ist.
+/// - Jeder Nutzer sieht nur seine eigenen Kosten (/settings/credits, /settings/activity).
+/// - Abteilungsleiter sehen nur Gesamtkosten ihrer Abteilung (keine Einzelpersonen).
+/// - Admins & Finanzen sehen nur Kosten je Abteilung und Gesamtkosten (keine Einzelpersonen).
+pub fn strict_cost_privacy() -> bool {
+    db::get_setting("org_mode").trim() == "1"
+}
+
+/// Darf der Nutzer /org sehen? (Nur im Organisationsmodus; Admin, Finanzen oder Abteilungsrolle.)
 pub fn has_scope(user: &Row) -> bool {
+    if !org_mode_enabled() {
+        return false;
+    }
     if matches!(user.str("role"), "admin" | "finance") {
         return true;
     }

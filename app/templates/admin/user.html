@@ -8,6 +8,12 @@
   {% if ok %}<span class="pill ok">Zugang aktiv · {{ why }}</span>{% else %}<span class="pill bad">gesperrt · {{ why }}</span>{% endif %}
 </div>
 
+{% if hide_costs %}
+<div class="flash ok" style="margin-top:16px">
+  {{ tr('Organisationsmodus aktiv: Individuelle Verbrauchs- und Kostendaten dieses Nutzers sind ausgeblendet. Jeder Nutzer sieht nur seine eigenen Kosten; Abteilungs- und Gesamtkosten stehen unter Organisation.',
+        'Organization mode active: Individual spend and usage data for this user are hidden. Users only see their own spend; department and total spend are available under Organization.') }}
+</div>
+{% else %}
 <div class="grid g4" style="margin-top:16px">
   <div class="card stat"><div class="k">Requests {{ now_month|month }}</div><div class="v">{{ usage.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ usage.tokens|short }}</div><div class="small mut">{{ usage.input_plain|short }} in · {{ usage.cache_read|short }} Cache-Read · {{ usage.cache_write|short }} Cache-Write · {{ usage.completion|short }} out</div></div>
@@ -43,6 +49,7 @@
   {% else %}<button class="bcell open" type="submit" data-confirm="{{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?" title="Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>offen</span></button>{% endif %}
   </form>{% endif %}
 </td>{% endfor %}</tr></tbody></table></div>
+{% endif %}
 
 <h2>Einstellungen</h2>
 <form method="post" action="/admin/users/{{ x.id }}" class="card pad">
@@ -119,10 +126,12 @@
 <td class="num">{% if k.name != 'Playground' %}<form class="inline" method="post" action="/admin/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Sperren' if k.active else 'Entsperren' }}</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="mut">Keine Keys.</td></tr>{% endfor %}</tbody></table></div>
 
+{% if not hide_costs %}
 <div class="grid g2" style="margin-top:14px">
-<div class="tbl-card tbl"><div class="pad-s"><b>Verlauf</b></div><table><thead><tr><th>Monat</th><th class="num">Req</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+<div class="tbl-card tbl"><div class="pad-s"><b>{{ tr('Verlauf', 'History') }}</b></div><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Req</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
 {% for h in hist %}<tr><td>{{ h.month|month }}</td><td class="num">{{ h.n|int }}</td><td class="num">{{ h.t|short }}</td><td class="num">{{ h.c|cost }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
-<div class="tbl-card tbl"><div class="pad-s"><b>Letzte Requests</b></div><table><thead><tr><th>Zeit</th><th>Modell</th><th class="num">tok/s</th><th>Status</th></tr></thead><tbody>
+<div class="tbl-card tbl"><div class="pad-s"><b>{{ tr('Letzte Requests', 'Recent requests') }}</b></div><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Modell', 'Model') }}</th><th class="num">tok/s</th><th>Status</th></tr></thead><tbody>
 {% for r in recent %}<tr><td class="small">{{ r.ts|ts }}</td><td class="mono small">{{ r.model }}</td><td class="num">{{ r.tps|tps }}</td><td>{{ statuspill(r.status) }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
 </div>
+{% endif %}
 {% endblock %}

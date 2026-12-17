@@ -63,10 +63,12 @@ pub async fn test_pages_csp_links_and_docs(env: &Env) {
     if keys.status == 200 {
         assert!(keys.text.contains("href=\"/settings/teams\""));
     }
+    llmrouter::db::set_setting("org_mode", "1");
     let adm = c.get("/admin").await;
     if adm.status == 200 {
         assert!(adm.text.contains("href=\"/admin/teams\"") && adm.text.contains("href=\"/admin/idp\""));
     }
+    llmrouter::db::set_setting("org_mode", "");
 }
 
 pub async fn test_docs_section(env: &Env) {

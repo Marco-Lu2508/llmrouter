@@ -110,6 +110,7 @@ pub fn app(state: AppState) -> Router {
     r = r.merge(pages::router());
     r = r.route("/health", get(web::health));
     r = r.route("/ca.crt", get(web::ca_cert));
+    r = r.route("/lang/{code}", get(ui::i18n::set_lang));
     r = r.fallback(web::not_found);
     // innen → außen; PathFix zuletzt = äußerste Schicht
     let inner = r

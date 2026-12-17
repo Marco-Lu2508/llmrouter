@@ -27,8 +27,8 @@ pub static OR_ALIASES: &[(&str, &str)] = &[
 
 pub static ALIASES: &[(&str, &str)] = &[
     ("openai", "openai"), ("anthropic", "anthropic"), ("claude", "claude"),
-    ("google", "gemini"), ("gemini", "gemini"), ("google-ai-studio", "gemini"),
-    ("vertex", "vertexai"), ("google-vertex", "vertexai"), ("deepseek", "deepseek"),
+    ("google", "gemini"), ("gemini", "gemini"), ("google-ai-studio", "gemini"), ("aistudio", "gemini"), ("google-aistudio", "gemini"),
+    ("vertex", "vertexai"), ("google-vertex", "vertexai"), ("vertex-ai", "vertexai"), ("deepseek", "deepseek"),
     ("meta-llama", "meta"), ("meta", "meta"), ("llama", "meta"),
     ("mistralai", "mistral"), ("mistral", "mistral"), ("x-ai", "xai"),
     ("xai", "xai"), ("grok", "grok"), ("qwen", "qwen"),

@@ -36,13 +36,18 @@ pub async fn page(req: ReqInfo) -> Response {
         Err(e) => return e,
     };
     let keys = [
-        "site_name", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
+        "site_name", "org_mode", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
         "public_url", "route_cache_rate", "vat_pct", "vat_from", "max_parallel", "response_cache", "rcache_embed_model",
         "default_required_geo", "keys_self_service", "max_keys_per_user", "geo_hosts",
     ];
     let mut cfg = serde_json::Map::new();
     for k in keys {
-        cfg.insert(k.to_string(), json!(db::get_setting(k)));
+        let v = if k == "org_mode" {
+            if crate::ext::org::org_mode_enabled() { "1".to_string() } else { "0".to_string() }
+        } else {
+            db::get_setting(k)
+        };
+        cfg.insert(k.to_string(), json!(v));
     }
     let last = db::get_setting("aa_last_fetch").parse::<f64>().ok().filter(|v| *v != 0.0);
     let result: Value = serde_json::from_str(&db::get_setting("aa_last_result")).unwrap_or_else(|_| json!({}));
@@ -71,6 +76,11 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     let site = fstr(&f, "site_name");
     let site = if site.is_empty() { crate::brand::DEFAULT_NAME.to_string() } else { site };
     db::set_setting("site_name", &site.trim().chars().take(40).collect::<String>());
+    // Organisationsmodus nur ändern, wenn das Formular das Feld (über Hidden-Marker) mitgeschickt hat
+    if fget(&f, "org_mode_present").is_some() || fget(&f, "org_mode").is_some() {
+        let on = fget(&f, "org_mode").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"));
+        db::set_setting("org_mode", if on { "1" } else { "0" });
+    }
     db::set_setting("registration_open", if fget(&f, "registration_open").is_some_and(|v| !v.is_empty()) { "1" } else { "0" });
     db::set_setting("login_required", if fget(&f, "login_required").is_some_and(|v| !v.is_empty()) { "1" } else { "0" });
     // grace_days: nur Ziffern, auf 0..28 begrenzt; sonst unverändert (Python: `pass` bei ValueError)

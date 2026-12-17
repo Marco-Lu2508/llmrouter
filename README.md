@@ -21,14 +21,31 @@ file. One API key for every provider, real cost accounting, budgets, a modern bi
 web console, and optional enterprise identity (OIDC SSO, LDAP/Active Directory, SCIM, departments
 with scoped cost views).
 
-| Area | Personal mode (default) | Optional Enterprise |
+| Area | Personal mode (default, `org_mode = 0`) | Organization mode (`org_mode = 1`, toggleable) |
 |---|---|---|
-| Deployment | Single endpoint, single SQLite file, one binary | Same binary, plus optional multi-host setup |
-| APIs | OpenAI (Chat, Responses HTTP + WebSocket), Anthropic | Same APIs, plus SSO/LDAP/SCIM identity |
-| Providers | Multi-key pooling, weighted load balancing, 1-click health test | Same providers, plus per-department model rules |
-| Security | TOTP 2FA + backup codes, session management, key IP allowlists | Group role mapping, audit & privacy mode |
-| Billing | Real cost accounting, limits, redemption codes | Department budgets, cost centers, CSV export |
-| Data residency | Not required | Optional EU-only mandates and `eu.`/`global.` geo hosts |
+| Deployment | Single endpoint, single SQLite file, one binary | Same binary, plus optional multi-host EU/global setup |
+| APIs | OpenAI (Chat, Responses HTTP + WebSocket), Anthropic | Same APIs, plus OIDC/LDAP/SCIM identity |
+| Providers | OpenAI, Anthropic, **Google AI Studio**, **Google Vertex AI**, Bedrock, Azure/Foundry, OpenRouter, multi-key pooling, weighted LB, 1-click test | Same providers, plus per-department model & geo rules |
+| Cost privacy | Users see own spend; admin sees full overview | **Strict isolation:** users see own spend; department heads see **only their department total**; admins see **only per-department & total spend** (never individual user spend) |
+| Security | TOTP 2FA + backup codes, active sessions, key IP allowlists | Group/OU role mapping, audit log, anonymized logs/CSV |
+| Web console | Full-bleed L-frame shell, true server-side `EN`/`DE`, light & dark, `⌘K` | Adds Organization & SSO views when toggled on |
+
+### Connecting Hermes Agent
+
+LLM Router works out of the box with [Hermes Agent](https://hermes-agent.nousresearch.com/docs) over OpenAI Chat Completions, Anthropic Messages, or OpenAI Responses (including custom CA via `ssl_ca_cert`):
+
+```yaml
+# ~/.hermes/config.yaml  (put LLMROUTER_API_KEY=sk-lr-v1-... in ~/.hermes/.env)
+providers:
+  llmrouter:
+    name: LLM Router
+    base_url: https://llm.example.org/api/v1
+    key_env: LLMROUTER_API_KEY
+    api_mode: chat_completions          # or anthropic_messages (/anthropic/v1) / codex_responses
+model:
+  provider: llmrouter
+  default: anthropic/claude-sonnet-5.5
+```
 
 ## Quick Start
 
@@ -36,7 +53,7 @@ with scoped cost views).
 
 Prebuilt image from the GitHub Container Registry (built by
 [`.github/workflows/docker.yml`](.github/workflows/docker.yml)):
-`ghcr.io/marco-lu2508/llmrouter:latest` (or a pinned version such as `:2.1.0`).
+`ghcr.io/marco-lu2508/llmrouter:latest` (or a pinned version such as `:2.3.0`).
 
 ```bash
 mkdir llmrouter && cd llmrouter

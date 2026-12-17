@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,85 +8,170 @@
 <link rel="preload" href="/static/fonts/plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('app.css') }}">
 <link rel="stylesheet" href="{{ asset('refine.css') }}">
-<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0c111a" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='%230b7a84'/><path d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>">
+<meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='%232563eb'/><path d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>">
 <script src="{{ asset('theme.js') }}"></script>
 <script src="{{ asset('i18n.js') }}" defer></script>
 <script src="{{ asset('app.js') }}" defer></script>
 <script src="{{ asset('pages.js') }}" defer></script>
 </head>
-<body>
-<a class="sr" href="#main">Zum Inhalt springen</a>
+{% set show_shell = me and not path.startswith('/login') and not path.startswith('/signup') %}
+<body class="{{ 'has-shell' if show_shell else 'pub-shell' }}">
+<a class="sr" href="#main">{{ tr('Zum Inhalt springen', 'Skip to content') }}</a>
 <header class="top">
   <div class="in">
-    <a class="logo" href="/" aria-label="{{ site }} Startseite">
-      {% include "_logo.html" %}
-      <span class="wm">{{ site }}</span>
-    </a>
+    <div class="top-left">
+      {% if show_shell %}
+      <button type="button" class="sb-toggle" id="sb-toggle" aria-label="{{ tr('Seitenleiste ein-/ausblenden', 'Toggle sidebar') }}" aria-expanded="true">{{ icon('panel','s16') }}</button>
+      {% endif %}
+      <a class="logo" href="/" aria-label="{{ site }} {{ tr('Startseite', 'Home') }}">
+        {% include "_logo.html" %}
+        <span class="wm">{{ site }}</span>
+        {% if org_mode %}<span class="mode-badge">Org</span>{% endif %}
+      </a>
+      {% if not show_shell %}
+      <nav class="pub-nav" aria-label="{{ tr('Hauptnavigation', 'Primary navigation') }}">
+        <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">{{ tr('Modelle', 'Models') }}</a>
+        <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}">Rankings</a>
+        <a href="/docs" class="{{ 'on' if path.startswith('/docs') }}">{{ tr('Doku', 'Docs') }}</a>
+      </nav>
+      {% endif %}
+    </div>
+
     <div class="hsearch" role="search">
       {{ icon('search','s14') }}
-      <label class="sr" for="gsearch">Modelle suchen</label>
-      <input id="gsearch" placeholder="Suchen" autocomplete="off">
+      <label class="sr" for="gsearch">{{ tr('Modelle suchen', 'Search models') }}</label>
+      <input id="gsearch" placeholder="{{ tr('Modelle & Seiten suchen…', 'Search models & pages…') }}" autocomplete="off">
       <span class="kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
       <div class="hsugg" id="hsugg" role="listbox"></div>
     </div>
-    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" aria-label="Suche und Schnellnavigation">
+
+    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" aria-label="{{ tr('Suche und Schnellnavigation', 'Search and quick navigation') }}">
       <div class="cmdk-box">
-        <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="Modelle und Seiten suchen…" autocomplete="off" aria-label="Suche"><kbd class="kbd-mini">esc</kbd></div>
+        <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="{{ tr('Modelle und Seiten suchen…', 'Search models and pages…') }}" autocomplete="off" aria-label="{{ tr('Suche', 'Search') }}"><kbd class="kbd-mini">esc</kbd></div>
         <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
-        <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigieren</span><span><kbd>Enter</kbd> öffnen</span><span><kbd>esc</kbd> schließen</span></div>
+        <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> {{ tr('navigieren', 'navigate') }}</span><span><kbd>Enter</kbd> {{ tr('öffnen', 'open') }}</span><span><kbd>esc</kbd> {{ tr('schließen', 'close') }}</span></div>
       </div>
     </div>
-    <nav class="main" aria-label="Hauptnavigation">
-      <button type="button" class="lang-toggle" data-lang-toggle aria-label="Language: English">DE</button>
-      <a href="/models" class="keep {{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">Modelle</a>
-      <a href="/rankings" class="hm {{ 'on' if path.startswith('/rankings') }}">Rankings</a>
-      <a href="/chat" class="keep {{ 'on' if path.startswith('/chat') }}">Chat</a>
-      <a href="/playground" class="hm {{ 'on' if path.startswith('/playground') }}">Playground</a>
-      <a href="/docs" class="hm {{ 'on' if path.startswith('/docs') }}">Doku</a>
+
+    <nav class="main top-right" aria-label="{{ tr('Werkzeuge & Account', 'Utilities & account') }}">
+      <a class="lang-toggle" data-lang-toggle href="/lang/{{ 'de' if is_en else 'en' }}?next={{ path|urlencode }}" title="{{ tr('Switch to English', 'Auf Deutsch wechseln') }}" aria-label="{{ tr('Switch to English', 'Auf Deutsch wechseln') }}">{{ 'EN' if is_en else 'DE' }}</a>
+      <button type="button" class="top-icon-btn" data-theme-toggle title="{{ tr('Hell / Dunkel umschalten', 'Toggle light / dark theme') }}" aria-label="{{ tr('Hell / Dunkel', 'Light / Dark') }}">{{ icon('moon','s16') }}</button>
       {% if me %}
-      <a href="/settings/keys" class="hm {{ 'on' if path.startswith('/settings/keys') }}">Keys</a>
-      {% if org_nav %}<a href="/org" class="hm {{ 'on' if path.startswith('/org') }}">Organisation</a>{% endif %}
-      {% if me.role == 'admin' %}<a href="/admin" class="hm {{ 'on' if path.startswith('/admin') }}">Admin</a>{% endif %}
-      <div class="menu" style="margin-left:6px">
-        <button class="avatar" data-menu aria-label="Account-Menü" aria-haspopup="true">{{ (me.name or me.email)[:1]|upper }}</button>
+      <div class="menu">
+        <button class="avatar-pill" data-menu aria-label="{{ tr('Account-Menü', 'Account menu') }}" aria-haspopup="true">
+          <span class="avatar">{{ (me.name or me.email)[:1]|upper }}</span>
+          <span class="avatar-name hm">{{ me.name or me.email.split('@')[0] }}</span>
+        </button>
         <div class="dd" role="menu">
-          <div class="hd">{{ me.email }}{% if me.role == 'admin' %} · Admin{% elif me.role == 'finance' %} · Finanzen{% endif %}</div>
+          <div class="hd">{{ me.email }}{% if me.role == 'admin' %} · Admin{% elif me.role == 'finance' %} · {{ tr('Finanzen', 'Finance') }}{% endif %}</div>
           {% set _ok = access_state(me) %}
           <a class="credit" href="/settings/credits" style="display:block">
-            <div class="row between"><span class="small fg2">{{ now_month|month }}</span>{% if _ok[0] %}<span class="pill ok">aktiv</span>{% else %}<span class="pill bad">gesperrt</span>{% endif %}</div>
-            <div style="font-weight:600;font-size:16px;margin-top:2px">{{ month_usage(me.id).cost|usd }} <span class="small mut" style="font-weight:450">verbraucht</span></div>
+            <div class="row between"><span class="small fg2">{{ now_month|month }}</span>{% if _ok[0] %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
+            <div style="font-weight:600;font-size:16px;margin-top:2px">{{ month_usage(me.id).cost|usd }} <span class="small mut" style="font-weight:450">{{ tr('verbraucht', 'spent') }}</span></div>
           </a>
-          <a href="/settings/credits">{{ icon('credit') }} Credits</a>
-          <a href="/settings/activity">{{ icon('activity') }} Aktivität</a>
-          <a href="/settings/keys">{{ icon('key') }} Keys</a>
-          <a href="/settings/account">{{ icon('settings') }} Einstellungen</a>
-          {% if org_nav %}<a href="/org">{{ icon('building') }} Organisation</a>{% endif %}
+          <a href="/settings/credits">{{ icon('credit') }} {{ tr('Credits & Abrechnung', 'Credits & billing') }}</a>
+          <a href="/settings/activity">{{ icon('activity') }} {{ tr('Meine Aktivität', 'My activity') }}</a>
+          <a href="/settings/keys">{{ icon('key') }} API-Keys</a>
+          <a href="/settings/account">{{ icon('settings') }} {{ tr('Account & Sicherheit', 'Account & security') }}</a>
+          {% if org_nav %}<a href="/org">{{ icon('building') }} {{ tr('Organisation', 'Organization') }}</a>{% endif %}
           {% if me.role == 'admin' %}<a href="/admin">{{ icon('shield') }} Admin</a>{% endif %}
           <hr>
-          <button type="button" data-theme-toggle>{{ icon('moon') }} Hell / Dunkel</button>
-          <form method="post" action="/logout"><button type="submit">{{ icon('logout') }} Abmelden</button></form>
+          <button type="button" data-theme-toggle>{{ icon('moon') }} {{ tr('Hell / Dunkel', 'Light / Dark') }}</button>
+          <form method="post" action="/logout"><button type="submit">{{ icon('logout') }} {{ tr('Abmelden', 'Sign out') }}</button></form>
         </div>
       </div>
       {% else %}
-      {% if not path.startswith('/login') %}<a class="btn" href="/login" style="margin-left:6px;color:var(--fg)">Anmelden</a>{% endif %}
-      {% if not path.startswith('/signup') %}<a class="btn pri" href="/signup" style="margin-left:6px">Registrieren</a>{% endif %}
+      {% if not path.startswith('/login') %}<a class="btn sm" href="/login">{{ tr('Anmelden', 'Sign in') }}</a>{% endif %}
+      {% if not path.startswith('/signup') %}<a class="btn pri sm" href="/signup">{{ tr('Registrieren', 'Sign up') }}</a>{% endif %}
       {% endif %}
     </nav>
   </div>
 </header>
+
+{% if show_shell %}
+<div class="sb-backdrop" id="sb-backdrop" hidden></div>
+<div class="app-shell" id="app-shell">
+  <aside class="app-sb" id="app-sb" aria-label="{{ tr('Hauptmenü', 'Main navigation') }}">
+    <div class="sb-scroll">
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Chat & Test', 'Chat & Test') }}</div>
+        <a href="/chat" class="{{ 'on' if path.startswith('/chat') }}" title="Chat">{{ icon('chat','s16') }}<span>Chat</span></a>
+        <a href="/playground" class="{{ 'on' if path.startswith('/playground') }}" title="Playground">{{ icon('flask','s16') }}<span>Playground</span></a>
+      </div>
+
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Konsole', 'Console') }}</div>
+        <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}" title="{{ tr('Modelle', 'Model Square') }}">{{ icon('grid','s16') }}<span>{{ tr('Modelle', 'Model Square') }}</span></a>
+        <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}" title="Rankings">{{ icon('trophy','s16') }}<span>Rankings</span></a>
+        <a href="/settings/keys" class="{{ 'on' if path.startswith('/settings/keys') }}" title="{{ tr('API-Keys', 'API Keys') }}">{{ icon('key','s16') }}<span>{{ tr('API-Keys', 'API Keys') }}</span></a>
+        <a href="/settings/activity" class="{{ 'on' if path.startswith('/settings/activity') }}" title="{{ tr('Aktivität', 'Activity') }}">{{ icon('activity','s16') }}<span>{{ tr('Aktivität', 'Activity') }}</span></a>
+        <a href="/settings/batches" class="{{ 'on' if path.startswith('/settings/batches') }}" title="Batches">{{ icon('blocks','s16') }}<span>Batches</span></a>
+        <a href="/settings/presets" class="{{ 'on' if path.startswith('/settings/presets') }}" title="Presets">{{ icon('sort','s16') }}<span>Presets</span></a>
+      </div>
+
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Persönlich', 'Personal') }}</div>
+        <a href="/settings/credits" class="{{ 'on' if path.startswith('/settings/credits') }}" title="{{ tr('Credits', 'Credits') }}">{{ icon('credit','s16') }}<span>{{ tr('Credits', 'Credits') }}</span></a>
+        <a href="/settings/account" class="{{ 'on' if path.startswith('/settings/account') }}" title="{{ tr('Account & 2FA', 'Account & 2FA') }}">{{ icon('user','s16') }}<span>{{ tr('Account & 2FA', 'Account & 2FA') }}</span></a>
+        {% for lbl, url, ic in ext_links('settings') %}
+        <a href="{{ url }}" class="{{ 'on' if path.startswith(url) }}" title="{{ lbl }}">{{ icon(ic or 'blocks','s16') }}<span>{{ tr('MCP-Server', 'MCP Servers') if lbl == 'MCP-Server' else lbl }}</span></a>
+        {% endfor %}
+      </div>
+
+      {% if org_nav %}
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Organisation', 'Organization') }}</div>
+        <a href="/org" class="{{ 'on' if path.startswith('/org') }}" title="{{ tr('Abteilungen & Kosten', 'Departments & Spend') }}">{{ icon('building','s16') }}<span>{{ tr('Abteilungen & Kosten', 'Departments & Spend') }}</span></a>
+      </div>
+      {% endif %}
+
+      {% if me.role == 'admin' %}
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Administration', 'Administration') }}</div>
+        <a href="/admin" class="{{ 'on' if path == '/admin' }}" title="{{ tr('Analysen', 'Analytics') }}">{{ icon('trend','s16') }}<span>{{ tr('Analysen', 'Analytics') }}</span></a>
+        <a href="/admin/providers" class="{{ 'on' if path.startswith('/admin/providers') }}" title="{{ tr('Provider', 'Providers') }}">{{ icon('server','s16') }}<span>{{ tr('Provider', 'Providers') }}</span></a>
+        <a href="/admin/models" class="{{ 'on' if path.startswith('/admin/models') }}" title="{{ tr('Modelle & Routen', 'Models & Routes') }}">{{ icon('layers','s16') }}<span>{{ tr('Modelle & Routen', 'Models & Routes') }}</span></a>
+        <a href="/admin/logs" class="{{ 'on' if path.startswith('/admin/logs') }}" title="{{ tr('Request-Logs', 'Usage Logs') }}">{{ icon('list','s16') }}<span>{{ tr('Request-Logs', 'Usage Logs') }}</span></a>
+        <a href="/admin/users" class="{{ 'on' if path.startswith('/admin/users') }}" title="{{ tr('Nutzer', 'Users') }}">{{ icon('users','s16') }}<span>{{ tr('Nutzer', 'Users') }}</span></a>
+        <a href="/admin/payments" class="{{ 'on' if path.startswith('/admin/payments') }}" title="{{ tr('Abrechnung & Codes', 'Billing & Codes') }}">{{ icon('credit','s16') }}<span>{{ tr('Abrechnung & Codes', 'Billing & Codes') }}</span></a>
+        {% for lbl, url, ic in ext_links('admin') %}
+        {% if org_mode or url not in ('/admin/teams', '/admin/idp', '/admin/org') %}
+        <a href="{{ url }}" class="{{ 'on' if path.startswith(url) }}" title="{{ lbl }}">{{ icon(ic or 'blocks','s16') }}<span>{{ lbl }}</span></a>
+        {% endif %}
+        {% endfor %}
+        <a href="/admin/settings" class="{{ 'on' if path.startswith('/admin/settings') }}" title="{{ tr('Einstellungen', 'Settings') }}">{{ icon('settings','s16') }}<span>{{ tr('Einstellungen', 'Settings') }}</span></a>
+        <a href="/docs/admin" class="{{ 'on' if path.startswith('/docs/admin') }}" title="{{ tr('Admin-Doku', 'Admin Docs') }}">{{ icon('book','s16') }}<span>{{ tr('Admin-Doku', 'Admin Docs') }}</span></a>
+      </div>
+      {% endif %}
+
+      <div class="sb-sec">
+        <div class="sb-grp">{{ tr('Dokumentation', 'Documentation') }}</div>
+        <a href="/docs" class="{{ 'on' if path == '/docs' }}" title="{{ tr('API & Leitfaden', 'API & Guide') }}">{{ icon('code','s16') }}<span>{{ tr('API & Leitfaden', 'API & Guide') }}</span></a>
+        <a href="/docs/clients" class="{{ 'on' if path.startswith('/docs/clients') }}" title="{{ tr('Client-Integrationen', 'Client Integrations') }}">{{ icon('terminal','s16') }}<span>{{ tr('Client-Integrationen', 'Client Integrations') }}</span></a>
+      </div>
+    </div>
+  </aside>
+  <div class="app-stage">
+{% endif %}
 {% block body %}
-<main id="main" class="page {% block pageclass %}{% endblock %}">
+<main id="main" class="page {% if show_shell %}app-main{% endif %} {% block pageclass %}{% endblock %}">
   {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
   {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
+{% if not show_shell %}
 <footer class="foot"><div class="in">
-  <span class="row" style="gap:10px">{% include "_logo.html" %}<span>{{ site }}, privat betrieben im eigenen Netz</span></span>
-  <span class="row wrap" style="gap:18px"><a href="/models">Modelle</a><a href="/rankings">Rankings</a><a href="/docs">Doku</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle>{{ icon('moon','s14') }} Hell/Dunkel</button></span>
+  <span class="row" style="gap:10px">{% include "_logo.html" %}<span>{{ site }} · {{ tr('Selbst gehostetes KI-Gateway', 'Self-hosted AI Gateway') }}</span></span>
+  <span class="row wrap" style="gap:18px"><a href="/models">{{ tr('Modelle', 'Models') }}</a><a href="/rankings">Rankings</a><a href="/docs">{{ tr('Doku', 'Docs') }}</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle>{{ icon('moon','s14') }} {{ tr('Hell/Dunkel', 'Light/Dark') }}</button></span>
 </div></footer>
+{% endif %}
 {% endblock %}
-<button class="totop" aria-label="Nach oben">↑</button>
+{% if show_shell %}
+  </div>
+</div>
+{% endif %}
+<button class="totop" aria-label="{{ tr('Nach oben', 'Back to top') }}">↑</button>
 </body>
 </html>

@@ -163,9 +163,12 @@ async fn admin_logs_csv(req: Request) -> Response {
         return e;
     }
     let rq = Rq::from_parts(&parts);
+    let strict = crate::ext::org::strict_cost_privacy();
     let mut where_ = vec!["1=1".to_string()];
     let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![];
-    if let Some(u) = rq.qp("user").and_then(|s| s.parse::<i64>().ok()).filter(|u| *u != 0) {
+    if !strict
+        && let Some(u) = rq.qp("user").and_then(|s| s.parse::<i64>().ok()).filter(|u| *u != 0)
+    {
         where_.push("x.user_id=?".into());
         args.push(Box::new(u));
     }
@@ -180,14 +183,19 @@ async fn admin_logs_csv(req: Request) -> Response {
     if matches!(rq.qp("errors").unwrap_or("0"), "1" | "true" | "yes") {
         where_.push(format!("x.status>=400 AND x.status<>499 AND {} IS NULL", crate::core::RESCUED_BY_SQL));
     }
-    let sql = format!(
-        "SELECT x.*, u.email FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {} ORDER BY x.id DESC LIMIT {}",
-        where_.join(" AND "),
-        CSV_MAX
-    );
+    let sql = if strict {
+        format!("SELECT x.*, '' email FROM usage x WHERE {} ORDER BY x.id DESC LIMIT {}", where_.join(" AND "), CSV_MAX)
+    } else {
+        format!(
+            "SELECT x.*, u.email FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {} ORDER BY x.id DESC LIMIT {}",
+            where_.join(" AND "),
+            CSV_MAX
+        )
+    };
     let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
     let rows = db::try_q(&sql, &refs[..]).unwrap_or_default();
-    csv_response(&format!("{}-logs", crate::brand::slug()), rows, cols_with_user())
+    let cols = if strict { CSV_COLS } else { cols_with_user() };
+    csv_response(&format!("{}-logs", crate::brand::slug()), rows, cols)
 }
 
 /// Session-Prüfung (Admin optional) → (user, sess) oder Fehler-Antwort.

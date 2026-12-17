@@ -8,13 +8,15 @@
     <a href="#auth">{{ icon('key') }} Zugang &amp; Keys</a>
     <a href="#cert">{{ icon('lock') }} Zertifikat</a>
     <a href="#models">{{ icon('layers') }} Modelle</a>
-    <div class="grp">Clients</div>
-    <a href="/docs/clients"><b>{{ icon('list') }} Alle Harnesse &amp; Clients</b></a>
+    <div class="grp">{{ tr('Clients & Agents', 'Clients & Agents') }}</div>
+    <a href="/docs/clients"><b>{{ icon('list') }} {{ tr('Alle Harnesse & Clients', 'All Harnesses & Clients') }}</b></a>
+    <a href="#hermes">{{ icon('terminal') }} <b>Hermes Agent</b></a>
     <a href="#opencode">{{ icon('code') }} OpenCode</a>
     <a href="#claude-code">{{ icon('code') }} Claude Code</a>
     <a href="#codex">{{ icon('code') }} Codex CLI</a>
-    <a href="#tools">{{ icon('wrench') }} Weitere Clients</a>
+    <a href="#tools">{{ icon('wrench') }} {{ tr('Weitere Clients', 'More Clients') }}</a>
     <div class="grp">API</div>
+    <a href="#endpoints">{{ icon('server') }} {{ tr('Endpunkt-Referenz', 'Endpoint Reference') }}</a>
     <a href="#openai">{{ icon('code') }} OpenAI-Format</a>
     <a href="#reasoning">{{ icon('brain') }} Reasoning</a>
     <a href="#tiers">{{ icon('zap') }} Fast &amp; Flex</a>
@@ -43,7 +45,7 @@
       <ol class="fg2" style="margin-top:14px;line-height:1.7">
         <li>Unter <a class="link" href="/settings/keys">Keys</a> einen API-Key anlegen.</li>
         {% if ca_name() %}<li>Das <a class="link" href="#cert">Root-Zertifikat</a> einmal installieren – {{ site }} nutzt ein Zertifikat einer eigenen CA.</li>{% endif %}
-        <li>Client einrichten: <a class="link" href="#opencode">OpenCode</a>, <a class="link" href="#claude-code">Claude Code</a>, <a class="link" href="#codex">Codex</a> oder <a class="link" href="#tools">jeder andere</a> – oder direkt per API:</li>
+        <li>Client einrichten: <a class="link" href="#hermes"><b>Hermes Agent</b></a>, <a class="link" href="#opencode">OpenCode</a>, <a class="link" href="#claude-code">Claude Code</a>, <a class="link" href="#codex">Codex</a> oder <a class="link" href="#tools">jeder andere</a> – oder direkt per API:</li>
       </ol>
 {% if geo_hosts %}<p class="fg2 small">Datenresidenz-Hosts: {% for gh in geo_hosts %}{% if not loop.first %} · {% endif %}<b>{{ gh.label }}:</b> <code>{{ gh.url }}/api/v1</code>{% endfor %} – Anfragen über den EU-Host laufen nur über EU-Anbieter (auch wenn dein Key/Nutzer keine Pflicht hat); der Global-Host lockert keine Pflicht deines Keys/Accounts.</p>{% endif %}
       <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
@@ -84,6 +86,66 @@ setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\.config\{{ ca_name() }}"</code></pre>
         <tr><td><code>~…-latest</code></td><td>immer das neueste Modell der Familie, z. B. <code>~anthropic/claude-sonnet-latest</code></td></tr>
       </tbody></table></div>
       <p class="fg2 small"><code>/api/v1/models</code> liefert pro Modell: <code>context_length</code>, <code>top_provider.max_completion_tokens</code>, <code>pricing</code> ($ pro Token, wie OpenRouter), <code>reasoning.supported_efforts</code>, <code>supported_parameters</code>, <code>service_tiers</code> und <code>architecture.input_modalities</code>. Wie bei OpenRouter standardmäßig nur Chat-Modelle (Text-Output); Embedding-Modelle unter <code>GET /api/v1/embeddings/models</code>, Bild, Video, Audio mit <code>?output_modalities=image,video,…</code>, alles mit <code>?output_modalities=all</code>.</p>
+    </section>
+
+    <section class="msec" id="hermes"><h2>Hermes Agent</h2>
+      <p class="fg2"><a class="link" href="https://hermes-agent.nousresearch.com/docs" target="_blank" rel="noopener">Hermes Agent</a> (CLI, TUI, Desktop &amp; Messenger) spricht direkt mit {{ site }} – wahlweise über <b>OpenAI Chat Completions</b> (Standard), <b>Anthropic Messages</b> (natives Claude Prompt-Caching &amp; Thinking) oder <b>OpenAI Responses</b> (inkl. WebSocket-Modus). Hermes hat ein eigenes Feld <code>ssl_ca_cert</code> für selbst gehostete CAs – ein Eingriff in den System-Truststore ist nicht nötig.</p>
+
+      <h3 style="margin-top:16px">1. Provider in <code>$HERMES_HOME/config.yaml</code> &amp; Key in <code>$HERMES_HOME/.env</code> <span class="xs mut">(Standard: Home-Verzeichnis von Hermes)</span></h3>
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># $HERMES_HOME/.env  (chmod 600)
+{{ key_env() }}=sk-lr-v1-...
+
+# $HERMES_HOME/config.yaml
+providers:
+  {{ brand_slug() }}:
+    name: {{ site }}
+    base_url: {{ base_url }}/api/v1
+    key_env: {{ key_env() }}{% if ca_name() %}
+    ssl_ca_cert: $HERMES_HOME/certs/{{ ca_name() }}{% endif %}
+    api_mode: chat_completions          # Standard für alle Modelle
+
+  # Optional: nativer Anthropic-Provider für Claude (Prompt-Caching + Thinking-Blöcke)
+  {{ brand_slug() }}-anthropic:
+    name: {{ site }} (Anthropic)
+    base_url: {{ base_url }}/anthropic/v1
+    key_env: {{ key_env() }}{% if ca_name() %}
+    ssl_ca_cert: $HERMES_HOME/certs/{{ ca_name() }}{% endif %}
+    api_mode: anthropic_messages
+
+  # Optional: OpenAI Responses / Codex-Modus (GPT-5/6 Reasoning + WebSocket)
+  {{ brand_slug() }}-responses:
+    name: {{ site }} (Responses)
+    base_url: {{ base_url }}/api/v1
+    key_env: {{ key_env() }}{% if ca_name() %}
+    ssl_ca_cert: $HERMES_HOME/certs/{{ ca_name() }}{% endif %}
+    api_mode: codex_responses
+
+model:
+  provider: {{ brand_slug() }}
+  default: anthropic/claude-sonnet-5.5</code></pre></div>
+
+      <h3 style="margin-top:16px">2. Einrichtung per CLI &amp; Smoke-Test</h3>
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{% if ca_name() %}# Root-CA einmalig ablegen:
+mkdir -p "$HERMES_HOME/certs"
+curl -fsSL {{ base_url }}/ca.crt -o "$HERMES_HOME/certs/{{ ca_name() }}"
+
+{% endif %}# Provider per CLI eintragen:
+hermes config set providers.{{ brand_slug() }}.base_url {{ base_url }}/api/v1
+hermes config set providers.{{ brand_slug() }}.key_env {{ key_env() }}{% if ca_name() %}
+hermes config set providers.{{ brand_slug() }}.ssl_ca_cert "$HERMES_HOME/certs/{{ ca_name() }}"{% endif %}
+hermes config set model.provider {{ brand_slug() }}
+hermes config set model.default anthropic/claude-sonnet-5.5
+
+# Verbindung & Modell prüfen (einmaliger Oneshot-Test):
+hermes chat -q "Antworte nur mit OK" --oneshot -Q --provider {{ brand_slug() }} -m deepseek/deepseek-v4.1-flash-1017</code></pre></div>
+
+      <div class="tbl-card tbl" style="margin-top:12px"><table><thead><tr><th style="width:190px">Thema</th><th>Hinweis für den Betrieb mit Hermes Agent</th></tr></thead><tbody>
+        <tr><td><b>Modellwechsel</b></td><td>In der TUI per <code>/model</code> (liest live <code>GET {{ base_url }}/api/v1/models</code>) oder per <code>hermes chat -m autor/modell --provider {{ brand_slug() }}</code>.</td></tr>
+        <tr><td><b>Reasoning-Stufen</b></td><td><code>/reasoning low|medium|high|max</code> bzw. <code>hermes chat --reasoning high</code> – wird als <code>reasoning_effort</code> gesendet und von {{ site }} automatisch in den Dialekt jedes Anbieters übersetzt.</td></tr>
+        <tr><td><b>Prompt-Caching</b></td><td>Für Claude-Modelle entweder <code>api_mode: anthropic_messages</code> nutzen oder über Chat Completions {{ site }}s Auto-Caching verwenden.</td></tr>
+        <tr><td><b>Desktop-App</b></td><td>Die Hermes Desktop-App listet pro Provider die ersten 50 Modelle – bei sehr großem Katalog über einen API-Key mit gezielt erlaubten Modellen filtern.</td></tr>
+        <tr><td><b>EU-Datenresidenz</b></td><td>Optionaler separater EU-Provider mit EU-Host-URL oder einem API-Key mit Datenresidenz <code>eu</code> (falls im Enterprise-Betrieb konfiguriert).</td></tr>
+      </tbody></table></div>
     </section>
 
     <section class="msec" id="opencode"><h2>OpenCode</h2>
@@ -183,6 +245,20 @@ env_key = "{{ key_env() }}"</code></pre></div>
         <tr><td><b>Python / JS (SDK)</b></td><td><code>OpenAI(base_url="{{ base_url }}/api/v1", api_key=…)</code> bzw. <code>Anthropic(base_url="{{ base_url }}", api_key=…)</code> – Extras wie <code>reasoning</code> oder <code>provider</code> per <code>extra_body</code>.</td></tr>
         <tr><td><b>Cursor</b></td><td class="mut">nur mit öffentlich erreichbarer Instanz: Cursor schickt alle Requests über die eigenen Server.</td></tr>
       </tbody></table></div></section>
+
+    <section class="msec" id="endpoints"><h2>{{ tr('Vollständige Endpunkt-Referenz', 'Complete Endpoint Reference') }}</h2>
+      <p class="fg2 small">{{ tr('Alle Endpunkte akzeptieren denselben API-Key (Authorization: Bearer oder x-api-key) und erzwingen einheitlich Limits, IP-Allowlist (CIDR), Datenresidenz, Objekt-Ownership und exakte Abrechnung.', 'All endpoints accept the same API key (Authorization: Bearer or x-api-key) and enforce unified rate limits, IP allowlists (CIDR), data residency, object ownership, and exact billing.') }}</p>
+      <div class="tbl-card tbl"><table><thead><tr><th>Protokoll / Bereich</th><th>Endpunkte</th><th>Besonderheiten</th></tr></thead><tbody>
+        <tr><td><b>OpenAI Chat Completions</b></td><td class="mono small">POST /v1/chat/completions<br>POST /api/v1/chat/completions</td><td>Streaming, Tools, Structured Outputs, Reasoning, Vision, Auto-Cache, Fallbacks</td></tr>
+        <tr><td><b>OpenAI Responses (HTTP &amp; WS)</b></td><td class="mono small">POST /v1/responses<br>GET /v1/responses (WebSocket)<br>GET/DELETE /v1/responses/{id}<br>POST /v1/responses/{id}/cancel</td><td>Native Responses, Background-Jobs, Stream-Resume, WebSocket-Modus, Server-Tools (Web Search, Code Interpreter, File Search, MCP)</td></tr>
+        <tr><td><b>Anthropic Messages</b></td><td class="mono small">POST /v1/messages<br>POST /anthropic/v1/messages<br>POST /v1/messages/count_tokens</td><td>Natives Prompt-Caching, Extended/Adaptive Thinking, Compaction-Betas, MCP, Web Fetch</td></tr>
+        <tr><td><b>Modelle &amp; Katalog</b></td><td class="mono small">GET /v1/models<br>GET /api/v1/models<br>GET /v1/models/{id}</td><td>Preise, Kontext, Capabilities, Modalitäten, Service-Tiers, Reasoning-Efforts</td></tr>
+        <tr><td><b>Medien, Embeddings &amp; Rerank</b></td><td class="mono small">POST /v1/embeddings<br>POST /v1/images/generations<br>POST /v1/audio/{speech,transcriptions}<br>POST /v1/videos · POST /v1/rerank</td><td>Transparente Stück-/Sekunden-/Token-Abrechnung über alle angebundenen Anbieter</td></tr>
+        <tr><td><b>Dateien, Batches &amp; State</b></td><td class="mono small">POST/GET/DELETE /v1/files<br>POST/GET /v1/batches<br>/v1/vector_stores · /v1/containers<br>/v1/conversations</td><td>Strikte Nutzer-Ownership (fremde IDs → 404), Datei-Brücke mit OpenAI &amp; Anthropic Files, GB-Tage-Speicherabrechnung</td></tr>
+        <tr><td><b>Realtime WebSocket</b></td><td class="mono small">GET /v1/realtime (WebSocket)</td><td>Echtzeit-Audio/Speech mit serverseitiger Minuten- und Token-Abrechnung</td></tr>
+        <tr><td><b>Account &amp; Sicherheit</b></td><td class="mono small">/settings/keys · /settings/account<br>/settings/credits · /settings/activity</td><td>TOTP 2FA + 8 Backup-Codes, aktive Session-/Geräteverwaltung, API-Key IP-Allowlist (IPv4/IPv6 + CIDR), Gutschein-/Einlöse-Codes</td></tr>
+      </tbody></table></div>
+    </section>
 
     <section class="msec" id="openai"><h2>OpenAI-Format</h2>
       <p class="fg2 small">Endpunkte unter <code>{{ base_url }}/api/v1</code> (oder <code>/v1</code>): <code>chat/completions</code>, <code>responses</code>, <code>completions</code> (Legacy-Text und Autocomplete, intern über Chat), <code>fim/completions</code> (Fill-in-the-Middle im Mistral-Format), <code>embeddings</code>, <code>models</code>, <code>moderations</code>, Bild/Audio/Video, <code>batches</code>, <code>files</code>. Tippfehler im Pfad wie doppeltes <code>/v1</code> oder ein Slash am Ende korrigiert {{ site }} selbst; unbekannte Pfade geben eine JSON-Fehlermeldung mit Hinweis. Anleitungen für alle gängigen Tools: <a class="link" href="/docs/clients">Harnesse &amp; Clients</a>.</p>

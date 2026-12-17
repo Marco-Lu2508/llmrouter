@@ -17,7 +17,8 @@ pub async fn page(req: ReqInfo) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
-    let f_user = req.query_param("user").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let strict = crate::ext::org::strict_cost_privacy();
+    let f_user = if strict { 0 } else { req.query_param("user").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0) };
     let f_model = req.query_param("model").unwrap_or("").to_string();
     let f_provider = req.query_param("provider").unwrap_or("").to_string();
     let f_errors = req.query_param("errors").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
@@ -63,10 +64,17 @@ pub async fn page(req: ReqInfo) -> Response {
     let off = (page_no - 1) * PER_PAGE;
     page_args.push(&lim);
     page_args.push(&off);
-    let rows = db::q(
-        &format!("SELECT x.*, u.email, CASE WHEN x.status>=400 THEN {RESCUED} END rescued_by FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {w} ORDER BY x.ts DESC, x.id DESC LIMIT ? OFFSET ?"),
-        &page_args,
-    );
+    let rows = if strict {
+        db::q(
+            &format!("SELECT x.*, COALESCE(d.name,'') dept_name, '' email, CASE WHEN x.status>=400 THEN {RESCUED} END rescued_by FROM usage x LEFT JOIN departments d ON d.id=x.department_id WHERE {w} ORDER BY x.ts DESC, x.id DESC LIMIT ? OFFSET ?"),
+            &page_args,
+        )
+    } else {
+        db::q(
+            &format!("SELECT x.*, u.email, CASE WHEN x.status>=400 THEN {RESCUED} END rescued_by FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {w} ORDER BY x.ts DESC, x.id DESC LIMIT ? OFFSET ?"),
+            &page_args,
+        )
+    };
     let total = db::q1(&format!("SELECT COUNT(*) n FROM usage x WHERE {w}"), &arg_refs).map(|r| r.i64("n")).unwrap_or(0);
 
     // KPI-Summary über genau denselben WHERE-Ausschnitt (Gesamt-Kosten, Treffer, Ø RPM/TPM)

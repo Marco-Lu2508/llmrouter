@@ -34,6 +34,9 @@ pub async fn export_csv(req: ReqInfo) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if !crate::ext::org::org_mode_enabled() {
+        return helpers::not_found(&req, &u, &s);
+    }
     let sc = scope(&u);
     if !sc.any() {
         return helpers::not_found(&req, &u, &s);

@@ -12,6 +12,28 @@ use crate::db::{self, Row, RowExt};
 use crate::state::AppState;
 use crate::ui::req::{ReqInfo, parse_urlencoded};
 
+/// POST /admin/providers/vertex – Google Vertex AI (GCP Service-Account) im UI einrichten (klar getrennt von Google AI Studio).
+pub async fn vertex_setup(req: ReqInfo, body: Bytes) -> Response {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match admin(&req, Some(&f)) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let project = fstr(&f, "project");
+    let region = fstr(&f, "region");
+    let sa_json = fstr(&f, "service_account_json");
+    let owner = if fbool(&f, "private") { Some(u.i64("id")) } else { None };
+    let proj_opt = if project.trim().is_empty() { None } else { Some(project.as_str()) };
+    match crate::vertex::setup_providers(proj_opt, &region, &sa_json, owner, Some(u.i64("id"))) {
+        Ok(res) => {
+            let new_n = res.get("sync").and_then(|s| s.get("new")).and_then(Value::as_i64).unwrap_or(0);
+            let reg = res.get("region").and_then(Value::as_str).unwrap_or("global");
+            ok_go("/admin/providers", &format!("Google Vertex AI ({reg}) eingerichtet – {new_n} neue Routen synchronisiert"))
+        }
+        Err(e) => err_go("/admin/providers", &e),
+    }
+}
+
 /// Preis-Presets mit Zeittarif (Stand Nov. 2026; Python `TIME_PRICING_PRESETS`).
 pub fn time_pricing_preset(name: &str) -> Option<Value> {
     match name {
@@ -52,7 +74,7 @@ pub const PRESETS: &[(&str, &str, &str, &str, &str)] = &[
     ("bedrock", "AWS Bedrock (Frankfurt)", "bedrock", "https://bedrock-runtime.eu-central-1.amazonaws.com", "max_tokens"),
     ("kiro", "Kiro (API-Key)", "kiro", "https://q.us-east-1.amazonaws.com", "max_tokens"),
     ("openrouter", "OpenRouter (echte Anbieter dahinter)", "openrouter", "https://openrouter.ai/api/v1", "max_tokens"),
-    ("google", "Google AI Studio", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "max_tokens"),
+    ("google-ai-studio", "Google AI Studio (API-Key)", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "max_tokens"),
     ("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", "max_tokens"),
     ("meta", "Meta Model API", "openai", "https://api.meta.ai/v1", "max_tokens"),
     ("xiaomi", "Xiaomi MiMo", "openai", "https://api.xiaomimimo.com/v1", "max_completion_tokens"),

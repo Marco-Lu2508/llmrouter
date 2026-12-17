@@ -72,7 +72,7 @@
   </div>
   {% endif %}
   <div class="gcard-ctx">
-    {% if r.ctx %}<span>{{ r.ctx|ctxs }} Kontext</span>{% endif %}
+    {% if r.ctx %}<span>{{ r.ctx|ctxs }} {{ tr('Kontext', 'Context') }}</span>{% endif %}
     {% if r.max_out %}<span>Out {{ r.max_out|ctxs }}</span>{% endif %}
     {% for t in r.tiers %}<span class="pill mini">{{ {'fast': 'Fast', 'flex': 'Flex', 'ultrafast': 'Ultrafast'}.get(t, t) }}</span>{% endfor %}
     {% if r.batch %}<span class="pill mini ok">Batch −50&nbsp;%</span>{% endif %}
@@ -81,13 +81,13 @@
   {% if r.price_notes %}<div class="pnotes">{% for n in r.price_notes %}<em class="pnote {{ n.k }}" title="{{ n.h }}">{{ n.t }}</em>{% endfor %}</div>{% endif %}
   <div class="gcard-foot">
     {% if r.uptime is not none %}
-    <span class="uptime-bars" title="{{ (r.uptime * 100)|round(1) ~ ' % Uptime (24h)' }}" aria-label="Uptime der letzten 24 Stunden">
+    <span class="uptime-bars" title="{{ (r.uptime * 100)|round(1) ~ ' % Uptime (24h)' }}" aria-label="Uptime (24h)">
       {% for i in range(18) %}<i class="{{ 'ok' if r.uptime >= 0.99 else ('warn' if r.uptime >= 0.95 else 'bad') }}"></i>{% endfor %}
     </span>
     {% endif %}
-    {% if r.latency %}<span class="small mut num" title="Median-Latenz (24h)">{{ r.latency|ms }}</span>{% endif %}
-    {% if r.tps %}<span class="small mut num" title="Median-Durchsatz (24h)">{{ r.tps|tps }}</span>{% endif %}
-    {% if r.uptime is none and not r.latency and not r.tps %}<span class="xs mut">Noch keine 24h-Messwerte</span>{% endif %}
+    {% if r.latency %}<span class="small mut num" title="Median latency (24h)">{{ r.latency|ms }}</span>{% endif %}
+    {% if r.tps %}<span class="small mut num" title="Median throughput (24h)">{{ r.tps|tps }}</span>{% endif %}
+    {% if r.uptime is none and not r.latency and not r.tps %}<span class="xs mut">{{ tr('Noch keine 24h-Messwerte', 'No 24h telemetry yet') }}</span>{% endif %}
     <a class="gcard-more" href="/{{ r.slug }}">Details ›</a>
   </div>
 </article>

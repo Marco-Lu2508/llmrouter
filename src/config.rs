@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub const VERSION: &str = "2.1.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const COOKIE: &str = "lr_s";
 
 #[derive(Debug, Clone)]
