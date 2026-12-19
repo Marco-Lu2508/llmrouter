@@ -102,33 +102,28 @@
   </aside>
 
   <main id="main" class="fmain">
-    <header class="ambient-hero na-mhero">
-      <div class="na-mhero-in">
-        <h1>{{ tr('Model Square', 'Model Square') }}</h1>
-        <p class="na-mhero-sub">{{ tr('Dieses Gateway hat aktuell', 'This site currently has') }} <b>{{ visible_total }}</b> {{ tr('Modelle aktiv', 'models enabled') }}{% if q %} {{ tr('für', 'for') }} „{{ q }}“{% endif %}.</p>
-        <p class="na-mhero-desc">{{ tr('Vergleiche Preise, Kontext, Fähigkeiten und Live-Telemetrie aller verbundenen Anbieter an einem Ort.', 'Discover curated AI models, compare pricing and capabilities, and pick the right model for every scenario.') }}</p>
-        <form class="na-msearch" method="get" action="/models">
-          {% for k, v in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-          <input type="hidden" name="view" value="{{ view }}">
-          {{ icon('search','s16') }}
-          <label class="sr" for="msearch">{{ tr('Modelle filtern', 'Filter models') }}</label>
-          <input id="msearch" {{ "data-focus-end" if q }} name="q" value="{{ q }}" placeholder="{{ tr('Modellname, Anbieter, Endpunkt oder Tag suchen…', 'Search model name, provider, endpoint, or tag…') }}" autocomplete="off" data-autosubmit-debounce>
-        </form>
+    <header class="models-head">
+      <div>
+        <h1>{{ tr('Modelle', 'Models') }}</h1>
+        <p>{{ tr('Preise, Kontext, Fähigkeiten und Live-Status aller verbundenen Anbieter.', 'Pricing, context length, capabilities, and live status across all connected providers.') }}</p>
       </div>
     </header>
     <form class="toolbar na-mtool" method="get" action="/models">
       {% for k, v in keep %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-      <input type="hidden" name="q" value="{{ q }}">
       <input type="hidden" name="view" value="{{ view }}">
+      <div class="msearch-in">
+        {{ icon('search','s14') }}
+        <label class="sr" for="msearch">{{ tr('Modelle filtern', 'Filter models') }}</label>
+        <input id="msearch" {{ "data-focus-end" if q }} name="q" value="{{ q }}" placeholder="{{ tr('Modellname oder Anbieter suchen…', 'Search model or provider…') }}" autocomplete="off" data-autosubmit-debounce>
+      </div>
       <div class="na-mcount"><b>{{ visible_total }}</b> <span class="mut">{{ tr('Modelle', 'models') }}</span></div>
-      <span class="grow"></span>
       <div class="price-unit-seg" role="group" aria-label="{{ tr('Preiseinheit', 'Price unit') }}">
         <button type="button" data-price-unit-btn="1M" class="on">/1M</button><button type="button" data-price-unit-btn="1K">/1K</button>
       </div>
-      <div class="with-icon na-sort" style="width:185px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
-        <select id="sortsel" name="sort" data-autosubmit style="padding-left:32px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
-      <label class="btn pill-btn" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
-      <a class="btn pill-btn" href="/compare">{{ icon('columns','s14') }} {{ tr('Vergleich', 'Compare') }}</a>
+      <div class="with-icon na-sort" style="width:146px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
+        <select id="sortsel" name="sort" data-autosubmit style="padding-left:30px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <label class="btn sm" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
+      <a class="btn sm" href="/compare">{{ icon('columns','s14') }} {{ tr('Vergleich', 'Compare') }}</a>
       <div class="seg na-viewseg" role="group" aria-label="{{ tr('Ansicht', 'View') }}">
         <button name="view" value="grid" class="{{ 'on' if view == 'grid' }}" title="{{ tr('Raster', 'Grid') }}">{{ icon('grid','s14') }}</button>
         <button name="view" value="list" class="{{ 'on' if view == 'list' }}" title="{{ tr('Liste', 'List') }}">{{ icon('list','s14') }}</button>

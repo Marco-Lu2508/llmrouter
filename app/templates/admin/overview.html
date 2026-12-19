@@ -1,11 +1,11 @@
 {% extends "admin/_layout.html" %}
 {% from "_macros.html" import statuspill %}
-{% block atitle %}{{ tr('Modell-Analysen', 'Model Call Analytics') }}{% endblock %}
+{% block atitle %}{{ tr('Analysen', 'Analytics') }}{% endblock %}
 {% block admincontent %}
 <div class="pagehead na-head">
   <div class="na-subtabs" role="tablist">
-    <a class="na-tab on" href="/admin?range={{ range }}">{{ tr('Modell-Analysen', 'Model Call Analytics') }}</a>
-    <a class="na-tab" href="/admin/logs">{{ tr('Nutzungs-Logs', 'Usage Logs') }}</a>
+    <a class="na-tab on" href="/admin?range={{ range }}">{{ tr('Übersicht', 'Overview') }}</a>
+    <a class="na-tab" href="/admin/logs">{{ tr('Request-Logs', 'Usage Logs') }}</a>
     {% if org_mode %}<a class="na-tab" href="/org">{{ tr('Abteilungen', 'Departments') }}</a>{% endif %}
   </div>
   <nav class="seg seg-range" aria-label="{{ tr('Zeitraum', 'Time range') }}">
@@ -31,7 +31,7 @@
   </div>
   <div class="kpi-cell">
     <div class="kpi-top"><span class="kpi-badge kb-cyan">{{ icon('gauge','s14') }}</span><span class="kpi-lab">{{ tr('Ø RPM', 'AVERAGE RPM') }}</span></div>
-    <div class="kpi-val">{{ '%.2f'|format(span.rpm) if span.rpm < 10 else ('%.1f'|format(span.rpm) if span.rpm < 100 else '%.0f'|format(span.rpm)) }}</div>
+    <div class="kpi-val">{{ '< 0.01' if span.rpm and span.rpm < 0.005 else ('%.2f'|format(span.rpm) if span.rpm < 10 else ('%.1f'|format(span.rpm) if span.rpm < 100 else '%.0f'|format(span.rpm))) }}</div>
     <div class="kpi-sub">{{ tr('Requests pro Minute', 'Requests per minute') }}</div>
   </div>
   <div class="kpi-cell">

@@ -3,42 +3,42 @@
 {% block content %}
 <div class="two">
   <nav class="sidenav docnav" data-spy aria-label="Docs">
-    <div class="grp">Erste Schritte</div>
+    <div class="grp">{{ tr('Erste Schritte', 'Getting Started') }}</div>
     <a href="#quickstart" class="on">{{ icon('zap') }} Quickstart</a>
-    <a href="#auth">{{ icon('key') }} Zugang &amp; Keys</a>
-    <a href="#cert">{{ icon('lock') }} Zertifikat</a>
-    <a href="#models">{{ icon('layers') }} Modelle</a>
+    <a href="#auth">{{ icon('key') }} {{ tr('Zugang & Keys', 'Auth & Keys') }}</a>
+    <a href="#cert">{{ icon('lock') }} {{ tr('Zertifikat', 'Certificate') }}</a>
+    <a href="#models">{{ icon('layers') }} {{ tr('Modelle', 'Models') }}</a>
     <div class="grp">{{ tr('Clients & Agents', 'Clients & Agents') }}</div>
-    <a href="/docs/clients"><b>{{ icon('list') }} {{ tr('Alle Harnesse & Clients', 'All Harnesses & Clients') }}</b></a>
-    <a href="#hermes">{{ icon('terminal') }} <b>Hermes Agent</b></a>
+    <a href="/docs/clients">{{ icon('list') }} {{ tr('Alle Harnesse & Clients', 'All Harnesses & Clients') }}</a>
+    <a href="#hermes">{{ icon('terminal') }} Hermes Agent</a>
     <a href="#opencode">{{ icon('code') }} OpenCode</a>
     <a href="#claude-code">{{ icon('code') }} Claude Code</a>
     <a href="#codex">{{ icon('code') }} Codex CLI</a>
     <a href="#tools">{{ icon('wrench') }} {{ tr('Weitere Clients', 'More Clients') }}</a>
     <div class="grp">API</div>
     <a href="#endpoints">{{ icon('server') }} {{ tr('Endpunkt-Referenz', 'Endpoint Reference') }}</a>
-    <a href="#openai">{{ icon('code') }} OpenAI-Format</a>
+    <a href="#openai">{{ icon('code') }} {{ tr('OpenAI-Format', 'OpenAI Format') }}</a>
     <a href="#reasoning">{{ icon('brain') }} Reasoning</a>
     <a href="#tiers">{{ icon('zap') }} Fast &amp; Flex</a>
-    <a href="#anthropic">{{ icon('code') }} Anthropic-Format</a>
-    <a href="#responses">{{ icon('code') }} Responses-API</a>
-    <a href="#caching">{{ icon('dollar') }} Caching &amp; Preise</a>
-    <a href="#media">{{ icon('image') }} Bild, Video, Audio</a>
-    <a href="#routing">{{ icon('route') }} Provider-Routing</a>
-    <a href="#residency">{{ icon('lock') }} Datenresidenz</a>
-    <a href="#fallback">{{ icon('retry') }} Fallback, Presets, Auto</a>{% if me and me.role == 'admin' %}
-    <a href="/docs/admin">{{ icon('shield') }} <b>Admin-Anleitung</b></a>{% endif %}
+    <a href="#anthropic">{{ icon('code') }} {{ tr('Anthropic-Format', 'Anthropic Format') }}</a>
+    <a href="#responses">{{ icon('code') }} {{ tr('Responses-API', 'Responses API') }}</a>
+    <a href="#caching">{{ icon('dollar') }} {{ tr('Caching & Preise', 'Caching & Pricing') }}</a>
+    <a href="#media">{{ icon('image') }} {{ tr('Bild, Video, Audio', 'Image, Video, Audio') }}</a>
+    <a href="#routing">{{ icon('route') }} {{ tr('Provider-Routing', 'Provider Routing') }}</a>
+    <a href="#residency">{{ icon('lock') }} {{ tr('Datenresidenz', 'Data Residency') }}</a>
+    <a href="#fallback">{{ icon('retry') }} {{ tr('Fallback, Presets, Auto', 'Fallback, Presets, Auto') }}</a>{% if me and me.role == 'admin' %}
+    <a href="/docs/admin">{{ icon('shield') }} {{ tr('Admin-Anleitung', 'Admin Guide') }}</a>{% endif %}
     <a href="#streaming">{{ icon('activity') }} Streaming</a>
-    <a href="#local">{{ icon('server') }} {{ tr('Lokale Modelle & No-Failover', 'Local models & no-failover') }}</a>
+    <a href="#local">{{ icon('server') }} {{ tr('Lokale Modelle & No-Failover', 'Local Models & No-Failover') }}</a>
     {% for tpl, aid, ttl, ic in ext_docs() %}<a href="#{{ aid }}">{{ icon(ic or 'blocks') }} {{ ttl }}</a>{% endfor %}
-    <a href="#errors">{{ icon('info') }} Fehler</a>
+    <a href="#errors">{{ icon('info') }} {{ tr('Fehler', 'Errors') }}</a>
   </nav>
-  <article class="prose" style="min-width:0;max-width:820px">
+  <article class="prose" style="min-width:0;max-width:980px">
     <section class="msec" id="quickstart">
       <h1>Quickstart</h1>
       <p class="lead">{{ site }} ist eine API für alle Modelle – kompatibel zu OpenAI, Anthropic und OpenRouter. Bestehende Tools laufen, wenn du Base-URL und Key tauschst. Jeder Request geht automatisch an den Anbieter, bei dem er am wenigsten kostet.</p>
       <div class="tbl-card" style="margin-top:16px"><table><tbody>
-        <tr><td style="width:240px"><b>OpenAI-kompatibel</b></td><td><code>{{ base_url }}/api/v1</code> <span class="mut small">(auch <code>/v1</code>)</span></td></tr>
+        <tr><td style="width:240px"><b>OpenAI-kompatibel</b></td><td><code>{{ base_url }}/api/v1</code> <span class="mut small">({{ tr('auch', 'also') }} <code>/v1</code>)</span></td></tr>
         <tr><td><b>Anthropic-kompatibel</b></td><td><code>{{ base_url }}</code> <span class="mut small">→ <code>/v1/messages</code></span></td></tr>
         <tr><td><b>OpenAI Responses</b></td><td><code>{{ base_url }}/api/v1/responses</code></td></tr>
         <tr><td><b>Modellliste</b></td><td><code>GET {{ base_url }}/api/v1/models</code></td></tr>

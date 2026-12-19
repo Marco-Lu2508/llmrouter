@@ -12,7 +12,7 @@
     {% for h in hs %}<a href="#h-{{ h.id }}" data-hnav="{{ h.name|lower }} {{ h.id }}">{{ h.name }}{% if h.status == 'no' %} <span class="xs mut">✕</span>{% endif %}</a>{% endfor %}
     {% endif %}{% endfor %}
   </nav>
-  <article class="prose" style="min-width:0;max-width:860px">
+  <article class="prose" style="min-width:0;max-width:1000px">
     <section class="msec" id="start"><h1>Harnesse &amp; Clients</h1>
       <p class="lead">So bindest du Coding-Agenten, Editoren, Chat-Oberflächen und SDKs an {{ site }} an. Jedes Tool, das einen eigenen OpenAI- oder Anthropic-Endpoint erlaubt, bekommt damit alle Modelle mit einem Key.</p>
       <div class="hx-steps">

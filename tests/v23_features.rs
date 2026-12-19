@@ -184,18 +184,18 @@ async fn test_server_side_i18n_de_en() {
 
     let models_en = c.get(app.url("/models")).send().await.unwrap().text().await.unwrap();
     assert!(models_en.contains("<html lang=\"en\">"), "HTML lang=en serverseitig");
-    assert!(models_en.contains("Model Square"), "EN Titel serverseitig");
+    assert!(models_en.contains("<h1>Models</h1>"), "EN Titel serverseitig");
     assert!(models_en.contains("Model type") && models_en.contains("Cheapest"), "EN Filter & Presets serverseitig");
 
     let admin_en = c.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
-    assert!(admin_en.contains("Model Call Analytics") && admin_en.contains("Spend Distribution"), "Admin EN serverseitig");
+    assert!(admin_en.contains("Analytics") && admin_en.contains("Spend Distribution"), "Admin EN serverseitig");
     assert!(admin_en.contains("AVERAGE RPM") && admin_en.contains("Administration"), "Sidebar & KPIs EN serverseitig");
 
     // Zurück auf DE
     let r2 = c.get(app.url("/lang/de?next=/admin")).send().await.expect("lang de");
     assert_eq!(st(&r2), 303);
     let admin_de = c.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
-    assert!(admin_de.contains("<html lang=\"de\">") && admin_de.contains("Modell-Analysen"));
+    assert!(admin_de.contains("<html lang=\"de\">") && admin_de.contains("Analysen"));
 }
 
 #[tokio::test]

@@ -141,14 +141,17 @@
       if (!has) { svg.innerHTML = ""; empty.hidden = false; empty.style.display = "block"; svg.hidden = true; return; }
       empty.hidden = true; empty.style.display = "none"; svg.hidden = false;
       const W = Math.max(320, Math.round(svg.clientWidth || 720)), H = 260, PL = 54, PR = 18, PB = 28, PT = 14;
-      const mx = niceMax(Math.max(...totals, 0));
+      const mxRaw = Math.max(...totals, 0);
+      const yStep = mxRaw >= 4 ? Math.ceil(niceMax(mxRaw / 4)) : niceMax(mxRaw / 4);
+      const mx = Math.max(0.01, yStep * 4);
       const plotW = Math.max(80, W - PL - PR);
       const slot = plotW / Math.max(1, labels.length);
       const X = (i) => mode === "area"
         ? PL + (i * plotW) / Math.max(1, labels.length - 1)
         : PL + slot * (i + 0.5);
       const Y = (v) => H - PB - (v / mx) * (H - PB - PT);
-      const step = Math.max(1, Math.ceil(labels.length / 8));
+      const maxLabels = Math.max(2, Math.floor(plotW / 68));
+      const step = Math.max(1, Math.ceil(labels.length / maxLabels));
       let defs = "<defs>";
       series.forEach((s, idx) => {
         defs += `<linearGradient id="cg${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${css(s.color)}" stop-opacity="0.34"/><stop offset="100%" stop-color="${css(s.color)}" stop-opacity="0.03"/></linearGradient>`;
@@ -156,11 +159,18 @@
       defs += "</defs>";
       let out = defs;
       for (let k = 0; k <= 4; k++) {
-        const v = (mx * k) / 4, yy = Y(v);
+        const v = yStep * k, yy = Y(v);
         const lbl = mx >= 10 ? "$" + Math.round(v) : (mx >= 1 ? "$" + v.toFixed(2) : fmtUSD(v));
         out += `<line x1="${PL}" x2="${W - PR}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="var(--line)" stroke-width="1"${k > 0 ? ' stroke-dasharray="3 3"' : ""}/><text x="${PL - 10}" y="${(yy + 3.5).toFixed(1)}" font-size="11" text-anchor="end" fill="var(--mut)">${esc(lbl)}</text>`;
       }
-      labels.forEach((l, i) => { if (i % step === 0 || i === labels.length - 1) out += `<text x="${X(i).toFixed(1)}" y="${H - 8}" font-size="11" text-anchor="middle" fill="var(--mut)">${esc(shortLab(l))}</text>`; });
+      labels.forEach((l, i) => {
+        const isLast = i === labels.length - 1;
+        const lastStep = Math.floor((labels.length - 1) / step) * step;
+        const tooClose = !isLast && i === lastStep && (labels.length - 1 - i) * slot < 56;
+        if ((i % step === 0 && !tooClose) || isLast) {
+          out += `<text x="${X(i).toFixed(1)}" y="${H - 8}" font-size="11" text-anchor="middle" fill="var(--mut)">${esc(shortLab(l))}</text>`;
+        }
+      });
       if (mode === "area") {
         let cum = labels.map(() => 0);
         series.forEach((s, idx) => {

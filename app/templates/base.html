@@ -104,7 +104,7 @@
 
       <div class="sb-sec">
         <div class="sb-grp">{{ tr('Konsole', 'Console') }}</div>
-        <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}" title="{{ tr('Modelle', 'Model Square') }}">{{ icon('grid','s16') }}<span>{{ tr('Modelle', 'Model Square') }}</span></a>
+        <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}" title="{{ tr('Modelle', 'Models') }}">{{ icon('grid','s16') }}<span>{{ tr('Modelle', 'Models') }}</span></a>
         <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}" title="Rankings">{{ icon('trophy','s16') }}<span>Rankings</span></a>
         <a href="/settings/keys" class="{{ 'on' if path.startswith('/settings/keys') }}" title="{{ tr('API-Keys', 'API Keys') }}">{{ icon('key','s16') }}<span>{{ tr('API-Keys', 'API Keys') }}</span></a>
         <a href="/settings/activity" class="{{ 'on' if path.startswith('/settings/activity') }}" title="{{ tr('Aktivität', 'Activity') }}">{{ icon('activity','s16') }}<span>{{ tr('Aktivität', 'Activity') }}</span></a>
