@@ -120,8 +120,8 @@
       <div class="price-unit-seg" role="group" aria-label="{{ tr('Preiseinheit', 'Price unit') }}">
         <button type="button" data-price-unit-btn="1M" class="on">/1M</button><button type="button" data-price-unit-btn="1K">/1K</button>
       </div>
-      <div class="with-icon na-sort" style="width:146px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
-        <select id="sortsel" name="sort" data-autosubmit style="padding-left:30px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="with-icon na-sort" style="width:160px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
+        <select id="sortsel" name="sort" data-autosubmit style="padding-left:32px;padding-right:30px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
       <label class="btn sm" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
       <a class="btn sm" href="/compare">{{ icon('columns','s14') }} {{ tr('Vergleich', 'Compare') }}</a>
       <div class="seg na-viewseg" role="group" aria-label="{{ tr('Ansicht', 'View') }}">

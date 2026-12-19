@@ -56,8 +56,10 @@
 :root ::-webkit-scrollbar-track{background:transparent}
 :root ::-webkit-scrollbar-button{display:none}
 /* Helle Scrollbalken auf dunkler Fläche wären zu laut – dunkle Variante oben gewinnt per Spezifität/Reihenfolge */
-/* Auswahl-Pfeil im Dunkelmodus: heller Strich auf dunklem Grund (Kontrast statt grauem #888) */
-:root.dark select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+/* Auswahl-Pfeil (hell & dunkel) — explizit mit size/repeat/position, nie durch background-Shorthand zurücksetzen! */
+select{appearance:none;-webkit-appearance:none;padding-right:30px;background-color:var(--card);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;background-size:14px 14px;cursor:pointer}
+:root.dark select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+select[multiple]{height:auto;padding:4px;background-image:none}
 /* Textareas vertikal ziehbar, ausser im Chat-Composer (Auto-Höhe per JS) */
 textarea{resize:vertical}
 .composer textarea,.composer-wrap textarea{resize:none}
@@ -122,7 +124,7 @@ footer.foot .in{max-width:1320px;padding:26px 28px}
 
 /* ---- Formulare ----------------------------------------------------------------------------------------------- */
 label{font-size:13px;color:var(--fg2)}
-input,select,textarea{height:36px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--card);font:inherit;font-size:14px;color:var(--fg);transition:border-color .12s,box-shadow .12s}
+input,select,textarea{height:36px;border-radius:var(--r-sm);border:1px solid var(--line);background-color:var(--card);font:inherit;font-size:14px;color:var(--fg);transition:border-color .12s,box-shadow .12s}
 input:hover,select:hover,textarea:hover{border-color:color-mix(in srgb,var(--fg) 22%,var(--line))}
 input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
 input::placeholder,textarea::placeholder{color:var(--mut)}
@@ -871,8 +873,8 @@ body.has-shell .fside{border-right:1px solid var(--line);background:var(--card)}
 .na-logfilter{display:flex;flex-direction:column;gap:12px}
 .na-lf-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .na-pill-in{border-radius:8px!important;height:34px!important;padding:0 11px!important;border:1px solid var(--line)!important;background-color:var(--card)!important;font-size:13px!important;width:auto!important;min-width:128px}
-select.na-pill-in{padding-right:28px!important;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 9px center!important}
-:root.dark select.na-pill-in{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important}
+select.na-pill-in{padding-right:30px!important;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 9px center!important;background-size:14px 14px!important}
+:root.dark select.na-pill-in{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important}
 .na-lf-bot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--line2)}
 .na-lsum{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .na-sumchip{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border-radius:8px;background:var(--muted);border:1px solid var(--line);font-size:12.5px}

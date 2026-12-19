@@ -292,12 +292,12 @@
   // ---- Modelle: Preis-Einheit /1M ↔ /1K (ohne Reload) ---------------------------------------
   const priceBtns = $$("[data-price-unit-btn]");
   if (priceBtns.length) {
-    const fmtK = (v) => { const n = parseFloat(String(v).replace(/[^0-9.,-]/g, "").replace(",", ".")) || 0; return "$" + (n / 1000).toFixed(n / 1000 >= 1 ? 2 : 4).replace(/0+$/, "").replace(/\.$/, ".0"); };
+    const fmtK = (v) => { const n = (parseFloat(String(v || "").replace(/[^0-9.,-]/g, "").replace(",", ".")) || 0) / 1000; if (n === 0) return "$0"; const d = n >= 1 ? 2 : n >= 0.01 ? 4 : n >= 0.0001 ? 6 : 7; return "$" + n.toFixed(d).replace(/0+$/, "").replace(/\.$/, ""); };
     priceBtns.forEach((b) => b.addEventListener("click", () => {
       priceBtns.forEach((x) => x.classList.toggle("on", x === b));
       const k = b.dataset.priceUnitBtn === "1K";
-      $$("[data-price]").forEach((el) => { el.textContent = k ? fmtK(el.dataset.price1m) : el.dataset.price1m; });
-      $$("[data-price-unit]").forEach((el) => { el.textContent = k ? "/ 1K" : "/ 1M"; });
+      $$("[data-price]").forEach((el) => { const raw = el.getAttribute("data-price-1m") || ""; el.textContent = k ? fmtK(raw) : raw; });
+      $$("[data-price-unit]").forEach((el) => { el.textContent = k ? "/1K" : "/1M"; });
       $$("[data-price-unit-txt]").forEach((el) => { el.dataset.pv = el.dataset.pv || el.textContent.trim(); if (k) el.textContent = fmtK(el.dataset.pv); else el.textContent = el.dataset.pv; });
     }));
   }
