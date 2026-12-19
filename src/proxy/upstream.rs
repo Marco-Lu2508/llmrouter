@@ -468,7 +468,9 @@ pub fn via_responses(route: &Route, tier: Option<&str>, body: Option<&Value>) ->
     if route.ptype == "openai" && route.upstream_api.as_deref() == Some("responses") {
         return true; // Anbieter kann nur Responses (z. B. Muse auf Vertex)
     }
-    if route.ptype != "openai" || !(route.base_url.contains("api.openai.com") || route.pname == "openai") {
+    // Exakter Host (kein Substring in Pfad/Query): nur api.openai.com selbst zählt als OpenAI direkt.
+    let host_is_openai = url::Url::parse(&route.base_url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).is_some_and(|h| h == "api.openai.com");
+    if route.ptype != "openai" || !(host_is_openai || route.pname == "openai") {
         return false;
     }
     if tier == Some("ultrafast") || RESP_ONLY.lock().contains(&route.route_id) || route.upstream_api.as_deref() == Some("responses") {

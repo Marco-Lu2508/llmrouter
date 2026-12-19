@@ -33,16 +33,19 @@ pub fn cost(v: &Value) -> String {
     usd(num(v), 2)
 }
 
-/// Preis pro 1 Mio. Tokens.
-pub fn ppm(v: &Value) -> String {
+/// Preis pro 1 Mio. Tokens (DE: „kostenlos“).
+pub fn ppm(v: &Value) -> String { ppm_lang(v, false) }
+/// Sprachabhängiger Preis pro 1 Mio. Tokens („kostenlos“ / „free“).
+pub fn ppm_lang(v: &Value, en: bool) -> String {
     let v = num(v);
     let c = db::get_setting("price_currency");
     let cur = if c.is_empty() { "$".to_string() } else { c };
     if v == 0.0 {
-        return "kostenlos".into();
+        return if en { "free".into() } else { "kostenlos".into() };
     }
     let s = trim_num(&fixed(v, 3));
-    format!("{cur}{}/M", s.replace('.', ","))
+    let s = if en { s } else { s.replace('.', ",") };
+    format!("{cur}{s}/M")
 }
 
 pub fn int(v: &Value) -> String {
@@ -113,26 +116,31 @@ pub fn tsplain(v: &Value) -> String {
     dt(t).map(|d| d.format("%d.%m.%Y %H:%M").to_string()).unwrap_or_else(|| "–".into())
 }
 
-pub fn ago_at(v: &Value, now: f64) -> String {
+/// Relative Zeit, Deutsch (Standard, rückwärtskompatibel für Tests).
+pub fn ago_at(v: &Value, now: f64) -> String { ago_at_lang(v, now, false) }
+/// Relative Zeit sprachabhängig („vor 5 Min.“ / „5 min ago“).
+pub fn ago_at_lang(v: &Value, now: f64, en: bool) -> String {
     let t = num(v);
     if !v.is_true() || t == 0.0 {
-        return "nie".into();
+        return if en { "never".into() } else { "nie".into() };
     }
     let d = now - t;
     if d < 60.0 {
-        "gerade eben".into()
+        if en { "just now".into() } else { "gerade eben".into() }
     } else if d < 3600.0 {
-        format!("vor {} Min.", (d / 60.0).floor() as i64)
+        let n = (d / 60.0).floor() as i64;
+        if en { format!("{n} min ago") } else { format!("vor {n} Min.") }
     } else if d < 86400.0 {
-        format!("vor {} Std.", (d / 3600.0).floor() as i64)
+        let n = (d / 3600.0).floor() as i64;
+        if en { format!("{n} h ago") } else { format!("vor {n} Std.") }
     } else {
-        format!("vor {} Tagen", (d / 86400.0).floor() as i64)
+        let n = (d / 86400.0).floor() as i64;
+        if en { if n == 1 { "1 day ago".into() } else { format!("{n} days ago") } } else { format!("vor {n} Tagen") }
     }
 }
 
-pub fn ago(v: &Value) -> String {
-    ago_at(v, db::now())
-}
+pub fn ago(v: &Value) -> String { ago_lang(v, false) }
+pub fn ago_lang(v: &Value, en: bool) -> String { ago_at_lang(v, db::now(), en) }
 
 pub const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -245,17 +253,37 @@ pub fn date_f(t: f64) -> String {
     }
 }
 
-pub fn date(v: &Value) -> String {
-    if !v.is_true() { "–".into() } else { date_f(num(v)) }
+/// „5. Dez 2026“ (DE) – Standard (rückwärtskompatibel für Tests).
+pub fn date(v: &Value) -> String { date_lang(v, false) }
+/// „5. Dez 2026“ (DE) / „Dec 5, 2026“ (EN) – Sprachvariante.
+pub fn date_lang(v: &Value, en: bool) -> String {
+    if !v.is_true() { return "–".into() }
+    date_f_lang(num(v), en)
+}
+pub fn date_f_lang(t: f64, en: bool) -> String {
+    if t == 0.0 { return "–".into() }
+    use chrono::Datelike;
+    match dt(t) {
+        Some(d) => {
+            if en {
+                format!("{} {}, {}", MONTHS_EN[d.month0() as usize], d.day(), d.year())
+            } else {
+                format!("{}. {} {}", d.day(), MONTHS_DE[d.month0() as usize], d.year())
+            }
+        }
+        None => "–".into(),
+    }
 }
 
 /// Datum eines Modells: Release (Katalog) > Aufnahme ins System (dann so beschriftet).
-pub fn mdate(m: &Value) -> String {
+pub fn mdate(m: &Value) -> String { mdate_lang(m, false) }
+pub fn mdate_lang(m: &Value, en: bool) -> String {
     let rel = m.get_attr("released_at").unwrap_or(Value::UNDEFINED);
     if rel.is_true() {
         return rel.to_string();
     }
-    format!("hinzugefügt {}", date(&m.get_attr("created_at").unwrap_or(Value::UNDEFINED)))
+    let d = date_lang(&m.get_attr("created_at").unwrap_or(Value::UNDEFINED), en);
+    if en { format!("added {d}") } else { format!("hinzugefügt {d}") }
 }
 
 pub fn isodate(v: &Value) -> String {

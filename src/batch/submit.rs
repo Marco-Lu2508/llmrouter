@@ -2,7 +2,7 @@
 //! Fehler → Items laufen lokal weiter (Normalpreis), kein Verlust.
 use serde_json::{Value, json};
 
-use super::common::{batch_host, effective_geo, now, route_geo_ok, route_of, upstream_body_hdrs, upstream_err_text};
+use super::common::{batch_host, batch_no_fallback, effective_geo, now, route_geo_ok, route_of, upstream_body_hdrs, upstream_err_text};
 use super::worker::kick;
 use crate::core::Route;
 use crate::db::{self, Row, RowExt};
@@ -48,7 +48,8 @@ pub async fn submit_pending(app: &AppState, b: &Row) {
             let bu = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
             let bk = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
             let (eff_geo, eff_conflict) = effective_geo(bu.as_ref(), bk.as_ref(), &batch_host(b));
-            if eff_conflict || !route_geo_ok(b, &route) || !crate::core::geo::satisfies(eff_geo, crate::core::geo::route_geo(&route).as_deref()) {
+            let strict_mismatch = batch_no_fallback(b) && it.i64("route_id") != 0 && route.route_id != it.i64("route_id");
+            if eff_conflict || strict_mismatch || !route_geo_ok(b, &route) || !crate::core::geo::satisfies(eff_geo, crate::core::geo::route_geo(&route).as_deref()) {
                 let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
                 db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
                 continue;
@@ -128,8 +129,16 @@ pub async fn submit_native(app: &AppState, b: &Row, pid: i64, items: &[Row]) {
                     "UPDATE batch_jobs SET status='failed', error=? WHERE id=?",
                     &[&code.chars().take(500).collect::<String>(), &jid],
                 );
-                for it in items {
-                    db::ex("UPDATE batch_items SET job_id=-1, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&now(), &it.i64("id")]);
+                if batch_no_fallback(b) {
+                    // Strikt: kein lokaler Ausweg auf eine andere Route – Fehler statt Wechsel.
+                    let res = json!({"type": "api_error", "message": "kein Fallback erlaubt (No-Fallback) und native Einreichung fehlgeschlagen"}).to_string();
+                    for it in items {
+                        db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&res, &now(), &it.i64("id")]);
+                    }
+                } else {
+                    for it in items {
+                        db::ex("UPDATE batch_items SET job_id=-1, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&now(), &it.i64("id")]);
+                    }
                 }
                 db::audit(
                     "batch_native_fallback",

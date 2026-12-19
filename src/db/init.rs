@@ -10,6 +10,8 @@ use super::schema::*;
 /// - `lr_usage_ts_cov`: Zeitfenster-Auswertungen (Rankings, Tagesreihen, Provider-Gesundheit) ohne Zeilenzugriff
 /// - `lr_usage_user_ts_cov`: alle Aggregate der Aktivitätsseite (je Nutzer + Zeitfenster) als Covering-Scan
 /// - `lr_usage_month_cov`: Monatssummen der Admin-Übersicht ohne Zeilenzugriff
+/// - `lr_cost_checks_pending`: offene Kosten-Nachprüfungen (`WHERE done=0 … ORDER BY created_at`)
+/// - `lr_models_slug_nocase`: Slug-Lookups ohne Rücksicht auf Großschreibung
 pub const LR_INDEXES: &str = "\
 CREATE INDEX IF NOT EXISTS lr_usage_user_id ON usage(user_id, id);
 CREATE INDEX IF NOT EXISTS lr_usage_user_model ON usage(user_id, model);
@@ -17,6 +19,8 @@ CREATE INDEX IF NOT EXISTS lr_usage_user_month_cost ON usage(user_id, month, cos
 CREATE INDEX IF NOT EXISTS lr_usage_ts_cov ON usage(ts, status, model, provider, app_name, prompt_tokens, completion_tokens, cost, tps, ttft_ms, tool_calls);
 CREATE INDEX IF NOT EXISTS lr_usage_user_ts_cov ON usage(user_id, ts, status, completion_tokens, prompt_tokens, cost, cached_tokens, cache_write_tokens, cost_input, cost_cache_read, cost_cache_write, cost_output, model, tps, route_why, est_route, est_best, route_note, route_id);
 CREATE INDEX IF NOT EXISTS lr_usage_month_cov ON usage(month, status, model, user_id, cost, prompt_tokens, completion_tokens);
+CREATE INDEX IF NOT EXISTS lr_cost_checks_pending ON cost_checks(done, created_at);
+CREATE INDEX IF NOT EXISTS lr_models_slug_nocase ON models(slug COLLATE NOCASE);
 ";
 
 /// Fehlende Spalten additiv ergänzen (nie bestehende Daten ändern).

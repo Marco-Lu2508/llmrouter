@@ -77,7 +77,13 @@ pub fn sticky_info(ck: Option<&str>) -> Option<(i64, f64)> {
     (now - v.1 < CONV_KEEP).then_some(v)
 }
 
+/// Letzte DB-Schreibzeit je Gespräch (für die 60-s-Drossel in `sticky_set`).
+pub(crate) static STICKY_LAST_WRITE: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// Sticky setzen (Speicher + DB), gelegentlich alte Einträge räumen.
+/// Die DB-Schreibzeit wird auf einmal je 60 s je Gespräch gedrosselt: der Speicher-Cache ist sofort
+/// wirksam, die DB ist nur Persistenz über Neustarts hinweg – so löst nicht jeder Inference-Request
+/// einen synchronen WAL-Schreibzugriff (fsync) aus.
 pub fn sticky_set(ck: Option<&str>, route_id: i64) {
     let Some(ck) = ck.filter(|c| !c.is_empty()) else { return };
     let now = now_ts();
@@ -86,14 +92,33 @@ pub fn sticky_set(ck: Option<&str>, route_id: i64) {
         g.insert(ck.to_string(), (route_id, now));
         g.len() > 20000
     };
-    db::ex(
-        "INSERT INTO sticky(ck, route_id, ts) VALUES(?,?,?) ON CONFLICT(ck) DO UPDATE SET route_id=excluded.route_id, ts=excluded.ts",
-        &[&ck, &route_id, &now],
-    );
+    let due = {
+        let mut w = STICKY_LAST_WRITE.lock();
+        if w.len() > 20000 {
+            w.retain(|_, t| now - *t < CONV_KEEP);
+            if w.len() > 20000 {
+                w.clear();
+            }
+        }
+        match w.get(ck) {
+            Some(last) if now - *last < 60.0 => false,
+            _ => {
+                w.insert(ck.to_string(), now);
+                true
+            }
+        }
+    };
+    if due {
+        db::ex(
+            "INSERT INTO sticky(ck, route_id, ts) VALUES(?,?,?) ON CONFLICT(ck) DO UPDATE SET route_id=excluded.route_id, ts=excluded.ts",
+            &[&ck, &route_id, &now],
+        );
+    }
     if big || now as i64 % 97 == 0 {
         let cut = now - CONV_KEEP;
         db::ex("DELETE FROM sticky WHERE ts<?", &[&cut]);
         STICKY.lock().retain(|_, v| v.1 >= cut);
+        STICKY_LAST_WRITE.lock().retain(|_, t| *t >= cut);
     }
 }
 
@@ -121,15 +146,28 @@ pub fn user_route_gaps(uid: Option<i64>, slug: Option<&str>) -> HashMap<i64, f64
     d.into_iter().map(|(rid, t)| (rid, now - t)).collect()
 }
 
+/// Enthält `v` irgendwo im Baum das Paar (`key`: `val`), z. B. `cache_control: {ttl: "1h"}`?
+/// Reiner Wert-Baum-Lauf ohne Serialisierung (vorher wurde der ganze Body zu einem String gemacht
+/// und per Substring-Suche geprüft – bei großen Requests der teuerste Teil der Kontext-Ermittlung).
+fn json_tree_has_pair(v: &Value, key: &str, val: &str) -> bool {
+    match v {
+        Value::Object(o) => {
+            if matches!(o.get(key), Some(Value::String(s)) if s == val) {
+                return true;
+            }
+            o.values().any(|x| json_tree_has_pair(x, key, val))
+        }
+        Value::Array(a) => a.iter().any(|x| json_tree_has_pair(x, key, val)),
+        _ => false,
+    }
+}
+
 /// Gesprächs-Kontext: warmer Anbieter + Pause, Pausen je Anbieter des Nutzers, Turn, Cache-TTL.
 pub fn conv_context(uid: Option<i64>, slug: Option<&str>, body: Option<&Value>, endpoint: &str, ck: Option<&str>) -> Ctx {
     let st = sticky_info(ck);
-    let big = crate::pyjson::dumps(body.unwrap_or(&Value::Object(Default::default())));
-    let cc_ttl = if big.chars().take(400_000).collect::<String>().contains("\"ttl\": \"1h\"") {
-        3600.0
-    } else {
-        EXPLICIT_TTL
-    };
+    // Explizite 1-h-Cache-TTL irgendwo im Request („ttl“: „1h“) → längere Cache-Kurve fürs Routing.
+    let has_1h = body.is_some_and(|b| json_tree_has_pair(b, "ttl", "1h"));
+    let cc_ttl = if has_1h { 3600.0 } else { EXPLICIT_TTL };
     Ctx {
         warm: st.map(|s| s.0),
         gap: st.map(|s| now_ts() - s.1),

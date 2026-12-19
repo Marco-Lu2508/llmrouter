@@ -124,13 +124,26 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
     };
     // Presets laufen vor der Modellwahl; ein Preset auf ein gesperrtes Modell → 403 (direkte Anfragen prüft prepare).
     // Geo-Host (ent-pol): Host als interne Info in den Body legen (prepare filtert damit; wird vor dem Upstream entfernt).
-    // Immer überschreiben: ein vom Client mitgeschicktes `_lr_host` zählt nie.
+    // Immer überschreiben: ein vom Client mitgeschicktes `_lr_*` zählt nie (alle internen Felder streichen).
+    super::prepare::strip_client_lr(&mut body);
+    // X-LR-Geo-Header validieren: unbekannt → 400 (nie still fallen lassen).
+    let hdr_geo = super::prepare::geo_wish_of(&rq.headers);
+    if let Some(w) = &hdr_geo {
+        let d = core::geo::duties_of(w);
+        if d.unknown || d.conflict {
+            return err(in_fmt, 400, &format!("Unbekannte Geo im Header X-LR-Geo: '{w}' (erlaubt: {})", core::geo::GEOS.join(", ")), Some("invalid_request_error"));
+        }
+    }
+    let nf_pre = super::prepare::no_fallback_any(Some(&rq.headers), &body, Some(&key), Some(&user));
     if let Some(o) = body.as_object_mut() {
-        o.remove("_lr_host");
         let h = super::prepare::request_host_of(&rq.headers);
         if !h.is_empty() {
             o.insert("_lr_host".to_string(), serde_json::json!(h));
         }
+        if let Some(w) = &hdr_geo {
+            o.insert("_lr_geo_wish".to_string(), serde_json::json!(w));
+        }
+        o.insert("_lr_no_fallback".to_string(), serde_json::json!(nf_pre));
     }
     let is_preset = body.get("model").and_then(Value::as_str).is_some_and(|s| s.contains("@preset/"))
         || body.get("preset").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
@@ -203,14 +216,27 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             let hit_geo: Option<String> = serde_json::from_str::<Value>(hit.str("response")).ok()
                 .and_then(|v| v.get("_lr_geo").and_then(Value::as_str).map(str::to_string));
             let req_host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
-            let (eff_geo, eff_conflict) = super::prepare::effective_with_host(Some(user), Some(key), None, req_host);
-            let geo_ok = if eff_conflict {
+            // Wünsche des aktuellen Requests (Header/Body/Suffix) zählen: Treffer nur, wenn die
+            // gespeicherte (tatsächlich dienende) Geo die Duties-Pflicht erfüllt – sonst normaler Weg.
+            let hdr_wish = body.get("_lr_geo_wish").and_then(Value::as_str).map(str::to_string);
+            let body_wish = body.get("provider").and_then(|p| p.get("data_residency")).map(super::util::pystr).filter(|s| !s.trim().is_empty());
+            let wish_joined = [hdr_wish, body_wish].into_iter().flatten().collect::<Vec<_>>();
+            let wish_ref: Option<String> = if wish_joined.is_empty() {
+                None
+            } else {
+                Some(wish_joined.join(","))
+            };
+            // Alt-Eintrag ohne `_lr_geo` (String) kann `eu,local` nicht beweisen → fail-closed wie bisher;
+            // neue Einträge tragen `geo` + `geo_also` (siehe rcache::put / attempt.rs).
+            let hit_also: Option<String> = serde_json::from_str::<Value>(hit.str("response")).ok()
+                .and_then(|v| v.get("_lr_geo_also").and_then(Value::as_str).map(str::to_string));
+            let eff_duties = super::prepare::effective_with_host_duties(Some(user), Some(key), wish_ref.as_deref(), req_host);
+            let geo_ok = if eff_duties.conflict || eff_duties.unknown {
                 false
-            } else if eff_geo.is_none() {
+            } else if !eff_duties.is_restricted() {
                 true
             } else {
-                // `satisfies(None, …)` wäre true – hier explizit: Pflicht gesetzt → Route muss sie erfüllen.
-                core::geo::satisfies(eff_geo, hit_geo.as_deref())
+                core::geo::satisfies_all(&eff_duties, hit_geo.as_deref(), hit_also.as_deref())
             };
             if geo_ok {
             // R4-3: Cache-Treffer darf keine Freigabe umgehen – Modell + Tier vor dem Ausspielen prüfen.
@@ -267,10 +293,23 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         cands = keep;
     }
+    // Strikter No-Fallback (Header/Key/Nutzer/provider.allow_fallbacks): kein Modellwechsel
+    // über `models[]` – nur das erste Modell zählt, Fehler werden direkt zurückgegeben (P1-4).
+    let no_fb = super::prepare::no_fallback_any(Some(&rq.headers), &body, Some(key), Some(user));
+    if no_fb {
+        cands.truncate(1);
+    }
     let mut last: Option<Rsp> = None;
+    let mut body_opt = Some(body);
+    let last_idx = cands.len().saturating_sub(1);
     for (i, slug) in cands.iter().enumerate() {
-        let mut b = body.clone();
-        if i != 0 {
+        // Nur klonen, solange noch Folgekandidaten kommen; beim letzten ohne Clone übernehmen.
+        let mut b = if i == last_idx {
+            body_opt.take().expect("body")
+        } else {
+            body_opt.clone().expect("body")
+        };
+        if i > 0 {
             b["model"] = json!(slug);
         }
         let mut pr = match prepare(in_fmt, endpoint, key, user, b) {
@@ -290,8 +329,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         let call = Call { state, rq, in_fmt, endpoint, key, user, api_label };
         let ticket = pr.ticket;
-        // Kandidat 3: Geo der voraussichtlich genutzten Route (erste nach Geo-Filter) vor dem Move merken.
-        let used_geo: Option<String> = pr.routes.first().and_then(crate::core::geo::route_geo);
+        // Geo wird NICHT hier vorhergesagt (erste Route ≠ dienende Route bei Fallback):
+        // cache_store liest sie aus dem Header der tatsächlichen Antwort (attempt/reply/stream).
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
         let mut slot = core::limits::SlotGuard::new(ticket);
         let resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
@@ -305,7 +344,12 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             && r.status < 400
         {
             let Some(ks) = rkeys.as_ref() else { return resp };
-            return cache_store(state, rq, r.clone(), rc, ks, emb, in_fmt, key, user, want_stream, &mslug, used_geo.as_deref()).await;
+            // Tatsächlich dienende Geo aus der Antwort (attempt/reply setzen x-llmrouter-geo) –
+            // nie die vorhergesagte erste Route (P1-2).
+            let serving_geo: Option<String> = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone());
+            let mut r_owned = r.clone();
+            r_owned.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("x-llmrouter-geo"));
+            return cache_store(state, rq, r_owned, rc, ks, emb, in_fmt, key, user, want_stream, &mslug, serving_geo.as_deref()).await;
         }
         if matches!(resp, Rsp::Stream(_)) || resp.status() < 400 || i == cands.len() - 1 || !model_fallback_ok(&resp) {
             return resp;
@@ -320,7 +364,20 @@ pub async fn embed(state: &AppState, rq: &Rq, key: &Row, user: &Row, text: &str)
     let m = db::get_setting("rcache_embed_model");
     let m = if m.is_empty() { rcache::EMBED_MODEL.to_string() } else { m };
     let input: String = text.chars().take(8000).collect();
-    let pr = prepare("openai", "embeddings", key, user, json!({"model": m, "input": input})).ok()?;
+    let mut emb_body = json!({"model": m, "input": input});
+    // P2-7: Embedding läuft über denselben Geo-Host/Wunsch wie der Original-Request (Host + X-LR-Geo),
+    // sonst könnte der Cache die Residenz über das Embedding-Modell umgehen.
+    if let Some(o) = emb_body.as_object_mut() {
+        let h = super::prepare::request_host_of(&rq.headers);
+        if !h.is_empty() {
+            o.insert("_lr_host".into(), json!(h));
+        }
+        if let Some(w) = super::prepare::geo_wish_of(&rq.headers) {
+            o.insert("_lr_geo_wish".into(), json!(w));
+        }
+        o.insert("_lr_no_fallback".into(), json!(super::prepare::no_fallback_of(&rq.headers)));
+    }
+    let pr = prepare("openai", "embeddings", key, user, emb_body).ok()?;
     let call = Call { state, rq, in_fmt: "openai", endpoint: "embeddings", key, user, api_label: None };
     let ticket = pr.ticket;
     let mut slot = core::limits::SlotGuard::new(ticket);

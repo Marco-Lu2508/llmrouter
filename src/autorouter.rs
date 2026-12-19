@@ -206,8 +206,14 @@ fn candidates(user: Option<&Row>) -> Vec<Cand> {
 
 /// Wie `candidates`, mit Geo-Host-Filter (Stufe 2). Cache-Schlüssel enthält den vollen Host (Kandidat 2).
 fn candidates_host(user: Option<&Row>, host: &str) -> Vec<Cand> {
+    candidates_host_key(user, None, host)
+}
+
+/// Wie `candidates_host`, mit Key (P2-9): Key-Pflicht filtert Kandidaten wie der Live-Pfad.
+fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str) -> Vec<Cand> {
     let key = user.map(|u| u.i64("id")).unwrap_or(0);
-    let cache_key = (key, host.trim().to_lowercase());
+    let kid = api_key.map(|k| k.i64("id")).unwrap_or(0);
+    let cache_key = (key, format!("{}|{kid}", host.trim().to_lowercase()));
     if let Some((_, v)) = CACHE.lock().get(&cache_key).filter(|(t, _)| now_ts() - t < CACHE_TTL) {
         return v.clone();
     }
@@ -221,8 +227,8 @@ fn candidates_host(user: Option<&Row>, host: &str) -> Vec<Cand> {
         if !m.opt_str("output_modalities").unwrap_or("None").contains("text") {
             continue;
         }
-        let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, None, None, host);
-        let (geo_rs, _why) = crate::proxy::prepare::geo_filter(routes_for(m.i64("id"), None, user), eff_geo, eff_conflict, None);
+        let eff_duties = crate::proxy::prepare::effective_with_host_duties(user, api_key, None, host);
+        let (geo_rs, _why) = crate::proxy::prepare::geo_filter_duties(routes_for(m.i64("id"), None, user), &eff_duties, None);
         let rs: Vec<Route> = geo_rs
             .into_iter()
             .filter(|r| !r.tier_rates.as_deref().unwrap_or("").contains("\"_only\": \"batch\""))
@@ -270,6 +276,11 @@ fn candidates_host(user: Option<&Row>, host: &str) -> Vec<Cand> {
 
 /// Wahl für einen Request → (Slug | None, Begründung, Fallback-Slugs). Python `choose`.
 pub fn choose(body: &Value, user: Option<&Row>, endpoint: &str, prompt_tokens: i64) -> (Option<String>, String, Vec<String>) {
+    choose_key(body, user, None, endpoint, prompt_tokens)
+}
+
+/// Wie `choose`, mit Key (P2-9): Key-Pflicht gehört in die Kandidaten-Geo.
+pub fn choose_key(body: &Value, user: Option<&Row>, api_key: Option<&Row>, endpoint: &str, prompt_tokens: i64) -> (Option<String>, String, Vec<String>) {
     let (tier, why) = difficulty(body, endpoint, prompt_tokens);
     let mut pats: Vec<String> = Vec::new();
     for pl in get(body, "plugins").and_then(Value::as_array).into_iter().flatten() {
@@ -287,7 +298,7 @@ pub fn choose(body: &Value, user: Option<&Row>, endpoint: &str, prompt_tokens: i
     let need_img = blob.contains("\"image_url\"") || blob_msgs.contains("\"type\": \"image\"");
     let tools = get(body, "tools").is_some_and(truthy);
     let host_in = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
-    let cands: Vec<Cand> = candidates_host(user, host_in)
+    let cands: Vec<Cand> = candidates_host_key(user, api_key, host_in)
         .into_iter()
         .filter(|c| pats.is_empty() || pats.iter().any(|p| glob_match(p, &c.slug)))
         .filter(|c| !tools || c.tools)

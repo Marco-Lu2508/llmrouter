@@ -86,7 +86,7 @@ pub fn find_model(name: &str, user: &Row) -> Option<Row> {
     let like = format!("%/{esc}");
     let mut rows = db::q(
         "SELECT rm.*, p.name pname, p.base_url, p.api_key_enc, p.enabled penabled, p.type ptype, p.owner_user_id powner, \
-         p.geo pgeo, p.region pregion \
+         p.geo pgeo, p.region pregion, p.geo_also pgeo_also \
          FROM realtime_models rm JOIN providers p ON p.id=rm.provider_id WHERE rm.enabled=1 \
          AND (rm.slug=? OR rm.upstream_model=? OR rm.slug LIKE ? ESCAPE '\\')",
         &[&name, &name, &like],
@@ -95,6 +95,31 @@ pub fn find_model(name: &str, user: &Row) -> Option<Row> {
     rows.retain(|r| r.bool("penabled") && r.str("ptype") == "openai" && (r.get("powner").is_none_or(Value::is_null) || r.i64("powner") == uid));
     rows.sort_by_key(|r| (r.str("slug") != name, r.i64("id")));
     rows.into_iter().next()
+}
+
+/// Alle Kandidaten für einen Namen (wie `find_model`, ohne Auswahl) – für Geo-Durchlauf (P3).
+pub fn find_models(name: &str, user: &Row) -> Vec<Row> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let esc: String = name.chars().flat_map(|c| match c {
+        '%' => vec!['\\', '%'],
+        '_' => vec!['\\', '_'],
+        '\\' => vec!['\\', '\\'],
+        _ => vec![c],
+    }).collect();
+    let like = format!("%/{esc}");
+    let mut rows = db::q(
+        "SELECT rm.*, p.name pname, p.base_url, p.api_key_enc, p.enabled penabled, p.type ptype, p.owner_user_id powner, \
+         p.geo pgeo, p.region pregion, p.geo_also pgeo_also \
+         FROM realtime_models rm JOIN providers p ON p.id=rm.provider_id WHERE rm.enabled=1 \
+         AND (rm.slug=? OR rm.upstream_model=? OR rm.slug LIKE ? ESCAPE '\\')",
+        &[&name, &name, &like],
+    );
+    let uid = user.i64("id");
+    rows.retain(|r| r.bool("penabled") && r.str("ptype") == "openai" && (r.get("powner").is_none_or(Value::is_null) || r.i64("powner") == uid));
+    rows.sort_by_key(|r| (r.str("slug") != name, r.i64("id")));
+    rows
 }
 
 const URL_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'_').remove(b'.').remove(b'-').remove(b'~');
@@ -157,15 +182,17 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
         return Err(("Ungültiger API-Key".into(), "invalid_api_key"));
     };
     let name = req.query_param("model").unwrap_or("").trim().to_string();
-    let Some(rt) = find_model(&name, &user) else {
+    // Kandidaten einmal laden; Auswahl unten nach Datenresidenz (P3: nicht nur erste Zeile).
+    let cands = find_models(&name, &user);
+    let Some(rt0) = cands.first().cloned() else {
         let short: String = name.chars().take(80).collect();
         return Err((
             format!("Modell '{short}' ist für die Realtime-API nicht freigeschaltet (der Admin muss eine Realtime-Preisliste hinterlegen)."),
             "model_not_found",
         ));
     };
-    let slug = rt.str("slug").to_string();
-    let Some(prices) = parse_prices(&Value::from(rt.str("prices"))) else {
+    let slug = rt0.str("slug").to_string();
+    let Some(prices) = parse_prices(&Value::from(rt0.str("prices"))) else {
         return Err((format!("Realtime-Preise für '{slug}' sind unvollständig – Modell gesperrt."), "model_not_priced"));
     };
     // Zentrale Key-Prüfung wie an jedem Eingang (Ablauf, Limits, Team-/Org-Sperren, Management-Key-Verbot),
@@ -184,22 +211,33 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
     if let Err(d) = core::models::model_rule(Some(&user), &slug) {
         return Err((d.message, "model_not_allowed"));
     }
-    // Datenresidenz (ent-pol): Handshake nur, wenn der Realtime-Provider die Pflicht erfüllt.
-    {
+    // Datenresidenz (ent-pol): Kandidaten durchlaufen, bis einer die Pflicht erfüllt (P3) –
+    // nicht nur die erste Zeile prüfen (die könnte z. B. US sein, eine spätere EU).
+    let rt = {
         let host = crate::proxy::prepare::request_host_of(&req.headers);
-        let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(&user), Some(&key), None, &host);
-        let route_geo = rt.opt_str("pgeo").filter(|s| !s.trim().is_empty()).map(str::to_string)
-            .or_else(|| rt.opt_str("pregion").filter(|s| !s.trim().is_empty()).map(|p| core::geo::geo_of_region(p).to_string()));
-        if eff_conflict || !core::geo::satisfies(eff_geo, route_geo.as_deref()) {
-            let g = eff_geo.unwrap_or("eu");
-            let msg = if eff_conflict {
-                format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
-            } else {
-                format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{slug}'")
-            };
-            return Err((msg, "no_endpoints"));
+        let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), None, &host);
+        let pick = cands.iter().find(|r| {
+            if duties.conflict || duties.unknown {
+                return false;
+            }
+            let prim = r.opt_str("pgeo").filter(|s| !s.trim().is_empty()).map(str::to_string)
+                .or_else(|| r.opt_str("pregion").filter(|s| !s.trim().is_empty()).map(|p| core::geo::geo_of_region(p).to_string()));
+            core::geo::satisfies_all(&duties, prim.as_deref(), r.opt_str("pgeo_also"))
+        });
+        match pick {
+            Some(r) => r.clone(),
+            None => {
+                let g = duties.label();
+                let msg = if duties.conflict || duties.unknown {
+                    format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
+                } else {
+                    format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{slug}'")
+                };
+                return Err((msg, "no_endpoints"));
+            }
         }
-    }
+    };
+    let _ = rt0;
     let n = CONN.lock().map(|m| m.get(&user.i64("id")).copied().unwrap_or(0)).unwrap_or(0);
     if n >= MAX_CONN_PER_USER {
         return Err((format!("Höchstens {MAX_CONN_PER_USER} gleichzeitige Realtime-Verbindungen"), "rate_limit_exceeded"));

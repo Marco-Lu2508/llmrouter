@@ -98,10 +98,23 @@ pub enum LiveView {
 }
 
 fn private_providers() -> std::collections::HashSet<String> {
-    db::q("SELECT name FROM providers WHERE owner_user_id IS NOT NULL", &[])
-        .iter()
-        .map(|r| r.str("name").to_string())
-        .collect()
+    // Nach Katalog-Generation gecacht: Provider-Änderungen (gen_catalog) entwerten automatisch,
+    // statt bei jedem Live-Snapshot die DB zu fragen.
+    type ProvCache = Option<(u64, std::sync::Arc<std::collections::HashSet<String>>)>;
+    static CACHE: LazyLock<Mutex<ProvCache>> = LazyLock::new(|| Mutex::new(None));
+    let cgen = db::gen_catalog();
+    {
+        let g = CACHE.lock();
+        if let Some((g0, set)) = &*g
+            && *g0 == cgen
+        {
+            return (**set).clone();
+        }
+    }
+    let set: std::sync::Arc<std::collections::HashSet<String>> =
+        std::sync::Arc::new(db::q("SELECT name FROM providers WHERE owner_user_id IS NOT NULL", &[]).iter().map(|r| r.str("name").to_string()).collect());
+    *CACHE.lock() = Some((cgen, set.clone()));
+    (*set).clone()
 }
 
 /// Snapshot mit Sicht-Filterung (R4-4). `include_user` bleibt die Admin-Sicht (Nutzer-E-Mails).

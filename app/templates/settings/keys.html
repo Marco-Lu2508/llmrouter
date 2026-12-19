@@ -1,15 +1,15 @@
 {% extends "settings/_layout.html" %}
-{% block stitle %}API-Keys{% endblock %}
+{% block stitle %}{{ tr('API-Keys', 'API Keys') }}{% endblock %}
 {% macro keyform(k=None, kmods=[]) %}
-  <label>Name</label><input name="name" placeholder="z. B. Cursor, Laptop, LibreChat" maxlength="60" value="{{ k.name if k else '' }}" {{ 'autofocus' if not k }}>
+  <label>{{ tr('Name', 'Name') }}</label><input name="name" placeholder="{{ tr('z. B. Cursor, Laptop, LibreChat', 'e.g. Cursor, Laptop, LibreChat') }}" maxlength="60" value="{{ k.name if k else '' }}" {{ 'autofocus' if not k }}>
   <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
-    <div><label>Limit ($)</label><input name="limit_cost" inputmode="decimal" placeholder="kein Limit" value="{{ '%g'|format(k.limit_cost) if k and k.limit_cost else '' }}"></div>
-    <div><label>Limit (Tokens)</label><input name="limit_tokens" inputmode="numeric" placeholder="kein Limit" value="{{ k.limit_tokens if k and k.limit_tokens else '' }}"></div>
-    <div style="grid-column:1/-1"><label>Limit zurücksetzen</label><select name="limit_reset">{% for v, l in resets.items() %}<option value="{{ v }}" {{ 'selected' if k and k.limit_reset == v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div><label>Requests / Minute</label><input name="rpm" inputmode="numeric" placeholder="unbegrenzt" value="{{ k.rpm if k and k.rpm else '' }}"></div>
-    <div><label>Tokens pro Minute</label><input name="tpm" inputmode="numeric" placeholder="unbegrenzt" value="{{ k.tpm if k and k.tpm else '' }}"></div>
+    <div><label>{{ tr('Limit ($)', 'Spend limit ($)') }}</label><input name="limit_cost" inputmode="decimal" placeholder="{{ tr('kein Limit', 'unlimited') }}" value="{{ '%g'|format(k.limit_cost) if k and k.limit_cost else '' }}"></div>
+    <div><label>{{ tr('Limit (Tokens)', 'Token limit') }}</label><input name="limit_tokens" inputmode="numeric" placeholder="{{ tr('kein Limit', 'unlimited') }}" value="{{ k.limit_tokens if k and k.limit_tokens else '' }}"></div>
+    <div style="grid-column:1/-1"><label>{{ tr('Limit zurücksetzen', 'Reset limit') }}</label><select name="limit_reset">{% for v, l in resets.items() %}<option value="{{ v }}" {{ 'selected' if k and k.limit_reset == v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label>{{ tr('Requests / Minute', 'Requests / minute') }}</label><input name="rpm" inputmode="numeric" placeholder="{{ tr('unbegrenzt', 'unlimited') }}" value="{{ k.rpm if k and k.rpm else '' }}"></div>
+    <div><label>{{ tr('Tokens pro Minute', 'Tokens / minute') }}</label><input name="tpm" inputmode="numeric" placeholder="{{ tr('unbegrenzt', 'unlimited') }}" value="{{ k.tpm if k and k.tpm else '' }}"></div>
   </div>
-  <label style="margin-top:10px">Läuft ab</label>
+  <label style="margin-top:10px">{{ tr('Läuft ab', 'Expires') }}</label>
   <div class="row" style="gap:8px">
     <select name="expires" data-exp-select style="flex:1">
       {% if k %}<option value="keep" selected>{{ ('unverändert (' ~ (k.expires_at|tsplain) ~ ')') if k.expires_at else 'unverändert (nie)' }}</option>{% endif %}
@@ -27,8 +27,10 @@
       {% else %}<div class="mut small">Noch keine Modelle.</div>{% endfor %}
     </div>
   </details>
-  <div style="margin-top:12px"><label>Datenresidenz <span class="xs mut">(Clients können strenger wählen, aber nie lockern{% if eff_geo %} – deine Pflicht: {{ eff_geo|upper }}{% if eff_conflict %} (widersprüchlich){% endif %}{% endif %})</span></label>
-    <select name="required_geo"><option value="">– keine eigene Pflicht –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if k and k.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select></div>
+  <div style="margin-top:12px"><label>{{ tr('Datenresidenz', 'Data residency') }} <span class="xs mut">({{ tr('Clients können strenger wählen, aber nie lockern', 'Clients may tighten, never loosen') }}{% if eff_geo %} – {{ tr('deine Pflicht:', 'your requirement:') }} {{ eff_geo|upper }}{% if eff_conflict %} ({{ tr('widersprüchlich', 'conflicting') }}){% endif %}{% endif %})</span></label>
+    <select name="required_geo"><option value="">– {{ tr('keine eigene Pflicht', 'no own requirement') }} –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if k and k.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}{% if not geos|selectattr('v', 'equalto', 'local')|list %}<option value="local" {{ 'selected' if k and k.required_geo == 'local' }}>LOCAL</option>{% endif %}</select>
+    <div class="xs mut" style="margin-top:3px">{{ tr('„local“ = nur lokale Server (z. B. llama.cpp/Ollama auf deinem Netz), nie Cloud.', '“local” = local servers only (e.g. llama.cpp/Ollama on your network), never cloud.') }}</div></div>
+  <div style="margin-top:12px"><label class="chk" title="{{ tr('Striktes No-Failover: Fällt der gewählte lokale Anbieter aus, gibt es keinen Fallback auf andere Provider (insbesondere keine Cloud).', 'Strict no-failover: if the chosen local provider fails there is no fallback to other providers (in particular no cloud).') }}"><input type="checkbox" name="no_fallback" value="1" {{ 'checked' if k and k.no_fallback }}> {{ tr('Kein Failover auf andere Provider', 'No failover to other providers') }} <span class="xs mut">({{ tr('nur lokale/vor Ort gewählte Anbieter, keine Cloud', 'chosen local/on-prem providers only, no cloud') }})</span></label></div>
   <div style="margin-top:12px"><label>IP-Allowlist <span class="xs mut">– nur diese IPs dürfen den Key nutzen (leer = alle). IPv4, IPv6 oder CIDR, durch Kommas getrennt, z. B. 192.168.0.0/16, 2001:db8::/32</span></label>
     <input name="ip_allowlist" placeholder="leer = alle IPs erlaubt" value="{{ k.ip_allowlist or '' if k else '' }}" maxlength="2000"></div>
   {% if not k %}
@@ -37,28 +39,29 @@
   {% endif %}
 {% endmacro %}
 {% block settings %}
-<div class="row between wrap"><div><h1>API-Keys</h1><p class="lead">Ein Key funktioniert für die OpenAI- <em>und</em> die Anthropic-API. Pro Key kannst du Ablauf, Ausgabenlimit, Rate-Limit und erlaubte Modelle festlegen.{% if eff_geo %} Wirksame Datenresidenz-Pflicht: <b>{{ eff_geo|upper }}</b> – nur Anbieter in dieser Region werden genutzt.{% endif %}</p></div>
-  {% if can_create_keys %}<div class="pop"><button class="btn pri" data-menu>{{ icon('plus','s14') }} Key erstellen</button>
+<div class="row between wrap"><div><h1>{{ tr('API-Keys', 'API Keys') }}</h1><p class="lead">{{ tr('Ein Key funktioniert für die OpenAI- <em>und</em> die Anthropic-API. Pro Key kannst du Ablauf, Ausgabenlimit, Rate-Limit und erlaubte Modelle festlegen.', 'One key works with both the OpenAI <em>and</em> Anthropic APIs. Set expiry, spend limits, rate limits, data residency, and no-failover rules per key.')|safe }}{% if eff_geo %} {{ tr('Wirksame Datenresidenz-Pflicht:', 'Active data residency requirement:') }} <b>{{ eff_geo|upper }}</b>.{% endif %}</p></div>
+  {% if can_create_keys %}<div class="pop"><button class="btn pri" data-menu>{{ icon('plus','s14') }} {{ tr('Key erstellen', 'Create key') }}</button>
     <div class="popbox" style="width:440px"><form method="post" action="/settings/keys" data-keyform><input type="hidden" name="csrf" value="{{ csrf }}">
       {{ keyform() }}
-      <button class="btn pri" type="submit" style="margin-top:12px;width:100%">Erstellen</button></form></div></div>{% endif %}
+      <button class="btn pri" type="submit" style="margin-top:12px;width:100%">{{ tr('Erstellen', 'Create') }}</button></form></div></div>{% endif %}
 </div>
-{% if not can_create_keys %}<div class="flash warn" role="status" style="margin-top:16px">Neuen Key anlegen ist für deinen Account gesperrt – bitte einen Admin fragen. Bestehende Keys kannst du weiter bearbeiten.</div>{% endif %}
-{% if not ok %}<div class="flash bad" style="margin-top:16px">Zugang gesperrt – {{ why }}. Deine Keys liefern <code>402</code>, bis der Admin den Monat freigibt.</div>{% endif %}
+{% if not can_create_keys %}<div class="flash warn" role="status" style="margin-top:16px">{{ tr('Neuen Key anlegen ist für deinen Account gesperrt – bitte einen Admin fragen. Bestehende Keys kannst du weiter bearbeiten.', 'Creating new keys is disabled for your account — ask an admin. Existing keys remain editable.') }}</div>{% endif %}
+{% if not ok %}<div class="flash bad" style="margin-top:16px">{{ tr('Zugang gesperrt', 'Access blocked') }} – {{ why }}.</div>{% endif %}
 {% if new_key %}
 <div class="keybox" role="status" style="margin-top:16px">
-  <b>Dein neuer Key – wird nur jetzt angezeigt. Sofort sichern!</b>
+  <b>{{ tr('Dein neuer Key – wird nur jetzt angezeigt. Sofort sichern!', 'Your new key — shown only once. Save it now!') }}</b>
   <code id="nk">{{ new_key }}</code>
-  <div class="row" style="margin-top:10px"><button class="btn sm" data-copy="#nk">{{ icon('copy','s14') }} Kopieren</button></div>
+  <div class="row" style="margin-top:10px"><button class="btn sm" data-copy="#nk">{{ icon('copy','s14') }} {{ tr('Kopieren', 'Copy') }}</button></div>
 </div>
 {% endif %}
 <div class="tbl-card tbl" style="margin-top:16px" id="sw-keys" data-swap><table>
-  <thead><tr><th>Name</th><th>Key</th><th>Zuletzt benutzt</th><th class="r">Verbrauch {{ now_month|month }}</th><th>Limit</th><th>Läuft ab</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Key</th><th>{{ tr('Zuletzt benutzt', 'Last used') }}</th><th class="r">{{ tr('Verbrauch', 'Spend') }} {{ now_month|month }}</th><th>Limit</th><th>{{ tr('Läuft ab', 'Expires') }}</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for k in keys %}{% set ku = kusage.get(k.id) %}{% set st = kstate[k.id] %}{% set km = kmodels[k.id] %}
   <tr{% if not st[0][0] or not k.active %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b><div class="xs mut" style="white-space:nowrap">erstellt <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span></div>
       {% if km %}<div class="xs mut" title="{{ km|join(', ') }}">nur {{ km|length }} Modell{{ 'e' if km|length != 1 }}</div>{% endif %}
-      {% if k.required_geo %}<div class="xs mut">Datenresidenz: {{ k.required_geo|upper }}</div>{% endif %}
+      {% if k.required_geo %}<div class="xs mut">{{ tr('Datenresidenz:', 'Data residency:') }} {{ k.required_geo|upper }}</div>{% endif %}
+      {% if k.no_fallback %}<div class="xs"><span class="pill local">{{ tr('kein Failover', 'no failover') }}</span></div>{% endif %}
       {% if k.rpm %}<div class="xs mut">max. {{ k.rpm }}/min</div>{% endif %}
       {% if k.tpm %}<div class="xs mut">max. {{ k.tpm|tok }} Tokens/min</div>{% endif %}
       {% if k.ip_allowlist %}<div class="xs mut" title="{{ k.ip_allowlist }}">IP-Allowlist: <span class="mono">{{ k.ip_allowlist[:60] }}{% if k.ip_allowlist|length > 60 %}…{% endif %}</span></div>{% endif %}</td>
@@ -80,7 +83,7 @@
       <button class="btn sm" type="button" data-open-dialog="kedit{{ k.id }}">Bearbeiten</button>
       <dialog id="kedit{{ k.id }}" class="dlg" style="width:min(480px,94vw);text-align:left">
         <form method="post" action="/settings/keys/{{ k.id }}/edit" data-keyform>
-          <div class="dlg-h"><b>Key „{{ k.name }}“ bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+          <div class="dlg-h"><b>Key „{{ k.name }}“ bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
           <input type="hidden" name="csrf" value="{{ csrf }}">
           {{ keyform(k, km) }}
           <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>

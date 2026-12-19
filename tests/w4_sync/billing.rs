@@ -110,9 +110,11 @@ async fn test_settle_small_price_drift_spread_by_volume() {
     let (u1, u2) = (e.u[0], e.u[1]);
     use_(&e, e.r_oai, "bs-oai", u1, 0.30, None, 200, Some("provider"), 1000, None);
     use_(&e, e.r_oai, "bs-oai", u2, 0.10, None, 200, Some("provider"), 1000, None);
-    let r = bs::settle(&p, D0, D1, 0.44, LBL); // +10 %: Preisänderung, keine unsicheren Requests
+    // v2.5.0 (P0-Fix): Keine Phantom-Nachbelastung mehr auf exakt gemessene Nutzer ohne unsichere Zeilen.
+    let r = bs::settle(&p, D0, D1, 0.44, LBL);
     let m = manual("bs-oai");
-    assert!((m[&u1] - 0.03).abs() < 1e-6 && (m[&u2] - 0.01).abs() < 1e-6 && r["note"].as_str().unwrap_or("").contains("Preisabweichung"), "{m:?} {r}");
+    assert!(m.is_empty(), "Gemessene Nutzer dürfen keine Phantom-Buchung bekommen: {m:?}");
+    assert!(r["note"].as_str().unwrap_or("").contains("NICHT verteilt"), "{r}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

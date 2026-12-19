@@ -24,7 +24,7 @@
   --acc:#2563eb;--acc-h:#1d4ed8;--acc-fg:#ffffff;
   --acc-bg:#eff6ff;--acc-bg2:#dbeafe;
   --sig:#f59e0b;--sig-bg:color-mix(in srgb,#f59e0b 14%,transparent);
-  --ok:#059669;--ok-bg:#ecfdf5;--bad:#dc2626;--bad-bg:#fef2f2;--warn:#b45309;--warn-bg:#fffbeb;
+  --ok:#059669;--ok-pill:#047857;--ok-bg:#ecfdf5;--bad:#dc2626;--bad-bg:#fef2f2;--warn:#b45309;--warn-bg:#fffbeb;
   --code:#0f172a;--code-fg:#e2e8f0;
   --radius:12px;--r-sm:8px;--r-lg:16px;
   --sh-pop:0 2px 6px rgba(15,23,42,.06),0 16px 36px -8px rgba(15,23,42,.14);
@@ -35,10 +35,10 @@
 :root.dark{color-scheme:dark;
   --bg:#0b0e14;--card:#111622;--fg:#f1f5f9;--fg2:#cbd5e1;--mut:#8b98ad;--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.05);--line-hair:rgba(255,255,255,.08);
   --muted:#171d2c;--hover:#1c2335;--raise:#161d2c;
-  --acc:#3b82f6;--acc-h:#60a5fa;--acc-fg:#ffffff;
-  --acc-bg:rgba(59,130,246,.16);--acc-bg2:rgba(59,130,246,.24);
+  --acc:#2563eb;--acc-h:#1d4ed8;--acc-fg:#ffffff;
+  --acc-bg:rgba(37,99,235,.16);--acc-bg2:rgba(37,99,235,.24);
   --sig:#f59e0b;--sig-bg:rgba(245,158,11,.16);
-  --ok:#10b981;--ok-bg:rgba(16,185,129,.14);--bad:#f87171;--bad-bg:rgba(248,113,113,.14);
+  --ok:#10b981;--ok-pill:#34d399;--ok-bg:rgba(16,185,129,.14);--bad:#f87171;--bad-bg:rgba(248,113,113,.14);
   --warn:#fbbf24;--warn-bg:rgba(251,191,36,.14);
   --code:#090c12;--code-fg:#e2e8f0;
   --sh-pop:0 2px 8px rgba(0,0,0,.45),0 20px 44px -10px rgba(0,0,0,.65);
@@ -49,6 +49,18 @@
 :root.dark ::-webkit-scrollbar-thumb{background:#2a3648;border-radius:6px;border:2px solid #0c111a}
 :root.dark ::-webkit-scrollbar-track{background:transparent}
 :root.dark ::-webkit-scrollbar-button{display:none}
+/* Hell: schmale, ruhige Scrollbalken passend zur dunklen Variante */
+:root{scrollbar-color:#c3ccd9 transparent;scrollbar-width:thin}
+:root ::-webkit-scrollbar{width:10px;height:10px}
+:root ::-webkit-scrollbar-thumb{background:#c3ccd9;border-radius:6px;border:2px solid var(--bg)}
+:root ::-webkit-scrollbar-track{background:transparent}
+:root ::-webkit-scrollbar-button{display:none}
+/* Helle Scrollbalken auf dunkler Fläche wären zu laut – dunkle Variante oben gewinnt per Spezifität/Reihenfolge */
+/* Auswahl-Pfeil im Dunkelmodus: heller Strich auf dunklem Grund (Kontrast statt grauem #888) */
+:root.dark select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+/* Textareas vertikal ziehbar, ausser im Chat-Composer (Auto-Höhe per JS) */
+textarea{resize:vertical}
+.composer textarea,.composer-wrap textarea{resize:none}
 
 /* ---- Grundlagen ---------------------------------------------------------------------------------------------- */
 html,body{font:400 14.5px/1.6 var(--font);letter-spacing:0;font-feature-settings:"kern"}
@@ -136,6 +148,9 @@ input[type=file]::file-selector-button:hover{background:var(--hover)}
 
 /* ---- Pills, Status ------------------------------------------------------------------------------------------- */
 .pill{height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:500;background:var(--muted);border:1px solid var(--line);color:var(--fg2)}
+.pill.ok{color:var(--ok-pill,#047857)}
+.pill.lg{height:26px;padding:0 11px;font-size:13px}
+.pill.local{color:#0f766e;background:#ccfbf1;border-color:transparent}:root.dark .pill.local{color:#5eead4;background:rgba(20,184,166,.16)}
 .pill.acc{color:var(--acc);background:var(--acc-bg);border-color:transparent}
 .pill.ok,.pill.bad,.pill.warn{border-color:transparent}
 .dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
@@ -467,10 +482,10 @@ select option[value=""]{color:var(--mut)}
 form.row{flex-wrap:wrap;row-gap:8px}
 .prose code{overflow-wrap:anywhere}
 /* /docs/clients – Harness-Karten */
-.hx-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
-.hx-steps .card{display:flex;flex-direction:column;gap:8px;min-width:0}
-.hx-steps .codebox pre{margin:0}
-@media (max-width:900px){.hx-steps{grid-template-columns:1fr}}
+.prose .hx-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
+.prose .hx-steps .card{display:flex;flex-direction:column;gap:8px;min-width:0}
+.prose .hx-steps .codebox pre{margin:0}
+@media (max-width:900px){.prose .hx-steps{grid-template-columns:1fr}}
 .hx-kv{width:100%;border-collapse:collapse;margin:8px 0;font-size:13.5px}
 .hx-kv td{padding:6px 0;vertical-align:top;border-bottom:1px solid var(--line)}
 .hx-kv tr:last-child td{border-bottom:0}
@@ -485,7 +500,7 @@ section.hcard{display:block}
 .prose p .btn{max-width:100%;white-space:normal;height:auto;min-height:30px}
 @media (max-width:600px){
   .hx-kv tr,.hx-kv td{display:block;width:auto!important}
-  .hx-kv td:first-child{white-space:normal;padding-bottom:0;border-bottom:0;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+  .hx-kv td:first-child{white-space:normal;padding-bottom:0;border-bottom:0;font-size:12px;font-weight:600;color:var(--fg)}
   .two .docnav.hx-nav{display:none}
   .codebox pre{padding-top:34px}
 }
@@ -636,6 +651,8 @@ section.hcard{display:block}
 .cmdk-in{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);color:var(--mut)}
 .cmdk-in input{flex:1;border:0;background:transparent;height:28px;font-size:15px;color:var(--fg);box-shadow:none!important;min-width:0}
 .cmdk-in input:focus{outline:none}
+/* Eingabefokus bleibt sichtbar, obwohl das Feld selbst outline:none trägt */
+.cmdk-box:focus-within{outline:2px solid var(--acc);outline-offset:-2px;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
 .kbd-mini{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:var(--muted)}
 .cmdk-list{overflow-y:auto;padding:6px}
 .cmdk-list a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--fg);text-decoration:none;font-size:14px}
@@ -688,7 +705,7 @@ body.pub-shell header.top .in{max-width:1380px;padding:0 24px;gap:16px}
 .sb-scroll{flex:1;overflow-y:auto;padding:12px 10px 28px}
 .sb-sec{margin-bottom:14px}
 .sb-sec:last-child{margin-bottom:0}
-.sb-grp{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);padding:6px 10px 4px;white-space:nowrap;overflow:hidden}
+.sb-grp{font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:none;color:var(--mut);padding:6px 10px 4px;white-space:nowrap;overflow:hidden}
 .app-sb a{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:8px;color:var(--fg2);font-size:13.5px;font-weight:500;text-decoration:none;white-space:nowrap;overflow:hidden;transition:background .12s,color .12s}
 .app-sb a svg{flex:none;width:16px;height:16px;color:var(--mut);transition:color .12s}
 .app-sb a:hover{background:var(--hover);color:var(--fg)}
@@ -725,18 +742,8 @@ body.has-shell .sticky-sub{top:54px}
 
 /* =================================================================================
    CONSOLE DESIGN SYSTEM — FLAT HAIRLINES, CHARTS, MODEL SQUARE & USAGE LOGS
+   (Tokens stammen aus dem einzigen :root/:root.dark-Block oben – WCAG AA überall!)
    ================================================================================= */
-:root{
-  --bg:#ffffff;--card:#ffffff;--muted:#f5f6f8;--line:#eaecef;--line2:#f1f3f5;
-  --fg:#111827;--fg2:#374151;--mut:#6b7280;
-  --acc:#2563eb;--acc2:#1d4ed8;--acc-bg:#ebf4ff;
-  --ok:#10b981;--ok-bg:#ecfdf5;
-}
-:root.dark{
-  --bg:#0b0e14;--card:#111622;--muted:#171d2c;--line:rgba(255,255,255,.085);--line2:rgba(255,255,255,.05);
-  --fg:#f1f5f9;--fg2:#cbd5e1;--mut:#8b95a8;
-  --acc:#3b82f6;--acc2:#60a5fa;--acc-bg:rgba(59,130,246,.16);
-}
 .hdr,.app-sb{background:var(--card);border-color:var(--line)}
 .app-sb a{height:35px;border-radius:10px;font-size:13.5px}
 .app-sb a.on{background:var(--acc-bg);color:var(--acc);font-weight:600}
@@ -744,10 +751,14 @@ body.has-shell .sticky-sub{top:54px}
 /* Cards & Segmented Controls — flat, hairline-defined (Console) */
 .na-card,.card,.tbl-card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:none}
 .pill-btn{border-radius:9999px!important}
-.btn.pri.pill-btn{background:#2563eb;border-color:#2563eb;color:#fff;padding:0 16px}
-.btn.pri.pill-btn:hover{background:#1d4ed8;border-color:#1d4ed8}
+.btn.pri.pill-btn{background:var(--acc);border-color:var(--acc);color:var(--acc-fg);padding:0 16px}
+.btn.pri.pill-btn:hover{background:var(--acc-h);border-color:var(--acc-h)}
 
-/* Subtabs & Header */
+.seg.seg-chart{background:var(--muted);border:1px solid var(--line);border-radius:9999px;padding:3px}
+.seg.seg-chart button{border-radius:9999px;padding:4px 12px}
+.ptable td .pill,.ptable th{white-space:nowrap}
+.popbox{max-height:80vh;overflow-y:auto}
+[data-local-preset].on{background:var(--acc-bg);border-color:var(--acc);color:var(--acc)}
 .na-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px!important;flex-wrap:wrap}
 .na-subtabs{display:inline-flex;gap:4px;padding:3px;background:var(--muted);border-radius:9999px;border:1px solid var(--line);max-width:100%;overflow-x:auto;scrollbar-width:none}
 .na-tab{padding:5px 14px;border-radius:9999px;font-size:13px;font-weight:500;color:var(--mut);text-decoration:none;transition:background .12s,color .12s;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
@@ -760,6 +771,8 @@ body.has-shell .sticky-sub{top:54px}
 .na-kpi .kpi-cell:first-child{border-left:0}
 .na-kpi .kpi-top{display:flex;align-items:center;gap:8px}
 .na-kpi .kpi-lab{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mut);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Gemischte Schreibweise im DOM bleibt; die Großschreibung oben ist nur Darstellung (Tests prüfen den Text). */
+.kpi-strip .kpi-lab{text-transform:none;letter-spacing:0}
 .na-kpi .kpi-val{font-size:28px;font-weight:700;letter-spacing:-.025em;line-height:1.15;color:var(--fg);font-variant-numeric:tabular-nums}
 .na-kpi .kpi-sub{font-size:12px;color:var(--mut)}
 @media(max-width:1040px){.na-kpi{grid-template-columns:repeat(3,minmax(0,1fr))}.na-kpi .kpi-cell:nth-child(4){border-left:0;border-top:1px solid var(--line)}.na-kpi .kpi-cell:nth-child(5){border-top:1px solid var(--line)}}
@@ -813,13 +826,13 @@ body.has-shell .sticky-sub{top:54px}
 .na-mtool{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .na-mcount{font-size:14px;padding:0 4px}
 .na-viewseg button{width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px}
-.na-viewseg button.on{background:#359ee8!important;color:#fff!important}
+.na-viewseg button.on{background:var(--acc)!important;color:var(--acc-fg)!important}
 body.has-shell .fside{border-right:1px solid var(--line);background:var(--card)}
 .na-mcard{border-radius:16px!important;padding:18px 20px!important;border:1px solid var(--line)!important;background:var(--card)!important;display:flex;flex-direction:column;gap:10px;transition:border-color .15s,transform .15s}
 .na-mcard:hover{border-color:#93c5fd!important;box-shadow:0 6px 20px -12px rgba(37,99,235,.22)}
 .na-mcard .gcard-name{font-family:var(--mono);font-size:14px;font-weight:650}
 .na-mtags{display:flex;gap:8px;font-size:12px;color:var(--fg2)}
-.na-ptype{font-size:12px;font-weight:600;color:#0891b2;margin-top:2px}:root.dark .na-ptype{color:#22d3ee}
+.na-ptype{font-size:12px;font-weight:600;color:#0e7490;margin-top:2px}:root.dark .na-ptype{color:#22d3ee}
 .na-mcard .gcard-prices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0;background:transparent;border:0}
 .na-mcard .gp{display:flex;flex-direction:column;gap:2px}
 .na-mcard .gp-lab{font-size:11.5px;color:var(--mut)}
@@ -873,5 +886,39 @@ body.has-shell .fside{border-right:1px solid var(--line);background:var(--card)}
 @media(max-width:600px){
   .hsearch{display:none}
 }
+
+/* ---- Fehlende Hilfsklassen (von Templates referenziert) ------------------------------------------------------- */
+/* Zwei-Spalten-Textblock (z. B. Detailseiten) */
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:16px 24px}
+@media(max-width:760px){.cols2{grid-template-columns:1fr}}
+/* Fortschritts-/Budgetbalken: .bar ist der Träger, .fill der gefüllte Anteil */
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden}
+.bar>.fill{height:100%;border-radius:99px;background:var(--acc)}
+.bar>.fill.ok{background:var(--ok)}
+.bar>.fill.warn{background:#f59e0b}
+.bar>.fill.bad{background:#dc2626}
+/* Monatszelle in Abrechnungs-Tabellen */
+.mcell{text-align:center;min-width:92px}
+/* Startseiten-Kopie */
+.hx-copy{min-width:0}
+.hx-copy .hx-sub{max-width:56ch}
+/* Medien-Ergebnisbereich */
+.mpg-out{min-width:0;display:flex;flex-direction:column;gap:10px}
+.mpg-out:empty{display:none}
+/* Effektivpreis-Spaltenkopf (Modellseite) */
+th.eff-h{white-space:nowrap}
+.eff-h .tip{cursor:help}
+/* Sortier-Auswahl in der Modell-Toolbar */
+.na-sort{display:block}
+.na-sort select{width:100%}
+/* Organisationsmodus-Hinweisbox (Admin-Einstellungen) */
+.org-mode-box{margin-bottom:18px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--muted)}
+/* Karten-Preise: kostenlose und Medien-Varianten */
+.gcard-prices-free{border-color:color-mix(in srgb,var(--ok) 35%,var(--line))}
+.gcard-prices-free .gp-val{color:var(--ok-pill,#047857)}
+:root.dark .gcard-prices-free .gp-val{color:#34d399}
+.gcard-prices-media{grid-template-columns:repeat(1,minmax(0,1fr))}
+.gcard-prices-media .gp-val{font-size:18px}
+
 
 

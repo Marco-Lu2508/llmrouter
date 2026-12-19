@@ -35,14 +35,22 @@ struct Fails {
 static FAILS: LazyLock<Mutex<Fails>> = LazyLock::new(|| Mutex::new(Fails { map: HashMap::new(), last_gc: 0.0 }));
 
 fn gc(f: &mut Fails, now: f64) {
-    // Speicher begrenzen: alte Buckets regelmäßig wegwerfen, hart bei 50k Einträgen
+    // Speicher begrenzen: alte Buckets regelmäßig wegwerfen. Bei der harten Grenze NICHT alles
+    // leeren (das würde alle laufenden Drosseln – auch die eines Angreifers – auf einmal
+    // zurücksetzen), sondern nur veraltete Buckets entfernen; bleibt die Map trotzdem zu groß,
+    // die ältesten Buckets (nach letztem Zeitstempel) verwerfen.
     if now - f.last_gc < 300.0 && f.map.len() < 50_000 {
         return;
     }
     f.last_gc = now;
     f.map.retain(|_, v| !(v.is_empty() || now - v[v.len() - 1] > 3600.0));
     if f.map.len() >= 50_000 {
-        f.map.clear();
+        let mut times: Vec<(f64, String)> = f.map.iter().filter_map(|(k, v)| v.last().map(|t| (*t, k.clone()))).collect();
+        times.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let excess = f.map.len() - 25_000;
+        for (_, k) in times.into_iter().take(excess) {
+            f.map.remove(&k);
+        }
     }
 }
 
@@ -134,12 +142,19 @@ pub fn revoke(s: &Session) {
     let now = db::now();
     db::ex("INSERT OR IGNORE INTO session_revoked(sid, exp) VALUES(?,?)", &[&sid, &(now + security::SESSION_TTL as f64)]);
     db::ex("DELETE FROM session_revoked WHERE exp < ?", &[&now]);
-    with_revoked(|set| {
-        if set.len() > 200_000 {
-            set.clear(); // Notbremse; die DB bleibt maßgeblich und wird beim nächsten Zugriff neu geladen
-        }
-        set.insert(sid);
+    let mut g = REVOKED.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref().is_some_and(|set| set.len() > 200_000) {
+        // Notbremse: In-Memory-Menge verwerfen UND auf None zurücksetzen, damit der nächste Zugriff
+        // die DB neu lädt (die DB bleibt maßgeblich). Vorher blieb die geleerte Menge Some – widerrufene
+        // Sessions aus der DB wurden nie wieder gesehen („Auferstehung“ gelöschter Sitzungen).
+        *g = None;
+    }
+    let set = g.get_or_insert_with(|| {
+        db::try_q("SELECT sid FROM session_revoked WHERE exp > ?", &[&db::now()])
+            .map(|rows| rows.iter().map(|r| r.str("sid").to_string()).collect())
+            .unwrap_or_default()
     });
+    set.insert(sid);
 }
 
 fn is_revoked(s: &Session) -> bool {

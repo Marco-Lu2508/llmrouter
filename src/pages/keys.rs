@@ -101,6 +101,8 @@ struct Opts {
     rpm: Option<i64>,
     tpm: Option<i64>,
     allowed_models: Option<String>,
+    // Strikter No-Failover-Modus: Request bleibt beim gewählten lokalen Anbieter (kein Cloud-Fallback).
+    no_fallback: bool,
 }
 
 const BAD: &str = "Ungültige Eingabe bei Limit/Ablauf (Zahlen > 0)";
@@ -169,6 +171,7 @@ fn key_opts(f: &Form) -> Result<Opts, String> {
         rpm: num(f, "rpm").map_err(|_| bad())?.map(|x| x as i64),
         tpm: num(f, "tpm").map_err(|_| bad())?.map(|x| x as i64),
         allowed_models: if models.is_empty() { None } else { Some(crate::pyjson::dumps_opts(&json!(models), false, false)) },
+        no_fallback: f.get("no_fallback").is_some_and(|v| !v.is_empty()),
     };
     if o.rpm.is_some_and(|r| r > 10000) {
         return Err("Rate-Limit max. 10000/min".into());
@@ -191,10 +194,9 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
     if let Err(e) = crate::core::geo::check_key_create(&u) {
         return go("/settings/keys", None, Some(&e));
     }
-    let nkeys = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
-    if nkeys >= 25 {
-        return go("/settings/keys", None, Some("Maximal 25 Keys"));
-    }
+    // Key-Obergrenze: check_key_create gilt bereits (Admin-Einstellung max_keys_per_user +
+    // Abteilungs-Maxima, Admin unbegrenzt). Keine feste Zusatzgrenze hier – sonst würde ein
+    // höher konfiguriertes Limit (z. B. 100) still bei 25 gekappt (P2 #13).
     let o = match key_opts(&f) {
         Ok(o) => o,
         Err(bad) => return go("/settings/keys", None, Some(&bad)),
@@ -221,6 +223,13 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
          limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[&uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist],
     );
+    // No-Failover-Feld nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
+    {
+        let kid = db::q1("SELECT id FROM api_keys WHERE key_hash=?", &[&hash_key(&raw)]).map(|r| r.i64("id")).unwrap_or(0);
+        if kid > 0 && db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {
+            db::ex("UPDATE api_keys SET no_fallback=? WHERE id=?", &[&(if o.no_fallback { 1 } else { 0 }), &kid]);
+        }
+    }
     let detail = if mgmt == 1 { json!({"name": kname, "mgmt": true}) } else { json!({"name": kname}) };
     db::audit("key_create", detail, Some(uid));
     render_keys(&req, &u, &s, Some(&raw))
@@ -290,6 +299,10 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
         "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=? WHERE id=?",
         &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &kid],
     );
+    // No-Failover nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
+    if db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {
+        db::ex("UPDATE api_keys SET no_fallback=? WHERE id=?", &[&(if o.no_fallback { 1 } else { 0 }), &kid]);
+    }
     db::audit("key_edit", json!({"id": kid}), Some(uid));
     go("/settings/keys", Some("Key gespeichert"), None)
 }

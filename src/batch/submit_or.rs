@@ -2,7 +2,7 @@
 //! Preise = `:batch`-Endpoint. Fehler (z. B. 402/404) → Items lokal abarbeiten (Normalpreis).
 use serde_json::{Value, json};
 
-use super::common::{batch_host, effective_geo, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
+use super::common::{batch_host, batch_no_fallback, effective_geo, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
 use super::worker::kick;
 use crate::db::{self, Row, RowExt};
 use crate::proxy;
@@ -26,7 +26,8 @@ pub async fn submit_openrouter(app: &AppState, b: &Row, rid: i64, items: &[Row])
         let bu = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
         let bk = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
         let (eff_geo, eff_conflict) = effective_geo(bu.as_ref(), bk.as_ref(), &batch_host(b));
-        if eff_conflict || !route_geo_ok(b, &route) || !crate::core::geo::satisfies(eff_geo, crate::core::geo::route_geo(&route).as_deref()) {
+        let strict_mismatch = batch_no_fallback(b) && route.route_id != rid;
+        if eff_conflict || strict_mismatch || !route_geo_ok(b, &route) || !crate::core::geo::satisfies(eff_geo, crate::core::geo::route_geo(&route).as_deref()) {
             let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
             for it in items {
                 db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
@@ -110,8 +111,16 @@ pub async fn submit_openrouter(app: &AppState, b: &Row, rid: i64, items: &[Row])
             // entscheidet (finder/failed), nie blind lokal (Doppelzahlung, K3/E1).
             if let Some(code) = ex.strip_prefix("sicher:") {
                 db::ex("UPDATE batch_jobs SET status='failed', error=? WHERE id=?", &[&code.chars().take(500).collect::<String>(), &jid]);
-                for it in items {
-                    db::ex("UPDATE batch_items SET job_id=-1, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&now(), &it.i64("id")]);
+                if batch_no_fallback(b) {
+                    // Strikt: kein lokaler Ausweg auf eine andere Route.
+                    let res = json!({"type": "api_error", "message": "kein Fallback erlaubt (No-Fallback) und OpenRouter-Einreichung fehlgeschlagen"}).to_string();
+                    for it in items {
+                        db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&res, &now(), &it.i64("id")]);
+                    }
+                } else {
+                    for it in items {
+                        db::ex("UPDATE batch_items SET job_id=-1, updated_at=? WHERE id=? AND status='pending' AND usage_id IS NULL", &[&now(), &it.i64("id")]);
+                    }
                 }
                 db::audit(
                     "batch_native_fallback",

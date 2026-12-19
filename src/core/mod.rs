@@ -117,10 +117,11 @@ pub fn is_paid(user_id: i64, month: &str) -> bool {
     db::q1("SELECT 1 FROM payments WHERE user_id=? AND month=?", &[&user_id, &month]).is_some()
 }
 
-/// Monatsname für Meldungen („Jan 2026“), wie ui.fmt_month.
-fn mname(m: &str) -> String {
+/// Monatsname sprachabhängig (DE: „Mär 2026“, EN: „Mar 2026“).
+fn mname_lang(m: &str, en: bool) -> String {
     let (y, mo) = split_month(m);
-    let name = crate::ui::fmt::MONTHS_DE.get((mo - 1).clamp(0, 11) as usize).copied().unwrap_or("");
+    let names: &[&str] = if en { &crate::ui::fmt::MONTHS_EN } else { &crate::ui::fmt::MONTHS_DE };
+    let name = names.get((mo - 1).clamp(0, 11) as usize).copied().unwrap_or("");
     format!("{name} {y}")
 }
 
@@ -216,39 +217,43 @@ pub fn open_months(user: &Row) -> Vec<String> {
     months.into_iter().filter(|x| !paid.contains(x)).collect()
 }
 
-/// Freigabe-Zustand → (erlaubt, Meldung), wie core.access_state.
-pub fn access_state(user: &Row) -> (bool, String) {
+/// Freigabe-Zustand → (erlaubt, Meldung), Deutsch (Standard, wie core.access_state).
+pub fn access_state(user: &Row) -> (bool, String) { access_state_lang(user, false) }
+/// Freigabe-Zustand sprachabhängig: EN-Modus zeigt englische Status-Texte statt deutscher.
+pub fn access_state_lang(user: &Row, en: bool) -> (bool, String) {
     if !user.bool("active") {
-        return (false, "Account gesperrt oder noch nicht freigeschaltet".into());
+        return (false, if en { "Account blocked or not yet activated".into() } else { "Account gesperrt oder noch nicht freigeschaltet".into() });
     }
     if user.str("role") == "admin" || user.bool("exempt") {
-        return (true, "unbegrenzt freigeschaltet".into());
+        return (true, if en { "unlimited access".into() } else { "unbegrenzt freigeschaltet".into() });
     }
     if billing_mode() == "internal" {
-        return (true, "Abrechnung über Kostenstelle".into());
+        return (true, if en { "Billed via cost center".into() } else { "Abrechnung über Kostenstelle".into() });
     }
     let grace = db::get_setting("grace_days").parse::<i64>().unwrap_or(0);
     if billing_mode() == "postpaid" {
         let om = open_months(user);
         if om.is_empty() {
-            return (true, "alles bezahlt – Abrechnung am Monatsende".into());
+            return (true, if en { "all paid — billing at month end".into() } else { "alles bezahlt – Abrechnung am Monatsende".into() });
         }
         let prev = prev_month(&month_of(None));
         let day = now_local().day() as i64;
         if om.len() == 1 && om[0] == prev && day <= grace {
-            return (true, format!("Rechnung {} offen – zahlbar bis zum {}.", mname(&prev), grace));
+            let mn = mname_lang(&prev, en);
+            return (true, if en { format!("Invoice {mn} open — payable until day {grace}.") } else { format!("Rechnung {mn} offen – zahlbar bis zum {grace}.") });
         }
-        return (false, format!("Rechnung {} noch nicht bezahlt", mname(&om[0])));
+        let mn = mname_lang(&om[0], en);
+        return (false, if en { format!("Invoice {mn} not yet paid") } else { format!("Rechnung {mn} noch nicht bezahlt") });
     }
     let uid = user.i64("id");
     let m = month_of(None);
     if is_paid(uid, &m) {
-        return (true, format!("{m} bezahlt"));
+        return (true, if en { format!("{m} paid") } else { format!("{m} bezahlt") });
     }
     if grace > 0 && now_local().day() as i64 <= grace && is_paid(uid, &prev_month(&m)) {
-        return (true, format!("Kulanz bis zum {grace}. – {m} noch offen"));
+        return (true, if en { format!("Grace until day {grace} – {m} still open") } else { format!("Kulanz bis zum {grace}. – {m} noch offen") });
     }
-    (false, format!("{m} noch nicht freigegeben"))
+    (false, if en { format!("{m} not yet approved") } else { format!("{m} noch nicht freigegeben") })
 }
 
 /// Verbrauchs-Zeile eines Nutzers für einen Monat (pt, ct, cr, cw, ci, ccr, ccw, co, cost, n → Python-Feldnamen).

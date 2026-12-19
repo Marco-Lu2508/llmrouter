@@ -35,17 +35,21 @@ fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var("LR_PAGE_CACHE").map(|v| v != "0").unwrap_or(true))
 }
 
+/// `/v1/models`-Familie: frischer Katalog (Katalog-Zähler + kurze TTL).
+/// `/models`, `/compare`: anonym nur Katalog-Zähler; mit Anmeldung (Menü zeigt Monatsverbrauch)
+/// zählt jeder Schreibzugriff – aber mit TTL, damit ein Dauerstrom an Buchungen die Seiten nicht
+/// bei jedem Request neu rechnet.
+/// Admin-/Einstellungsseiten: NUR TTL (kein Schreib-Zähler) – `usage`-Schreibzugriffe entwerten
+/// sie sonst sekündlich und der Cache bleibt kalt, obwohl die Daten 10 s alt sein dürften.
 fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
     let secs = |s: u64, c: bool| Some(Rule { ttl: Duration::from_secs(s), catalog_only: c });
     let has_cookie = h.contains_key(header::COOKIE);
     match path {
         "/v1/models" | "/api/v1/models" | "/v1/embeddings/models" | "/api/v1/embeddings/models" => secs(20, true),
-        // mit Anmeldung zeigt das Menü den Monatsverbrauch → jeder Schreibzugriff zählt
         "/models" | "/compare" => if has_cookie { secs(10, false) } else { secs(30, true) },
-        // öffentliche Zeitfenster-Statistik: nur TTL (bei Dauerlast ändert sich `usage` ständig, die Seite muss trotzdem warm bleiben)
         "/rankings" => secs(10, true),
         "/settings/activity" | "/settings/credits" | "/settings/keys" | "/settings/account" | "/admin" | "/admin/users"
-        | "/admin/payments" | "/admin/models" | "/admin/logs" => secs(10, false),
+        | "/admin/payments" | "/admin/models" | "/admin/logs" => secs(10, true),
         _ => None,
     }
 }

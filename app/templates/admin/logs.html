@@ -53,10 +53,10 @@
 
 <nav class="logs-pager row" style="margin-top:12px" aria-label="Seitennavigation">
 {% set pages = ((total + per - 1) // per) if per else 1 %}
-{% if page > 1 %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page - 1 }}">← neuer</a>{% endif %}
+{% if page > 1 %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page - 1 }}">{{ icon('chevl','s14') }} {{ tr('neuer', 'newer') }}</a>{% endif %}
 {% if pages > 1 %}
   {% for p in range(1, pages + 1) %}{% if p == page or p == 1 or p == pages or (p >= page - 2 and p <= page + 2) %}<a class="btn sm {{ 'pri' if p == page }}" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ p }}">{{ p }}</a>{% elif loop.previtem is defined and loop.previtem != p - 1 and p > 3 and p < pages - 1 %}<span class="mut">…</span>{% endif %}{% endfor %}
 {% endif %}
-{% if page * per < total %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page + 1 }}">älter →</a>{% endif %}
+{% if page * per < total %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page + 1 }}">{{ tr('älter', 'older') }} {{ icon('chevr','s14') }}</a>{% endif %}
 </nav>
 {% endblock %}

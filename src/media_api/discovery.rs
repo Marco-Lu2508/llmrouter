@@ -13,14 +13,19 @@ pub fn media_models(kind: &str, user: Option<&Row>) -> Vec<(Row, Vec<Row>)> {
 
 /// Wie `media_models`, mit Host-Filter (Stufe 2).
 pub fn media_models_host(kind: &str, user: Option<&Row>, host: &str) -> Vec<(Row, Vec<Row>)> {
+    media_models_host_key(kind, user, None, host)
+}
+
+/// Wie `media_models_host`, mit Key (P2-9): Key-Pflicht filtert Endpunkte wie die Liste.
+pub fn media_models_host_key(kind: &str, user: Option<&Row>, key: Option<&Row>, host: &str) -> Vec<(Row, Vec<Row>)> {
     let permitted = core::models::permitted_filter(user);
     let mut out = Vec::new();
     for m in crate::db::q("SELECT * FROM models WHERE enabled=1 AND output_modalities=? ORDER BY name", &[&kind]) {
         if !permitted(m.str("slug")) {
             continue;
         }
-        let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, None, None, host);
-        let (geo_rs, _why) = crate::proxy::prepare::geo_filter(core::routing::routes_for(m.i64("id"), None, user), eff_geo, eff_conflict, None);
+        let eff_duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
+        let (geo_rs, _why) = crate::proxy::prepare::geo_filter_duties(core::routing::routes_for(m.i64("id"), None, user), &eff_duties, None);
         let rs: Vec<Row> = geo_rs
             .iter()
             .map(proxy::util::route_row)
@@ -56,25 +61,26 @@ pub fn model_info(m: &Row, rs: &[Row], kind: &str) -> Value {
            "supported_parameters": params, "endpoints": rs.iter().map(endpoint_info).collect::<Vec<_>>()})
 }
 
-/// Optionaler Key: kein Key → anonym; ungültig → 401.
-fn opt_user(req: &Request) -> Result<Option<Row>, Response> {
+/// Optionaler Key: kein Key → anonym; ungültig → 401 (P2-9: Key-Pflicht in der Discovery).
+fn opt_key_user(req: &Request) -> Result<Option<(Row, Row)>, Response> {
     let raw = raw_key(&rq_of(req));
     if raw.is_empty() {
         return Ok(None);
     }
     match core::key::lookup_key(&raw) {
-        Some((_, u)) => Ok(Some(u)),
+        Some(ku) => Ok(Some(ku)),
         None => Err(err(401, "Ungültiger API-Key")),
     }
 }
 
 async fn list(req: Request, kind: &str) -> Response {
-    let user = match opt_user(&req) {
+    let ku = match opt_key_user(&req) {
         Ok(u) => u,
         Err(e) => return e,
     };
+    let (key, user) = ku.as_ref().map(|(k, u)| (Some(k), Some(u))).unwrap_or((None, None));
     let host = crate::proxy::prepare::request_host_of(&rq_of(&req).headers);
-    let data: Vec<Value> = media_models_host(kind, user.as_ref(), &host).iter().map(|(m, rs)| model_info(m, rs, kind)).collect();
+    let data: Vec<Value> = media_models_host_key(kind, user, key, &host).iter().map(|(m, rs)| model_info(m, rs, kind)).collect();
     json_resp(200, &json!({"data": data}))
 }
 
@@ -87,13 +93,14 @@ pub async fn speech_models(req: Request) -> Response {
 }
 
 pub async fn image_endpoints(Path((author, slug)): Path<(String, String)>, req: Request) -> Response {
-    let user = match opt_user(&req) {
+    let ku = match opt_key_user(&req) {
         Ok(u) => u,
         Err(e) => return e,
     };
+    let (key, user) = ku.as_ref().map(|(k, u)| (Some(k), Some(u))).unwrap_or((None, None));
     let want = format!("{author}/{slug}");
     let host = crate::proxy::prepare::request_host_of(&rq_of(&req).headers);
-    for (m, rs) in media_models_host("image", user.as_ref(), &host) {
+    for (m, rs) in media_models_host_key("image", user, key, &host) {
         if m.str("slug") == want {
             return json_resp(200, &json!({"id": m.str("slug"), "endpoints": rs.iter().map(endpoint_info).collect::<Vec<_>>()}));
         }

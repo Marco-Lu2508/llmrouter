@@ -104,7 +104,7 @@ pub async fn create_video_body(st: &AppState, rq: &Rq, (key, user): Auth, body: 
             if n_or == 1 {
                 o.remove("provider"); // ein Anbieter → kein Pinning nötig (Video-API kennt nur only/ignore)
             } else {
-                o.insert("provider".into(), json!({"only": [slug_of(rt)]}));
+                o.insert("provider".into(), json!({"only": [slug_of(rt)], "allow_fallbacks": false}));
             }
         }
         Ok(Made::Or("/videos".into(), b))

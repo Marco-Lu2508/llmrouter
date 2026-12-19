@@ -46,24 +46,43 @@ pub fn resolve_model(name: &str) -> Option<(Row, Option<&'static str>)> {
     resolve_model_ex(name).map(|(r, v, _)| (r, v))
 }
 
-/// Wie `resolve_model`, zusätzlich die Geo aus einem Suffix `:eu`/`:us`/… (letztes Suffix gewinnt;
-/// Kombinationen wie `:eu:nitro` werden nicht unterstützt – das letzte Suffix entscheidet).
+/// Suffixe (`:nitro`, `:eu`, `:local`, …) vom Namen schälen – gestapelt erlaubt:
+/// `modell:eu:nitro`, `modell:local:nitro`, `modell:nitro:local` (Reihenfolge frei).
+/// Gibt (Basisname, Variante, Geo) zurück; unbekannte Suffixe bleiben Teil des Namens.
+pub fn peel_suffixes(name: &str) -> (String, Option<&'static str>, Option<&'static str>) {
+    let mut cur = name.to_string();
+    let mut variant: Option<&'static str> = None;
+    let mut geo: Option<&'static str> = None;
+    while let Some((base, suf)) = cur.rsplit_once(':') {
+        if base.is_empty() || suf.is_empty() {
+            break;
+        }
+        if variant.is_none()
+            && let Some((_, v)) = VARIANTS.iter().find(|(k, _)| *k == suf)
+        {
+            variant = Some(*v);
+            cur = base.to_string();
+            continue;
+        }
+        if geo.is_none()
+            && let Some(g) = crate::core::geo::norm(suf)
+        {
+            geo = Some(g);
+            cur = base.to_string();
+            continue;
+        }
+        break;
+    }
+    (cur, variant, geo)
+}
+
+/// Wie `resolve_model`, zusätzlich die Geo aus einem Suffix `:eu`/`:us`/… (gestapelte Suffixe werden
+/// in einer Schleife geschält, z. B. `:eu:nitro`; beim Geo-Doppelsuffix gewinnt das erste geschälte).
 pub fn resolve_model_ex(name: &str) -> Option<(Row, Option<&'static str>, Option<&'static str>)> {
     if name.is_empty() {
         return None;
     }
-    let mut name = name.to_string();
-    let mut variant = None;
-    let mut geo: Option<&'static str> = None;
-    if let Some((base, suf)) = name.rsplit_once(':') {
-        if let Some((_, v)) = VARIANTS.iter().find(|(k, _)| *k == suf) {
-            variant = Some(*v);
-            name = base.to_string();
-        } else if let Some(g) = crate::core::geo::norm(suf) {
-            geo = Some(g);
-            name = base.to_string();
-        }
-    }
+    let (name, variant, geo) = peel_suffixes(name);
     if let Some(m) = db::q1("SELECT * FROM models WHERE slug=? COLLATE NOCASE AND enabled=1", &[&name]) {
         return Some((m, variant, geo));
     }

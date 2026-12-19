@@ -204,13 +204,25 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
     let had_audio = !super::native::audio_seconds(&b).is_empty()
         || crate::proxy::tools::has_audio_input(&b);
     let mut b_for_prepare = if had_audio { scrub_audio(&b) } else { b.clone() };
-    // Geo-Host (eu./global.) wie in proxy::handle als interne Info nur für prepare – `b` (Upstream) bleibt ohne
+    // Geo-Host (eu./global.) wie in proxy::handle als interne Info nur für prepare – `b` (Upstream) bleibt ohne.
+    // Client-`_lr_*` nie übernehmen; Wunsch/No-Fallback serverseitig aus Header/Body/Key/Nutzer stempeln.
+    crate::proxy::prepare::strip_client_lr(&mut b_for_prepare);
+    if let Some(w) = crate::proxy::prepare::geo_wish_of(&rq.headers) {
+        let d = core::geo::duties_of(&w);
+        if d.unknown || d.conflict {
+            return bad(400, &format!("Unbekannte Geo im Header X-LR-Geo: '{w}' (erlaubt: {})", core::geo::GEOS.join(", ")));
+        }
+        if let Some(o) = b_for_prepare.as_object_mut() {
+            o.insert("_lr_geo_wish".into(), json!(w));
+        }
+    }
+    let nf_resp = crate::proxy::prepare::no_fallback_any(Some(&rq.headers), &b_for_prepare, Some(key), Some(user));
     if let Some(o) = b_for_prepare.as_object_mut() {
-        o.remove("_lr_host");
         let h = crate::proxy::prepare::request_host_of(&rq.headers);
         if !h.is_empty() {
             o.insert("_lr_host".into(), json!(h));
         }
+        o.insert("_lr_no_fallback".into(), json!(nf_resp));
     }
     let pr = match prepare("openai", "responses", key, user, b_for_prepare) {
         Ok(p) => p,
@@ -603,6 +615,11 @@ async fn run(st: &AppState, rq: &Rq, key: &Row, user: &Row, model: &Row, b: &Val
     let app_name = clean_title(Some(xt).filter(|s| !s.is_empty())).or_else(|| ua_app(rq.header("user-agent")));
     let tier = b.get("_lr_tier").and_then(Value::as_str);
     let mut last: (u16, String) = (502, "kein Provider erreichbar".into());
+    // Strikter No-Fallback: nach dem ersten nativen Versuch kein Wechsel auf die nächste Route
+    // (weder nativ noch Chat-Übersetzung) – der Fehler des ersten Anbieters zählt direkt.
+    let no_fb = matches!(b.get("_lr_no_fallback"), Some(Value::Bool(true)))
+        || key.opt_i64("no_fallback").unwrap_or(0) != 0
+        || user.opt_i64("no_fallback").unwrap_or(0) != 0;
     let mut i = 0;
     while i < routes.len() && is_native(&routes[i]) {
         let nc = NativeCall { state: st, body: b, slug: &slug, route: &routes[i], key, user, ticket, tier, app_name: app_name.as_deref(), app_url: app_url.as_deref() };
@@ -614,9 +631,22 @@ async fn run(st: &AppState, rq: &Rq, key: &Row, user: &Row, model: &Row, b: &Val
                 r.set_header("x-llmrouter-bg", "1");
                 return r;
             }
-            Native::Next(s, m) => last = (s, m),
+            Native::Next(s, m) => {
+                last = (s, m);
+                if no_fb {
+                    i += 1;
+                    break;
+                }
+            }
         }
         i += 1;
+    }
+    if no_fb && i >= 1 {
+        // Erster nativer Anbieter hat abgelehnt: strikt abbrechen statt Chat-Route zu probieren.
+        if [401u16, 402, 403].contains(&last.0) {
+            return err("openai", 502, "Provider ist gerade nicht verfügbar – bitte Admin informieren", None);
+        }
+        return err("openai", if last.0 < 600 { last.0 } else { 502 }, &format!("Alle Provider für '{slug}' fehlgeschlagen – {}", crate::proxy::util::redact_cut(&last.1, 1000)), None);
     }
     let rest = routes.split_off(i);
     if rest.is_empty() {

@@ -45,7 +45,7 @@
       e.preventDefault();
       const txt = cp.dataset.copyText || (() => { const sel = cp.getAttribute("data-copy"); const el = sel ? D.querySelector(sel) : cp.parentElement.querySelector("pre,code"); return el ? (el.value || el.innerText).trim() : cp.dataset.text; })();
       try { await navigator.clipboard.writeText(txt); } catch { const ta = D.createElement("textarea"); ta.value = txt; D.body.appendChild(ta); ta.select(); D.execCommand("copy"); ta.remove(); }
-      const o = cp.innerHTML; cp.innerHTML = cp.classList.contains("icon") ? "✓" : "Kopiert ✓"; cp.classList.add("copied"); setTimeout(() => { cp.innerHTML = o; cp.classList.remove("copied"); }, 1300);
+      const o = cp.innerHTML; const copied = window.LR_TR ? LR_TR("Kopiert", "Copied") : "Kopiert"; cp.innerHTML = cp.classList.contains("icon") ? "✓" : copied; cp.classList.add("copied"); setTimeout(() => { cp.innerHTML = o; cp.classList.remove("copied"); }, 1300);
     }
     const ct = e.target.closest("[data-codetab]");
     if (ct) {
@@ -62,7 +62,7 @@
       D.querySelectorAll(`[data-fav="${CSS.escape(st.dataset.fav)}"]`).forEach((x) => x.classList.toggle("on", j.on));
     }
     const sm = e.target.closest("[data-showmore]");
-    if (sm) { const c = sm.closest(".clamp"); c.classList.toggle("open"); sm.querySelector("span").textContent = c.classList.contains("open") ? "Weniger" : "Mehr anzeigen"; }
+    if (sm) { const c = sm.closest(".clamp"); c.classList.toggle("open"); const lbl = sm.querySelector("span"); if (lbl) lbl.textContent = c.classList.contains("open") ? (window.LR_TR ? LR_TR("Weniger anzeigen", "Show less") : "Weniger anzeigen") : (window.LR_TR ? LR_TR("Mehr anzeigen", "Show more") : "Mehr anzeigen"); }
   });
 
   // „Mehr anzeigen“ nur, wenn die Beschreibung tatsächlich abgeschnitten ist
@@ -91,8 +91,8 @@
       const ms = (await loadModels()).filter((m) => wantEmb || m.kind !== "embed");
       items = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 8);
       idx = 0;
-      box.innerHTML = `<div class="grp">Modelle</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">Kein Treffer</div>`)
-        + `<div class="grp">Seiten</div><a href="/models?q=${encodeURIComponent(inp.value)}">Alle Modelle durchsuchen …</a><a href="/rankings">Rankings</a><a href="/chat">Chat</a>`;
+      box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
+        + `<div class="grp">${window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten"}</div><a href="/models?q=${encodeURIComponent(inp.value)}">${window.LR_TR ? LR_TR("Alle Modelle durchsuchen …", "Browse all models …") : "Alle Modelle durchsuchen …"}</a><a href="/rankings">Rankings</a><a href="/chat">Chat</a>`;
       box.classList.add("open");
     };
     inp.addEventListener("focus", draw); inp.addEventListener("input", draw);
@@ -106,15 +106,16 @@
   }
   D.addEventListener("keydown", (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(D.activeElement.tagName);
-    if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) { if (inp) { e.preventDefault(); inp.focus(); inp.select(); } }
+    // ⌘K/Strg+K öffnet die Command-Palette (eigener Handler unten); hier nur den "/"-Shortcut ohne Tippen.
+    if (e.key === "/" && !typing) { if (inp) { e.preventDefault(); inp.focus(); inp.select(); } }
   });
 
   // ---- Command Palette (⌘K / Ctrl+K): Modal mit Live-Modell-Suche + Schnellnavigation ----
   const cmdk = D.getElementById("cmdk"), cmdkIn = D.getElementById("cmdk-input"), cmdkList = D.getElementById("cmdk-list");
   if (cmdk && cmdkIn && cmdkList) {
     const NAV = [
-      ["Modelle", "/models"], ["Chat", "/chat"], ["Playground", "/playground"], ["Rankings", "/rankings"],
-      ["Keys", "/settings/keys"], ["Aktivität", "/settings/activity"], ["Doku", "/docs"], ["Admin", "/admin"],
+      [window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle", "/models"], ["Chat", "/chat"], ["Playground", "/playground"], ["Rankings", "/rankings"],
+      ["Keys", "/settings/keys"], [window.LR_TR ? LR_TR("Aktivität", "Activity") : "Aktivität", "/settings/activity"], [window.LR_TR ? LR_TR("Doku", "Docs") : "Doku", "/docs"], ["Admin", "/admin"],
     ];
     let cIdx = 0, cItems = [];
     const navMatches = (q) => NAV.filter(([label]) => label.toLowerCase().includes(q));
@@ -126,14 +127,14 @@
       const pages = navMatches(q);
       cItems = [
         ...models.map((m) => ({ href: "/" + m.slug, title: m.name, sub: m.slug, logo: m.logo || "" })),
-        ...pages.map(([label, href]) => ({ href, title: label, sub: "Seite", logo: "" })),
+        ...pages.map(([label, href]) => ({ href, title: label, sub: window.LR_TR ? LR_TR("Seite", "Page") : "Seite", logo: "" })),
       ];
       cIdx = 0;
-      if (!cItems.length) { cmdkList.innerHTML = `<div class="cmdk-empty">Keine Treffer</div>`; return; }
+      if (!cItems.length) { cmdkList.innerHTML = `<div class="cmdk-empty">${window.LR_TR ? LR_TR("Keine Treffer", "No matches") : "Keine Treffer"}</div>`; return; }
       const grp = (label) => `<div class="cmdk-grp">${label}</div>`;
       let html = "";
-      if (models.length) html += grp("Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
-      if (pages.length) html += grp("Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="grow" style="font-weight:500">${E(label)}</span><span class="xs mut">Seite</span></a>`; }).join("");
+      if (models.length) html += grp(window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
+      if (pages.length) html += grp(window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="grow" style="font-weight:500">${E(label)}</span><span class="xs mut">${window.LR_TR ? LR_TR("Seite", "Page") : "Seite"}</span></a>`; }).join("");
       cmdkList.innerHTML = html;
       cmdkList.querySelectorAll("a[data-i]").forEach((a) => {
         a.addEventListener("mousemove", () => { cIdx = +a.dataset.i; cmdkList.querySelectorAll("a").forEach((x) => x.classList.toggle("on", +x.dataset.i === cIdx)); });
@@ -164,7 +165,6 @@
       if (e.key === "Escape" && !cmdk.hidden) closeCmdk();
     });
     // Klick auf die globale Suche öffnet die Palette; das Feld selbst bleibt (Kompatibilität)
-    if (inp) inp.addEventListener("focus", () => { if (!cmdk.hidden) return; });
     const hs = D.querySelector(".hsearch");
     if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) openCmdk(); });
   }
@@ -227,7 +227,7 @@
     if (!all.length) {
       svg.innerHTML = ""; svg.style.height = Math.min(H, 120) + "px";
       const d = D.createElement("div"); d.className = "chart-empty";
-      d.textContent = opt.empty || "Noch keine Messwerte – entstehen, sobald jemand das Modell nutzt.";
+      d.textContent = opt.empty || (window.LR_TR ? LR_TR("Noch keine Messwerte – entstehen, sobald jemand das Modell nutzt.", "No measurements yet — they appear once the model is used.") : "Noch keine Messwerte – entstehen, sobald jemand das Modell nutzt.");
       svg.after(d); return;
     }
     let mn = opt.zero ? 0 : Math.min(...all), mx = Math.max(...all); if (mx === mn) { mx = mx * 1.2 + 1; mn = opt.zero ? 0 : mn * 0.8; }
@@ -252,7 +252,7 @@
       const r = svg.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W, i = Math.max(0, Math.min(n - 1, Math.round(((px - P) / (W - P - 6)) * (n - 1))));
       hov.setAttribute("x1", x(i)); hov.setAttribute("x2", x(i)); hov.setAttribute("opacity", ".5");
       const rows = series.filter((s) => s.points[i] != null).sort((a, b) => b.points[i] - a.points[i]).map((s) => `<div><span class="dot" style="background:${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.points[i]))}</span></div>`).join("");
-      lrTip(ev, `<div class="h">${E(labels[i])}</div>${rows || '<span class="mut">keine Daten</span>'}`);
+      lrTip(ev, `<div class="h">${E(labels[i])}</div>${rows || `<span class="mut">${window.LR_TR ? LR_TR("keine Daten", "no data") : "keine Daten"}</span>`}`);
     };
     hit.onmouseleave = () => { hov.setAttribute("opacity", "0"); lrTip(null, null); };
   };
@@ -264,7 +264,7 @@
     el.innerHTML = labels.map((l, i) => `<div data-i="${i}" style="height:${N(tot[i] ? Math.max(2, (tot[i] / mx) * 100) : 1.2)}%">${series.map((s) => s.values[i] ? `<i style="height:${N((s.values[i] / tot[i]) * 100)}%;background:${C(s.color)}"></i>` : "").join("")}</div>`).join("");
     el.querySelectorAll("[data-i]").forEach((b) => {
       b.onmousemove = (ev) => { const i = +b.dataset.i; const rows = series.filter((s) => s.values[i]).sort((a, c) => c.values[i] - a.values[i]).slice(0, 10).map((s) => `<div><span class="dot" style="background:${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.values[i]))}</span></div>`).join("");
-        lrTip(ev, `<div class="h">${E(labels[i])} · ${E((opt.fmt || lrFmt.short)(tot[i]))}</div>${rows || '<span class="mut">nichts</span>'}`); };
+        lrTip(ev, `<div class="h">${E(labels[i])} · ${E((opt.fmt || lrFmt.short)(tot[i]))}</div>${rows || `<span class="mut">${window.LR_TR ? LR_TR("nichts", "nothing") : "nichts"}</span>`}`); };
       b.onmouseleave = () => lrTip(null, null);
     });
   };

@@ -1,7 +1,7 @@
 {% extends "admin/_layout.html" %}
-{% block atitle %}{% if internal %}Abrechnung{% elif post %}Abrechnung{% else %}Monatsfreigaben{% endif %}{% endblock %}
+{% block atitle %}{% if not personal_billing %}{{ tr('Abrechnung', 'Billing') }}{% elif post %}{{ tr('Abrechnung', 'Billing') }}{% else %}{{ tr('Monatsfreigaben', 'Monthly approvals') }}{% endif %}{% endblock %}
 {% block admincontent %}
-{% if internal or org_mode %}
+{% if not personal_billing %}
 <div class="flash ok" role="status" style="margin-bottom:16px">
   {{ tr('Organisations- / Kostenstellen-Modus aktiv: Private Nutzerrechnungen, Zahlungssperren und Einlösecodes sind deaktiviert. Abteilungsbudgets, Kostenstellen und aggregierte Kosten stehen unter', 'Organization / cost-center mode active: Personal user invoices, payment locks, and voucher codes are disabled. Manage department budgets and cost centers under') }}
   <a class="link" href="/org"><b>{{ tr('Organisation', 'Organization') }}</b></a>.

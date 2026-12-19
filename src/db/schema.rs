@@ -349,6 +349,8 @@ pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("batch_items", "claimed_at", "REAL"),
     // Gewichtetes Load Balancing (feat-routing): routes.weight – Verteilung unter gleichwertigen Routen.
     ("routes", "weight", "INTEGER NOT NULL DEFAULT 1"),
+    // Striktor No-Failover je Batch (Annahmezeit festgehalten, Worker respektiert sie).
+    ("batches", "lr_no_fallback", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Nach dem Python-Stand dazugekommen (eigene Liste, damit der Schema-Abgleich sie herausrechnen kann).
@@ -376,6 +378,12 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     // feat-security: IP-Allowlist je API-Key (eigene Liste wie GEO_MIGRATIONS, damit der
     // Schema-Abgleich die Spalte aus dem Python-Stand herausrechnet).
     ("api_keys", "ip_allowlist", "TEXT"),
+    // Geo-Stufe „local“ + striktes No-Failover (X-LR-No-Fallback): Anbieter dürfen zusätzlich
+    // weitere Geos erfüllen (geo_also, z. B. lokal+EU), striktes kein Fallback je Anbieter/Key/Nutzer.
+    ("providers", "geo_also", "TEXT"),
+    ("providers", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
+    ("api_keys", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Anbieter (ent-conv): OpenAI-Conversations/Batches + Anthropic-Files.

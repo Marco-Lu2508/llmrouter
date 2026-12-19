@@ -164,16 +164,13 @@ pub fn ua_of(req: &ReqInfo) -> String {
 }
 
 /// Peer-IP aus einer `Request`-Parts-Form (für Pfade ohne `ReqInfo`, z. B. `set_session`).
+/// `X-Real-IP` wird hier NICHT gelesen: ohne Nachweis der eigenen Proxy-Kette (siehe
+/// `ui::session::via_proxy`) ließe sich die IP per Header einfach fälschen.
 pub fn ip_of_parts(parts: &axum::http::request::Parts) -> String {
     if let Some(ci) = parts.extensions.get::<axum::extract::ConnectInfo<SocketAddr>>() {
         return ci.0.ip().to_string();
     }
-    parts
-        .headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "?".into())
+    "?".into()
 }
 
 pub fn ua_of_parts(parts: &axum::http::request::Parts) -> String {

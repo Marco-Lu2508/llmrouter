@@ -78,6 +78,7 @@ pub fn run(db_path: &str) -> (bool, String) {
     ok &= check_pw_hashes(&conn, &mut out);
     ok &= check_session(&conn, &mut out);
     ok &= check_api_keys(&conn, &mut out);
+    ok &= check_money_config(&conn, &mut out);
     let _ = writeln!(out, "ergebnis: {}", if ok { "OK" } else { "FEHLER" });
     (ok, out)
 }
@@ -279,4 +280,122 @@ fn check_api_keys(c: &Connection, out: &mut String) -> bool {
     let bad = rows.iter().filter(|r| !r.0.as_deref().is_some_and(|h| h.len() == 64 && hex::decode(h).is_ok())).count();
     let _ = writeln!(out, "api_keys: gesamt={} aktiv={active} hash_format_ungueltig={bad}", rows.len());
     bad == 0
+}
+
+/// Geld-/Konfigurations-Plausibilität (nur Zähler, keine Inhalte): aktive Routen ohne Preis
+/// würden kostenlos abrechnen; OR-Eltern ohne Gebühr kippen den Tagesabgleich; überfällige
+/// Preisänderungen und veraltete Rabatte machen still falsche Preise; aktive Provider ohne
+/// Schlüssel und Routen ohne Upstream-Modell sind tote Konfiguration. Dazu die Bind-Adresse
+/// (`LR_BIND`), falls gesetzt, als reine Info (kein Fehler – der Start prüft sie ohnehin).
+fn check_money_config(c: &Connection, out: &mut String) -> bool {
+    let mut good = true;
+    let now = crate::db::now();
+    let count = |sql: &str| -> Option<i64> {
+        c.query_row(sql, [], |r| r.get::<_, i64>(0)).ok()
+    };
+    // Aktivierte, nicht-freie Routen mit Preis 0/0 (würden kostenlos laufen).
+    // OR-Free-Endpoints (…:free@…) sind ausgenommen – dort ist 0 sachlich richtig.
+    let zero_price = count(
+        "SELECT COUNT(*) FROM routes r JOIN providers p ON p.id=r.provider_id WHERE r.enabled=1 \
+         AND COALESCE(r.price_in,0)=0 AND COALESCE(r.price_out,0)=0 \
+         AND NOT (p.type='openrouter' AND r.upstream_model LIKE '%:free@%')",
+    );
+    match zero_price {
+        Some(n) => {
+            let _ = writeln!(out, "routen preis_null_aktiv: {n}");
+            good &= n == 0;
+        }
+        None => {
+            let _ = writeln!(out, "routen preis_null_aktiv: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // OR-Eltern (type=openrouter, via_id NULL) ohne fee_pct: der Abgleich rechnet dann mit dem
+    // Standard 5,5 % – sichtbar machen statt stillschweigend zu raten. Nur Meldung, kein Fehler:
+    // Altbestände ohne gesetzte Gebühr sind zulässig (Standard greift), sollen aber auffallen.
+    match count("SELECT COUNT(*) FROM providers WHERE type='openrouter' AND via_id IS NULL AND fee_pct IS NULL") {
+        Some(n) => {
+            let _ = writeln!(out, "or_eltern fee_pct_null: {n} (Standard 5,5 % wird angenommen)");
+        }
+        None => {
+            let _ = writeln!(out, "or_eltern fee_pct_null: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // Überfällige Preisänderungen (price_change_at in der Vergangenheit): die Anwendung passiert
+    // beim Lesen, dennoch als Fehler zählen, damit vergessene Änderungen auffallen.
+    let overdue = c
+        .query_row(
+            "SELECT COUNT(*) FROM routes WHERE price_change_at IS NOT NULL AND price_change_at < ?1",
+            [now],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok();
+    match overdue {
+        Some(n) => {
+            let _ = writeln!(out, "preis_aenderungen_ueberfaellig: {n}");
+            good &= n == 0;
+        }
+        None => {
+            let _ = writeln!(out, "preis_aenderungen_ueberfaellig: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // Veraltete Aktionsrabatte (discount gesetzt, aber seit > 3 h nicht geprüft → wird ignoriert).
+    match c
+        .query_row(
+            "SELECT COUNT(*) FROM routes WHERE discount IS NOT NULL AND discount > 0 AND COALESCE(discount_checked,0) < ?1",
+            [now - 3.0 * 3600.0],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    {
+        Some(n) => {
+            let _ = writeln!(out, "rabatte_veraltet: {n}");
+            good &= n == 0;
+        }
+        None => {
+            let _ = writeln!(out, "rabatte_veraltet: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // Aktivierte Provider ohne jeden Schlüssel (weder primär noch Pool): nur Meldung, kein Fehler –
+    // ein frisch angelegter, noch nicht konfigurierter Provider ist kein Abrechnungsfehler
+    // (Routen darauf rechnen ohne Key gar nicht erst). Die Zahl bleibt im Bericht sichtbar.
+    match count(
+        "SELECT COUNT(*) FROM providers p WHERE p.enabled=1 AND (p.api_key_enc IS NULL OR p.api_key_enc='') \
+         AND NOT EXISTS (SELECT 1 FROM provider_keys k WHERE k.provider_id=p.id AND k.enabled=1)",
+    ) {
+        Some(n) => {
+            let _ = writeln!(out, "provider_aktiv_ohne_key: {n}");
+        }
+        None => {
+            let _ = writeln!(out, "provider_aktiv_ohne_key: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // Routen mit leerem Upstream-Modell (tote Konfiguration).
+    match count("SELECT COUNT(*) FROM routes WHERE upstream_model IS NULL OR TRIM(upstream_model)=''") {
+        Some(n) => {
+            let _ = writeln!(out, "routen upstream_leer: {n}");
+            good &= n == 0;
+        }
+        None => {
+            let _ = writeln!(out, "routen upstream_leer: FEHLER (nicht lesbar)");
+            good = false;
+        }
+    }
+    // Bind-Adresse zur Info (der Start in main.rs validiert LR_BIND bereits hart).
+    match std::env::var("LR_BIND") {
+        Ok(v) if !v.trim().is_empty() => {
+            let bare = v.trim().trim_start_matches('[').trim_end_matches(']');
+            let ok_ip = bare.parse::<std::net::IpAddr>().is_ok();
+            let _ = writeln!(out, "lr_bind: {} ({})", v.trim(), if ok_ip { "parsbar" } else { "FEHLER: keine IP-Adresse" });
+            good &= ok_ip;
+        }
+        _ => {
+            let _ = writeln!(out, "lr_bind: (nicht gesetzt, Standard 0.0.0.0)");
+        }
+    }
+    good
 }

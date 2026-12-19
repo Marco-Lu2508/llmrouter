@@ -41,15 +41,18 @@
     <span class="gcard-logo">{{ alogo(r.author, 30) }}</span>
     <div class="gcard-titles">
       <a class="gcard-name ell" href="/{{ r.slug }}" title="{{ r.name }}">{{ r.slug.split('/')[-1] if '/' in r.slug else r.slug }}</a>
-      <span class="xs mut ell" title="{{ r.author }}">{{ {'openai':'OpenAI','deepseek':'DeepSeek','x-ai':'xAI','openrouter':'OpenRouter','meta-llama':'Meta','mistralai':'Mistral AI','moonshotai':'Moonshot AI','z-ai':'Z.AI'}.get(r.author|lower, r.author|capitalize) }}</span>
+      <span class="ell" title="{{ r.author }}">{{ {'openai':'OpenAI','deepseek':'DeepSeek','x-ai':'xAI','openrouter':tr('OpenRouter','OpenRouter'),'meta-llama':'Meta','mistralai':'Mistral AI','moonshotai':'Moonshot AI','z-ai':'Z.AI'}.get(r.author|lower, r.author|capitalize) }}</span>
     </div>
     <button type="button" class="slug-copy" data-copy data-copy-text="{{ r.slug }}" title="Copy: {{ r.slug }}" aria-label="Copy {{ r.slug }}">{{ icon('copy','s14') }}</button>
     {% if me %}<button class="star {{ 'on' if r.fav }}" data-fav="{{ r.slug }}" title="Pin" aria-label="Pin {{ r.name }}">{{ icon('star','s14') }}</button>{% endif %}
   </div>
   <p class="gcard-desc">{{ r.desc or (r.name ~ ' (' ~ r.author ~ ')') }}</p>
-  <div class="na-mtags">
-    <span class="mut">Tags</span>
-    <span class="ell">chat{% if r.tools %}, tools{% endif %}{% if r.reasoning %}, reasoning{% endif %}{% for mm in r.modalities|sortmods %}{% if mm != 'text' %}, {{ mm }}{% endif %}{% endfor %}</span>
+  {# Echte Fähigkeits-Chips statt erfundener Tag-Zeile: Modalitäten, Tools, Reasoning aus den Daten. #}
+  <div class="na-mtags gcard-tags">
+    {% for mm in r.modalities|sortmods %}<span class="pill mini">{{ mm }}</span>{% endfor %}
+    {% if r.tools %}<span class="pill mini">{{ tr('Tools', 'Tools') }}</span>{% endif %}
+    {% if r.reasoning %}<span class="pill mini">Reasoning</span>{% endif %}
+    {% if r.geo %}<span class="pill mini {{ 'local' if r.geo == 'local' else '' }}" title="{{ tr('Datenresidenz', 'Data residency') }}: {{ r.geo|upper }}">{{ r.geo }}</span>{% endif %}
   </div>
   <div class="na-ptype">{{ tr('Pro Einheit', 'Per unit') if r.media_unit is defined else tr('Token-basiert', 'Token-based') }}</div>
   {% if r.media_unit is defined %}
@@ -72,18 +75,19 @@
   <div class="na-mmeta">
     <span><span class="mut">{{ tr('Kontext', 'Context') }}</span> <b>{{ r.ctx|ctxs if r.ctx else '–' }}</b></span>
     <span class="ell"><span class="mut">{{ tr('Endpunkte', 'Endpoints') }}</span> <b>{{ 'anthropic, openai' if r.author == 'anthropic' else 'openai' }}</b></span>
+    {% if r.geo %}<span><span class="mut">{{ tr('Residenz', 'Residency') }}</span> <span class="pill mini {{ 'local' if r.geo == 'local' else '' }}">{{ r.geo }}</span></span>{% endif %}
   </div>
   {% if r.price_notes %}<div class="pnotes">{% for n in r.price_notes %}<em class="pnote {{ n.k }}" title="{{ n.h }}">{{ n.t }}</em>{% endfor %}</div>{% endif %}
   <div class="gcard-foot na-mfoot">
     <div class="na-upblock">
-      <div class="row between xs"><span class="mut">Status</span><span class="num">{{ (r.uptime * 100)|round(2) ~ '%' if r.uptime is not none else '100%' }}</span></div>
-      <span class="uptime-bars" title="{{ ((r.uptime * 100)|round(2) ~ '% Uptime (24h)') if r.uptime is not none else 'Ready' }}" aria-label="Uptime">
+      <div class="row between xs"><span class="mut">{{ tr('Status', 'Status') }}</span><span class="num">{{ (r.uptime * 100)|round(2) ~ '%' if r.uptime is not none else '100%' }}</span></div>
+      <span class="uptime-bars" title="{{ ((r.uptime * 100)|round(2) ~ '% ' ~ tr('Uptime (24h)', 'uptime (24h)')) if r.uptime is not none else tr('Bereit', 'Ready') }}" aria-label="{{ tr('Uptime', 'Uptime') }}">
         {% for i in range(24) %}<i class="{{ 'ok' if r.uptime is none or r.uptime >= 0.99 else ('warn' if r.uptime >= 0.95 else 'bad') }}"></i>{% endfor %}
       </span>
     </div>
-    <div class="na-metric"><span class="xs mut">Lat.</span><b class="num">{{ '%.2fs'|format(r.latency / 1000) if r.latency else '–' }}</b></div>
+    <div class="na-metric"><span class="xs mut">{{ tr('Latenz', 'Lat.') }}</span><b class="num">{{ '%.2fs'|format(r.latency / 1000) if r.latency else '–' }}</b></div>
     <div class="na-metric"><span class="xs mut">TPS</span><b class="num">{{ '%.1ft/s'|format(r.tps) if r.tps else '–' }}</b></div>
-    <a class="gcard-more" href="/{{ r.slug }}">Details ›</a>
+    <a class="gcard-more" href="/{{ r.slug }}">{{ tr('Details', 'Details') }} {{ icon('chevr','s14') }}</a>
   </div>
 </article>
 {%- endmacro %}

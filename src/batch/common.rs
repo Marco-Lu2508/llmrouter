@@ -62,13 +62,31 @@ pub fn batch_geo(b: &Row) -> Option<String> {
     b.opt_str("lr_geo").map(str::to_string)
 }
 
-/// Prüft eine Route gegen die bei der Annahme gespeicherte Datenresidenz.
+/// Strikter No-Fallback dieses Batches (Annahmezeit festgehalten): nur die gespeicherte
+/// Route zählt, kein Wechsel auf andere Routen/Anbieter (Worker + Einreichung).
+pub fn batch_no_fallback(b: &Row) -> bool {
+    b.opt_i64("lr_no_fallback").unwrap_or(0) != 0
+}
+
+/// Prüft eine Route gegen die bei der Annahme gespeicherte Datenresidenz (Duties inkl. geo_also).
 pub fn route_geo_ok(b: &Row, route: &Route) -> bool {
     let want = batch_geo(b).filter(|g| !g.is_empty());
-    match (want.as_deref(), crate::core::geo::route_geo(route)) {
-        (Some(_), rg) => crate::core::geo::satisfies(want.as_deref(), rg.as_deref()),
-        (None, _) => true,
+    match want.as_deref() {
+        Some("conflict") => false,
+        Some(w) => {
+            let d = crate::core::geo::duties_of(w);
+            crate::core::geo::satisfies_all(&d, crate::core::geo::route_geo(route).as_deref(), route.pgeo_also.as_deref())
+        }
+        None => true,
     }
+}
+
+/// No-Fallback eines Batches aus Zeile/Key/Nutzer (Annahme + Worker gleich rechnen).
+pub fn effective_no_fallback(b: Option<&Row>, user: Option<&Row>, key: Option<&Row>) -> bool {
+    let from_batch = b.is_some_and(batch_no_fallback);
+    let from_key = key.and_then(|k| k.opt_i64("no_fallback")).unwrap_or(0) != 0;
+    let from_user = user.and_then(|u| u.opt_i64("no_fallback")).unwrap_or(0) != 0;
+    from_batch || from_key || from_user
 }
 
 /// Wie `check_item`, ohne Host (Alt-Aufrufer/Tests).
@@ -94,7 +112,9 @@ pub fn check_item_host(user: &Row, key: &Row, model_slug: &str, host: &str) -> R
             let rs = routes_for(model.i64("id"), None, Some(user));
             let (f, _w) = crate::proxy::prepare::geo_filter(rs, eff_geo, eff_conflict, None);
             if f.is_empty() {
-                let g = eff_geo.unwrap_or("eu");
+                // Echte Pflicht als Label (keine angenommene "eu" mehr).
+                let (eff_d, _) = (crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host), ());
+                let g = eff_d.label();
                 return Err(if eff_conflict {
                     format!("Kein Anbieter erfüllt die Datenresidenz für '{mslug}' (widersprüchliche Pflichten)")
                 } else {
@@ -140,7 +160,9 @@ pub fn pick_route(model: &Row, endpoint: &str, body: Option<&Value>) -> Option<R
 /// Wie `pick_route`, mit Geo-Pflicht (Nutzer/Key/Host) – gefiltert VOR der Reihenfolge.
 pub fn pick_route_host(model: &Row, endpoint: &str, body: Option<&Value>, user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Route> {
     let ptype = if endpoint == "embeddings" { Some("openai") } else { None };
-    let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None };
+    let strict = key.and_then(|k| k.opt_i64("no_fallback")).unwrap_or(0) != 0
+        || user.and_then(|u| u.opt_i64("no_fallback")).unwrap_or(0) != 0;
+    let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None, no_fallback: strict };
     let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, key, None, host);
     let (geo_rs, _why) = crate::proxy::prepare::geo_filter(routes_for(model.i64("id"), ptype, user), eff_geo, eff_conflict, None);
     let (routes, _) = order_routes(geo_rs, &opts);
@@ -299,6 +321,7 @@ pub fn route_of(rid: i64) -> Option<Route> {
          COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, \
          p.token_field, p.stream_usage, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
          p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.region pregion, COALESCE(r.geo, p.geo) pgeo \
+         , CASE WHEN r.geo IS NOT NULL AND r.geo<>'' THEN NULL ELSE p.geo_also END pgeo_also, COALESCE(p.no_fallback,0) pno_fb \
          FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id \
          JOIN models m ON m.id=r.model_id WHERE r.id=?",
         routing::PTYPE_SQL,

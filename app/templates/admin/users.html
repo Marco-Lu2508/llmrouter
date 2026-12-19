@@ -3,7 +3,7 @@
 {% block admincontent %}
 <form method="get" class="row" style="margin-bottom:14px"><label class="sr" for="uq">{{ tr('Suchen', 'Search') }}</label><input id="uq" name="q" value="{{ q }}" placeholder="{{ tr('E-Mail oder Name suchen', 'Search email or name') }}" style="max-width:320px">{% if org_mode or depts %}<label class="sr" for="udept">{{ tr('Abteilung', 'Department') }}</label><select id="udept" name="dept" data-autosubmit style="max-width:260px"><option value="" {{ 'selected' if not dept_filter and not dept_none }}>{{ tr('Alle Abteilungen', 'All departments') }}</option><option value="0" {{ 'selected' if dept_none }}>{{ tr('Ohne Abteilung', 'Unassigned') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if dept_filter == p.id }}>{{ p.name }}</option>{% endfor %}</select>{% endif %}<button class="btn" type="submit">{{ tr('Suchen', 'Search') }}</button></form>
 <div class="tbl-card tbl"><table>
-<thead><tr><th>{{ tr('Nutzer', 'User') }}</th><th>{{ tr('Rolle', 'Role') }}</th>{% if org_mode %}<th>{{ tr('Abteilung', 'Department') }}</th>{% endif %}<th>{{ tr('Zugang', 'Access') }}</th>{% if not strict_cost_privacy and not internal %}<th>{{ now_month|month }}</th><th class="num">{{ tr('Beitrag', 'Fee') }}</th>{% endif %}<th class="num">Keys</th>{% if not strict_cost_privacy %}<th class="num">Tokens</th><th class="num">{{ tr('Verbrauch', 'Spend') }}</th>{% endif %}<th><span class="sr">{{ tr('Aktionen', 'Actions') }}</span></th></tr></thead>
+<thead><tr><th>{{ tr('Nutzer', 'User') }}</th><th>{{ tr('Rolle', 'Role') }}</th>{% if org_mode %}<th>{{ tr('Abteilung', 'Department') }}</th>{% endif %}<th>{{ tr('Zugang', 'Access') }}</th>{% if costs_visible and personal_billing %}<th>{{ now_month|month }}</th><th class="num">{{ tr('Beitrag', 'Fee') }}</th>{% endif %}<th class="num">Keys</th>{% if costs_visible %}<th class="num">Tokens</th><th class="num">{{ tr('Verbrauch', 'Spend') }}</th>{% endif %}<th><span class="sr">{{ tr('Aktionen', 'Actions') }}</span></th></tr></thead>
 <tbody>
 {% for r in rows %}{% set x = r.u %}
 <tr>
@@ -11,15 +11,15 @@
   <td>{% if x.role == 'admin' %}<span class="pill acc">Admin</span>{% elif x.role == 'finance' %}<span class="pill acc">{{ tr('Finanzen', 'Finance') }}</span>{% else %}<span class="pill">{{ tr('Nutzer', 'User') }}</span>{% endif %}</td>
   {% if org_mode %}<td>{% if r.dept %}{{ r.dept.name }}{% if r.dept.cost_center %}<div class="small mut mono">{{ r.dept.cost_center }}</div>{% endif %}{% else %}<span class="mut">–</span>{% endif %}</td>{% endif %}
   <td>{% if r.ok %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}<div class="small mut">{{ r.why }}</div></td>
-  {% if not strict_cost_privacy and not internal %}
+  {% if costs_visible and personal_billing %}
   <td>{% if x.role == 'admin' or x.exempt %}<span class="pill">{{ tr('frei', 'exempt') }}</span>{% else %}
     <form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ now_month }}"><input type="hidden" name="back" value="/admin/users">
     {% if r.paid %}<button class="btn sm" type="submit" title="Freigabe zurücknehmen">✓ {{ tr('bezahlt', 'paid') }}</button>{% else %}<button class="btn sm" type="submit" title="Beitrag für diesen Monat als bezahlt markieren">{{ tr('Freigeben', 'Approve') }}</button>{% endif %}</form>{% endif %}</td>
   <td class="num">{{ x.monthly_fee|fee }}</td>
   {% endif %}
   <td class="num">{{ r.nkeys }}</td>
-  {% if not strict_cost_privacy %}
-  <td class="num">{{ r.usage.tokens|short }}{% if r.usage.cache_hit %}<div class="small mut" title="Cache-Hit-Rate">{{ r.usage.cache_hit|pct }} Cache</div>{% endif %}{% if x.monthly_token_limit %}<div class="small mut">/ {{ x.monthly_token_limit|short }}</div>{% endif %}</td>
+  {% if costs_visible %}
+  <td class="num">{{ r.usage.tokens|short }}{% if r.usage.cache_hit %}<div class="small mut" title="{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}">{{ r.usage.cache_hit|pct }} Cache</div>{% endif %}{% if x.monthly_token_limit %}<div class="small mut">/ {{ x.monthly_token_limit|short }}</div>{% endif %}</td>
   <td class="num">{{ r.usage.cost|cost }}{% if x.monthly_cost_limit %}<div class="small mut">/ {{ x.monthly_cost_limit|cost }}</div>{% endif %}</td>
   {% endif %}
   <td class="num"><a class="btn sm" href="/admin/users/{{ x.id }}">{{ tr('Details', 'Details') }}</a></td>

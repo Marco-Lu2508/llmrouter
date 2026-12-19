@@ -173,14 +173,16 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
     while ((i + 1) as usize) < routes.len() {
         i += 1;
         let iu = i as usize;
-        let (route, maxtok_retry) = routes[iu].clone();
+        // Route nur indizieren (kein Clone je Versuch); nur die wenigen Schreib-Stellen klonen gezielt.
+        let maxtok_retry = routes[iu].1;
+        let route = &routes[iu].0;
         let is_last = iu == routes.len() - 1;
         let tier_s = tier.as_deref();
         let built = (|| -> Result<(String, Value, bool), String> {
-            let (mut url, mut payload) = build_upstream(in_fmt, body, &route, endpoint, tier_s)?;
+            let (mut url, mut payload) = build_upstream(in_fmt, body, route, endpoint, tier_s)?;
             // Modelle, die OpenAI nur über die Responses-API anbietet bzw. Ultrafast → dorthin übersetzen
             let via_resp = endpoint == "chat"
-                && (via_responses(&route, tier_s, Some(body))
+                && (via_responses(route, tier_s, Some(body))
                     || route.upstream_api.as_deref() == Some("azure-responses"));
             if via_resp {
                 let mut rr = route.clone();
@@ -217,8 +219,9 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             ("app_url", app_url.clone().map(Value::from).unwrap_or(Value::Null)),
             ("prompt_est", body.get("_lr_pt").cloned().unwrap_or(Value::Null)),
         ]);
-        log.extend(route_log(Some(dec), &route, iu, if iu > 0 { Some(&routes[iu - 1].0) } else { None }, last_err.0));
-        log.extend(conv_log(ck, cctx, &route));
+        log.extend(route_log(Some(dec), route, iu, if iu > 0 { Some(&routes[iu - 1].0) } else { None }, last_err.0));
+        // Tatsächlich dienende Geo läuft über den Header `x-llmrouter-geo` (nicht als usage-Spalte).
+        log.extend(conv_log(ck, cctx, route));
         crate::vertex::warm(route.api_key_enc.as_deref()).await; // Vertex: OAuth-Token async holen statt im Header-Bau
         crate::azure::warm(route.api_key_enc.as_deref()).await; // Azure-Entra: Daten-Token async holen (Key-Routen: nein)
         let t0 = now();
@@ -232,7 +235,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         if let Some(pk) = &picked {
             used_key.insert(route.route_id, pk.clone());
         }
-        let mut hdrs = route_headers_key(&route, client_beta, picked.as_ref().map(|p| p.plain.as_str()));
+        let mut hdrs = route_headers_key(route, client_beta, picked.as_ref().map(|p| p.plain.as_str()));
         take_extra_betas(&mut payload, &mut hdrs);
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);
@@ -252,11 +255,11 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             }
         };
         let status = resp.status().as_u16();
-        let is_azure = crate::azure::is_azure_route(&route) || route.ptype == "azure";
+        let is_azure = crate::azure::is_azure_route(route) || route.ptype == "azure";
         // Entra-401: einmal frisches Token holen und dieselbe Route erneut versuchen,
         // bevor 401 als Konto-Fehler zählt (abgelaufenes Token darf die Resource nicht sperren).
         if status == 401 && is_azure && !maxtok_retry {
-            let creds = crate::azure::Creds::from_route(&route);
+            let creds = crate::azure::Creds::from_route(route);
             if creds.is_entra() {
                 crate::azure::invalidate(&creds, crate::azure::token::SCOPE_DATA);
                 if crate::azure::token::token(&creds, crate::azure::token::SCOPE_DATA).await.is_ok() {
@@ -316,7 +319,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             if route.ptype == "openrouter" && status == 404 && msg.contains("Image Support") {
                 db::ex("UPDATE routes SET no_images=? WHERE id=?", &[&now(), &route.route_id]); // künftig bei Bildern überspringen
             }
-            learn_limits(&route, i64::from(status), &text2, &payload);
+            learn_limits(route, i64::from(status), &text2, &payload);
             // Multi-Key-Pooling: Pool-Key scheitert bei 429/401/403/5xx → sofort nächsten gesunden
             // Key desselben Providers probieren (max. 2 Key-Retries je Route), bevor der Router
             // auf den nächsten Provider ausweicht.
@@ -366,7 +369,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                     continue;
                 }
             }
-            if status == 402 && !route.is_free() && !retried_402 && crate::funds::transient_402(&route_row(&route)) {
+            if status == 402 && !route.is_free() && !retried_402 && crate::funds::transient_402(&route_row(route)) {
                 // erster 402 seit einer Minute bei einem Konto ohne Guthaben-API: kurz warten, einmal neu versuchen
                 retried_402 = true;
                 tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -376,7 +379,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             let mut down_s = ACCOUNT_DOWN_S;
             if status == 402 && !route.is_free() {
                 // Guthaben prüfen → leeres Konto fliegt raus; ohne Guthaben-API gestaffelte Pause (gleich lang wie hier)
-                let s = crate::funds::on_402(&c.state.client, &route_row(&route));
+                let s = crate::funds::on_402(&c.state.client, &route_row(route));
                 if s > 0.0 {
                     down_s = s;
                 }
@@ -436,7 +439,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         let mut up_id: Option<String> = None;
         let mut upstream_seen = false;
         let mut resp_opt = Some(resp);
-        if stream && (route.ptype == "openrouter" || route.ptype == "openai" || crate::azure::is_azure_route(&route)) && !via_resp {
+        if stream && (route.ptype == "openrouter" || route.ptype == "openai" || crate::azure::is_azure_route(route)) && !via_resp {
             let Some(r) = resp_opt.take() else { continue };
             let pk = peek(r).await;
             if !pk.ok {
@@ -512,10 +515,16 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             }
         };
         let lat = now() - t0;
-        return finish_json(
-            JsonIn { in_fmt, endpoint, route: &route, body, slug: &slug, gen_id: &gen_id, user_id: user.i64("id"), raw: &raw, gemini_tier, tier: tier_s, via_resp, t0, lat },
+        let serving_geo = crate::core::geo::route_geo(route);
+        let mut out = finish_json(
+            JsonIn { in_fmt, endpoint, route, body, slug: &slug, gen_id: &gen_id, user_id: user.i64("id"), raw: &raw, gemini_tier, tier: tier_s, via_resp, t0, lat },
             log,
         );
+        // Dienende Geo als Header (Cache-Speicher nutzt sie statt einer Vorhersage).
+        if let Some(g) = &serving_geo {
+            out.set_header("x-llmrouter-geo", g);
+        }
+        return out;
     }
     let st = if last_err.0 < 600 { last_err.0 } else { 502 };
     let _ = plabel;

@@ -4,7 +4,7 @@
 <form method="post" action="/admin/settings" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="org_mode_present" value="1">
-  <div class="org-mode-box" style="margin-bottom:18px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--muted)">
+  <div class="org-mode-box">
     <label class="chk" style="margin:0;font-weight:600;font-size:14.5px">
       <input type="checkbox" name="org_mode" value="1" {{ 'checked' if cfg.org_mode == '1' }}>
       {{ tr('Organisationsmodus aktivieren (Abteilungen, SSO & strikter Kosten-Datenschutz)', 'Enable Organization Mode (departments, SSO & strict cost privacy)') }}
@@ -26,18 +26,18 @@
       <option value="internal" {{ 'selected' if cfg.billing_mode == 'internal' }}>{{ tr('Kostenstellen – keine Rechnungen (intern)', 'Cost centers — no invoices (internal)') }}</option></select></div>
     <div><label for="g">{{ tr('Zahlungsfrist (Tage nach Monatsende)', 'Grace period (days after month end)') }}</label><input id="g" name="grace_days" type="number" min="0" max="28" value="{{ cfg.grace_days }}"></div>
     {% endif %}
-    <div><label for="ds">Standard-Routing</label><select id="ds" name="default_sort">
-      {% for k, l in [('price','Günstigster zuerst'),('throughput','Schnellster (tok/s) zuerst'),('latency','Niedrigste Latenz zuerst'),('priority','Nur nach Prio')] %}<option value="{{ k }}" {{ 'selected' if cfg.default_sort == k }}>{{ l }}</option>{% endfor %}</select></div>
-    <div><label for="crr">Cache-Quote ohne Messwerte (%)</label><input id="crr" name="route_cache_rate" type="number" min="0" max="100" step="1" value="{{ cfg.route_cache_rate or 95 }}"></div>
-    <div><label for="mp">Gleichzeitige Requests pro Nutzer</label><input id="mp" name="max_parallel" type="number" min="1" max="1000" step="1" value="{{ cfg.max_parallel or 32 }}"><div class="xs mut" style="margin-top:3px">Darüber wartet ein Request bis zu 30 s auf einen freien Platz statt sofort 429. Admins: unbegrenzt.</div></div>
-    <div><label for="rcm">Antwort-Cache</label><select id="rcm" name="response_cache">{% for v, l in [('optin','auf Wunsch (Header/Feld cache)'),('on','immer an (abschaltbar per cache:false)'),('off','aus')] %}<option value="{{ v }}" {{ 'selected' if (cfg.response_cache or 'optin') == v }}>{{ l }}</option>{% endfor %}</select>
-      <div class="xs mut" style="margin-top:3px">Treffer kosten 0 $. Pro Nutzer getrennt.</div></div>
-    <div><label for="rce">Embedding-Modell (semantischer Cache)</label><input id="rce" name="rcache_embed_model" value="{{ cfg.rcache_embed_model or 'openai/text-embedding-3-small' }}"></div>
-    {% if cfg.org_mode != '1' %}
+    <div><label for="ds">{{ tr('Standard-Routing', 'Default routing') }}</label><select id="ds" name="default_sort">
+      {% for k, l in [('price',tr('Günstigster zuerst','Cheapest first')),('throughput',tr('Schnellster (tok/s) zuerst','Fastest (tok/s) first')),('latency',tr('Niedrigste Latenz zuerst','Lowest latency first')),('priority',tr('Nur nach Prio','Priority only'))] %}<option value="{{ k }}" {{ 'selected' if cfg.default_sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="crr">{{ tr('Cache-Quote ohne Messwerte (%)', 'Cache rate when unmeasured (%)') }}</label><input id="crr" name="route_cache_rate" type="number" min="0" max="100" step="1" value="{{ cfg.route_cache_rate or 95 }}"></div>
+    <div><label for="mp">{{ tr('Gleichzeitige Requests pro Nutzer', 'Concurrent requests per user') }}</label><input id="mp" name="max_parallel" type="number" min="1" max="1000" step="1" value="{{ cfg.max_parallel or 32 }}"><div class="xs mut" style="margin-top:3px">{{ tr('Darüber wartet ein Request bis zu 30 s auf einen freien Platz statt sofort 429. Admins: unbegrenzt.', 'Above this a request waits up to 30 s for a free slot instead of an instant 429. Admins: unlimited.') }}</div></div>
+    <div><label for="rcm">{{ tr('Antwort-Cache', 'Response cache') }}</label><select id="rcm" name="response_cache">{% for v, l in [('optin',tr('auf Wunsch (Header/Feld cache)','on request (header/field cache)')),('on',tr('immer an (abschaltbar per cache:false)','always on (disable via cache:false)')),('off',tr('aus','off'))] %}<option value="{{ v }}" {{ 'selected' if (cfg.response_cache or 'optin') == v }}>{{ l }}</option>{% endfor %}</select>
+      <div class="xs mut" style="margin-top:3px">{{ tr('Treffer kosten 0 $. Pro Nutzer getrennt.', 'Hits cost $0. Isolated per user.') }}</div></div>
+    <div><label for="rce">{{ tr('Embedding-Modell (semantischer Cache)', 'Embedding model (semantic cache)') }}</label><input id="rce" name="rcache_embed_model" value="{{ cfg.rcache_embed_model or 'openai/text-embedding-3-small' }}"></div>
+    {% if not org_mode and cfg.billing_mode != 'internal' %}
     <div><label for="fc">{{ tr('Währung Beiträge', 'Invoice currency') }}</label><input id="fc" name="fee_currency" value="{{ cfg.fee_currency }}"></div>
     {% endif %}
     <div><label for="pc">{{ tr('Währung API-Preise', 'API price currency') }}</label><input id="pc" name="price_currency" value="{{ cfg.price_currency }}"></div>
-    {% if cfg.org_mode != '1' %}
+    {% if personal_billing %}
     <div><label for="vat">{{ tr('MwSt auf Verbrauch (%)', 'VAT on usage (%)') }}</label><input id="vat" name="vat_pct" type="number" min="0" max="99" step="0.1" value="{{ cfg.vat_pct or 0 }}"></div>
     <div><label for="vatf">{{ tr('MwSt gilt ab Monat', 'VAT effective from month') }}</label><input id="vatf" name="vat_from" type="month" value="{{ cfg.vat_from }}"></div>
     {% endif %}
@@ -48,8 +48,8 @@
   <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="registration_open" value="1" {{ 'checked' if cfg.registration_open == '1' }}> Registrierung offen (neue Nutzer können sich selbst anmelden – Zugang erst nach deiner Freigabe)</label>
   <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="login_required" value="1" {{ 'checked' if cfg.login_required == '1' }}> Nur für angemeldete Nutzer (Modellkatalog, Rankings, Statistiken und Doku erst nach dem Login – empfohlen im Firmennetz)</label>
   <p class="mut small">„Günstigster zuerst“ rechnet pro Request die erwarteten Kosten bei jedem Provider: echte Prompt-Länge (inkl. Langkontext-Stufe), erwarteter Output (Median der letzten Requests des Modells, max. <code>max_tokens</code>) und der wiederverwendbare Prompt-Teil zur <b>gemessenen</b> Cache-Quote aus dem Cache (Nutzer+Modell, letzte 7 Tage, ab 20 Requests; sonst die des Modells; sonst dieser Wert) – zum Cache-Preis des Providers (ohne Cache-Preis = voller Input). Folge-Requests eines Gesprächs bleiben beim Provider mit warmem Cache, solange kein anderer ≥ 25 % günstiger ist.</p>
-  {% if cfg.org_mode != '1' %}
-  <p class="mut small">MwSt: Die API-Preise sind netto (wie bei den Anbietern). Auf der Monatsrechnung kommt der Satz auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet) – der Monatsbeitrag bleibt, wie er ist. Monate vor „gilt ab“ bleiben unverändert. 0 = keine MwSt.</p>
+  {% if personal_billing %}
+  <p class="mut small">{{ tr('MwSt: Die API-Preise sind netto (wie bei den Anbietern). Auf der Monatsrechnung kommt der Satz auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet) – der Monatsbeitrag bleibt, wie er ist. Monate vor „gilt ab“ bleiben unverändert. 0 = keine MwSt.', 'VAT: API prices are ex-VAT (as at providers). On the monthly invoice the rate applies to usage (converted to €, rounded up to the cent) — the monthly fee is unchanged. Months before “effective from” are unaffected. 0 = no VAT.') }}</p>
   {% endif %}
   <div style="margin-top:16px"><label for="gh">Geo-Hosts <span class="xs mut">(eine Zeile je Eintrag: <span class="mono">hostname = eu</span>; EU-Host verschärft, global-Host lockert nie)</span></label>
   <div class="flash ok" style="margin:8px 0 10px">
@@ -58,8 +58,8 @@
     ändern aber nichts am normalen Betrieb ohne sie.
   </div>
   <textarea id="gh" name="geo_hosts" rows="3" style="width:100%" placeholder="eu.llm.example.org = eu&#10;global.llm.example.org = global">{{ cfg.geo_hosts or '' }}</textarea></div>
-  {% if cfg.org_mode != '1' %}
-  <p class="mut small">Nach Monatsende: Der abgelaufene Monat muss bis zum Tag N des Folgemonats bezahlt sein, sonst sind die Keys gesperrt, bis du ihn als bezahlt markierst. 0 = gesperrt ab dem 1.</p>
+  {% if personal_billing %}
+  <p class="mut small">{{ tr('Nach Monatsende: Der abgelaufene Monat muss bis zum Tag N des Folgemonats bezahlt sein, sonst sind die Keys gesperrt, bis du ihn als bezahlt markierst. 0 = gesperrt ab dem 1.', 'After month end: the expired month must be paid by day N of the following month, otherwise keys are locked until you mark it paid. 0 = locked from the 1st.') }}</p>
   {% endif %}
   <button class="btn" type="submit">Speichern</button>
 </form>

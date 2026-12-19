@@ -136,6 +136,46 @@ pub fn org_mode_enabled() -> bool {
     }
 }
 
+/// Wie wurde der Organisationsmodus aktiviert? Für ehrliche Admin-Anzeigen (kein falsches
+/// „streng abgeschottet“, wenn nur Abteilungen existieren, aber `org_mode` nie explizit an war).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrgModeSource {
+    /// `org_mode=1` explizit gesetzt (Admin-Entscheidung).
+    ExplicitOn,
+    /// `org_mode=0` explizit gesetzt (bewusst aus, auch bei vorhandenen Abteilungen/IdPs).
+    ExplicitOff,
+    /// Nicht gesetzt, aber Abteilungen/IdPs vorhanden → faktisch an (Altbestand).
+    AutoFromData,
+    /// Nicht gesetzt und keine Abteilungen/IdPs → aus.
+    UnsetOff,
+}
+
+/// Herkunft des Organisationsmodus (siehe `OrgModeSource`).
+pub fn org_mode_source() -> OrgModeSource {
+    match db::get_setting("org_mode").trim() {
+        "1" => OrgModeSource::ExplicitOn,
+        "0" => OrgModeSource::ExplicitOff,
+        _ => {
+            if db::q1("SELECT 1 x FROM departments LIMIT 1", &[]).is_some()
+                || db::q1("SELECT 1 x FROM idps LIMIT 1", &[])
+                    .is_some()
+            {
+                OrgModeSource::AutoFromData
+            } else {
+                OrgModeSource::UnsetOff
+            }
+        }
+    }
+}
+
+/// Ist `strict_cost_privacy` WIRKLICH aktiv, wenn `org_mode` nur automatisch (AutoFromData)
+/// eingeschaltet ist? Nein – die strikte Kosten-Isolation greift nur bei explizitem `"1"`.
+/// Admin-Anzeigen müssen diesen Unterschied benennen statt „strikt“ zu suggerieren, wenn nur
+/// der Auto-Modus läuft. → (aktiv, Quelle) für ehrliche Beschriftung.
+pub fn strict_privacy_status() -> (bool, OrgModeSource) {
+    (strict_cost_privacy(), org_mode_source())
+}
+
 /// Strikte Kosten-Isolation im Organisationsmodus (Betriebsrat/DSGVO):
 /// - Aktiv, sobald `org_mode == "1"` explizit eingeschaltet ist.
 /// - Jeder Nutzer sieht nur seine eigenen Kosten (/settings/credits, /settings/activity).

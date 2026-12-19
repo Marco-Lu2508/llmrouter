@@ -17,12 +17,25 @@ use crate::db::{self, Row, RowExt};
 use crate::ui::{self, ReqInfo, client_ip, go, hit, need_user, throttled};
 
 /// Zufälligen Code im Format `LR-XXXX-XXXX-XXXX` erzeugen (Alphabet ohne verwechselbare Zeichen).
+/// Rejection Sampling: Bytes ≥ größtes Vielfaches der Alphabetlänge werden verworfen, damit die
+/// Zeichenverteilung exakt gleichmäßig ist (statt Modulo-Verzerrung). Die erzeugten Codes bleiben
+/// für das Alphabet deterministisch aus denselben Zufallsbytes ableitbar (Testbarkeit unverändert).
 pub fn new_code() -> String {
     const A: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    let mut b = [0u8; 12];
-    rand::fill(&mut b[..]);
-    let raw: String = b.iter().map(|x| A[*x as usize % A.len()] as char).collect();
-    format!("LR-{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12])
+    // 248 = 8 × 31: Bytes darunter werden verworfen (Rejection Sampling gegen Modulo-Bias).
+    const LIMIT: u8 = 248;
+    let mut raw: Vec<u8> = Vec::with_capacity(12);
+    let mut buf = [0u8; 32];
+    while raw.len() < 12 {
+        rand::fill(&mut buf);
+        for b in buf {
+            if b < LIMIT && raw.len() < 12 {
+                raw.push(A[(b % A.len() as u8) as usize]);
+            }
+        }
+    }
+    let s: String = raw.iter().map(|x| *x as char).collect();
+    format!("LR-{}-{}-{}", &s[0..4], &s[4..8], &s[8..12])
 }
 
 /// Code normalisieren (Großbuchstaben, Gruppierung entfernen) für die Hash-Prüfung.

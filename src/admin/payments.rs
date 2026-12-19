@@ -152,7 +152,8 @@ pub async fn toggle(req: ReqInfo, body: Bytes) -> Response {
     if crate::ext::org::org_mode_enabled() || core::billing_mode() == "internal" {
         return super::helpers::err_go("/admin/payments", "Private Zahlungen sind im Organisations-/Kostenstellen-Modus deaktiviert.");
     }
-    // FastAPI-Verhalten: fehlende/ungültige Pflichtfelder → 422
+    // Fehlende/ungültige Pflichtfelder → 422 (wie FastAPI). Bewusst kein Redirect: API-artige
+    // Aufrufer (Tests/Skripte) erwarten den Status, Browser-Formulare liefern immer beide Felder.
     let (Some(uid), month) = (fget(&f, "user_id").and_then(|v| v.trim().parse::<i64>().ok()), fstr(&f, "month")) else {
         return (StatusCode::UNPROCESSABLE_ENTITY, "Ungültige Eingabe").into_response();
     };

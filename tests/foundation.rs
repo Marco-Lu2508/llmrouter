@@ -151,6 +151,7 @@ fn init_db_schema_identical_to_python() {
         .collect();
     // feat-routing: routes.weight kommt per EXTRA_MIGRATIONS (die älteren EXTRA-Einträge stehen schon im Python-SQL).
     added.push(("routes".into(), ", weight INTEGER NOT NULL DEFAULT 1".into()));
+    added.push(("batches".into(), ", lr_no_fallback INTEGER NOT NULL DEFAULT 0".into()));
     let got: BTreeSet<(String, String, String)> = db::q("SELECT type, name, COALESCE(sql, '') sql, tbl_name FROM sqlite_master", &[])
         .iter()
         .filter(|r| !r.str("name").starts_with("h_t") && !r.str("name").starts_with("mig_t")) // Probe-Tabellen anderer Tests
@@ -171,7 +172,7 @@ fn init_db_schema_identical_to_python() {
     assert!(missing.is_empty() && extra.is_empty(), "fehlend: {missing:#?}\nzusätzlich: {extra:#?}");
     let mut lr: Vec<&str> = got.iter().filter(|r| r.1.starts_with("lr_") && r.1 != "lr_usage_dept_month").map(|r| r.1.as_str()).collect();
     lr.sort();
-    assert_eq!(lr, ["lr_usage_month_cov", "lr_usage_ts_cov", "lr_usage_user_id", "lr_usage_user_model", "lr_usage_user_month_cost", "lr_usage_user_ts_cov"]);
+    assert_eq!(lr, ["lr_cost_checks_pending", "lr_models_slug_nocase", "lr_usage_month_cov", "lr_usage_ts_cov", "lr_usage_user_id", "lr_usage_user_model", "lr_usage_user_month_cost", "lr_usage_user_ts_cov"]);
     for t in ENTERPRISE {
         assert!(db::q1("SELECT 1 x FROM sqlite_master WHERE type='table' AND name=?", &[t]).is_some(), "Tabelle {t} fehlt");
     }

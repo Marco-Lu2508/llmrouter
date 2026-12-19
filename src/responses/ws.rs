@@ -160,12 +160,31 @@ async fn prepare_turn(
             return Err(bad(format!("Diese Antwort lief nicht über OpenAI und ist nirgends gespeichert. {PREV_ID_HINT}")));
         }
     }
-    // Datenresidenz: Host-Pflicht + Suffix (`resolve_model_ex`) + Nutzer-/Key-Pflicht.
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(user), Some(key), sub_geo.or(suffix_geo), host);
+    // Datenresidenz: Host-Pflicht + Suffix (`resolve_model_ex`) + X-LR-Geo + Nutzer-/Key-Pflicht.
+    let hdr_wish = b.get("_lr_geo_wish").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let wish_joined: Option<String> = {
+        let mut parts: Vec<&str> = Vec::new();
+        if let Some(w) = hdr_wish { parts.push(w); }
+        if let Some(g) = sub_geo { parts.push(g); }
+        if let Some(g) = suffix_geo { parts.push(g); }
+        if parts.is_empty() { None } else { Some(parts.join(",")) }
+    };
+    let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish_joined.as_deref(), host);
+    let eff_geo = if eff_duties.conflict || eff_duties.unknown || (eff_duties.eu && eff_duties.local) {
+        None
+    } else if eff_duties.eu {
+        Some("eu")
+    } else if eff_duties.local {
+        Some("local")
+    } else {
+        eff_duties.single
+    };
+    let eff_conflict = eff_duties.conflict || eff_duties.unknown;
     let all = core::routing::routes_for(model.i64("id"), None, Some(user));
-    let (mut routes, _why) = crate::proxy::prepare::geo_filter(all, eff_geo, eff_conflict, None);
-    if eff_conflict || (eff_geo.is_some() && routes.is_empty()) {
-        let g = eff_geo.unwrap_or("eu");
+    let (mut routes, _why) = crate::proxy::prepare::geo_filter_duties(all, &eff_duties, None);
+    if eff_conflict || (eff_duties.is_restricted() && routes.is_empty()) {
+        let g = if eff_duties.is_restricted() { eff_duties.label() } else { "Datenresidenz".to_string() };
+        let _ = eff_geo;
         let msg = if eff_conflict {
             format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
         } else {
@@ -176,6 +195,12 @@ async fn prepare_turn(
     // Operator-Regel: der Router baut nichts nach – nur OpenAI direkt nativ.
     let azure = routes.iter().any(is_azure);
     routes.retain(|r| is_native(r) && !is_azure(r));
+    // Strikter No-Fallback (Header/Key/Nutzer/Provider): nur die erste Route – kein stiller Wechsel.
+    let strict = crate::proxy::prepare::no_fallback_any(None, b, Some(key), Some(user))
+        || routes.first().is_some_and(|r| r.pno_fb);
+    if strict {
+        routes.truncate(1);
+    }
     if routes.is_empty() {
         let msg = if azure {
             format!("Responses WebSocket geht nur bei OpenAI direkt – Azure ist nicht belegt (für '{slug}' nicht verfügbar)")
@@ -273,6 +298,10 @@ struct Sess {
     user: Row,
     host: String,
     sub_geo: Option<&'static str>,
+    /// Strikter No-Fallback (Header/Key/Nutzer): nur die erste native Route, kein Wechsel.
+    no_fallback: bool,
+    /// Geo-Wunsch aus `X-LR-Geo` (Handshake), falls gesetzt.
+    geo_wish: Option<String>,
     beta: Option<String>,
     open: HashSet<String>,
     current: Option<TurnAcc>,
@@ -468,7 +497,15 @@ async fn on_client_text(
                 let _ = tx.lock().await.send(Message::Text(err_text("Limit erreicht – Verbindung wird beendet", "rate_limit_exceeded").into())).await;
                 return;
             }
-            match prepare_turn(st, &sess.key, &sess.user, &sess.host, sess.sub_geo, &ev, sess.beta.as_deref()).await {
+            // Wunsch/No-Fallback des Handshakes in den Turn-Body stempeln (prepare_turn wertet sie aus).
+            let mut ev2 = ev.clone();
+            if let Some(o) = ev2.as_object_mut() {
+                if let Some(w) = &sess.geo_wish {
+                    o.insert("_lr_geo_wish".into(), json!(w));
+                }
+                o.insert("_lr_no_fallback".into(), json!(sess.no_fallback));
+            }
+            match prepare_turn(st, &sess.key, &sess.user, &sess.host, sess.sub_geo, &ev2, sess.beta.as_deref()).await {
                 Ok(plan) => {
                     sess.pending = Some(plan);
                 }
@@ -674,6 +711,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
         "eu" => Some("eu"),
         "us" => Some("us"),
         "global" => Some("global"),
+        "local" => Some("local"),
         _ => None,
     });
     let beta = req.header("openai-beta").map(|s| s.to_string());
@@ -689,10 +727,12 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
     });
     let sess = match auth {
         Some((key, user)) => Sess {
-            key,
-            user,
+            key: key.clone(),
+            user: user.clone(),
             host,
             sub_geo,
+            no_fallback: crate::proxy::prepare::no_fallback_any(Some(&req.headers), &serde_json::json!({}), Some(&key), Some(&user)),
+            geo_wish: crate::proxy::prepare::geo_wish_of(&req.headers),
             beta,
             open: HashSet::new(),
             current: None,
@@ -707,6 +747,8 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
                 user: Row::new(),
                 host,
                 sub_geo,
+                no_fallback: crate::proxy::prepare::no_fallback_of(&req.headers),
+                geo_wish: crate::proxy::prepare::geo_wish_of(&req.headers),
                 beta,
                 open: HashSet::new(),
                 current: None,

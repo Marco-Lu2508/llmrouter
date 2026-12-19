@@ -4,11 +4,34 @@
 //! (rückwärtskompatibel). Ungültige Einträge werden beim Speichern mit klarer Meldung abgelehnt;
 //! eine nicht parsbare Client-IP ist bei gesetzter Allowlist nie erlaubt.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+
+use parking_lot::Mutex;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Net {
     V4(Ipv4Addr, u8),
     V6(Ipv6Addr, u8),
+}
+
+/// Cache geparster Allowlists nach Rohstring (dieselbe Allowlist wird je API-Request geprüft –
+/// das wiederholte Parsen aller CIDR-Einträge war reiner Overhead). Begrenzt, damit beliebig
+/// viele verschiedene Rohwerte den Speicher nicht fluten.
+type AllowEntry = Arc<Result<Vec<Net>, String>>;
+static ALLOW_CACHE: LazyLock<Mutex<HashMap<String, AllowEntry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cached_parse(raw: &str) -> Arc<Result<Vec<Net>, String>> {
+    if let Some(v) = ALLOW_CACHE.lock().get(raw) {
+        return v.clone();
+    }
+    let v = Arc::new(parse_allowlist(raw));
+    let mut g = ALLOW_CACHE.lock();
+    if g.len() > 4096 {
+        g.clear();
+    }
+    g.insert(raw.to_string(), v.clone());
+    v
 }
 
 /// Einträge parsen (Komma, Zeilenumbruch, Semikolon oder Leerzeichen als Trenner).
@@ -72,7 +95,8 @@ pub fn format_allowlist(nets: &[Net]) -> String {
 /// Ist `client` (IP-Text) von der Allowlist (`raw` aus der DB) erlaubt?
 /// Leere Allowlist → erlaubt. Nicht parsbare Client-IP → nur ohne Allowlist erlaubt.
 pub fn allowed(client: &str, raw: &str) -> bool {
-    let nets = match parse_allowlist(raw) {
+    let parsed = cached_parse(raw);
+    let nets = match &*parsed {
         Ok(n) => n,
         Err(_) => return false, // korrupte DB-Angabe: lieber sperren als öffnen
     };

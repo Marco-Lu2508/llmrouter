@@ -24,7 +24,7 @@ pub type Pool = r2d2::Pool<SqliteConnectionManager>;
 pub type Pooled = r2d2::PooledConnection<SqliteConnectionManager>;
 pub type Params<'a> = &'a [&'a dyn ToSql];
 
-const POOL_SIZE: u32 = 16;
+const POOL_SIZE: u32 = 12;
 
 // --- Schreib-Zähler (Cache-Invalidierung) --------------------------------------------------------------------------
 // Jeder Schreibzugriff über die Helfer zählt hoch; In-Memory-Caches (Seiten, /v1/models) gelten nur, solange der Zähler
@@ -82,6 +82,11 @@ fn note_write(sql: &str) {
         ) => bump(false),
         // nur „zuletzt benutzt“ (bei jedem API-Request): zählt nicht – Seiten zeigen es höchstens eine TTL zu spät
         Some("api_keys") if l.contains("set last_used_at=") && !l.contains("active") => {}
+        // Direkte SQL-Schreibzugriffe auf settings (Tests, Migrationen, Admin-Skripte) → Cache leeren!
+        Some("settings") => {
+            SETTINGS_CACHE.clear();
+            bump(true);
+        }
         _ => bump(true),
     }
 }
@@ -90,12 +95,16 @@ static POOL: LazyLock<RwLock<Option<Pool>>> = LazyLock::new(|| RwLock::new(None)
 static PATH: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
 
 /// Wie Python `connect()`: PRAGMAs pro Verbindung.
+/// `synchronous=FULL` bleibt explizit gesetzt (Betreiber-Regel): Abrechnungszeilen (`usage`) dürfen auch
+/// bei Stromausfall nie verloren gehen – usage wird ohnehin erst nach dem letzten Chunk geschrieben,
+/// der fsync kostet also keine TTFT. Die übrigen Pragmas sind reine Lese-/Temp-Beschleuniger.
 pub fn setup_conn(c: &Connection) -> rusqlite::Result<()> {
     c.busy_timeout(std::time::Duration::from_millis(30_000))?;
-    // synchronous bleibt auf dem SQLite-Default (FULL) wie in Python: Abrechnungszeilen dürfen auch bei Stromausfall
-    // nicht verloren gehen (der Betreiber darf nie mehr zahlen als die Nutzer). usage wird ohnehin erst nach dem letzten Chunk
-    // geschrieben, der fsync kostet also keine TTFT.
-    c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;")?;
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=FULL; \
+         PRAGMA cache_size=-64000; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY; \
+         PRAGMA journal_size_limit=67108864;",
+    )?;
     c.set_prepared_statement_cache_capacity(256);
     Ok(())
 }
@@ -111,10 +120,13 @@ pub fn init(path: &str) -> Result<(), String> {
         .max_size(POOL_SIZE)
         .min_idle(Some(2))
         .connection_timeout(std::time::Duration::from_secs(30))
+        .idle_timeout(Some(std::time::Duration::from_secs(60)))
+        .max_lifetime(Some(std::time::Duration::from_secs(30 * 60)))
         .build(mgr)
         .map_err(|e| format!("DB-Pool: {e}"))?;
     *PATH.write() = path.to_string();
     *POOL.write() = Some(pool);
+    SETTINGS_CACHE.clear(); // neuer Pool (andere DB/Test) darf keine alten Einstellungswerte zeigen
     Ok(())
 }
 
@@ -146,8 +158,10 @@ where
     let mut c = conn()?;
     let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let r = f(&t);
-    bump(true); // Inhalt der Transaktion unbekannt → alles ungültig (vor und nach dem Commit)
     let r = r?;
+    // Einmal nach dem Commit als „etwas hat sich geändert“ zählen (Inhalt der Transaktion ist dem Zähler
+    // sonst unbekannt). Vorher wurde doppelt gezählt (vor UND nach dem Commit) – das blähte den Zähler
+    // nur auf, ohne Zusatznutzen: Caches werden ohnehin erst nach dem Commit mit neuem Stand gesehen.
     t.commit()?;
     bump(true);
     Ok(r)
@@ -264,15 +278,33 @@ pub fn ex_count(sql: &str, args: Params<'_>) -> usize {
     logged(sql, try_ex_count(sql, args))
 }
 
+/// In-Memory-Cache der Einstellungen: `get_setting` läuft auf praktisch jedem Request (Billing-Modus,
+/// Gebühren, Sortierung, Limits) – ein DB-Round-Trip je Aufruf war der reine Overhead. `set_setting`
+/// invalidiert den Eintrag; direkte SQL-Schreibzugriffe auf `settings` (z. B. IdP-Migration in
+/// `init_db`) umgehen den Cache und sind daher nur zum Start bzw. in Tests relevant – zur Sicherheit
+/// wird der Cache bei jedem `db::init` komplett geleert.
+static SETTINGS_CACHE: LazyLock<dashmap::DashMap<String, String>> = LazyLock::new(dashmap::DashMap::new);
+
+/// Settings-Cache leeren (Pool-Neuinitialisierung, Tests).
+pub fn clear_settings_cache() {
+    SETTINGS_CACHE.clear();
+}
+
 pub fn get_setting(k: &str) -> String {
-    match q1("SELECT v FROM settings WHERE k=?", &[&k]) {
+    if let Some(v) = SETTINGS_CACHE.get(k) {
+        return v.clone();
+    }
+    let v = match q1("SELECT v FROM settings WHERE k=?", &[&k]) {
         Some(r) => r.str("v").to_string(),
         None => DEFAULT_SETTINGS.iter().find(|(dk, _)| *dk == k).map(|(_, v)| v.to_string()).unwrap_or_default(),
-    }
+    };
+    SETTINGS_CACHE.insert(k.to_string(), v.clone());
+    v
 }
 
 pub fn set_setting(k: &str, v: &str) {
     ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &[&k, &v]);
+    SETTINGS_CACHE.insert(k.to_string(), v.to_string());
 }
 
 /// Detail für `audit`: Text oder JSON (wird wie `json.dumps(…, ensure_ascii=False)` gespeichert).

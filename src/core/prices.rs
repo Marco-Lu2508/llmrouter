@@ -59,11 +59,13 @@ impl Prices {
 }
 
 /// Geplante Preisänderung: ab `price_change_at` gelten `price_*_next`. Langkontext-Preise ziehen mit.
-pub fn apply_scheduled(route: &Route, ts: Option<f64>) -> Route {
-    let Some(at_) = route.price_change_at else { return route.clone() };
-    let Some(next_in) = route.price_in_next else { return route.clone() };
+/// Gibt eine geliehene Referenz zurück, solange keine Änderung fällig ist (kein Clone im Hot Path);
+/// nur bei fälliger Änderung wird eine eigene Route gebaut.
+pub fn apply_scheduled_cow<'a>(route: &'a Route, ts: Option<f64>) -> std::borrow::Cow<'a, Route> {
+    let Some(at_) = route.price_change_at else { return std::borrow::Cow::Borrowed(route) };
+    let Some(next_in) = route.price_in_next else { return std::borrow::Cow::Borrowed(route) };
     if ts.filter(|t| *t != 0.0).unwrap_or_else(now_ts) < at_ {
-        return route.clone();
+        return std::borrow::Cow::Borrowed(route);
     }
     let mut r = route.clone();
     let old_in = route.price_in;
@@ -97,7 +99,12 @@ pub fn apply_scheduled(route: &Route, ts: Option<f64>) -> Route {
     if let Some(x) = route.price_out_long {
         r.price_out_long = Some(x * fo);
     }
-    r
+    std::borrow::Cow::Owned(r)
+}
+
+/// Bestehender Aufruf-Vertrag: gibt immer eine eigene Route zurück (Cow in Owned aufgelöst).
+pub fn apply_scheduled(route: &Route, ts: Option<f64>) -> Route {
+    apply_scheduled_cow(route, ts).into_owned()
 }
 
 /// OpenRouter-Batch-Preise der Route ($/1M inkl. Gebühr). Fehlt Input/Output → None.
@@ -117,7 +124,8 @@ pub fn or_batch_prices(route: &Route) -> Option<(f64, f64, f64, f64)> {
 
 /// $/1M für einen konkreten Request (Kontextstufe, Zeittarif, Aktion, Batch, Tier). Python: core.effective_prices.
 pub fn effective_prices_r(route: &Route, prompt_tokens: i64, ts: Option<f64>, batch: bool, tier: Option<&str>) -> Prices {
-    let route = apply_scheduled(route, ts);
+    let route_cow = apply_scheduled_cow(route, ts);
+    let route: &Route = &route_cow;
     let thr = route.long_threshold;
     let long = thr.is_some_and(|t| t != 0 && prompt_tokens > t) && route.price_in_long.is_some();
     let pin = if long { route.price_in_long } else { Some(route.price_in) }.unwrap_or(0.0);
@@ -146,7 +154,7 @@ pub fn effective_prices_r(route: &Route, prompt_tokens: i64, ts: Option<f64>, ba
     let pcw1h = if an { pcw * 1.6 } else { pcw * 2.0 };
 
     if batch && route.ptype == "openrouter" && route.or_batch.is_some()
-        && let Some((ib, ob, crb, cwb)) = or_batch_prices(&route) {
+        && let Some((ib, ob, crb, cwb)) = or_batch_prices(route) {
             return Prices {
                 in_: ib,
                 out: ob,
@@ -164,7 +172,7 @@ pub fn effective_prices_r(route: &Route, prompt_tokens: i64, ts: Option<f64>, ba
                 or_batch: true,
             };
         }
-    let (mut f, label) = price_factor_r(&route, ts);
+    let (mut f, label) = price_factor_r(route, ts);
     // Aktionsrabatt (DeepInfra „x % off“): nur wenn frisch abgeglichen (≤ 3 h), sonst Listenpreis
     let mut disc = route.discount.unwrap_or(0.0);
     let chk = route.discount_checked.unwrap_or(0.0);
@@ -184,7 +192,7 @@ pub fn effective_prices_r(route: &Route, prompt_tokens: i64, ts: Option<f64>, ba
     let mut tier_factor_out = 1.0;
     let tier_s = tier.unwrap_or("standard");
     if tier_s != "standard" && !batch
-        && let Some(x) = tiers::factors(&route, tier_s, ts) {
+        && let Some(x) = tiers::factors(route, tier_s, ts) {
             tf = (x.in_, x.out, x.cache_read, x.cache_write);
             tier_factor_out = x.out;
         }

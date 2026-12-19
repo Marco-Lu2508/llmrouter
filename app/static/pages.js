@@ -45,9 +45,10 @@
   // Autofokus Suchfeld mit Cursor ans Ende
   const ms = $("#msearch[data-focus-end]"); if (ms) { ms.focus(); ms.setSelectionRange(ms.value.length, ms.value.length); }
 
+  const tr = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
   // ---- Live-Tabellen (Status-Zelle) ---------------------------------------------------
-  const stCell = (g) => g.active ? '<span class="pill ok"><span class="dot live"></span> schreibt</span>'
-    : (g.status && g.status < 400 ? '<span class="pill">fertig</span>' : `<span class="pill bad">${esc(g.status || "Fehler")}</span>`);
+  const stCell = (g) => g.active ? `<span class="pill ok"><span class="dot live"></span> ${tr("schreibt", "writing")}</span>`
+    : (g.status && g.status < 400 ? `<span class="pill">${tr("fertig", "done")}</span>` : `<span class="pill bad">${esc(g.status || tr("Fehler", "Error"))}</span>`);
 
   // ---- Startseite ------------------------------------------------------------------
   const home = json("home-data");
@@ -92,7 +93,7 @@
         if (ls) {
           ls.hidden = !d.active.length;
           ls.innerHTML = d.active.length && sm ? `<b>${lrFmt.tps(sm.tps)}</b> · ${sm.n} parallel · ${lrFmt.int(sm.tokens)} Tokens` +
-            (sm.waiting ? ` <span class="mut">· ${sm.waiting} waiting</span>` : "") +
+            (sm.waiting ? ` <span class="mut">· ${sm.waiting} ${tr("wartend", "waiting")}</span>` : "") +
             (hideU ? "" : (sm.users || []).map((u) => `<span class="pill">${esc(u.user)}: ${u.n}× · ${lrFmt.tps(u.tps)}</span>`).join("")) +
             (sm.models || []).slice(0, 6).map((m) => `<span class="pill mono">${m.n}× ${esc(m.model)} · ${lrFmt.tps(m.tps)}</span>`).join("") : "";
         }
@@ -299,6 +300,22 @@
     f.elements.base_url.value = o.dataset.url; f.elements.token_field.value = o.dataset.tf; f.elements.api_key.focus();
     if (f.elements.tie_prefer) f.elements.tie_prefer.checked = o.dataset.tie === "1";
   });
+  // Lokale KI-Server-Vorlagen: Name/Label/URL + Geo local (+ geo_also eu) + striktes No-Failover eintragen.
+  $$("[data-local-preset]").forEach((b) => b.addEventListener("click", () => {
+    const f = $("#newp"); if (!f) return;
+    $$("[data-local-preset]").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    if (f.elements.name) f.elements.name.value = b.dataset.name || "";
+    if (f.elements.label) f.elements.label.value = b.dataset.label || "";
+    if (f.elements.type) f.elements.type.value = "openai";
+    if (f.elements.base_url) f.elements.base_url.value = b.dataset.url || "";
+    const geoEl = f.querySelector('[name="geo"]');
+    if (geoEl) geoEl.value = b.dataset.geo || "local";
+    const alsoEl = f.querySelector('[name="geo_also"]');
+    if (alsoEl) alsoEl.value = b.dataset.geoAlso || "eu";
+    if (f.elements.no_fallback) f.elements.no_fallback.checked = true;
+    if (f.elements.api_key) f.elements.api_key.focus();
+  }));
   const ptype = $("#pt"), khint = $("#kirohint");
   if (ptype && khint) {
     const sync = () => { const k = ptype.value === "kiro"; khint.hidden = !k; if (k) { const pv = $("#pprivate"); if (pv && !pv.dataset.touched) pv.checked = true; }
@@ -351,12 +368,12 @@
           const rt = (g) => (g.tps_now != null ? g.tps_now : g.tps) || 0;
           const live = d.active.filter((g) => g.provider === p.provider && rt(g));
           const tot = live.reduce((a, g) => a + rt(g), 0);
-          row.querySelector("[data-f=now]").innerHTML = live.length ? `<span class="dot live"></span> gerade ${live.length > 1 ? `${live.length}× · zusammen ${lrFmt.tps(tot)} <span class="mut">(Ø ${lrFmt.tps(tot / live.length)})</span>` : lrFmt.tps(tot)}` : p.tps_now ? `15 Min: ${lrFmt.tps(p.tps_now)}` : "";
+          row.querySelector("[data-f=now]").innerHTML = live.length ? `<span class="dot live"></span> ${tr("gerade", "now")} ${live.length > 1 ? `${live.length}× · ${tr("zusammen", "combined")} ${lrFmt.tps(tot)} <span class="mut">(Ø ${lrFmt.tps(tot / live.length)})</span>` : lrFmt.tps(tot)}` : p.tps_now ? `15 ${tr("Min", "min")}: ${lrFmt.tps(p.tps_now)}` : "";
         }
         const sm = d.summary || { n: d.active.length, tps: 0 };
-        $("#liveNow").innerHTML = d.active.length ? `<span class="dot live"></span> ${sm.n} ${sm.n === 1 ? "schreibt" : "schreiben"} gerade${sm.tps ? (sm.n > 1 ? ` · zusammen ${lrFmt.tps(sm.tps)} (Ø ${lrFmt.tps(sm.tps / sm.n)})` : " · " + lrFmt.tps(sm.tps)) : ""}` : "";
+        $("#liveNow").innerHTML = d.active.length ? `<span class="dot live"></span> ${sm.n} ${sm.n === 1 ? tr("schreibt", "writing") : tr("schreiben", "writing")} ${tr("gerade", "now")}${sm.tps ? (sm.n > 1 ? ` · ${tr("zusammen", "combined")} ${lrFmt.tps(sm.tps)} (Ø ${lrFmt.tps(sm.tps / sm.n)})` : " · " + lrFmt.tps(sm.tps)) : ""}` : "";
         const all = [...d.active, ...d.recent].slice(0, 10);
-        $("#liveRows").innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString("de-DE")}s</td></tr>`).join("") : '<tr><td colspan="6" class="mut">Gerade schreibt niemand mit diesem Modell.</td></tr>';
+        $("#liveRows").innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString("de-DE")}s</td></tr>`).join("") : `<tr><td colspan="6" class="mut">${tr("Gerade schreibt niemand mit diesem Modell.", "Nobody is writing with this model right now.")}</td></tr>`;
         setTimeout(tick, d.active.length ? 1000 : 4000);
       } catch (e) { setTimeout(tick, 6000); }
     }
@@ -399,10 +416,11 @@
     });
     const st = el.querySelector("[data-tpstate]");
     if (st) {
-      st.textContent = cur ? `Gerade ${lab} – bis ${f.time.format(new Date(cur.end * 1000))} Uhr` : next ? `Nächste ${lab}-Zeit: ${f.wd.format(new Date(next.start * 1000))} ${f.time.format(new Date(next.start * 1000))} Uhr` : "";
+      const tr2 = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+      st.textContent = cur ? tr2("Gerade", "Now") + " " + lab + " \u2013 " + tr2("bis", "until") + " " + f.time.format(new Date(cur.end * 1000)) + " " + tr2("Uhr", "") : next ? tr2("N\u00e4chste", "Next") + " " + lab + "-" + tr2("Zeit", "window") + ": " + f.wd.format(new Date(next.start * 1000)) + " " + f.time.format(new Date(next.start * 1000)) + " " + tr2("Uhr", "") : "";
       st.classList.toggle("on", !!cur);
     }
-    const tz0 = el.querySelector("[data-tptz]"); if (tz0) tz0.textContent = `(deine Zeitzone: ${tz})`;
+    const tz0 = el.querySelector("[data-tptz]"); if (tz0) tz0.textContent = `(${window.LR_TR ? LR_TR("deine Zeitzone", "your timezone") : "deine Zeitzone"}: ${tz})`;
     const ls = el.querySelector("[data-tplist]");
     if (ls && byDay.size) {
       // nach Wochentag Mo→So sortieren, Tage ohne Fenster als „frei“ nennen
@@ -412,7 +430,7 @@
       ls.innerHTML = "";
       order.filter((d) => m.has(d)).forEach((d) => { const li = D.createElement("li"); const b = D.createElement("b"); b.textContent = d; li.append(b, " " + m.get(d).join(", ")); ls.appendChild(li); });
       const free = order.filter((d) => !m.has(d));
-      if (free.length) { const li = D.createElement("li"); li.className = "free"; const b = D.createElement("b"); b.textContent = free.join(", "); li.append(b, " keine " + lab + "-Zeiten"); ls.appendChild(li); }
+      if (free.length) { const li = D.createElement("li"); li.className = "free"; const b = D.createElement("b"); b.textContent = free.join(", "); li.append(b, " " + (window.LR_TR ? LR_TR("keine", "no") : "keine") + " " + lab + (window.LR_TR ? LR_TR("-Zeiten", " windows") : "-Zeiten")); ls.appendChild(li); }
     }
   });
   // Key-Formular: Ablaufdatum + Zeitzonen-Offset
@@ -487,22 +505,23 @@
 
   const rate = (g) => (g.tps_now != null ? g.tps_now : g.tps);
   function paint(active, sum) {
+    const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
     if (!strip) return;
     strip.hidden = !active.length;
     if (!active.length) { strip.innerHTML = ""; return; }
     if (active.length === 1 || !sum) {           // einzelner Request: wie bisher, mit aktueller Rate
-      strip.innerHTML = '<span class="dot live"></span><b>Läuft gerade</b>' + active.map((g) =>
+      strip.innerHTML = '<span class="dot live"></span><b>' + TR("Läuft gerade", "Running now") + '</b>' + active.map((g) =>
         `<span class="lvg"><span class="mono">${esc(g.model)}</span> <span class="mut">· ${esc(g.provider)}</span> · ${F.int(g.tokens)} Tokens` +
-        `${rate(g) ? " · " + F.tps(rate(g)) : ""}${g.ttft_ms == null ? ' <span class="mut">· wartet auf erste Tokens</span>' : ""}</span>`).join("");
+        `${rate(g) ? " · " + F.tps(rate(g)) : ""}${g.ttft_ms == null ? ` <span class="mut">· ${TR("wartet auf erste Tokens", "waiting for first tokens")}</span>` : ""}</span>`).join("");
       return;
     }
     // mehrere parallel (Agent mit Subagenten): Gesamtdurchsatz + je Modell zusammengefasst
     const groups = sum.models || [], shown = groups.slice(0, 6);
-    strip.innerHTML = `<span class="dot live"></span><b>${sum.n} laufen parallel</b>` +
-      `<span class="lvg lvsum">gesamt <b>${F.tps(sum.tps)}</b> · ${F.int(sum.tokens)} Tokens${sum.waiting ? ` <span class="mut">· ${sum.waiting} ${sum.waiting === 1 ? "wartet" : "warten"} auf erste Tokens</span>` : ""}</span>` +
+    strip.innerHTML = `<span class="dot live"></span><b>${sum.n} ${TR("laufen parallel", "running in parallel")}</b>` +
+      `<span class="lvg lvsum">${TR("gesamt", "total")} <b>${F.tps(sum.tps)}</b> · ${F.int(sum.tokens)} Tokens${sum.waiting ? ` <span class="mut">· ${sum.waiting} ${sum.waiting === 1 ? TR("wartet", "waiting") : TR("warten", "waiting")} ${TR("auf erste Tokens", "for first tokens")}</span>` : ""}</span>` +
       shown.map((m) => `<span class="lvg"><b>${m.n}×</b> <span class="mono">${esc(m.model)}</span> <span class="mut">· ${esc((m.providers || []).join(", "))}</span> · ${F.tps(m.tps)}` +
         `${m.n > 1 && m.tps ? ` <span class="mut">(Ø ${F.tps(m.tps / m.n)})</span>` : ""} · ${F.int(m.tokens)} Tokens</span>`).join("") +
-      (groups.length > shown.length ? `<span class="lvg mut">+${groups.length - shown.length} weitere Modelle</span>` : "");
+      (groups.length > shown.length ? `<span class="lvg mut">+${groups.length - shown.length} ${TR("weitere Modelle", "more models")}</span>` : "");
   }
 
   async function poll() {
@@ -536,7 +555,10 @@
   const esc = window.lrEsc || ((x) => String(x ?? ""));
   let lab = {}; try { lab = Object.fromEntries(JSON.parse((D.getElementById("home-plabels") || {}).textContent || "[]")); } catch (e) { /* egal */ }
   const name = (slug) => { const r = D.querySelector(`.board-t tr[data-slug="${CSS.escape(slug || "")}"] .bd-m b`); return r ? r.textContent : String(slug || "").split("/").pop(); };
-  const ago = (s) => (s < 60 ? `vor ${Math.max(1, Math.round(s))} s` : s < 3600 ? `vor ${Math.round(s / 60)} min` : "");
+  const ago = (s) => {
+    const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+    return s < 60 ? `${TR("vor", "ago")} ${Math.max(1, Math.round(s))} s` : s < 3600 ? `${TR("vor", "ago")} ${Math.round(s / 60)} min` : "";
+  };
   let last = null, timer = null;
   async function poll() {
     timer = null;
@@ -548,15 +570,17 @@
       if (g) {
         const short = (n) => (window.lrFmt ? lrFmt.short(n) : n);
         if (act.length > 1 && s) {                 // mehrere gleichzeitig: zusammengefasst (Anzahl, Gesamtdurchsatz)
+          const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
           const ms = s.models || [], top = ms[0];
           const what = ms.length === 1 ? `${top.n}× ${name(top.model)}` : `${s.n} Requests (${ms.slice(0, 2).map((m) => `${m.n}× ${name(m.model)}`).join(", ")}${ms.length > 2 ? ", …" : ""})`;
-          const tps = s.tps ? `, gesamt ${window.lrFmt ? lrFmt.tps(s.tps) : Math.round(s.tps) + " tok/s"}` : "";
-          box.innerHTML = `<span class="dot"></span><span>${esc(what)} laufen gerade${esc(tps)}, ${esc(short(s.tokens))} Tokens</span>`;
+          const tps = s.tps ? `, ${TR("gesamt", "total")} ${window.lrFmt ? lrFmt.tps(s.tps) : Math.round(s.tps) + " tok/s"}` : "";
+          box.innerHTML = `<span class="dot"></span><span>${esc(what)} ${TR("laufen gerade", "running now")}${esc(tps)}, ${esc(short(s.tokens))} Tokens</span>`;
         } else {
+          const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
           const prov = lab[g.provider] || g.provider || "";
           const tok = g.tokens ? `, ${short(g.tokens)} Tokens` : "";
-          const when = a ? "läuft gerade" : ago(g.age_s || 0);
-          box.innerHTML = `<span class="dot"></span><span>${esc(name(g.model))} über ${esc(prov)}${esc(tok)}${when ? ", " + esc(when) : ""}</span>`;
+          const when = a ? TR("läuft gerade", "running now") : ago(g.age_s || 0);
+          box.innerHTML = `<span class="dot"></span><span>${esc(name(g.model))} ${TR("über", "via")} ${esc(prov)}${esc(tok)}${when ? ", " + esc(when) : ""}</span>`;
         }
         box.classList.toggle("on", !!a || (g.age_s || 0) < 30);
         box.hidden = false;

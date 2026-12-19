@@ -118,6 +118,7 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn(web::normalize_errors))
         .layer(middleware::from_fn(web::login_wall))
         .layer(middleware::from_fn(web::security_headers))
+        .layer(middleware::from_fn(web::mark_no_compress))
         .layer(web::compression())
         .layer(middleware::from_fn(web::pagecache::layer))
         .with_state(state);

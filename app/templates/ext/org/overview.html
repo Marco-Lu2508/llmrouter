@@ -4,8 +4,8 @@
   <h1 style="margin:0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
   <form method="get" action="/org" class="row" style="gap:8px;align-items:flex-end">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
-    <a class="btn" href="/org?m={{ prev_m }}">← {{ tr('Vormonat', 'Previous') }}</a>
-    <a class="btn" href="/org?m={{ next_m }}">{{ tr('Folgemonat', 'Next') }} →</a>
+    <a class="btn" href="/org?m={{ prev_m }}">{{ icon('chevl','s14') }} {{ tr('Vormonat', 'Previous') }}</a>
+    <a class="btn" href="/org?m={{ next_m }}">{{ tr('Folgemonat', 'Next') }} {{ icon('chevr','s14') }}</a>
   </form>
 </div>
 
@@ -37,7 +37,7 @@
 {% for c in cards %}
   <div class="card pad na-card">
     <div class="row between">
-      <h3 style="margin:0"><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }} ›</a></h3>
+      <h3 style="margin:0"><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }} {{ icon('chevr','s14') }}</a></h3>
       {% if c.d.cost_center %}<span class="pill mono">{{ c.d.cost_center }}</span>{% endif %}
     </div>
     {% if c.masked %}

@@ -19,6 +19,8 @@ pub static INFLIGHT: LazyLock<Mutex<HashMap<i64, Inflight>>> = LazyLock::new(|| 
 static RPM: LazyLock<Mutex<HashMap<i64, Vec<f64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Requests/Minute: true = erlaubt (und gezählt).
+/// Bei Speichergrenze nur abgelaufene Buckets verwerfen – nie alles leeren (das würde alle
+/// laufenden Rate-Limits eines Angreifers auf einmal zurücksetzen).
 pub fn rpm_check(key_id: i64, rpm: i64) -> bool {
     let now = now_ts();
     let mut g = RPM.lock();
@@ -31,7 +33,15 @@ pub fn rpm_check(key_id: i64, rpm: i64) -> bool {
     lst.push(now);
     g.insert(key_id, lst);
     if g.len() > 20000 {
-        g.clear();
+        g.retain(|_, v| v.last().is_some_and(|t| now - *t < 60.0));
+        if g.len() > 20000 {
+            // Älteste Buckets nach letztem Zeitstempel verwerfen, bis wieder Luft ist.
+            let mut times: Vec<(f64, i64)> = g.iter().filter_map(|(k, v)| v.last().map(|t| (*t, *k))).collect();
+            times.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, k) in times.into_iter().take(g.len() - 10000) {
+                g.remove(&k);
+            }
+        }
     }
     true
 }
@@ -106,41 +116,65 @@ pub fn est_request(body: &Value, route: Option<&Route>) -> (f64, i64) {
 /// Wie `est_request`, aber gegen die teuerste Kandidaten-Route (H1): die Reservierung
 /// darf nicht mit der billigsten Erstroute laufen, wenn eine teurere Fallback-Route
 /// den Request am Ende bedient. `routes` leer → wie ohne Route (nur Tokens).
+/// Zeichenlänge eines JSON-Baums ohne Serialisierung (für die Prompt-Obergrenze).
+/// Base64-Bilder werden wie in `tok_estimate` pauschal statt mit ihrer Länge gezählt.
+fn tree_len(v: &Value) -> i64 {
+    match v {
+        Value::Null => 4,
+        Value::Bool(b) => if *b { 4 } else { 5 },
+        Value::Number(n) => n.to_string().len() as i64,
+        Value::String(s) => {
+            if s.starts_with("data:") && s.len() > 400 {
+                2 + 750 * 4
+            } else {
+                2 + s.chars().count() as i64
+            }
+        }
+        Value::Array(a) => 2 + a.iter().map(tree_len).sum::<i64>() + a.len().saturating_sub(1) as i64,
+        Value::Object(o) => {
+            let mut sum = 2i64;
+            let mut first = true;
+            for (k, val) in o {
+                if !first {
+                    sum += 1;
+                }
+                first = false;
+                sum += 2 + k.chars().count() as i64 + 2;
+                if matches!(k.as_str(), "data" | "file_data" | "b64_json") && matches!(val, Value::String(s) if s.len() > 400) {
+                    sum += 750 * 4;
+                } else {
+                    sum += tree_len(val);
+                }
+            }
+            sum
+        }
+    }
+}
+
 pub fn est_request_candidates(body: &Value, routes: Option<&[Route]>) -> (f64, i64) {
-    let mut src = body.get("messages").cloned().unwrap_or(Value::Null);
-    if src.is_null() {
-        src = body.get("input").cloned().unwrap_or(Value::Null);
-    }
-    // Responses: instructions + tools gehören zum Prompt (sonst Unterschätzung)
-    let extra: Vec<Value> = if body.get("input").is_some() {
-        ["instructions", "tools"]
-            .iter()
-            .filter_map(|k| body.get(*k).cloned())
-            .collect()
-    } else {
-        Vec::new()
+    // Prompt-Quelle ohne tiefe Klonierung der messages: nur auf den vorhandenen Wert zeigen.
+    let src: &Value = match body.get("messages") {
+        Some(m) if !m.is_null() => m,
+        _ => match body.get("input") {
+            Some(m) => m,
+            None => &Value::Null,
+        },
     };
-    let mut pt_src = src;
-    if !extra.is_empty() {
-        pt_src = match pt_src {
-            Value::Array(mut a) => {
-                a.extend(extra);
-                Value::Array(a)
+    // Responses: instructions + tools gehören zum Prompt (sonst Unterschätzung) – als Längen
+    // additiv dazu zählen, statt ein neues Array zu klonen.
+    let mut pt = tree_len(src) / 3;
+    let has_input = body.get("input").is_some();
+    if has_input {
+        for k in ["instructions", "tools"] {
+            if let Some(v) = body.get(k) {
+                pt += (tree_len(v) + 1) / 3;
             }
-            other => {
-                let mut a = vec![other];
-                a.extend(extra);
-                Value::Array(a)
-            }
-        };
+        }
     }
-    if pt_src.is_null() {
-        pt_src = body
-            .get("system")
-            .cloned()
-            .unwrap_or_else(|| body.get("prompt").cloned().unwrap_or(Value::from("")));
+    if src.is_null() {
+        let fb = body.get("system").unwrap_or_else(|| body.get("prompt").unwrap_or(&Value::Null));
+        pt = tree_len(fb) / 3;
     }
-    let pt = (crate::pyjson::dumps(&pt_src).chars().count() as i64) / 3;
     // H1: Output-Obergrenze aus max_output/Kontext statt pauschal 4096.
     let ctx_cap = routes.and_then(|rs| {
         rs.iter()

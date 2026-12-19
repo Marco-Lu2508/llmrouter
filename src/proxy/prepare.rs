@@ -84,6 +84,39 @@ pub fn request_host_of(headers: &axum::http::HeaderMap) -> String {
     core::geo::host_only(&raw)
 }
 
+/// Client-Geo-Wunsch aus dem Header `X-LR-Geo` (z. B. `eu`, `local`, `eu,local`).
+/// Leer/unbekannt wird vom Aufrufer als Fehler behandelt (handle validiert) – nie still ignoriert.
+pub fn geo_wish_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers.get("x-lr-geo").and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Strikter No-Fallback aus dem Header `X-LR-No-Fallback` (`1`/`true` = an; alles andere = aus).
+pub fn no_fallback_of(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-lr-no-fallback")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// No-Fallback aus Header/Body/Key/Nutzer vereinen (irgendeine Quelle an = strikt).
+/// Zusätzlich gilt `provider.allow_fallbacks == false` bzw. `providers.no_fallback`
+/// in `order_routes` (dort gekürzt), Body `_lr_no_fallback` ist serverseitig gesetzt.
+pub fn no_fallback_any(headers: Option<&axum::http::HeaderMap>, body: &Value, key: Option<&Row>, user: Option<&Row>) -> bool {
+    let from_header = headers.is_some_and(no_fallback_of);
+    let from_body = matches!(body.get("_lr_no_fallback"), Some(Value::Bool(true)))
+        || matches!(body.get("provider").and_then(|p| p.get("allow_fallbacks")), Some(Value::Bool(false)));
+    let from_key = key.and_then(|k| k.opt_i64("no_fallback")).unwrap_or(0) != 0;
+    let from_user = user.and_then(|u| u.opt_i64("no_fallback")).unwrap_or(0) != 0;
+    from_header || from_body || from_key || from_user
+}
+
+/// Alle Client-`_lr_*`-Felder aus einem Body streichen (nie vom Client übernehmen – sie sind intern).
+pub fn strip_client_lr(body: &mut Value) {
+    if let Some(o) = body.as_object_mut() {
+        o.retain(|k, _| !k.starts_with("_lr_"));
+    }
+}
+
 /// Aktuellen Host als Zusatz-Pflicht in eine bestehende Pflichtenliste einmischen (Stufe 2).
 /// Liefert (wirksame Geo, Konflikt) inkl. aller Quellen + Host.
 pub fn effective_with_host(user: Option<&Row>, key: Option<&Row>, wish: Option<&str>, host: &str) -> (Option<&'static str>, bool) {
@@ -99,19 +132,61 @@ pub fn effective_with_host(user: Option<&Row>, key: Option<&Row>, wish: Option<&
     }
 }
 
+/// Wie `effective_with_host`, aber als Duties-Menge (Paar `{eu,local}` bleibt exakt erhalten):
+/// Host-Pflicht wird per `combine_duties` eingemischt (Paar-Bildung erlaubt, sonst Konflikt).
+pub fn effective_with_host_duties(user: Option<&Row>, key: Option<&Row>, wish: Option<&str>, host: &str) -> core::geo::Duties {
+    let base = core::geo::effective_duties_with(user, key, wish);
+    if base.conflict || base.unknown {
+        return base;
+    }
+    let Some(hg) = core::geo::host_required_geo(host) else { return base };
+    if !base.is_restricted() {
+        return core::geo::duties_of(hg);
+    }
+    // Basis + Host vereinen (eu-Node + local-Host = Paar; us + eu-Host = Konflikt).
+    let raw_base: Option<&str> = match (base.eu, base.local, base.single) {
+        (true, true, _) => Some("eu,local"),
+        (true, false, _) => Some("eu"),
+        (false, true, _) => Some("local"),
+        (false, false, Some(g)) => Some(g),
+        _ => None,
+    };
+    core::geo::combine_duties(&[raw_base, Some(hg)])
+}
+
+/// Kann eine Route die Duties-Pflicht erfüllen? (Primär-Geo + `geo_also`.)
+pub fn route_satisfies_duties(r: &Route, duties: &core::geo::Duties) -> bool {
+    core::geo::satisfies_all(duties, core::geo::route_geo(r).as_deref(), r.pgeo_also.as_deref())
+}
+
 /// Routen nach wirksamer Geo filtern. `geo` = wirksame Pflicht (None = alle); `conflict` = nichts erfüllt sie.
 /// Gibt (gefilterte Routen, why_out-Einträge) zurück. Auch `region`-Wunsch (exakt auf pregion/pgeo) wird hier geehrt,
 /// wenn `wish_region` gesetzt ist.
 pub fn geo_filter(routes: Vec<Route>, geo: Option<&'static str>, conflict: bool, wish_region: Option<&str>) -> (Vec<Route>, std::collections::HashMap<i64, String>) {
+    let duties = if conflict {
+        core::geo::Duties { conflict: true, ..Default::default() }
+    } else {
+        match geo {
+            Some(g) => core::geo::duties_of(g),
+            None => core::geo::Duties::none(),
+        }
+    };
+    geo_filter_duties(routes, &duties, wish_region)
+}
+
+/// Wie `geo_filter`, aber mit Duties-Menge (Paar `{eu,local}`, `geo_also` für lokal-im-EU-Raum).
+/// Die Einzel-Geo-Signatur oben delegiert hierher – Verhalten für einfache Geos unverändert.
+pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_region: Option<&str>) -> (Vec<Route>, std::collections::HashMap<i64, String>) {
+    let conflict = duties.conflict || duties.unknown;
     let mut why: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
-    let label = geo.map(|g| format!("Datenresidenz {g}")).unwrap_or_else(|| "Datenresidenz".to_string());
+    let label = format!("Datenresidenz {}", duties.label());
     let mut out: Vec<Route> = Vec::new();
     for r in routes {
         let rg = core::geo::route_geo(&r);
         let ok_geo = if conflict {
             false
         } else {
-            core::geo::satisfies(geo, rg.as_deref())
+            core::geo::satisfies_all(duties, rg.as_deref(), r.pgeo_also.as_deref())
         };
         let ok_region = match wish_region.map(str::trim).filter(|s| !s.is_empty()) {
             None => true,
@@ -207,33 +282,94 @@ pub fn prepare(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Va
         Some(c) if !has_order && prof.prefix >= CACHE_MIN_TOKENS => Some(c),
         _ => None,
     };
-    // Datenresidenz (ent-pol): wirksame Pflicht + Client-Wunsch + Host. Filter VOR order_routes,
+    // Datenresidenz (ent-pol): wirksame Pflicht + Client-Wünsche + Host. Filter VOR order_routes,
     // damit pin_first/Sticky/Probe nie eine gesperrte Route anrühren. Client darf nur verschärfen.
-    let wish_geo = pr.get("data_residency").map(pystr).filter(|s| !s.trim().is_empty());
+    // Wünsche: Header `X-LR-Geo` (serverseitig als `_lr_geo_wish` im Body), Body `data_residency`,
+    // Modell-Suffix (`:eu`, `:local`, …). Unbekannt/unvereinbar = Konflikt (fail-closed, nie still droppen).
+    let wish_body = pr.get("data_residency").map(pystr).filter(|s| !s.trim().is_empty());
+    let wish_hdr = body.get("_lr_geo_wish").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let wish_region = pr.get("region").map(pystr).filter(|s| !s.trim().is_empty());
     let host_hdr = body.get("_lr_host").and_then(Value::as_str).unwrap_or("").to_string();
     let req_host = if !host_hdr.is_empty() { core::geo::host_only(&host_hdr) } else { String::new() };
-    let (eff_geo, eff_conflict) = effective_with_host(Some(user), Some(key), wish_geo.as_deref().or(suffix_geo), &req_host);
+    // Alle Wünsche als Duties vereinen; unbekannt → Konflikt (nichts erfüllt sie).
+    let mut wish_parts: Vec<Option<String>> = Vec::new();
+    if let Some(w) = &wish_hdr {
+        wish_parts.push(Some(w.clone()));
+    }
+    if let Some(w) = &wish_body {
+        wish_parts.push(Some(w.clone()));
+    }
+    if let Some(g) = suffix_geo {
+        wish_parts.push(Some(g.to_string()));
+    }
+    let wish_duties = if wish_parts.is_empty() {
+        core::geo::Duties::none()
+    } else {
+        let refs: Vec<Option<&str>> = wish_parts.iter().map(|o| o.as_deref()).collect();
+        core::geo::combine_duties(&refs)
+    };
+    let eff_duties = if wish_duties.conflict || wish_duties.unknown {
+        // Unbekannter/unvereinbarer Wunsch: fail-closed (Konflikt), Pflicht bleibt als Meldung sichtbar.
+        let mut d = wish_duties;
+        d.unknown = true;
+        d
+    } else {
+        // Einzel-Wunsch als Rohtext an effective_with_host_duties (Paar "eu,local" bleibt erhalten).
+        let wish_raw: Option<String> = if wish_duties.is_restricted() {
+            Some(match (wish_duties.eu, wish_duties.local, wish_duties.single) {
+                (true, true, _) => "eu,local".to_string(),
+                (true, false, _) => "eu".to_string(),
+                (false, true, _) => "local".to_string(),
+                (false, false, Some(g)) => g.to_string(),
+                _ => String::new(),
+            })
+        } else {
+            None
+        };
+        effective_with_host_duties(Some(user), Some(key), wish_raw.as_deref(), &req_host)
+    };
+    let eff_conflict = eff_duties.conflict || eff_duties.unknown;
+    let (eff_geo, _): (Option<&'static str>, bool) = if eff_conflict || (eff_duties.eu && eff_duties.local) {
+        (None, eff_conflict)
+    } else if eff_duties.eu {
+        (Some("eu"), false)
+    } else if eff_duties.local {
+        (Some("local"), false)
+    } else {
+        (eff_duties.single, false)
+    };
     // Suffix-Geo wirkt wie ein Client-Wunsch: sie darf die Pflicht nie lockern (effective_* oben),
     // aber ein konkretes Region-Feld bleibt exakter Filter.
-    let (geo_routes, geo_why) = geo_filter(
+    let (geo_routes, geo_why) = geo_filter_duties(
         core::routing::routes_for(model.i64("id"), ptype, Some(user)),
-        eff_geo,
-        eff_conflict,
+        &eff_duties,
         wish_region.as_deref(),
     );
-    if geo_routes.is_empty() && (eff_geo.is_some() || eff_conflict || wish_region.is_some()) {
-        let geo_label = eff_geo.unwrap_or("eu");
+    if geo_routes.is_empty() && (eff_duties.is_restricted() || wish_region.is_some()) {
+        // Echte Pflicht als Label – nie eine angenommene Geo (früher fälschlich "eu").
+        let geo_label = core::geo::duties_label(&eff_duties);
+        let geo_label = if geo_label.is_empty() { "Datenresidenz".to_string() } else { geo_label };
         let msg = if eff_conflict {
             format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
+        } else if wish_region.is_some() && !eff_duties.is_restricted() {
+            format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (Region {})", wish_region.as_deref().unwrap_or(""))
         } else {
             format!("Kein Anbieter erfüllt die Datenresidenz {geo_label} für '{slug}'")
         };
         return Err(err(in_fmt, 404, &msg, Some("no_endpoints")));
     }
+    let _ = eff_geo;
+    // Strikter No-Fallback: Header/Body/Key/Nutzer (allow_fallbacks:false + providers.no_fallback
+    // kürzt order_routes zusätzlich). Client-_lr_*-Felder wurden beim Eintritt gestrichtet;
+    // die vom Server gesetzten `_lr_no_fallback`/`_lr_geo_wish` hier wieder serverseitig setzen.
+    let no_fallback = no_fallback_any(None, &body, Some(key), Some(user));
+    set(&mut body, "_lr_no_fallback", json!(no_fallback));
+    if let Some(pr2) = prefs.clone() {
+        let _ = pr2;
+    }
     let (mut routes, meta): (Vec<Route>, crate::core::order::OrderMeta) = core::order::order_routes(
         geo_routes,
-        &crate::core::order::OrderOpts { sort: variant, prefs: prefs.as_ref(), prof: Some(&prof), tier: order_tier, warm_route: None, probe: true, ctx: use_ctx },
+        &crate::core::order::OrderOpts { sort: variant, prefs: prefs.as_ref(), prof: Some(&prof), tier: order_tier, warm_route: None, probe: true, ctx: use_ctx, no_fallback },
     );
     let mut signer_used: Option<i64> = None;
     let signer = match &cctx {

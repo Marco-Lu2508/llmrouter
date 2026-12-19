@@ -118,11 +118,56 @@ pub fn nodelay(l: tokio::net::TcpListener) -> axum::serve::TapIo<tokio::net::Tcp
     l.tap_io(tap as fn(&mut tokio::net::TcpStream))
 }
 
-/// Kompression (gzip/br) für HTML/JSON/Static – NIE für text/event-stream.
-pub fn compression() -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
-    use tower_http::compression::Predicate;
-    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType};
-    tower_http::compression::CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("text/event-stream")))
+/// Inferenz-Endpoints werden nicht komprimiert (gestreamte Tokens: Kompressions-CPU kostet
+/// mehr Latenz als die kleinere Übertragung spart; Static/HTML bleibt komprimiert).
+pub const NO_COMPRESS_PATHS: [&str; 3] = ["/v1/chat/completions", "/v1/messages", "/v1/responses"];
+
+/// Marker in den Response-`Extensions`: `mark_no_compress` setzt ihn für Inferenz-Antworten,
+/// die Kompressions-Predicate liest ihn. Extensions sind rein prozessintern und erreichen
+/// Clients nie.
+#[derive(Clone, Copy)]
+pub struct NoCompress;
+
+/// Predicate: wie bisher, zusätzlich ohne Kompression auf als Inferenz markierten Antworten
+/// und nie für `text/event-stream`.
+#[derive(Clone)]
+pub struct NoCompressInference;
+
+impl tower_http::compression::Predicate for NoCompressInference {
+    fn should_compress<B>(&self, response: &axum::http::Response<B>) -> bool
+    where
+        B: axum::body::HttpBody,
+    {
+        if response.extensions().get::<NoCompress>().is_some() {
+            return false;
+        }
+        if response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"))
+        {
+            return false;
+        }
+        tower_http::compression::predicate::DefaultPredicate::new().should_compress(response)
+    }
+}
+
+/// Kompression (gzip/br) für HTML/JSON/Static – NIE für text/event-stream und nie für Inferenz.
+pub fn compression() -> tower_http::compression::CompressionLayer<NoCompressInference> {
+    tower_http::compression::CompressionLayer::new().compress_when(NoCompressInference)
+}
+
+/// Inferenz-Endpoints erhalten den No-Compress-Marker an der Response (siehe `NoCompress`).
+/// Läuft als Middleware INNERHALB der Kompression (Response-Extensions sind für deren
+/// Predicate sichtbar, für Clients unsichtbar).
+pub async fn mark_no_compress(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut resp = next.run(req).await;
+    if NO_COMPRESS_PATHS.iter().any(|p| path == *p || path.starts_with(&format!("{p}/"))) {
+        resp.extensions_mut().insert(NoCompress);
+    }
+    resp
 }
 
 fn json_err(status: StatusCode, msg: &str) -> Response {
@@ -229,10 +274,15 @@ fn apply_headers(resp: &mut Response, path: &str) {
         set_default(h, "strict-transport-security", "max-age=31536000");
     }
     let is_html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let is_json = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"));
     if is_html {
         set_default(h, "content-security-policy", CSP);
         set_default(h, "cache-control", "no-store");
     } else if path.starts_with("/static/") {
         set_default(h, "cache-control", "public, max-age=604800");
+    } else if is_json {
+        // API-JSON-Antworten nie im gemeinsamen/privaten Cache eines Proxys halten (wohl aber
+        // unverändert lassen, wenn ein Handler bewusst selbst ein Cache-Control gesetzt hat).
+        set_default(h, "cache-control", "no-store");
     }
 }

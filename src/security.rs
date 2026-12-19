@@ -31,12 +31,22 @@ fn now_f() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// Konstantzeit-Vergleich (hmac.compare_digest).
+/// Konstantzeit-Vergleich (hmac.compare_digest): nicht-kurzschließendes XOR-Falten über alle
+/// Bytes, damit die Laufzeit nicht von der Position des ersten Unterschieds abhängt. Die
+/// Längengleichheit wird zuerst geprüft (wie Python) – ohne zusätzliche Krate.
 pub fn compare_digest(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    let mut acc = 0u8;
+    for i in 0..a.len() {
+        // SAFETY-freies, flüchtiges Lesen: der Compiler darf die Schleife nicht kürzen.
+        let x = std::hint::black_box(a[i]);
+        let y = std::hint::black_box(b[i]);
+        acc |= x ^ y;
+        acc = std::hint::black_box(acc);
+    }
+    acc == 0
 }
 
 fn hmac_hex(data: &[u8]) -> String {

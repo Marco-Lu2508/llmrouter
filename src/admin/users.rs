@@ -212,7 +212,17 @@ pub async fn update(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
     let note = fstr(&f, "note").trim().to_string();
     let note_v: Option<String> = if note.is_empty() { None } else { Some(note) };
     let allowed_v: Option<String> = if am.is_empty() { None } else { Some(pyjson::dumps(&json!(am))) };
-    let fee = num_f("monthly_fee").unwrap_or(0.0);
+    // monthly_fee: leer = unverändert (bisheriger Wert), ungültig → Fehler statt still 0.
+    // Vorher wurde ""/Garbage zu 0.0 und löschte eine bestehende Gebühr unbemerkt.
+    let fee_raw = fstr(&f, "monthly_fee");
+    let fee: f64 = if fee_raw.trim().is_empty() {
+        x.f64("monthly_fee")
+    } else {
+        match opt_float(&fee_raw) {
+            Some(v) if v.is_finite() && v >= 0.0 => v,
+            _ => return err_go(&format!("/admin/users/{uid}"), "Monatsbeitrag (monthly_fee) ungültig – Zahl ≥ 0 erwartet (leer = unverändert)"),
+        }
+    };
     let tok = num_i("monthly_token_limit");
     let cost = num_f("monthly_cost_limit");
     let role_v = match role_in.as_str() {
@@ -237,6 +247,16 @@ pub async fn update(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
          active=?, role=?, role_src=?, note=?, required_geo=? WHERE id=?",
         &[&name, &fee, &tok, &cost, &allowed_v, &blocked_v, &(fbool(&f, "exempt") as i64), &(active as i64), &role_v, &role_src_v, &note_v, &geo_v, &uid],
     );
+    // no_fallback (strikter Kein-Failover-Modus je Nutzer): Feld nur schreiben, wenn Formular es
+    // mitschickt (Checkbox); Spalte wird geschrieben, sobald das Schema sie kennt (der Guard
+    // vermeidet SQL-Fehler-Log-Spam auf DBs ohne die Spalte und aktiviert sich automatisch).
+    if super::helpers::fget(&f, "no_fallback").is_some() {
+        let nf = fbool(&f, "no_fallback") as i64;
+        let has_col = db::q1("SELECT 1 FROM pragma_table_info('users') WHERE name='no_fallback'", &[]).is_some();
+        if has_col {
+            db::ex("UPDATE users SET no_fallback=? WHERE id=?", &[&nf, &uid]);
+        }
+    }
     crate::core::models::invalidate_rule_cache();
     crate::proxy::models::invalidate();
     crate::pages::cache::invalidate();
@@ -275,8 +295,11 @@ pub async fn adjust(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
     let Some(amt) = parse_float(&raw) else {
         return err_go(&here, "Betrag ungültig");
     };
-    if !(amt != 0.0 && amt.abs() <= 100000.0) || amt.is_nan() {
-        return err_go(&here, "Betrag muss zwischen 0 und 100000 liegen");
+    if amt.is_nan() || !amt.is_finite() {
+        return err_go(&here, "Betrag ungültig");
+    }
+    if !(amt != 0.0 && amt.abs() <= 100000.0) {
+        return err_go(&here, "Betrag muss ≠ 0 sein und zwischen −100.000 und 100.000 liegen (negative Beträge = Gutschrift/Abzug)");
     }
     let mut usd = amt;
     if cur == "eur" {
@@ -290,13 +313,34 @@ pub async fn adjust(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
         note = format!("{note} ({amt:.2} € × {rate})");
     }
     let now = db::now();
-    let gen_id = format!("manual-{}", (now * 1000.0) as i64);
+    // Kollisionsfrei auch bei zwei Buchungen in derselben Millisekunde: Zeitstempel + Prozesszähler
+    // + kurze Zufallskennung (vorher nur Millisekunden – parallele Admin-Klicks konnten kollidieren).
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let gen_id = format!("manual-{}-{}-{}", (now * 1000.0) as i64, seq, crate::security::token_hex(3));
     let month = core::month_of(None);
     db::ex(
         "INSERT INTO usage(gen_id, ts, month, user_id, department_id, model, provider, api_format, prompt_tokens, completion_tokens, cost, status, error) \
          VALUES(?,?,?,?,?,'manual',NULL,'manual',0,0,?,200,?)",
         &[&gen_id, &now, &month, &uid, &target_dept, &usd, &note],
     );
+    // Org-/Team-Hooks (P2 #14): die manuelle Buchung muss Budget-Caches entwerten bzw.
+    // fortschreiben, sonst zeigt die Abteilung bis zum TTL-Ablauf falsche Budgetwerte.
+    // Die Buchung läuft NICHT über `record_usage` (direktes INSERT oben), daher hier explizit:
+    // 1) Org-Budget-Cache invalidieren (Abteilung + Vorfahren werden beim nächsten Zugriff frisch
+    //    aus der DB gerechnet – die Buchung zählt in `usage` und damit in den Monats-Summen),
+    // 2) Team-On-Usage-Hook auslösen (Team-Budgets/Statistiken sehen die Buchung wie jeden Request).
+    crate::ext::org::budget::invalidate();
+    crate::ext::on_usage(&json!({
+        "user_id": uid,
+        "department_id": target_dept,
+        "month": month,
+        "cost": usd,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "status": 200,
+        "model": "manual",
+    }));
     db::audit("user_adjust", json!({"id": uid, "usd": usd, "note": note}), Some(u.i64("id")));
     ok_go(&here, &format!("{usd:+.2} $ gebucht"))
 }

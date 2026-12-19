@@ -2,9 +2,11 @@
 //!
 //! Regel: Nutzer zahlen, was der Anbieter wirklich berechnet hat – gleich viel oder minimal mehr, nie weniger.
 //! Pro Anbieter und Zeitfenster: real (Anbieter-Konto) − ours (bei uns verbuchte Upstream-Kosten) = diff.
-//!   diff > 0  → Nachbuchung bei den Nutzern, deren Requests unsicher waren (Abbruch/ohne usage), gedeckelt auf das,
-//!               was diese Requests höchstens gekostet haben können; Rest nur, wenn plausibel (≤ PRICE_TOL von ours),
-//!               anteilig nach Verbrauch – sonst nur markieren.
+//!   diff > 0  → Nachbuchung NUR bei den Nutzern, deren Requests unsicher waren (Abbruch/ohne usage),
+//!               gedeckelt auf das, was diese Requests höchstens gekostet haben können. Ein darüber
+//!               hinausgehender, unerklärter Rest wird NICHT anteilig auf gemessene Nutzer verteilt
+//!               (keine Phantom-Buchungen auf perfekte Messungen) – er wird nur vermerkt und
+//!               bleibt zur Prüfung durch den Admin stehen.
 //!   diff < 0  → Gutschrift, höchstens bis zur Summe der unsicheren Beträge (gemessene Requests bleiben).
 //! Quellen: OpenRouter (Zählerstand GET /key), OpenAI (GET /v1/organization/costs), Anthropic (GET /v1/organizations/cost_report).
 //! Jedes Fenster wird genau einmal gebucht.
@@ -196,9 +198,12 @@ async fn openai_day(client: &reqwest::Client, p: &Row, d0: i64, d1: i64) -> Resu
 const UNSURE: &str = "(u.cost_src IN ('pending','pending_day','est') OR u.status=499 OR (u.status>=400 AND u.cost>0))";
 
 /// Aufschlag für OpenRouter-Gebühr (1 + fee_pct/100); direkte Anbieter ohne Gebühr.
+/// Nutzt die EINZIGE `fee_pct`-Definition (`core::cost::fee_pct`, Standard 5,5 %, Klemmung 0–50 %) –
+/// vorher nahm diese Stelle den Rohwert aus der DB (NULL → 0 %), was den Abgleich systematisch
+/// gegen die sonst übliche 5,5-%-Gebühr verzog.
 fn fee(p: &Row) -> f64 {
     if p.str("type") == "openrouter" {
-        1.0 + p.opt_f64("fee_pct").unwrap_or(0.0) / 100.0
+        1.0 + crate::core::cost::fee_pct(p.opt_f64("fee_pct")) / 100.0
     } else {
         1.0
     }
@@ -410,28 +415,26 @@ pub fn settle(p: &Row, t0: f64, t1: f64, real: f64, label: &str) -> Value {
         let rest = diff - part;
         let mut notes: Vec<String> = Vec::new();
         if rest >= MIN_DIFF {
+            // P0: Der unerklärte Rest wird NICHT pro-rata auf gemessene (perfekte) Nutzer verteilt.
+            // Phantom-Manual-Buchungen auf korrekt gemessene Requests würden die Abrechnung
+            // verfälschen und underminieren das Vertrauen in die Messung. Der Rest wird nur
+            // vermerkt (provider_days.note + Audit) und bleibt zur Admin-Prüfung stehen.
             if rest <= PRICE_TOL * our.max(1e-9) {
-                let (ws, wa) = scope(p);
-                let mut a = wa;
-                a.push(SqlVal::Real(t0));
-                a.push(SqlVal::Real(t1));
-                let vol = qp(
-                    &format!(
-                        "SELECT u.user_id, SUM(COALESCE(u.upstream_cost, u.cost)) c FROM usage u WHERE {ws} AND u.ts>=? AND u.ts<? AND u.model!='manual' GROUP BY 1"
-                    ),
-                    &a,
+                notes.push(format!(
+                    "{rest:.4} $ unerklärte Preisabweichung – NICHT verteilt, Admin-Prüfung nötig (gemessene Requests unverändert)"
+                ));
+                db::audit(
+                    "billing_sync_unexplained",
+                    json!({"provider": p.str("name"), "real": real, "ours": our, "diff": diff, "rest": rest, "label": label}),
+                    None,
                 );
-                let sv: f64 = vol.iter().map(|v| v.opt_f64("c").unwrap_or(0.0)).sum();
-                if sv > 0.0 {
-                    for v in &vol {
-                        *users.entry(v.i64("user_id")).or_insert(0.0) += rest * v.opt_f64("c").unwrap_or(0.0) / sv;
-                    }
-                    notes.push(format!("{rest:.4} $ Preisabweichung anteilig verteilt"));
-                } else {
-                    notes.push(format!("{rest:.4} $ ohne Verbrauch bei uns – nicht verteilt"));
-                }
             } else {
                 notes.push(format!("{rest:.4} $ nicht erklärbar (Key woanders benutzt?) – nicht auf Nutzer verteilt"));
+                db::audit(
+                    "billing_sync_unexplained",
+                    json!({"provider": p.str("name"), "real": real, "ours": our, "diff": diff, "rest": rest, "label": label}),
+                    None,
+                );
             }
         }
         booked = book(p, &users, t_book, label);

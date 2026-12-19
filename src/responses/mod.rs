@@ -68,7 +68,8 @@ pub fn is_native(r: &Route) -> bool {
     if crate::azure::is_azure_route(r) {
         return crate::azure::dialect_of(r) == "openai";
     }
-    r.ptype == "openai" && (r.base_url.contains("api.openai.com") || r.pname == "openai")
+    let host_ok = url::Url::parse(&r.base_url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).is_some_and(|h| h == "api.openai.com");
+    r.ptype == "openai" && (host_ok || r.pname == "openai")
 }
 
 /// Ist die Route Azure? (Feature-Gating: nur Belegtes durchlassen.)

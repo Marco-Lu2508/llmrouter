@@ -23,6 +23,9 @@ pub struct OrderOpts<'a> {
     pub warm_route: Option<i64>,
     pub probe: bool,
     pub ctx: Option<&'a Ctx>,
+    /// Strikter No-Fallback (Header/Key/Nutzer): nur die erste Route bleibt übrig –
+    /// kein Wechsel auf andere Anbieter/Routen, auch nicht auf den teuersten Fallback.
+    pub no_fallback: bool,
 }
 
 /// Meta-Ausgabe von order_routes (Python meta-Dict).
@@ -278,6 +281,19 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         let w = rs.remove(pos);
         rs.insert(0, w);
         pin_override = true;
+    }
+    // Strikter No-Fallback: Client `allow_fallbacks:false`, explizites `no_fallback`
+    // (Header X-LR-No-Fallback / Key / Nutzer) oder Anbieter-Flag am Spitzenreiter
+    // (`pno_fb` = providers.no_fallback) – der Router darf dann nach dem ersten
+    // Versuch (bzw. nach den Routen DES Anbieters) nie auf einen fremden Anbieter wechseln.
+    let fb_off = o.no_fallback || prefs.get("allow_fallbacks").and_then(Value::as_bool) == Some(false);
+    if fb_off {
+        rs.truncate(1);
+    } else if rs.first().is_some_and(|r| r.pno_fb) {
+        // Anbieter-Striktheit: alle Routen dieses einen Anbieters bleiben (gleicher Account),
+        // fremde Anbieter fliegen raus – kein stiller Wechsel auf einen anderen Anbieter.
+        let pid = rs[0].provider_id;
+        rs.retain(|r| r.provider_id == pid);
     }
     if prefs.get("allow_fallbacks").and_then(Value::as_bool) == Some(false) {
         rs.truncate(1);

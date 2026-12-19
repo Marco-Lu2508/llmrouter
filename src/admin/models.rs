@@ -6,11 +6,44 @@ use axum::response::Response;
 use chrono::{NaiveDate, TimeZone, Utc};
 use serde_json::{Map, Value, json};
 
-use super::helpers::{admin, arr, ctx, err_go, fall, fget, fstr, ok_go, opt_float, page, parse_float, parse_int};
+use super::helpers::{Form, admin, arr, ctx, err_go, fall, fget, fstr, ok_go, opt_float, page, parse_int};
 use crate::core;
 use crate::core::stats::route_stats;
 use crate::db::{self, Row, RowExt};
 use crate::ui::req::{ReqInfo, parse_urlencoded};
+
+/// `or`-Free-Route (OpenRouter-Gratis-Endpoint): Preis 0 ist hier sachlich richtig.
+fn is_or_free(upstream: &str, ptype: &str) -> bool {
+    ptype == "openrouter" && crate::openrouter::free::is_free_up(upstream)
+}
+
+/// Preis-Eingabe einer Route lesen: `Ok(None)` = Feld leer (nicht angegeben), `Ok(Some(v))` =
+/// gültige Zahl, `Err` = ungültige Eingabe. Leere/ungültige Preise dürfen NIE still zu 0 werden.
+fn parse_route_price(f: &Form, k: &str) -> Result<Option<f64>, String> {
+    let raw = fstr(f, k);
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    match opt_float(t) {
+        Some(v) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
+        _ => Err(format!("Preis {k} ungültig: „{raw}“ (Zahl ≥ 0 erwartet)")),
+    }
+}
+
+/// Prüft (pin, pout) einer NICHT freien Route: beide müssen > 0 sein, sonst Fehlertext.
+/// Explizites `0` ist nur mit OR-Free-Endpoint bzw. freiem Feld erlaubt (siehe Aufrufer).
+fn priced_or_error(pin: Option<f64>, pout: Option<f64>, free_ok: bool) -> Result<(f64, f64), String> {
+    match (pin, pout) {
+        (Some(a), Some(b)) if a > 0.0 && b > 0.0 => Ok((a, b)),
+        (Some(0.0), Some(0.0)) if free_ok => Ok((0.0, 0.0)),
+        _ => Err(
+            "Preise fehlen oder sind 0 – bitte Input-/Output-Preis > 0 eintragen \
+             (0 nur für OR-Free-Endpoints bzw. mit Häkchen „kostenlos“)"
+                .into(),
+        ),
+    }
+}
 
 /// `int(s)` wenn nicht leer, sonst None (Python: `int(x) if x.strip() else None`).
 fn opt_int(s: &str) -> Option<i64> {
@@ -45,6 +78,9 @@ pub async fn list(req: ReqInfo) -> Response {
 }
 
 /// POST /admin/models – neues Modell (optional mit erster Route).
+/// Preise der ersten Route werden VOR dem Anlegen des Modells validiert: eine aktivierte Route
+/// mit 0/0-Preis rechnete kostenlos ab – das darf nie still passieren (explizites 0 nur für
+/// OR-Free-Endpoints bzw. mit „kostenlos“-Feld).
 pub async fn create(req: ReqInfo, body: Bytes) -> Response {
     let f = parse_urlencoded(&body);
     let (u, _s) = match admin(&req, Some(&f)) {
@@ -61,20 +97,39 @@ pub async fn create(req: ReqInfo, body: Bytes) -> Response {
     let name = fstr(&f, "name").trim().to_string();
     let name = if name.is_empty() { slug.clone() } else { name };
     let author = slug.split('/').next().unwrap_or("").to_string();
+    let provider_id = parse_int(&fstr(&f, "provider_id")).unwrap_or(0);
+    // Erstroute: Preise validieren, BEVOR das Modell angelegt wird (sonst bliebe ein halb
+    // angelegtes Modell mit 0/0-Preis-Route zurück).
+    let first_route: Option<(i64, String, f64, f64, Option<i64>)> = if provider_id != 0 {
+        let up_in = fstr(&f, "upstream_model").trim().to_string();
+        let up = if up_in.is_empty() { slug.rsplit('/').next().unwrap_or("").to_string() } else { up_in };
+        let ptype = db::q1("SELECT type FROM providers WHERE id=?", &[&provider_id]).map(|r| r.str("type").to_string()).unwrap_or_default();
+        let free_ok = super::helpers::fbool(&f, "free") || is_or_free(&up, &ptype);
+        let pin_in = match parse_route_price(&f, "price_in") {
+            Ok(v) => v,
+            Err(e) => return err_go("/admin/models", &e),
+        };
+        let pout_in = match parse_route_price(&f, "price_out") {
+            Ok(v) => v,
+            Err(e) => return err_go("/admin/models", &e),
+        };
+        let (pin, pout) = match priced_or_error(pin_in, pout_in, free_ok) {
+            Ok(v) => v,
+            Err(e) => return err_go("/admin/models", &e),
+        };
+        let ctx_len = opt_int(&fstr(&f, "context_length"));
+        Some((provider_id, up, pin, pout, ctx_len))
+    } else {
+        None
+    };
     let mid = db::ex(
         "INSERT INTO models(slug, name, author, enabled, created_at) VALUES(?,?,?,1,?)",
         &[&slug, &name, &author, &db::now()],
     );
-    let provider_id = parse_int(&fstr(&f, "provider_id")).unwrap_or(0);
-    if provider_id != 0 {
-        let up_in = fstr(&f, "upstream_model").trim().to_string();
-        let up = if up_in.is_empty() { slug.rsplit('/').next().unwrap_or("").to_string() } else { up_in };
-        let pin = parse_float(&{ let v = fstr(&f, "price_in"); if v.is_empty() { "0".into() } else { v } }).unwrap_or(0.0);
-        let pout = parse_float(&{ let v = fstr(&f, "price_out"); if v.is_empty() { "0".into() } else { v } }).unwrap_or(0.0);
-        let ctx_len = opt_int(&fstr(&f, "context_length"));
+    if let Some((pid, up, pin, pout, ctx_len)) = first_route {
         db::ex(
             "INSERT INTO routes(model_id, provider_id, upstream_model, price_in, price_out, context_length) VALUES(?,?,?,?,?,?)",
-            &[&mid, &provider_id, &up, &pin, &pout, &ctx_len],
+            &[&mid, &pid, &up, &pin, &pout, &ctx_len],
         );
     }
     let _ = u;
@@ -221,6 +276,7 @@ pub async fn merge(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response 
 }
 
 /// POST /admin/models/{mid}/routes – Provider zu einem Modell hinzufügen.
+/// Die Route wird aktiviert angelegt – Preise müssen daher > 0 sein (0 nur OR-Free bzw. „kostenlos“).
 pub async fn route_add(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response {
     let f = parse_urlencoded(&body);
     let (_u, _s) = match admin(&req, Some(&f)) {
@@ -233,8 +289,20 @@ pub async fn route_add(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Respo
     let (Some(pid), false) = (pid, up.is_empty()) else {
         return err_go(&here, "Pflichtfeld fehlt");
     };
-    let pin = opt_float(&fstr(&f, "price_in")).unwrap_or(0.0);
-    let pout = opt_float(&fstr(&f, "price_out")).unwrap_or(0.0);
+    let ptype = db::q1("SELECT type FROM providers WHERE id=?", &[&pid]).map(|r| r.str("type").to_string()).unwrap_or_default();
+    let free_ok = super::helpers::fbool(&f, "free") || is_or_free(up.trim(), &ptype);
+    let pin_in = match parse_route_price(&f, "price_in") {
+        Ok(v) => v,
+        Err(e) => return err_go(&here, &e),
+    };
+    let pout_in = match parse_route_price(&f, "price_out") {
+        Ok(v) => v,
+        Err(e) => return err_go(&here, &e),
+    };
+    let (pin, pout) = match priced_or_error(pin_in, pout_in, free_ok) {
+        Ok(v) => v,
+        Err(e) => return err_go(&here, &e),
+    };
     let ctx_len = opt_int(&fstr(&f, "context_length"));
     let max_out = opt_int(&fstr(&f, "max_output"));
     let prio = parse_int(&fstr(&f, "priority")).unwrap_or(0);
@@ -247,19 +315,44 @@ pub async fn route_add(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Respo
 }
 
 /// POST /admin/routes/{rid} – Route bearbeiten (Preise, Cache, Langer Kontext, Preisänderung ab Datum).
+/// Eine AKTIVIERTE Route darf nicht auf 0/0-Preise gesetzt werden (würde kostenlos abrechnen) –
+/// Deaktivierte Routen dürfen 0 behalten (z. B. beim Deaktivieren vor dem Preis-Erfinden). Erlaubt
+/// bleibt 0/0 bei OR-Free-Endpoints bzw. explizitem „kostenlos“-Feld. Leere Felder behalten die
+/// bestehenden Preise (kein stilles 0).
 pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Response {
     let f = parse_urlencoded(&body);
     let (_u, _s) = match admin(&req, Some(&f)) {
         Ok(x) => x,
         Err(e) => return e,
     };
-    let Some(r) = db::q1("SELECT model_id FROM routes WHERE id=?", &[&rid]) else {
+    let Some(r) = db::q1("SELECT * FROM routes WHERE id=?", &[&rid]) else {
         return err_go("/admin/models", "Route nicht gefunden");
     };
     let mid = r.i64("model_id");
     let here = format!("/admin/models/{mid}");
-    let pin = opt_float(&fstr(&f, "price_in")).unwrap_or(0.0);
-    let pout = opt_float(&fstr(&f, "price_out")).unwrap_or(0.0);
+    // Preise validieren, BEVOR irgendetwas geschrieben wird (halbe Updates vermeiden).
+    let enabled_new = super::helpers::fbool(&f, "enabled") as i64;
+    let ptype = db::q1("SELECT type FROM providers WHERE id=?", &[&r.i64("provider_id")]).map(|x| x.str("type").to_string()).unwrap_or_default();
+    let up_new = fstr(&f, "upstream_model").trim().to_string();
+    let free_ok = super::helpers::fbool(&f, "free") || is_or_free(&up_new, &ptype);
+    let pin_in = match parse_route_price(&f, "price_in") {
+        Ok(v) => v,
+        Err(e) => return err_go(&here, &e),
+    };
+    let pout_in = match parse_route_price(&f, "price_out") {
+        Ok(v) => v,
+        Err(e) => return err_go(&here, &e),
+    };
+    let pin_eff = pin_in.unwrap_or_else(|| r.f64("price_in"));
+    let pout_eff = pout_in.unwrap_or_else(|| r.f64("price_out"));
+    let (pin, pout) = if enabled_new != 0 {
+        match priced_or_error(Some(pin_eff), Some(pout_eff), free_ok) {
+            Ok(v) => v,
+            Err(e) => return err_go(&here, &e),
+        }
+    } else {
+        (pin_eff.max(0.0), pout_eff.max(0.0))
+    };
     db::ex(
         "UPDATE routes SET upstream_model=?, price_in=?, price_out=?, context_length=?, max_output=?, priority=?, enabled=? WHERE id=?",
         &[

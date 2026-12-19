@@ -137,22 +137,22 @@
     </form>
 
     {% if kind in ('chat', 'all') %}
-    <div class="presets" role="group" aria-label="Schnellwahl">
+    <div class="presets" role="group" aria-label="{{ tr('Schnellwahl', 'Presets') }}">
       {% for k, l, extra in presets %}{% set on = sort == k and (not extra or pareto) %}<a class="preset {{ 'on' if on }}" href="{{ qstr({'q': q, 'view': view, 'kind': kind}, sort=k, **extra) }}">{{ l }}</a>{% endfor %}
     </div>
     {% if pareto or sort in ('value', 'value_eff', 'intel', 'task_cost') or aa_min is not none %}
     <p class="small fg2 eff-note">{{ icon('info','s14') }}<span>{% if pareto or sort == 'value' %}<b>Effizienteste</b> = kein anderes Modell ist klüger <i>und</i> pro Task günstiger. Grundlage sind AA-Index und Kosten pro Task von Artificial Analysis; die Task-Kosten berücksichtigen auch, wie viele Tokens ein Modell verbraucht (Reasoning-Modelle denken länger). Sortiert nach AA-Punkten pro $ Task-Kosten.{% elif sort == 'value_eff' %}<b>AA-Punkte pro $ Effektivpreis</b> nutzt den echten Preis hier bei {{ site }}, ignoriert aber, dass manche Modelle viel mehr Tokens pro Aufgabe verbrauchen.{% else %}Intelligenz-Werte von Artificial Analysis.{% endif %} Werte gibt es für {{ n_aa }} von {{ total }} Modellen, die übrigen stehen hinten.</span></p>
     {% endif %}
     {% if chips %}
-    <div class="fchips" aria-label="Aktive Filter">{% for t, href in chips %}<a class="fchip" href="{{ href }}" title="Filter entfernen">{{ t }} {{ icon('x','s14') }}</a>{% endfor %}{% if chips|length > 1 %}<a class="link small" href="/models{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}) if q or sort != 'popular' or view != 'list' or kind != 'chat' else '' }}">Alle entfernen</a>{% endif %}</div>
+    <div class="fchips" aria-label="{{ tr('Aktive Filter', 'Active filters') }}">{% for t, href in chips %}<a class="fchip" href="{{ href }}" title="{{ tr('Filter entfernen', 'Remove filter') }}">{{ t }} {{ icon('x','s14') }}</a>{% endfor %}{% if chips|length > 1 %}<a class="link small" href="/models{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}) if q or sort != 'popular' or view != 'list' or kind != 'chat' else '' }}">{{ tr('Alle entfernen', 'Clear all') }}</a>{% endif %}</div>
     {% endif %}
     {% endif %}
     {% set tot_tab = (tabs|selectattr(0, 'equalto', 'all')|list)[0][2] if tabs else 0 %}
     {% set vis_tabs = tabs|rejectattr(2, 'equalto', 0)|list %}
     {% set vis_tabs = vis_tabs|selectattr(0, 'equalto', 'all')|list + vis_tabs|rejectattr(0, 'equalto', 'all')|rejectattr(2, 'equalto', tot_tab)|list if tab == 'all' else vis_tabs %}
     {% if vis_tabs|length > 1 %}
-    <nav class="tabs" style="margin-top:16px" aria-label="Eingabe">
-      {% for k, l, c in vis_tabs %}<a href="{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}, tab=k) }}" class="{{ 'on' if tab == k }}">{{ icon({'all':'layers','text':'text','image':'image','file':'file','audio':'audio','video':'image'}[k],'s14') }} {{ 'Alle Eingaben' if k == 'all' else l }} <span class="cnt">{{ c }}</span></a>{% endfor %}
+    <nav class="tabs" style="margin-top:16px" aria-label="{{ tr('Eingabe', 'Input') }}">
+      {% for k, l, c in vis_tabs %}<a href="{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}, tab=k) }}" class="{{ 'on' if tab == k }}">{{ icon({'all':'layers','text':'text','image':'image','file':'file','audio':'audio','video':'image'}[k],'s14') }} {{ tr('Alle Eingaben', 'All inputs') if k == 'all' else l }} <span class="cnt">{{ c }}</span></a>{% endfor %}
     </nav>
     {% endif %}
     <p class="small mut" style="margin:12px 0 0">{{ rows|length }} {{ tr('von', 'of') }} {{ total }} {{ tr('Modellen', 'models') }}{% if q %} {{ tr('für', 'for') }} „{{ q }}“{% endif %}{% if kind in ('image', 'video', 'speech', 'transcription', 'rerank') %} · {{ tr('Preise vom günstigsten Anbieter pro Einheit · Requests = letzte 7 Tage', 'Cheapest provider price per unit · Requests = last 7 days') }}{% else %} · {{ tr('Preise pro 1 Mio. Tokens beim bevorzugten Provider, Effektiv = typischer Request inkl. Cache · Tokens = letzte 7 Tage', 'Prices per 1M tokens at preferred provider, Effective = typical cached request · Tokens = last 7 days') }}{% endif %}{% if rows|selectattr('aa')|list %} · AA-Index: <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a>{% endif %}</p>
@@ -165,10 +165,10 @@
     </div>
     {% elif view == 'table' %}
     <div class="tbl-card tbl" style="margin-top:12px"><table class="mtable">
-      {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr">{{ '↓' if k in ('intel','value','value_eff','context','max_out','throughput','price_high','popular','newest') else '↑' }}</span>{% endif %}</a></th>{% endmacro %}
-      <thead><tr>{{ sh('popular', 'Modell', '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', 'Effektiv $/M') }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', 'Effizienz') }}{{ sh('context', 'Kontext') }}{{ sh('throughput', 'Durchsatz') }}{{ sh('latency', 'Latenz') }}</tr></thead>
+      {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr" aria-hidden="true">{{ icon('sort','s12') }}</span>{% endif %}</a></th>{% endmacro %}
+      <thead><tr>{{ sh('popular', tr('Modell', 'Model'), '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', tr('Effektiv $/M', 'Effective $/M')) }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', tr('Effizienz', 'Efficiency')) }}{{ sh('context', tr('Kontext', 'Context')) }}{{ sh('throughput', tr('Durchsatz', 'Throughput')) }}{{ sh('latency', tr('Latenz', 'Latency')) }}</tr></thead>
       <tbody>{% for r in rows %}<tr data-href="/{{ r.slug }}" style="cursor:pointer">
-        <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div style="min-width:0"><a class="ell" href="/{{ r.slug }}" style="font-weight:500" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div></div></div></td>
+        <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div style="min-width:0"><a class="ell" href="/{{ r.slug }}" style="font-weight:500" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div>{% if r.geo %}<span class="pill mini {{ 'local' if r.geo == 'local' else '' }}">{{ r.geo }}</span> {% endif %}</div></div></td>
         {% if r.media_unit is defined %}<td class="num r" colspan="3">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">nach Verbrauch</span>{% endif %}</td><td class="num r">–</td>
         {% else %}<td class="num r" data-price-unit-txt>{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r" data-price-unit-txt>{{ r.price_out|pm }}</td><td class="num r" data-price-unit-txt>{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}</td>{% endif %}
         <td class="num r"><b>{{ r.eff|round(4)|price if r.eff is not none else '–' }}</b></td>
@@ -177,11 +177,11 @@
         <td class="num r" title="AA-Index-Punkte pro $ Task-Kosten">{{ '%.0f'|format(r.value) if r.value else '–' }}</td>
         <td class="num r">{{ r.ctx|ctxs if r.media_unit is not defined else '–' }}</td>
         <td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.latency|ms }}</td></tr>
-      {% else %}<tr><td colspan="11" class="empty">Keine Modelle gefunden.</td></tr>{% endfor %}</tbody></table></div>
+      {% else %}<tr><td colspan="11" class="empty">{{ tr('Keine Modelle gefunden.', 'No models found.') }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}
     <div style="margin-top:12px">
       {% for r in rows %}{{ modelcard(r) }}{% else %}
-      <div class="card empty" style="margin-top:8px">Keine Modelle gefunden.{% if active or q %} <a class="link" href="/models">Filter zurücksetzen</a>{% endif %}</div>
+      <div class="card empty" style="margin-top:8px">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
       {% endfor %}
     </div>
     {% endif %}

@@ -38,8 +38,8 @@
   {% endif %}
 
   <div class="grid specs {{ 'g6' if (m.aa_intel is not none or (me and me.role == 'admin')) else 'g5' }}" style="margin-top:24px">
-    <div class="card stat"><div class="k">Modalitäten</div><div class="v">{% for mm in (m.input_modalities or 'text').split(',')|sortmods %}{{ modchip(mm) }}{% endfor %}<span class="mut">→</span>{% for mm in (m.output_modalities or 'text').split(',') %}{{ modchip(mm) }}{% endfor %}</div></div>
-    <div class="card stat"><div class="k">Input / Output</div><div class="v">{% if cheapest %}{% set cep = eff_prices(cheapest) %}{{ cep.in|pm }} / {{ cep.out|pm }}<small>pro 1M</small>{% else %}–{% endif %}</div>
+    <div class="card stat"><div class="k">{{ tr('Modalitäten', 'Modalities') }}</div><div class="v">{% for mm in (m.input_modalities or 'text').split(',')|sortmods %}{{ modchip(mm) }}{% endfor %}<span class="mut" aria-hidden="true">→</span>{% for mm in (m.output_modalities or 'text').split(',') %}{{ modchip(mm) }}{% endfor %}</div></div>
+    <div class="card stat"><div class="k">{{ tr('Input / Output', 'Input / Output') }}</div><div class="v">{% if cheapest %}{% set cep = eff_prices(cheapest) %}{{ cep.in|pm }} / {{ cep.out|pm }}<small>{{ tr('pro 1M', 'per 1M') }}</small>{% else %}–{% endif %}</div>
       {% if cheapest %}{% set cr = cheapest %}<div class="xs mut" style="margin-top:2px" title="An diesen Provider geht ein typischer Request – günstigster inklusive Cache">bei {{ cr.plabel or cr.pname }}</div><div class="xs" style="margin-top:4px">
         {% if cep.label %}<span class="pnote peak">jetzt {{ cep.label }}</span> {% endif %}
         {% if cep.deal %}<span class="pnote deal" title="Aktionspreis des Providers – endet die Aktion, gilt automatisch wieder der Listenpreis">−{{ (cep.deal * 100)|round|int }} % Aktion</span> {% endif %}
@@ -50,9 +50,9 @@
       <div class="xs mut" style="margin-top:4px">{% if m.aa_coding is not none %}Coding {{ '%.1f'|format(m.aa_coding) }}{% endif %}{% if m.aa_agentic is not none %} · Agentic {{ '%.1f'|format(m.aa_agentic) }}{% endif %}{% if m.aa_cost_task is not none %}<span title="Gewichteter Durchschnittspreis pro Aufgabe des Intelligence Index (Artificial Analysis) – zeigt, was ein Modell inkl. Denk-Tokens pro Aufgabe wirklich kostet">{% if m.aa_coding is not none or m.aa_agentic is not none %} · {% endif %}${{ '%.2f'|format(m.aa_cost_task) }} pro Task</span>{% endif %}<br>Quelle: <a class="link" href="https://artificialanalysis.ai/models/{{ m.aa_slug|urlencode }}" target="_blank" rel="noopener">Artificial Analysis</a></div></div>
     {% elif me and me.role == 'admin' %}<div class="card stat"><div class="k">Intelligence Index</div><div class="v"><span class="mut">–</span></div>
       <div class="xs mut" style="margin-top:4px">{% if aa_has_key %}Artificial Analysis hat für dieses Modell (noch) keinen Score. Falscher Name? <a class="link" href="/admin/models/{{ m.id }}">AA-Slug zuordnen</a>.{% else %}<a class="link" href="/admin/settings#aa">AA-Key eintragen</a>, dann erscheint hier der Score von Artificial Analysis.{% endif %}</div></div>
-    {% endif %}<div class="card stat"><div class="k">Kontext</div><div class="v">{{ ctx|ctxs }}</div></div>
-    <div class="card stat"><div class="k">Max. Output</div><div class="v">{{ max_out|ctxs }}</div></div>
-    <div class="card stat"><div class="k">{{ 'Veröffentlicht' if m.released_at else 'Hinzugefügt' }}</div><div class="v">{{ m.released_at or (m.created_at|date) }}</div></div>
+    {% endif %}<div class="card stat"><div class="k">{{ tr('Kontext', 'Context') }}</div><div class="v">{{ ctx|ctxs }}</div></div>
+    <div class="card stat"><div class="k">{{ tr('Max. Output', 'Max output') }}</div><div class="v">{{ max_out|ctxs }}</div></div>
+    <div class="card stat"><div class="k">{{ tr('Veröffentlicht', 'Released') if m.released_at else tr('Hinzugefügt', 'Added') }}</div><div class="v">{{ m.released_at or (m.created_at|date) }}</div></div>
   </div>
   <hr class="sep">
 
@@ -64,7 +64,7 @@
 
       <!-- Provider -->
       <section class="msec" id="providers">
-        <div class="sec-h">{{ icon('server') }}<h2>Provider</h2></div>
+        <div class="sec-h">{{ icon('server') }}<h2>{{ tr('Provider', 'Providers') }}</h2></div>
         <p class="sec-p">Verschiedene Provider hosten dasselbe Modell. {{ site }} schickt deinen Request an einen davon – standardmäßig den, bei dem dein Request am wenigsten kostet (Prompt-Länge, typischer Output, Cache-Treffer zum Cache-Preis des Providers – bei diesem Modell {{ crate.pct }} %{% if crate.src == 'modell' %}, gemessen an den letzten 7 Tagen{% else %}, angenommen{% endif %}; für dich zählt deine eigene Quote), bei Fehlern automatisch an den nächsten. <code>:nitro</code> = schnellster, <code>:fast</code> = niedrigste Latenz, <code>:floor</code> = günstigster.</p>
         <div class="card pad">
           <div class="row between wrap" style="margin-bottom:12px">
@@ -80,12 +80,12 @@
           </div>
           <div class="tbl-card tbl"><table>
             <thead><tr><th>Provider</th><th class="r">Input <small>/M</small></th><th class="r">Output <small>/M</small></th><th class="r">Cache-Read <small>/M</small></th>
-              <th class="r eff-h"><span class="tip" title="Was ein typischer Request bei diesem Provider kostet, umgerechnet auf 1 Mio. Tokens – inklusive Cache-Treffern zum Cache-Preis. Danach wird standardmäßig sortiert und geroutet.">Effektiv <small>/M</small></span>{% if rsort == 'price' %}<span class="sortarr" aria-label="sortiert, günstigster zuerst">↑</span>{% endif %}</th>
-              <th class="r"><span class="tip" title="Time to first token">Latenz</span></th><th class="r"><span class="tip" title="Output-Tokens pro Sekunde">Durchsatz</span></th><th class="r"><span class="tip" title="Erfolgreiche Requests, letzte 3 Tage">Uptime</span></th></tr></thead>
+              <th class="r eff-h"><span class="tip" title="{{ tr('Was ein typischer Request bei diesem Provider kostet, umgerechnet auf 1 Mio. Tokens – inklusive Cache-Treffern zum Cache-Preis. Danach wird standardmäßig sortiert und geroutet.', 'What a typical request costs at this provider, converted to 1M tokens — including cache hits at the cache price. This is the default sort and routing basis.') }}">{{ tr('Effektiv', 'Effective') }} <small>/M</small></span>{% if rsort == 'price' %}<span class="sortarr" aria-label="{{ tr('sortiert, günstigster zuerst', 'sorted, cheapest first') }}">{{ icon('sort','s12') }}</span>{% endif %}</th>
+              <th class="r"><span class="tip" title="Time to first token">{{ tr('Latenz', 'Latency') }}</span></th><th class="r"><span class="tip" title="{{ tr('Output-Tokens pro Sekunde', 'Output tokens per second') }}">{{ tr('Durchsatz', 'Throughput') }}</span></th><th class="r"><span class="tip" title="{{ tr('Erfolgreiche Requests, letzte 3 Tage', 'Successful requests, last 3 days') }}">{{ tr('Uptime', 'Uptime') }}</span></th></tr></thead>
             <tbody>
             {% for t in table %}{% set r = t.r %}
             <tr data-route="{{ r.route_id }}">
-              <td><div class="prow-name">{{ alogo(r.pname, 20) }}<div><div class="row" style="gap:6px"><span style="font-weight:500">{{ r.plabel or r.pname }}</span>{% set rv = or_variant(r) %}{% if rv %}<span class="pill" title="Endpoint-Variante beim Anbieter (Quantisierung/Region)">{{ rv }}</span>{% endif %}{% set rtn0 = route_tiers(r) %}{% if batch_only(r) %}<span class="pill warn" title="Diesen Anbieter gibt es für das Modell bei OpenRouter nur im Batch (/v1/batches, Ergebnis später) – normale Requests gehen nie hierhin; die Preise sind die Batch-Preise">nur Batch</span>{% elif rtn0 and 'standard' not in rtn0 %}<span class="pill warn" title="Nur mit service_tier – Standard-Requests gehen nie hierhin">nur {{ tier_label[rtn0[0]] }}</span>{% elif loop.first %}<span class="pill acc" title="Wird bei dieser Auswahl zuerst genutzt">bevorzugt</span>{% endif %}</div>
+              <td><div class="prow-name">{{ alogo(r.pname, 20) }}<div><div class="row" style="gap:6px"><span style="font-weight:500">{{ r.plabel or r.pname }}</span>{% set rv = or_variant(r) %}{% if rv %}<span class="pill" title="{{ tr('Endpoint-Variante beim Anbieter (Quantisierung/Region)', 'Endpoint variant at provider (quantization/region)') }}">{{ rv }}</span>{% endif %}{% if r.pgeo %}<span class="pill {{ 'local' if r.pgeo == 'local' else 'acc' }}" title="{{ tr('Datenresidenz', 'Data residency') }}: {{ r.pgeo|upper }}">{{ r.pgeo }}</span>{% endif %}{% set rtn0 = route_tiers(r) %}{% if batch_only(r) %}<span class="pill warn" title="{{ tr('Diesen Anbieter gibt es für das Modell bei OpenRouter nur im Batch (/v1/batches, Ergebnis später) – normale Requests gehen nie hierhin; die Preise sind die Batch-Preise', 'This provider offers the model only via batch (/v1/batches, later result) — normal requests never go here; prices are batch prices') }}">{{ tr('nur Batch', 'batch only') }}</span>{% elif rtn0 and 'standard' not in rtn0 %}<span class="pill warn" title="{{ tr('Nur mit service_tier – Standard-Requests gehen nie hierhin', 'Only with service_tier — standard requests never go here') }}">{{ tier_label[rtn0[0]] }} {{ tr('only', 'only') }}</span>{% elif loop.first %}<span class="pill acc" title="{{ tr('Wird bei dieser Auswahl zuerst genutzt', 'Used first for this selection') }}">{{ tr('bevorzugt', 'preferred') }}</span>{% endif %}</div>
                 <div class="xs mut mono">{{ r.upstream_model.split('@')[0] if r.ptype == 'openrouter' else r.upstream_model }} · {{ 'Anthropic-API' if r.ptype == 'anthropic' else 'OpenAI-kompatibel' }}</div></div></div></td>
               {% set ep = eff_prices(r) %}
               <td class="num r">{{ ep.in|price }}{% if ep.label %}<div class="xs warn-t">{{ ep.label }}</div>{% endif %}{% if ep.deal %}<div class="xs ok-t" title="Aktionspreis des Providers – wird stündlich abgeglichen; endet die Aktion, gilt wieder der Listenpreis">−{{ (ep.deal * 100)|round|int }} % · statt <s>{{ (ep.in / (1 - ep.deal))|round(4)|price }}</s></div>{% endif %}</td>
@@ -96,7 +96,7 @@
               <td class="num r"><div class="tps-cell"><span data-f="tps">{{ t.tps|tps }}</span><span class="xs livechip" data-f="now"></span></div></td>
               <td class="num r">{% if t.or_up is not none and t.nc < 10 %}<span class="tip" title="laut OpenRouter (letzte 30 min, alle Kunden){% if t.nc %} – über {{ site }} erst {{ t.nc }} Request{{ 's' if t.nc != 1 }}{% endif %}">{{ t.or_up|pct }}<sup class="xs mut"> OR</sup></span>{% else %}{% if t.uptime is not none %}<span class="upbars" title="3 Tage">{% for b in t.upbars %}<i class="{{ b.cls }}" title="{{ b.t }}: {{ b.v|pct if b.v is not none else 'keine Daten' }}"></i>{% endfor %}</span>{% endif %}{{ t.uptime|pct if t.uptime is not none else '–' }}{% endif %}</td>
             </tr>
-            {% else %}<tr><td colspan="8" class="empty">Kein aktiver Provider.</td></tr>{% endfor %}
+            {% else %}<tr><td colspan="8" class="empty">{{ tr('Kein aktiver Provider.', 'No active provider.') }}</td></tr>{% endfor %}
             </tbody></table></div>
           {% set tp = (table|first).prof if table else none %}
           {% if tp %}<p class="small fg2 eff-note">{{ icon('info','s14') }}<span><b>Effektiv</b> = was ein typischer Request hier kostet, umgerechnet auf 1 Mio. Tokens: {{ tp.prompt|tok }} Prompt, davon {{ (tp.rate * 100)|round|int }} % aus dem Cache{% if tp.rate_src == 'nutzer' %} (deine Quote der letzten 7 Tage){% elif tp.rate_src == 'modell' %} (gemessen, letzte 7 Tage){% else %} (Annahme){% endif %}, und {{ tp.out|tok }} Output. Bei viel Cache ist ein Provider mit günstigem Cache-Read oft billiger als einer mit niedrigem Input-Preis. Dein echter Request wird mit seiner eigenen Länge neu gerechnet.</span></p>{% endif %}
@@ -128,7 +128,7 @@
         <p class="sec-p">Alle Preise in $ pro 1 Mio. Tokens, so wie sie gerade gelten.{% if table|selectattr("r.time_pricing")|list %} Peak-Zeiten stehen in <b>deiner</b> Zeitzone.{% endif %}</p>
         {% for t in table %}{% set r = t.r %}{% set ep = eff_prices(r) %}{% set tpi = parse_tp(r.time_pricing) %}
         <div class="card pad" style="margin-bottom:12px">
-          <div class="row between wrap"><div class="prow-name">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% set rv = or_variant(r) %}{% if rv %} <span class="pill">{{ rv }}</span>{% endif %}</div>
+          <div class="row between wrap"><div class="prow-name">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% set rv = or_variant(r) %}{% if rv %} <span class="pill">{{ rv }}</span>{% endif %}{% if r.pgeo %} <span class="pill {{ 'local' if r.pgeo == 'local' else 'acc' }}" title="{{ tr('Datenresidenz', 'Data residency') }}: {{ r.pgeo|upper }}">{{ r.pgeo }}</span>{% endif %}</div>
             <div class="row" style="gap:6px">{% if tpi %}<span class="pill {{ 'warn' if ep.label else '' }}">{{ tpi.label }} ×{{ '%g'|format(tpi.factor) }}</span>{% endif %}
               {% if r.long_threshold and r.price_in_long is not none %}<span class="pill">über {{ r.long_threshold|tok }} Prompt teurer</span>{% endif %}
               {% if r.price_change_at and r.price_in_next is not none and r.price_change_at > now_ts %}<span class="pill warn">Preis ändert sich</span>{% endif %}

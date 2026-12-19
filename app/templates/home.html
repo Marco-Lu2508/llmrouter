@@ -5,11 +5,11 @@
 {% set nchat = kinds.get('chat', 0) %}
 <section class="hx" aria-labelledby="hx-h">
   <div class="hx-copy">
-    <h1 id="hx-h">{{ tr('Jedes Modell.', 'Every model.') }}<br>{{ tr('Ein Gateway.', 'One gateway.') if org_mode else tr('Ein Key.', 'One key.') }}</h1>
-    <p class="hx-sub">{% if org_mode or internal %}{{ site }} {{ tr('leitet jeden Request regelkonform an den passenden Anbieter weiter – mit automatischem Failover, Kostenstellen-Budgets und strikter Kostentrennung.', 'routes every request to the right compliant provider with automatic failover, cost-center budgets, and strict spend isolation.') }}{% else %}{{ site }} {{ tr('schickt jeden Request an den Anbieter, der gerade am günstigsten ist und zuverlässig läuft. Fällt einer aus, übernimmt der nächste. Abgerechnet wird am Monatsende in Euro.', 'routes every request to the most cost-effective reliable provider with automatic failover and monthly billing.') }}{% endif %}</p>
+    <h1 id="hx-h">{{ tr('Jedes Modell.', 'Every model.') }}<br>{{ tr('Ein Gateway.', 'One gateway.') if not personal_billing else tr('Ein Key.', 'One key.') }}</h1>
+    <p class="hx-sub">{% if not personal_billing %}{{ site }} {{ tr('leitet jeden Request regelkonform an den passenden Anbieter weiter – mit automatischem Failover, Kostenstellen-Budgets und strikter Kostentrennung.', 'routes every request to the right compliant provider with automatic failover, cost-center budgets, and strict spend isolation.') }}{% else %}{{ site }} {{ tr('schickt jeden Request an den Anbieter, der gerade am günstigsten ist und zuverlässig läuft. Fällt einer aus, übernimmt der nächste. Abgerechnet wird am Monatsende in Euro.', 'routes every request to the most cost-effective reliable provider with automatic failover and monthly billing.') }}{% endif %}</p>
     <div class="hx-cta">
       {% if me and mine and not mine.nkeys %}
-      <a class="btn pri lg" href="/settings/keys">{{ icon('key','s18') }} {{ tr('API-Key erstellen', 'Create API key') if org_mode else tr('Ersten Key erstellen', 'Create first key') }}</a>
+      <a class="btn pri lg" href="/settings/keys">{{ icon('key','s18') }} {{ tr('API-Key erstellen', 'Create API key') if not personal_billing else tr('Ersten Key erstellen', 'Create first key') }}</a>
       <a class="btn lg" href="/chat">{{ icon('chat','s18') }} {{ tr('Im Browser chatten', 'Open browser chat') }}</a>
       {% elif me %}
       <a class="btn pri lg" href="#verbinden">{{ icon('terminal','s18') }} {{ tr('Client verbinden', 'Connect client') }}</a>
@@ -30,7 +30,7 @@
   <aside class="hx-side card" aria-label="{{ tr('Dein Monat', 'Your month') }}" data-live-me data-rev="{{ live_rev(me.id) }}">
     <div id="live-me" class="livestrip" hidden aria-live="polite"></div>
     <div id="sw-home" data-swap>
-      {% if org_mode or internal %}
+      {% if not personal_billing %}
       <div class="row between"><span class="hx-k">{{ tr('Mein Verbrauch', 'My spend') }} · {{ now_month|month }}</span>{% if mine.ok %}<span class="pill ok">{{ tr('Zugang aktiv', 'Access active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
       <div class="hx-big num">{{ mine.use.cost|usd }}</div>
       <div class="small fg2">{{ tr('dein persönlicher Verbrauch in diesem Monat', 'your personal usage this month') }}{% if not mine.ok %}. {{ mine.why }}{% endif %}</div>
@@ -43,24 +43,24 @@
       <div class="hx-empty"><b>{{ tr('Noch keine Requests in diesem Monat.', 'No requests this month yet.') }}</b><span>{% if not mine.nkeys %}{{ tr('Erstell dir einen Key und verbinde deinen Client, dann siehst du hier live, was du verbrauchst.', 'Create an API key and connect your client to track live usage here.') }}{% else %}{{ tr('Du hast', 'You have') }} {{ mine.nkeys }} {{ tr('aktive Keys. Sobald du sie nutzt, siehst du hier live deinen Verbrauch.', 'active keys. Once used, live usage appears here.') }}{% endif %}</span></div>
       {% else %}
       <dl class="hx-mini">
-        <div><dt>{{ tr('API-Kosten', 'API spend') if (org_mode or internal) else tr('Verbrauch netto', 'Net usage') }}</dt><dd class="num">{{ mine.use.cost|usd }}</dd></div>
+        <div><dt>{{ tr('API-Kosten', 'API spend') if not personal_billing else tr('Verbrauch netto', 'Net usage') }}</dt><dd class="num">{{ mine.use.cost|usd }}</dd></div>
         <div><dt>Requests</dt><dd class="num">{{ mine.use.requests|int }}</dd></div>
         <div><dt>Tokens</dt><dd class="num">{{ mine.use.tokens|tok }}</dd></div>
         <div><dt>{{ tr('Aktive Keys', 'Active keys') }}</dt><dd class="num">{{ mine.nkeys }}</dd></div>
       </dl>
       {% endif %}
-      <div class="hx-links"><a href="/settings/activity">{{ icon('activity','s14') }} {{ tr('Aktivität', 'Activity') }}</a><a href="/settings/credits">{{ icon('credit','s14') }} {{ tr('Mein Budget', 'My Budget') if (org_mode or internal) else tr('Rechnungen', 'Invoices') }}</a><a href="/settings/keys">{{ icon('key','s14') }} Keys</a></div>
+      <div class="hx-links"><a href="/settings/activity">{{ icon('activity','s14') }} {{ tr('Aktivität', 'Activity') }}</a><a href="/settings/credits">{{ icon('credit','s14') }} {{ tr('Mein Budget', 'My Budget') if not personal_billing else tr('Rechnungen', 'Invoices') }}</a><a href="/settings/keys">{{ icon('key','s14') }} Keys</a></div>
     </div>
   </aside>
   {% else %}
-  <aside class="hx-side card" aria-label="So startest du">
-    <h3 class="hx-h3">So startest du</h3>
+  <aside class="hx-side card" aria-label="{{ tr('So startest du', 'Getting started') }}">
+    <h3 class="hx-h3">{{ tr('So startest du', 'Getting started') }}</h3>
     <ol class="hx-steps">
-      <li><b>Registrieren.</b> Der Admin schaltet deinen Account frei.</li>
-      <li><b>Key erstellen.</b> Ein Key gilt für die OpenAI- und die Anthropic-API.</li>
-      <li><b>Client verbinden.</b> OpenCode, Claude Code, Codex oder jedes OpenAI-SDK.</li>
+      <li><b>{{ tr('Registrieren.', 'Sign up.') }}</b> {{ tr('Der Admin schaltet deinen Account frei.', 'An admin activates your account.') }}</li>
+      <li><b>{{ tr('Key erstellen.', 'Create a key.') }}</b> {{ tr('Ein Key gilt für die OpenAI- und die Anthropic-API.', 'One key works for the OpenAI and Anthropic APIs.') }}</li>
+      <li><b>{{ tr('Client verbinden.', 'Connect a client.') }}</b> {{ tr('OpenCode, Claude Code, Codex oder jedes OpenAI-SDK.', 'OpenCode, Claude Code, Codex, or any OpenAI SDK.') }}</li>
     </ol>
-    <a class="btn" href="/docs">Doku lesen {{ icon('arrowr','s14') }}</a>
+    <a class="btn" href="/docs">{{ tr('Doku lesen', 'Read the docs') }} {{ icon('arrowr','s14') }}</a>
   </aside>
   {% endif %}
 </section>
@@ -68,45 +68,45 @@
 <section class="board" aria-labelledby="bd-h">
   <div class="board-head">
     <div>
-      <h2 id="bd-h">Gerade gefragt</h2>
-      <p class="mut">Die meistgenutzten Modelle der letzten 7 Tage, mit dem Anbieter, den {{ site }} gerade wählen würde.</p>
+      <h2 id="bd-h">{{ tr('Gerade gefragt', 'Trending now') }}</h2>
+      <p class="mut">{{ tr('Die meistgenutzten Modelle der letzten 7 Tage, mit dem Anbieter, den', 'The most used models over the last 7 days, with the provider') }} {{ site }} {{ tr('gerade wählen würde.', 'would pick right now.') }}</p>
     </div>
     <div class="board-live" id="board-live" aria-live="polite" hidden></div>
   </div>
   <div class="tbl-card tbl">
     <table class="board-t">
-      <thead><tr><th>{{ tr('Modell', 'Model') }}</th><th>{{ tr('Gewählter Anbieter', 'Selected provider') if org_mode else tr('Günstigster Anbieter', 'Best provider') }}</th><th class="r">Input <span class="th-u">$/1M</span></th><th class="r">Output <span class="th-u">$/1M</span></th><th class="r">{{ tr('Kontext', 'Context') }}</th><th class="r">{{ tr('Durchsatz', 'Throughput') }}</th><th class="r">{{ tr('Verfügbarkeit', 'Availability') }}</th></tr></thead>
+      <thead><tr><th>{{ tr('Modell', 'Model') }}</th><th>{{ tr('Gewählter Anbieter', 'Selected provider') if not personal_billing else tr('Günstigster Anbieter', 'Best provider') }}</th><th class="r">Input <span class="th-u">$/1M</span></th><th class="r">Output <span class="th-u">$/1M</span></th><th class="r">{{ tr('Kontext', 'Context') }}</th><th class="r">{{ tr('Durchsatz', 'Throughput') }}</th><th class="r">{{ tr('Verfügbarkeit', 'Availability') }}</th></tr></thead>
       <tbody>
       {% for b in board %}
       <tr data-slug="{{ b.slug }}">
         <td><a class="bd-m" href="/{{ b.slug }}">{{ alogo(b.author, 24) }}<span><b>{{ b.name }}</b><span class="mono xs mut">{{ b.slug }}</span></span></a></td>
-        <td>{% if b.best %}<span class="bd-p">{{ alogo(b.bkey, 20) }}<span><span>{{ b.best }}</span>{% if b.nprov > 1 %}<span class="xs mut">günstigster von {{ b.nprov }}</span>{% endif %}</span></span>{% else %}<span class="mut">–</span>{% endif %}</td>
-        {% for v in (b.pin, b.pout) %}<td class="num r">{% if v is none %}<span class="mut">–</span>{% elif v == 0 %}gratis{% else %}${{ '%.2f'|format(v) if v >= 0.01 else '%.4f'|format(v) }}{% endif %}</td>{% endfor %}
+        <td>{% if b.best %}<span class="bd-p">{{ alogo(b.bkey, 20) }}<span><span>{{ b.best }}</span>{% if b.nprov > 1 %}<span class="xs mut">{{ tr('günstigster von', 'cheapest of') }} {{ b.nprov }}</span>{% endif %}</span></span>{% else %}<span class="mut">–</span>{% endif %}</td>
+        {% for v in (b.pin, b.pout) %}<td class="num r">{% if v is none %}<span class="mut">–</span>{% elif v == 0 %}{{ tr('gratis', 'free') }}{% else %}${{ '%.2f'|format(v) if v >= 0.01 else '%.4f'|format(v) }}{% endif %}</td>{% endfor %}
         <td class="num r">{% if b.ctx %}{{ b.ctx|tok }}{% else %}<span class="mut">–</span>{% endif %}</td>
         <td class="num r">{% if b.tps %}{{ '%d'|format(b.tps|round) }} <span class="mut">tok/s</span>{% else %}<span class="mut">–</span>{% endif %}</td>
         <td class="num r">{% if b.uptime is not none %}<span class="bd-up {{ 'ok' if b.uptime >= 0.98 else ('warn' if b.uptime >= 0.9 else 'bad') }}">{{ '100' if b.uptime >= 0.9995 else '%.1f'|format(b.uptime * 100)|replace('.', ',') }} %</span>{% else %}<span class="mut">–</span>{% endif %}</td>
       </tr>
       {% else %}
-      <tr><td colspan="7" class="empty">Noch keine Modelle eingerichtet.{% if me and me.role == 'admin' %} <a class="link" href="/admin/providers">Ersten Anbieter eintragen</a>{% endif %}</td></tr>
+      <tr><td colspan="7" class="empty">{{ tr('Noch keine Modelle eingerichtet.', 'No models configured yet.') }}{% if me and me.role == 'admin' %} <a class="link" href="/admin/providers">{{ tr('Ersten Anbieter eintragen', 'Add your first provider') }}</a>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
   <script type="application/json" id="home-plabels">{{ plabel|dictsort|rejectattr(0, 'equalto', 'openrouter')|list|tojson }}</script>
-  <p class="xs mut board-foot">Preise pro 1 Mio. Tokens, netto. Durchsatz und Verfügbarkeit aus echten Requests der letzten 24 Stunden. <a class="link" href="/models?kind=all">Alle {{ nmodels }} Modelle</a></p>
+  <p class="xs mut board-foot">{{ tr('Preise pro 1 Mio. Tokens, netto. Durchsatz und Verfügbarkeit aus echten Requests der letzten 24 Stunden.', 'Prices per 1M tokens, ex-VAT. Throughput and availability from real requests over the last 24 hours.') }} <a class="link" href="/models?kind=all">{{ tr('Alle', 'All') }} {{ nmodels }} {{ tr('Modelle', 'models') }}</a></p>
 </section>
 
 <section class="hsec" id="verbinden" aria-labelledby="cn-h">
   <div class="hsec-head">
-    <h2 id="cn-h">In zwei Minuten verbunden</h2>
-    <p class="mut">Ein Key, eine Base-URL. Für OpenCode gibt es die fertige Konfiguration mit allen Modellen, Reasoning-Stufen und Fast-Mode zum Herunterladen.</p>
+    <h2 id="cn-h">{{ tr('In zwei Minuten verbunden', 'Connected in two minutes') }}</h2>
+    <p class="mut">{{ tr('Ein Key, eine Base-URL. Für OpenCode gibt es die fertige Konfiguration mit allen Modellen, Reasoning-Stufen und Fast-Mode zum Herunterladen.', 'One key, one base URL. For OpenCode there is a ready-made configuration with all models, reasoning levels, and fast mode to download.') }}</p>
   </div>
   <div class="connect card" data-codegroup>
     <div class="connect-tabs" role="tablist">
       {% for k, l in [('oc','OpenCode'),('cc','Claude Code'),('cx','Codex CLI'),('py','Python'),('curl','cURL')] %}<button type="button" role="tab" data-codetab="{{ k }}" class="{{ 'on' if loop.first }}">{{ l }}</button>{% endfor %}
     </div>
     <div data-codepane="oc">
-      {% if me %}<div class="connect-dl"><a class="btn pri" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} opencode.json herunterladen</a><a class="btn" href="/api/v1/clients/opencode.json?version=1&amp;download=1">Für OpenCode 1.x</a><span class="small mut">Enthält nur die Modelle, die dein Account nutzen darf. Ins Projekt oder nach <code>~/.config/opencode/</code> legen und den Key als <code>{{ key_env() }}</code> setzen.</span></div>{% endif %}
+      {% if me %}<div class="connect-dl"><a class="btn pri" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} {{ tr('opencode.json herunterladen', 'Download opencode.json') }}</a><a class="btn" href="/api/v1/clients/opencode.json?version=1&amp;download=1">{{ tr('Für OpenCode 1.x', 'For OpenCode 1.x') }}</a><span class="small mut">{{ tr('Enthält nur die Modelle, die dein Account nutzen darf. Ins Projekt oder nach', 'Contains only the models your account may use. Put it in the project or in') }} <code>~/.config/opencode/</code> {{ tr('legen und den Key als', 'and set the key as') }} <code>{{ key_env() }}</code> {{ tr('setzen.', '.') }}</span></div>{% endif %}
       <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>export {{ key_env() }}=sk-lr-DEIN-KEY
 curl -fsS -H "Authorization: Bearer ${{ key_env() }}" \
   {{ base_url }}/api/v1/clients/opencode.json -o opencode.json
@@ -154,12 +154,12 @@ print(r.choices[0].message.content)</code></pre></div>
 </section>
 
 <section class="hsec" aria-labelledby="ft-h">
-  <div class="hsec-head"><h2 id="ft-h">Was {{ site }} dir abnimmt</h2></div>
+  <div class="hsec-head"><h2 id="ft-h">{{ tr('Was', 'What') }} {{ site }} {{ tr('dir abnimmt', 'does for you') }}</h2></div>
   <div class="facts">
-    <div class="fact">{{ icon('route','s20') }}<h3>Der günstigste Weg, pro Request</h3><p>Gerechnet wird mit der echten Prompt-Länge, dem Cache und dem Tarif zur Uhrzeit. Ein Gespräch bleibt beim Anbieter mit dem warmen Cache.</p></div>
-    <div class="fact">{{ icon('shield','s20') }}<h3>Ausfälle merkst du nicht</h3><p>Bei Überlast, Rate-Limits oder einem Anbieter, der den Request nicht kann, geht es automatisch weiter.{% if fails %} In den letzten 14 Tagen ist das <span class="nw">{{ fails }}&#8209;mal</span> passiert.{% endif %} Fehlgeschlagene Requests kosten nichts.</p></div>
-    <div class="fact">{{ icon('brain','s20') }}<h3>Reasoning in jedem Format</h3><p>Reasoning-Stufe und Fast-Mode funktionieren gleich über OpenAI-, Anthropic- und Responses-API. Die Denkspur bleibt in Tool-Schleifen erhalten, auch wenn der Client sie wegwirft.</p></div>
-    {% if org_mode or internal %}
+    <div class="fact">{{ icon('route','s20') }}<h3>{{ tr('Der günstigste Weg, pro Request', 'The cheapest route, per request') }}</h3><p>{{ tr('Gerechnet wird mit der echten Prompt-Länge, dem Cache und dem Tarif zur Uhrzeit. Ein Gespräch bleibt beim Anbieter mit dem warmen Cache.', 'Priced from the real prompt length, cache, and time-of-day rate. A conversation stays with the provider holding the warm cache.') }}</p></div>
+    <div class="fact">{{ icon('shield','s20') }}<h3>{{ tr('Ausfälle merkst du nicht', 'You will not notice outages') }}</h3><p>{{ tr('Bei Überlast, Rate-Limits oder einem Anbieter, der den Request nicht kann, geht es automatisch weiter.', 'On overload, rate limits, or a provider that cannot serve the request, it continues automatically.') }}{% if fails %} {{ tr('In den letzten 14 Tagen ist das', 'Over the last 14 days that happened') }} <span class="nw">{{ fails }}&#8209;{{ tr('mal', 'times') }}</span> {{ tr('passiert.', '.') }}{% endif %} {{ tr('Fehlgeschlagene Requests kosten nichts.', 'Failed requests cost nothing.') }}</p></div>
+    <div class="fact">{{ icon('brain','s20') }}<h3>{{ tr('Reasoning in jedem Format', 'Reasoning in every format') }}</h3><p>{{ tr('Reasoning-Stufe und Fast-Mode funktionieren gleich über OpenAI-, Anthropic- und Responses-API. Die Denkspur bleibt in Tool-Schleifen erhalten, auch wenn der Client sie wegwirft.', 'Reasoning level and fast mode work the same across the OpenAI, Anthropic, and Responses APIs. The reasoning trace survives tool loops even if the client drops it.') }}</p></div>
+    {% if not personal_billing %}
     <div class="fact">{{ icon('credit','s20') }}<h3>{{ tr('Kostenstellen & Budgets', 'Cost centers & budgets') }}</h3><p>{{ tr('Keine Privatrechnungen und keine Gutscheincodes. Abteilungs-Budgets mit strikter Kostentrennung – jeder sieht nur seinen eigenen Verbrauch.', 'No personal invoices or voucher codes. Department budgets with strict spend isolation — everyone sees only their own usage.') }}</p></div>
     {% else %}
     <div class="fact">{{ icon('credit','s20') }}<h3>{{ tr('Eine Rechnung im Monat', 'One monthly invoice') }}</h3><p>{{ tr('Kein Guthaben aufladen. Am Monatsende kommt der Verbrauch in Euro, mit MwSt ausgewiesen. Live mitlesen kannst du jederzeit.', 'No prepaid wallet required. Monthly usage billed transparently with live tracking at any time.') }}</p></div>
@@ -168,12 +168,12 @@ print(r.choices[0].message.content)</code></pre></div>
 </section>
 
 <section class="hsec" aria-labelledby="kd-h">
-  <div class="hsec-head row between" style="align-items:flex-end"><h2 id="kd-h">Mehr als Text</h2><a class="link" href="/playground">Im Playground ausprobieren {{ icon('arrowr','s14') }}</a></div>
+  <div class="hsec-head row between" style="align-items:flex-end"><h2 id="kd-h">{{ tr('Mehr als Text', 'More than text') }}</h2><a class="link" href="/playground">{{ tr('Im Playground ausprobieren', 'Try it in the playground') }} {{ icon('arrowr','s14') }}</a></div>
   <div class="kinds">
     {% for k, l, ic, d in [('chat','Chat','chat','Text, Code und Bilder'),('image','Bild','image','Erzeugen und bearbeiten'),('video','Video','video','Aus Text oder Bild'),('speech','Sprachausgabe','audio','Text zu Sprache'),('transcription','Transkription','file','Sprache zu Text'),('embed','Embeddings','blocks','Für Suche und RAG'),('rerank','Rerank','trend','Treffer sortieren')] %}
-    {% if kinds.get(k) %}<a class="kind" href="/models?kind={{ k }}">{{ icon(ic,'s18') }}<span><b>{{ l }}</b><span class="xs mut">{{ d }}</span></span><span class="kind-n"><b class="num">{{ kinds.get(k) }}</b> Modelle</span></a>{% endif %}
+    {% if kinds.get(k) %}<a class="kind" href="/models?kind={{ k }}">{{ icon(ic,'s18') }}<span><b>{{ l }}</b><span class="xs mut">{{ d }}</span></span><span class="kind-n"><b class="num">{{ kinds.get(k) }}</b> {{ tr('Modelle', 'models') }}</span></a>{% endif %}
     {% endfor %}
-    <a class="kind kind-all" href="/models">{{ icon('grid','s18') }}<span><b>Alle Modelle</b><span class="xs mut">Filtern, vergleichen, sortieren</span></span>{{ icon('arrowr','s16') }}</a>
+    <a class="kind kind-all" href="/models">{{ icon('grid','s18') }}<span><b>{{ tr('Alle Modelle', 'All models') }}</b><span class="xs mut">{{ tr('Filtern, vergleichen, sortieren', 'Filter, compare, sort') }}</span></span>{{ icon('arrowr','s16') }}</a>
   </div>
 </section>
 {% endblock %}

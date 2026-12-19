@@ -168,18 +168,22 @@ fn format_filter(a: Rest<Value>) -> Result<Value, Error> {
     pyfmt::printf(s, &a[1..]).map(Value::from).map_err(err)
 }
 
+fn is_en_state(state: &minijinja::State) -> bool {
+    state.lookup("is_en").is_some_and(|x| x.is_true())
+}
+
 pub fn register(env: &mut Environment<'static>) {
+    // Sprachabhängige Filter lesen `is_en` aus dem Render-State (DE ist Standard ohne Kontext).
     env.add_filter("fee", |v: Value| fmt::fee(&v));
     env.add_filter("cost", |v: Value| fmt::cost(&v));
-    env.add_filter("ppm", |v: Value| fmt::ppm(&v));
+    env.add_filter("ppm", |state: &minijinja::State, v: Value| fmt::ppm_lang(&v, is_en_state(state)));
     env.add_filter("int", |v: Value| fmt::int(&v));
     env.add_filter("short", |v: Value| fmt::short(&v));
     env.add_filter("ctx", |v: Value| fmt::ctx(&v));
     env.add_filter("ts", |v: Value| safe(fmt::ts(&v)));
-    env.add_filter("ago", |v: Value| fmt::ago(&v));
+    env.add_filter("ago", |state: &minijinja::State, v: Value| fmt::ago_lang(&v, is_en_state(state)));
     env.add_filter("month", |state: &minijinja::State, v: Value| {
-        let en = state.lookup("is_en").is_some_and(|x| x.is_true());
-        fmt::month_lang(&v, en)
+        fmt::month_lang(&v, is_en_state(state))
     });
     env.add_filter("ms", |v: Value| fmt::ms(&v));
     env.add_filter("tps", |v: Value| fmt::tps(&v));
@@ -189,8 +193,8 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter("pm", |v: Value| fmt::pm(&v));
     env.add_filter("ctxs", |v: Value| fmt::ctxs(&v));
     env.add_filter("tok", |v: Value| fmt::tok(&v));
-    env.add_filter("date", |v: Value| fmt::date(&v));
-    env.add_filter("mdate", |v: Value| fmt::mdate(&v));
+    env.add_filter("date", |state: &minijinja::State, v: Value| fmt::date_lang(&v, is_en_state(state)));
+    env.add_filter("mdate", |state: &minijinja::State, v: Value| fmt::mdate_lang(&v, is_en_state(state)));
     env.add_filter("tsplain", |v: Value| fmt::tsplain(&v));
     env.add_filter("isodate", |v: Value| fmt::isodate(&v));
     env.add_filter("delta", |v: Value| safe(fmt::delta(&v)));
@@ -235,8 +239,9 @@ pub fn register(env: &mut Environment<'static>) {
     });
     env.add_function("modchip", |m: Value| safe(logo::mod_chip(&pystr(&m))));
     env.add_function("live_rev", |uid: i64| core::live_rev(uid));
-    env.add_function("access_state", |u: Value| {
-        let (ok, txt) = core::access_state(&to_row(&u));
+    env.add_function("access_state", |state: &minijinja::State, u: Value| {
+        let en = is_en_state(state);
+        let (ok, txt) = core::access_state_lang(&to_row(&u), en);
         list([Value::from(ok), Value::from(txt)])
     });
     env.add_function("month_usage", |uid: i64, month: Option<String>| from_row(core::month_usage(uid, month.as_deref())));

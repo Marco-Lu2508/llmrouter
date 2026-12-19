@@ -190,11 +190,11 @@ pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
     kw.extend(fees.cols());
     core::record_usage(kw);
     core::live::live_end(gen_id, row(&[("tokens", json!(ct)), ("tps", Value::Null), ("status", json!(200))]));
-    Rsp::Json(Reply {
-        status: 200,
-        body: out,
-        headers: vec![("x-llmrouter-provider".into(), route.pname.clone()), ("x-generation-id".into(), gen_id.to_string())],
-    })
+    let mut headers = vec![("x-llmrouter-provider".into(), route.pname.clone()), ("x-generation-id".into(), gen_id.to_string())];
+    if let Some(g) = crate::core::geo::route_geo(route) {
+        headers.push(("x-llmrouter-geo".into(), g));
+    }
+    Rsp::Json(Reply { status: 200, body: out, headers })
 }
 
 fn truthy_v(v: &Value) -> bool {

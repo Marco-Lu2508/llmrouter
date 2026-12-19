@@ -1,14 +1,23 @@
 //! /static (eingebettetes app/static, ETag) und /static/logos/orx (Verzeichnis zur Laufzeit von Platte).
+use std::sync::LazyLock;
+
+use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use dashmap::DashMap;
 
 use crate::assets::Static;
 
 fn etag_of(hash: &[u8; 32]) -> String {
     format!("\"{}\"", hex::encode(&hash[..16]))
 }
+
+/// Zwischenspeicher der ausgelieferten Dateibytes (Pfad → Bytes): eingebettete Dateien werden
+/// sonst bei jedem GET kopiert (`into_owned`). Die ETag-/Mime-Berechnung bleibt je Request
+/// (billig), der Body kommt ab dem zweiten Abruf ohne Kopie aus dem Cache.
+static BYTES_CACHE: LazyLock<DashMap<String, Bytes>> = LazyLock::new(DashMap::new);
 
 /// GET /static/{pfad}: eingebettete Datei mit ETag (304 bei If-None-Match), Cache-Control setzt die Middleware.
 pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> Response {
@@ -26,7 +35,14 @@ pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> Response {
     if let Ok(v) = mime.essence_str().parse() {
         h.insert(header::CONTENT_TYPE, v);
     }
-    let body: Vec<u8> = f.data.into_owned();
+    let body = BYTES_CACHE
+        .get(&path.as_str().to_string())
+        .map(|b| b.clone())
+        .unwrap_or_else(|| {
+            let b = Bytes::copy_from_slice(&f.data);
+            BYTES_CACHE.insert(path.clone(), b.clone());
+            b
+        });
     (StatusCode::OK, h, body).into_response()
 }
 

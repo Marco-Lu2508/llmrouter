@@ -67,59 +67,61 @@ pub async fn page(req: ReqInfo) -> Response {
 }
 
 /// POST /admin/settings – allgemeine Einstellungen speichern.
+/// Reihenfolge (P2 #15): ALLES erst validieren und in eine Liste sammeln, DANN schreiben –
+/// ein Validierungsfehler darf nie halb gespeicherte Einstellungen hinterlassen (vorher wurden
+/// SITE/Modus/Währung… schon geschrieben, wenn erst der MwSt-/Geo-/Key-Fehler auftrat).
 pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     let f = parse_urlencoded(&body);
     let (u, _s) = match admin(&req, Some(&f)) {
         Ok(x) => x,
         Err(e) => return e,
     };
+    // --- Validierung zuerst (kein Schreiben vor diesem Block) --------------------------------------
     let site = fstr(&f, "site_name");
     let site = if site.is_empty() { crate::brand::DEFAULT_NAME.to_string() } else { site };
-    db::set_setting("site_name", &site.trim().chars().take(40).collect::<String>());
-    // Organisationsmodus nur ändern, wenn das Formular das Feld (über Hidden-Marker) mitgeschickt hat
-    if fget(&f, "org_mode_present").is_some() || fget(&f, "org_mode").is_some() {
-        let on = fget(&f, "org_mode").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"));
-        db::set_setting("org_mode", if on { "1" } else { "0" });
-    }
-    db::set_setting("registration_open", if fget(&f, "registration_open").is_some_and(|v| !v.is_empty()) { "1" } else { "0" });
-    db::set_setting("login_required", if fget(&f, "login_required").is_some_and(|v| !v.is_empty()) { "1" } else { "0" });
+    let site_v: String = site.trim().chars().take(40).collect();
+    let org_present = fget(&f, "org_mode_present").is_some() || fget(&f, "org_mode").is_some();
+    let org_on = fget(&f, "org_mode").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"));
+    let reg_open = fget(&f, "registration_open").is_some_and(|v| !v.is_empty());
+    let login_req = fget(&f, "login_required").is_some_and(|v| !v.is_empty());
     // grace_days: nur Ziffern, auf 0..28 begrenzt; sonst unverändert (Python: `pass` bei ValueError)
-    let gd = fstr(&f, "grace_days");
-    if !gd.is_empty() && gd.chars().all(|c| c.is_ascii_digit()) {
-        let v: i64 = gd.parse::<i64>().unwrap_or(0).clamp(0, 28);
-        db::set_setting("grace_days", &v.to_string());
-    }
+    let gd_v: Option<String> = {
+        let gd = fstr(&f, "grace_days");
+        if !gd.is_empty() && gd.chars().all(|c| c.is_ascii_digit()) {
+            Some(gd.parse::<i64>().unwrap_or(0).clamp(0, 28).to_string())
+        } else {
+            None
+        }
+    };
     let mode = match fget(&f, "billing_mode") {
         Some("prepaid") => "prepaid",
         Some("internal") => "internal",
         _ => "postpaid",
     };
-    db::set_setting("billing_mode", mode);
-    let fee_cur = fget(&f, "fee_currency").map(str::to_string).unwrap_or_else(|| "€".into());
-    db::set_setting("fee_currency", fee_cur.trim().chars().take(4).collect::<String>().as_str());
-    let price_cur = fget(&f, "price_currency").map(str::to_string).unwrap_or_else(|| "$".into());
-    db::set_setting("price_currency", price_cur.trim().chars().take(4).collect::<String>().as_str());
-    let ds = fget(&f, "default_sort").unwrap_or("price");
-    let ds = if matches!(ds, "price" | "throughput" | "latency" | "priority") { ds } else { "price" };
-    db::set_setting("default_sort", ds);
-    // route_cache_rate: Zahl (Komma erlaubt), auf 0..100 begrenzt; ungültig → 95
-    let cr = fget(&f, "route_cache_rate").unwrap_or("95").replace(',', ".");
-    let cr = cr.trim().parse::<f64>().map(|v| v.trunc().clamp(0.0, 100.0) as i64).unwrap_or(95);
-    db::set_setting("route_cache_rate", &cr.to_string());
-    if let Some(rc) = fget(&f, "response_cache").filter(|v| matches!(*v, "off" | "optin" | "on")) {
-        db::set_setting("response_cache", rc);
-    }
-    if let Some(em) = fget(&f, "rcache_embed_model") {
-        db::set_setting("rcache_embed_model", &em.trim().chars().take(120).collect::<String>());
-    }
-    if let Some(mp) = fget(&f, "max_parallel")
-        && let Ok(v) = mp.replace(',', ".").trim().parse::<f64>()
-    {
-        db::set_setting("max_parallel", &(v.trunc().clamp(1.0, 1000.0) as i64).to_string());
-    }
-    let public = fstr(&f, "public_url").trim().trim_end_matches('/').to_string();
-    db::set_setting("public_url", &public);
-
+    let fee_cur_v: String = fget(&f, "fee_currency").unwrap_or("€").trim().chars().take(4).collect();
+    let price_cur_v: String = fget(&f, "price_currency").unwrap_or("$").trim().chars().take(4).collect();
+    let ds_raw = fget(&f, "default_sort").unwrap_or("price");
+    let ds_v = if matches!(ds_raw, "price" | "throughput" | "latency" | "priority") { ds_raw } else { "price" };
+    // route_cache_rate: Dezimalen erhalten (vorher trunc() auf ganze Prozent) – ungültig → 95.
+    let cr_raw = fget(&f, "route_cache_rate").unwrap_or("95").replace(',', ".");
+    let cr_v: String = match cr_raw.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() => {
+            let c = v.clamp(0.0, 100.0);
+            if c.fract() == 0.0 { format!("{}", c as i64) } else { format!("{c}") }
+        }
+        _ => "95".to_string(),
+    };
+    let resp_cache_v: Option<String> =
+        fget(&f, "response_cache").filter(|v| matches!(*v, "off" | "optin" | "on")).map(str::to_string);
+    let rcache_model_v: Option<String> = fget(&f, "rcache_embed_model").map(|em| em.trim().chars().take(120).collect::<String>());
+    let max_par_v: Option<String> = match fget(&f, "max_parallel") {
+        Some(mp) => match mp.replace(',', ".").trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => Some((v.trunc().clamp(1.0, 1000.0) as i64).to_string()),
+            _ => None,
+        },
+        None => None,
+    };
+    let public_v: String = fstr(&f, "public_url").trim().trim_end_matches('/').to_string();
     // MwSt: Feld fehlt → bisherigen Satz behalten
     let vat_raw = match fget(&f, "vat_pct") {
         Some(v) => v.to_string(),
@@ -132,54 +134,100 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     if !(0.0..100.0).contains(&vp) {
         return err_go("/admin/settings", "MwSt-Satz muss zwischen 0 und 99 % liegen");
     }
+    let vat_pct_v = fmt_g(vp);
+    let vf_v: Option<String> = {
+        let vf = fstr(&f, "vat_from").trim().to_string();
+        if VAT_FROM_RE.is_match(&vf) { Some(vf) } else { None }
+    };
+    // Datenresidenz-Pflicht (global)
+    let geo_v: Option<String> = match fget(&f, "default_required_geo") {
+        None => None,
+        Some(v) => {
+            let t = v.trim().to_lowercase();
+            if t.is_empty() {
+                Some(String::new())
+            } else if let Some(g) = crate::core::geo::norm(&t) {
+                Some(g.to_string())
+            } else {
+                return err_go("/admin/settings", &format!("Unbekannte Datenresidenz „{v}“"));
+            }
+        }
+    };
+    let keys_ss_v: Option<String> =
+        fget(&f, "keys_self_service").map(|v| if v.trim().is_empty() || v.trim() == "1" { "1".to_string() } else { "0".to_string() });
+    let max_keys_v: Option<String> = match fget(&f, "max_keys_per_user") {
+        None => None,
+        Some(v) => {
+            let t = v.trim();
+            if t.is_empty() {
+                Some(String::new())
+            } else if let Ok(n) = t.parse::<i64>() {
+                if !(1..=10000).contains(&n) {
+                    return err_go("/admin/settings", "Max. Keys muss zwischen 1 und 10000 liegen (leer = unbegrenzt)");
+                }
+                Some(n.to_string())
+            } else {
+                return err_go("/admin/settings", "Max. Keys muss eine ganze Zahl sein (leer = unbegrenzt)");
+            }
+        }
+    };
+    let geo_hosts_v: Option<String> = match fget(&f, "geo_hosts") {
+        None => None,
+        Some(v) => match crate::core::geo::parse_geo_hosts(v) {
+            Ok(norm) => Some(norm),
+            Err(e) => return err_go("/admin/settings", &e),
+        },
+    };
+    // --- Schreiben (alle Prüfungen bestanden) -------------------------------------------------------
+    db::set_setting("site_name", &site_v);
+    if org_present {
+        db::set_setting("org_mode", if org_on { "1" } else { "0" });
+    }
+    db::set_setting("registration_open", if reg_open { "1" } else { "0" });
+    db::set_setting("login_required", if login_req { "1" } else { "0" });
+    if let Some(v) = &gd_v {
+        db::set_setting("grace_days", v);
+    }
+    db::set_setting("billing_mode", mode);
+    db::set_setting("fee_currency", &fee_cur_v);
+    db::set_setting("price_currency", &price_cur_v);
+    db::set_setting("default_sort", ds_v);
+    db::set_setting("route_cache_rate", &cr_v);
+    if let Some(v) = &resp_cache_v {
+        db::set_setting("response_cache", v);
+    }
+    if let Some(v) = &rcache_model_v {
+        db::set_setting("rcache_embed_model", v);
+    }
+    if let Some(v) = &max_par_v {
+        db::set_setting("max_parallel", v);
+    }
+    db::set_setting("public_url", &public_v);
     let old = (db::get_setting("vat_pct"), db::get_setting("vat_from"));
-    db::set_setting("vat_pct", &fmt_g(vp));
-    let vf = fstr(&f, "vat_from").trim().to_string();
-    if VAT_FROM_RE.is_match(&vf) {
-        db::set_setting("vat_from", &vf);
+    db::set_setting("vat_pct", &vat_pct_v);
+    if let Some(v) = &vf_v {
+        db::set_setting("vat_from", v);
     }
     let new = (db::get_setting("vat_pct"), db::get_setting("vat_from"));
     if old != new {
         db::audit("vat_change", json!({"from": old, "to": new}), Some(u.i64("id")));
     }
-    // Datenresidenz-Pflicht (global) + Key-Selbstbedienung + Max-Keys (ent-pol).
-    if let Some(v) = fget(&f, "default_required_geo") {
-        let t = v.trim().to_lowercase();
-        if t.is_empty() {
-            db::set_setting("default_required_geo", "");
-        } else if let Some(g) = crate::core::geo::norm(&t) {
-            db::set_setting("default_required_geo", g);
-        } else {
-            return err_go("/admin/settings", &format!("Unbekannte Datenresidenz „{v}“"));
-        }
+    if let Some(v) = &geo_v {
+        db::set_setting("default_required_geo", v);
     }
-    if let Some(v) = fget(&f, "keys_self_service") {
-        db::set_setting("keys_self_service", if v.trim().is_empty() || v.trim() == "1" { "1" } else { "0" });
+    if let Some(v) = &keys_ss_v {
+        db::set_setting("keys_self_service", v);
     }
-    if let Some(v) = fget(&f, "max_keys_per_user") {
-        let t = v.trim();
-        if t.is_empty() {
-            db::set_setting("max_keys_per_user", "");
-        } else if let Ok(n) = t.parse::<i64>() {
-            if !(1..=10000).contains(&n) {
-                return err_go("/admin/settings", "Max. Keys muss zwischen 1 und 10000 liegen (leer = unbegrenzt)");
-            }
-            db::set_setting("max_keys_per_user", &n.to_string());
-        } else {
-            return err_go("/admin/settings", "Max. Keys muss eine ganze Zahl sein (leer = unbegrenzt)");
-        }
+    if let Some(v) = &max_keys_v {
+        db::set_setting("max_keys_per_user", v);
     }
-    if let Some(v) = fget(&f, "geo_hosts") {
-        match crate::core::geo::parse_geo_hosts(v) {
-            Ok(norm) => db::set_setting("geo_hosts", &norm),
-            Err(e) => return err_go("/admin/settings", &e),
-        }
+    if let Some(v) = &geo_hosts_v {
+        db::set_setting("geo_hosts", v);
     }
     crate::proxy::models::invalidate();
     crate::pages::cache::invalidate();
     crate::core::models::invalidate_rule_cache();
     db::audit("settings_save", json!({}), Some(u.i64("id")));
-    // Seiten-Cache leeren: z. B. „Nur für angemeldete Nutzer“ soll sofort greifen
     crate::web::pagecache::clear();
     ok_go("/admin/settings", "Gespeichert")
 }

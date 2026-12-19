@@ -170,16 +170,18 @@ pub fn model_routes_host(key: &Row, user: &Row, slug: &Value, kind: &str, host: 
     }
     let all_routes = core::routing::routes_for(model.i64("id"), None, Some(user));
     let host = host.unwrap_or("");
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(user), Some(key), None, host);
-    let (filtered, _why) = crate::proxy::prepare::geo_filter(all_routes, eff_geo, eff_conflict, None);
+    let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host);
+    let eff_conflict = eff_duties.conflict || eff_duties.unknown;
+    let eff_geo = eff_duties.single.or(if eff_duties.eu && !eff_duties.local { Some("eu") } else if eff_duties.local && !eff_duties.eu { Some("local") } else { None });
+    let (filtered, _why) = crate::proxy::prepare::geo_filter_duties(all_routes, &eff_duties, None);
     let rs: Vec<Row> = filtered
         .iter()
         .map(proxy::util::route_row)
         .filter(|r| media::pricing(r).and_then(|m| m.get("kind").and_then(Value::as_str).map(str::to_string)).as_deref() == Some(kind))
         .collect();
     if rs.is_empty() {
-        if eff_conflict || eff_geo.is_some() {
-            let g = eff_geo.unwrap_or("eu");
+        if eff_conflict || eff_geo.is_some() || eff_duties.is_restricted() {
+            let g = eff_duties.label();
             let msg = if eff_conflict {
                 format!("Kein Anbieter erfüllt die Datenresidenz für '{mslug}' (widersprüchliche Pflichten)")
             } else {
@@ -214,6 +216,13 @@ pub fn order(routes: Vec<Row>, est: &dyn Fn(&Row) -> f64, prefs: &Value) -> Vec<
     keyed.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.partial_cmp(&b.0.2).unwrap_or(std::cmp::Ordering::Equal)));
     let mut rs: Vec<Row> = keyed.into_iter().map(|(_, r)| r).collect();
     if prefs.is_object() {
+        // Strikter No-Fallback über provider-Vorgaben: allow_fallbacks:false bzw. no_fallback → nur erste Route.
+        let strict = prefs.get("allow_fallbacks").and_then(Value::as_bool) == Some(false)
+            || prefs.get("no_fallback").and_then(Value::as_bool) == Some(true);
+        if strict {
+            rs.truncate(1);
+            return rs;
+        }
         let hit = |r: &Row, xs: &Value| {
             let xs = lc_set(xs);
             xs.contains(&slug_of(r).to_lowercase()) || xs.contains(&tag_of(r).to_lowercase()) || xs.contains(&r.str("pname").to_lowercase())
@@ -231,6 +240,12 @@ pub fn order(routes: Vec<Row>, est: &dyn Fn(&Row) -> f64, prefs: &Value) -> Vec<
                 want.iter().position(|w| *w == s || *w == t).unwrap_or(want.len())
             });
         }
+    }
+    // Anbieter-Striktheit (providers.no_fallback, als pno_fb in der Routen-Zeile): nur Routen
+    // des besten Anbieters bleiben – kein Wechsel auf einen fremden Anbieter.
+    if rs.first().is_some_and(|r| r.opt_i64("pno_fb").unwrap_or(0) != 0) {
+        let pid = rs[0].i64("provider_id");
+        rs.retain(|r| r.i64("provider_id") == pid);
     }
     rs
 }

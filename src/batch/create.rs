@@ -158,9 +158,12 @@ pub fn insert_host(user: &Row, key: &Row, api: &str, rows: &[Item], endpoint: &s
     let meta: String = meta.chars().take(4000).collect();
     let (eff_geo, eff_conflict) = super::common::effective_geo(Some(user), Some(key), host);
     let geo_saved = if eff_conflict { "conflict" } else { eff_geo.unwrap_or("") };
+    // Strikter No-Fallback je Batch festhalten (Key/Nutzer; Header setzt ihn der Aufrufer über die
+    // serverseitig gestempelten Felder – hier nur DB-Wahrheit).
+    let strict_fb = key.opt_i64("no_fallback").unwrap_or(0) != 0 || user.opt_i64("no_fallback").unwrap_or(0) != 0;
     db::ex(
-        "INSERT INTO batches(id, user_id, key_id, api, endpoint, status, input_file_id, metadata, total, created_at, expires_at, lr_host, lr_geo) \
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO batches(id, user_id, key_id, api, endpoint, status, input_file_id, metadata, total, created_at, expires_at, lr_host, lr_geo, lr_no_fallback) \
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[
             &bid,
             &user.i64("id"),
@@ -175,6 +178,7 @@ pub fn insert_host(user: &Row, key: &Row, api: &str, rows: &[Item], endpoint: &s
             &(now + super::common::WINDOW),
             &host,
             &geo_saved,
+            &(strict_fb as i64),
         ],
     );
     for it in rows {

@@ -50,7 +50,7 @@ async fn test_free_endpoints_as_extra_route() {
     let rs = routes_for(mid);
     let free = rs.iter().find(|x| x.upstream_model.contains(":free@")).expect("aktiv");
     assert!(free.is_free());
-    let (ordered, _) = order_routes(rs.clone(), &OrderOpts { sort: None, prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None });
+    let (ordered, _) = order_routes(rs.clone(), &OrderOpts { sort: None, prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None, no_fallback: false });
     assert_eq!(ordered[0].route_id, free.route_id, "{:?}", pnames(&ordered));
     assert_eq!(ordered[1].upstream_model, "frc");
     // OpenRouter nimmt den Gratis-Endpoint raus → Route aus

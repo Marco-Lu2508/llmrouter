@@ -19,6 +19,8 @@ async fn test_azure_admin_provider_form_and_import_view() {
     let (up, _st) = spawn().await;
     let _ = login_admin(&app).await;
 
+    let _prev_plain = std::env::var("LR_PLAIN_UPSTREAMS").ok();
+    unsafe { std::env::set_var("LR_PLAIN_UPSTREAMS", "127.0.0.1") };
     let csrf = TestApp::csrf_of(&app.get_text("/admin/providers").await).expect("csrf");
     // Azure-Key-Provider anlegen (Formular POST).
     let r = app
@@ -92,6 +94,10 @@ async fn test_azure_admin_provider_form_and_import_view() {
     let imp = app.get_text(&format!("/admin/providers/{}/import", pe.i64("id"))).await;
     assert!(imp.contains("Modelle von") || imp.contains("az-ui-entra") || imp.contains("Azure UI Entra"), "Import-Seite rendert");
 
+    match _prev_plain {
+        Some(v) => unsafe { std::env::set_var("LR_PLAIN_UPSTREAMS", v) },
+        None => unsafe { std::env::remove_var("LR_PLAIN_UPSTREAMS") },
+    }
     db::ex("UPDATE providers SET enabled=0 WHERE name IN ('az-ui-key','az-ui-entra')", &[]);
     let _: Option<Value> = None;
 }

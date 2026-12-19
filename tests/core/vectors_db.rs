@@ -166,6 +166,7 @@ fn order_routes_match_python() {
             warm_route: id_of(&ids, &a["warm_route"]),
             probe: a["probe"].as_bool().unwrap_or(false),
             ctx: ctx.as_ref(),
+            no_fallback: false,
         };
         let rs = routes_for(ids.models[c["model"].as_str().unwrap_or("")], None, None);
         let (ordered, meta) = order_routes(rs, &o);

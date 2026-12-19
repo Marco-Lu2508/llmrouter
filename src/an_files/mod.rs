@@ -32,18 +32,32 @@ fn auth_an(rq: &Rq) -> Result<(Row, Row), Response> {
     crate::proxy::handle::authenticate_use(rq, "anthropic", crate::core::gate::Use::Files, false).map_err(|e| e.into_response())
 }
 
-/// Direkt-Anthropic-Konto (erster passender Provider): type=anthropic, kein
-/// Bedrock/Vertex/Azure-Endpunkt, kein OpenRouter (Doku gilt nur für Anthropic direkt).
-fn direct_provider() -> Option<Row> {
-    db::q(
+/// Wie `direct_provider`, gefiltert nach Eigentümer + Datenresidenz (P1-1):
+/// Private Provider nur für ihren Besitzer; Pflicht (Key/Nutzer/Host) muss die
+/// Provider-Geo erfüllen – sonst kein Konto (nie still über die Grenze laden).
+fn direct_provider_for(user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Row> {
+    let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
+    let rows = db::q(
         "SELECT * FROM providers WHERE type='anthropic' AND enabled=1 \
          AND base_url NOT LIKE '%amazonaws.com%' AND base_url NOT LIKE '%bedrock-runtime%' \
          AND base_url NOT LIKE '%aiplatform.googleapis.com%' AND base_url NOT LIKE '%azure.com%' \
-         ORDER BY (CASE WHEN base_url LIKE '%api.anthropic.com%' OR name='anthropic' THEN 0 ELSE 1 END), id LIMIT 1",
-        &[],
-    )
-    .into_iter()
-    .next()
+         AND (owner_user_id IS NULL OR owner_user_id=?) \
+         ORDER BY (CASE WHEN base_url LIKE '%api.anthropic.com%' OR name='anthropic' THEN 0 ELSE 1 END), id",
+        &[&uid],
+    );
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
+    rows.into_iter().find(|p| {
+        if duties.conflict || duties.unknown {
+            return false;
+        }
+        if !duties.is_restricted() {
+            return true;
+        }
+        let prim = p.opt_str("geo").filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| p.opt_str("region").filter(|s| !s.trim().is_empty()).map(|r| crate::core::geo::geo_of_region(r).to_string()));
+        crate::core::geo::satisfies_all(&duties, prim.as_deref(), p.opt_str("geo_also"))
+    })
 }
 
 fn base_of(p: &Row) -> String {
@@ -166,7 +180,8 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
-    let Some(p) = direct_provider() else {
+    let host = crate::proxy::prepare::request_host_of(&rq.headers);
+    let Some(p) = direct_provider_for(Some(&user), Some(&key), &host) else {
         return err_resp("anthropic", 400, "Files-API geht nur bei Anthropic direkt – kein passendes Konto eingerichtet");
     };
     let hdr = crate::proxy::provider_headers(&p);

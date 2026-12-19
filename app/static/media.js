@@ -7,7 +7,8 @@
   const ICONS = JSON.parse((document.getElementById('media-icons') || {}).textContent || '{}');
   const $ = (id) => document.getElementById(id);
   const sel = $('mmodel'), fields = $('mfields'), out = $('mresults'), empty = $('mempty'), price = $('mprice');
-  const LABEL = { image: 'Bild erzeugen', video: 'Video erzeugen', speech: 'Vorlesen', transcription: 'Transkribieren', rerank: 'Sortieren' };
+  const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+  const LABEL = { image: TR('Bild erzeugen', 'Generate image'), video: TR('Video erzeugen', 'Generate video'), speech: TR('Vorlesen', 'Read aloud'), transcription: TR('Transkribieren', 'Transcribe'), rerank: TR('Sortieren', 'Rank') };
   // nie günstiger anzeigen als berechnet → aufrunden
   const fmtUsd = (v) => { if (v == null || isNaN(v)) return '–'; const nd = v >= 0.001 ? 4 : 6; const y = Math.ceil(Math.round(v * 10 ** nd * 1e6) / 1e6) / 10 ** nd; let t = y.toFixed(nd).replace(/0+$/, ''); if ((t.split('.')[1] || '').length < 2) t = y.toFixed(2); return '$' + t; };
 
@@ -39,7 +40,7 @@
     const ms = models();
     for (const m of ms) sel.append(el('option', { value: m.slug, text: m.name, selected: m.slug === D.pre }));
     $('mgo').disabled = !ms.length;
-    if (!ms.length) price.textContent = 'Für diese Art gibt es gerade kein Modell.';
+    if (!ms.length) price.textContent = TR('Für diese Art gibt es gerade kein Modell.', 'No model available for this type right now.');
     renderFields();
   }
 
@@ -48,7 +49,7 @@
     fields.innerHTML = '';
     $('mgolabel').textContent = LABEL[kind];
     if (!m) return;
-    price.textContent = m.price != null ? `ab ${fmtUsd(m.price)} / ${m.unit}` : 'Preis nach Verbrauch (echter Anbieterpreis + Gebühr)';
+    price.textContent = m.price != null ? `${TR('ab', 'from')} ${fmtUsd(m.price)} / ${m.unit}` : TR('Preis nach Verbrauch (echter Anbieterpreis + Gebühr)', 'Pay-per-use price (real provider price + fee)');
     const p = m.params || {};
     if (kind === 'image') {
       const needImg = !!(p.input_references && p.input_references.min > 0);
@@ -104,7 +105,7 @@
   function card(title) {
     empty.hidden = true;
     const meta = el('div', { cls: 'xs mut' });
-    const body = el('div', { cls: 'mbody' }, el('div', { cls: 'mut small', text: 'läuft…' }));
+    const body = el('div', { cls: 'mbody' }, el('div', { cls: 'mut small', text: TR('läuft…', 'running…') }));
     const c = el('div', { cls: 'card mres' }, el('div', { cls: 'row between small' }, el('b', { text: title }), meta), body);
     out.prepend(c);
     return { c, body, meta };
@@ -139,7 +140,7 @@
           else { try { const u = new URL(src); if (u.protocol !== 'https:') src = null; } catch { src = null; } }
           if (!src) continue;
           const img = el('img', { src, alt: b.prompt, loading: 'lazy' });
-          g.append(el('a', { href: src, download: 'bild', title: 'Herunterladen' }, img));
+          g.append(el('a', { href: src, download: 'bild', title: TR('Herunterladen', 'Download') }, img));
         }
         body.append(g);
         meta.textContent = costText(j.usage && j.usage.cost, j.provider);
@@ -151,7 +152,7 @@
         const first = fields.querySelector('[name=first]');
         if (first && first.files[0]) b.frame_images = [{ type: 'image_url', image_url: { url: await fileB64(first.files[0]) }, frame_type: 'first_frame' }];
         let j = await (await jsonPost('videos', b)).json();
-        const st = el('div', { cls: 'small mut', text: 'eingereicht – warte auf den Anbieter…' });
+        const st = el('div', { cls: 'small mut', text: TR('eingereicht – warte auf den Anbieter…', 'submitted – waiting for provider…') });
         body.innerHTML = ''; body.append(st);
         const t0 = Date.now();
         while (!['completed', 'failed', 'cancelled', 'expired'].includes(j.status)) {
@@ -170,7 +171,7 @@
         const r = await jsonPost('speech', b);
         const url = URL.createObjectURL(await r.blob());
         body.innerHTML = '';
-        body.append(el('audio', { controls: true, src: url }), el('a', { cls: 'link small', href: url, download: 'sprache.' + b.response_format, text: 'Herunterladen' }));
+        body.append(el('audio', { controls: true, src: url }), el('a', { cls: 'link small', href: url, download: 'sprache.' + b.response_format, text: TR('Herunterladen', 'Download') }));
         meta.textContent = costText(r.headers.get('x-llmrouter-cost'));
       } else if (kind === 'transcription') {
         const fd = new FormData();

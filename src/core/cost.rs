@@ -105,23 +105,30 @@ pub fn cost_for_r(route: &Route, prompt_tokens: i64, completion_tokens: i64, cac
     cost_breakdown_r(route, prompt_tokens, completion_tokens, cached, cw, cw1h, None, false, None).total
 }
 
-/// Usage-Zeile schreiben (record_usage). `kw` = Spalten → Werte. Ergänzt ts/cost_src/month, Hooks + Cache-Reset.
+/// Usage-Zeile schreiben (record_usage). `kw` = Spalten → Werte. Ergänzt ts/cost_src/month, Hooks.
+/// Der Statistik-Cache wird nur für die geschriebene Route entwertet (10-s-TTL steuert den Rest) –
+/// vorher leerte jede Buchung den Cache aller Routen.
 pub fn record_usage(mut kw: Row) -> i64 {
+    use crate::db::RowExt as _;
     prepare_usage_row(&mut kw);
+    let rid = kw.opt_i64("route_id");
     let (sql, vals) = usage_insert(&kw);
     let refs: Vec<&dyn rusqlite::ToSql> = vals.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
     let id = db::ex(&sql, &refs);
     kw.insert("id".into(), Value::from(id));
-    crate::core::stats::clear_cache();
+    crate::core::stats::invalidate_route(rid);
     crate::ext::on_usage(&Value::Object(kw));
     id
 }
 
 /// INSERT-Statement + Werte für eine vorbereitete usage-Zeile (gemeinsam für `record_usage` und Buchungen in
 /// Transaktionen, z. B. Batch – eine Quelle, damit beide Wege nie auseinanderlaufen).
+/// Schreibt nur tatsächlich vorhandene Schlüssel (sortiert → stabile SQL-Form für `prepare_cached`,
+/// keine `NULL`-Überschreibung von `DEFAULT`-/`NOT NULL`-Spalten und kein `no such column`).
 pub fn usage_insert(kw: &Row) -> (String, Vec<rusqlite::types::Value>) {
-    let cols: Vec<String> = kw.keys().cloned().collect();
-    let vals: Vec<rusqlite::types::Value> = cols.iter().map(|c| to_sql(kw.get(c).unwrap_or(&Value::Null))).collect();
+    let mut cols: Vec<&str> = kw.keys().map(String::as_str).collect();
+    cols.sort_unstable();
+    let vals: Vec<rusqlite::types::Value> = cols.iter().map(|c| to_sql(kw.get(*c).unwrap_or(&Value::Null))).collect();
     let sql = format!("INSERT INTO usage({}) VALUES({})", cols.join(","), vec!["?"; cols.len()].join(","));
     (sql, vals)
 }
@@ -177,8 +184,10 @@ pub fn rv<'a>(route: &'a Row, k: &str) -> Option<&'a Value> {
     route.get(k)
 }
 
-/// OpenRouter-Gebühr in % (0–50), sonst Standard 5,5 (openrouter.fee_pct).
-fn fee_pct(v: Option<f64>) -> f64 {
+/// OpenRouter-Gebühr in % (0–50), sonst Standard 5,5. EINZIGE Definition – `billing_sync` und
+/// `openrouter` nutzen dieselben Regeln über `crate::core::cost::fee_pct` (vorher gab es drei
+/// leicht abweichende Varianten: 0-default in billing_sync, 5,5-default hier und in openrouter).
+pub fn fee_pct(v: Option<f64>) -> f64 {
     match v {
         Some(f) if (0.0..=50.0).contains(&f) => f,
         _ => 5.5,

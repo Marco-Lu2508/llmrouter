@@ -86,7 +86,10 @@ pub struct Peek {
 pub async fn peek(resp: reqwest::Response) -> Peek {
     let mut s: ByteStream = resp.bytes_stream().boxed();
     let mut buf: Vec<Result<Bytes, reqwest::Error>> = Vec::new();
+    // O(n)-Scan: `seen` wächst nur, `scan_from` ist monoton – kein erneutes Parsen aller Bytes je Chunk
+    // (früher O(n²) per from_utf8_lossy + replace auf dem Gesamtpuffer bei jedem Chunk).
     let mut seen: Vec<u8> = Vec::new();
+    let mut scan_from: usize = 0;
     let deadline = std::time::Instant::now() + Duration::from_secs_f64(PEEK_S);
     let mut first: Option<Vec<u8>> = None;
     let mut ended = false;
@@ -109,7 +112,7 @@ pub async fn peek(resp: reqwest::Response) -> Peek {
             Ok(Some(Ok(b))) => {
                 seen.extend_from_slice(&b);
                 buf.push(Ok(b));
-                first = first_data(&seen);
+                first = first_data_from(&seen, &mut scan_from);
                 // R5-9: Puffer deckeln – ohne erstes Event geht es danach normal weiter (nichts wird verworfen).
                 if first.is_none() && seen.len() >= PEEK_MAX_BYTES {
                     break;
@@ -148,10 +151,22 @@ pub async fn peek(resp: reqwest::Response) -> Peek {
 }
 
 /// Erstes `data:`-Event (nicht `[DONE]`) in den bisher gelesenen Bytes (`\r\n` → `\n`, Blöcke durch Leerzeile).
-fn first_data(seen: &[u8]) -> Option<Vec<u8>> {
-    let norm = String::from_utf8_lossy(seen).replace("\r\n", "\n");
+/// `from` ist ein monotoner Scan-Zeiger (Byte-Offset hinter der letzten vollständigen Blockgrenze,
+/// abzüglich eines Überlapp-Fensters für die CRLF-Grenze: jeder Byte wird im Mittel einmal betrachtet.
+fn first_data_from(seen: &[u8], from: &mut usize) -> Option<Vec<u8>> {
+    // Nur den noch nicht gescannten Rest betrachten; 3 Bytes Überlapp sichern Block-/CRLF-Grenzen.
+    let start = (*from).min(seen.len());
+    let window_start = start.saturating_sub(3);
+    let slice = &seen[window_start..];
+    // CRLF-normalisiert im Byte-Raum suchen (kein String-Kopieren des Gesamtpuffers).
+    let text = String::from_utf8_lossy(slice);
+    let norm = text.replace("\r\n", "\n");
     let mut blocks: Vec<&str> = norm.split("\n\n").collect();
     blocks.pop(); // letzter Block ist noch unvollständig
+    // Neuen Zeiger auf den Beginn des (noch unvollständigen) letzten Blocks setzen.
+    let consumed: usize = norm.split("\n\n").count().saturating_sub(1);
+    let joined_len: usize = norm.split("\n\n").take(consumed).map(|b| b.len() + 2).sum();
+    *from = window_start + joined_len;
     for block in blocks {
         let data: Vec<&str> = block.split('\n').filter_map(|l| l.strip_prefix("data:")).map(str::trim_start).collect();
         let joined = data.join("\n");
@@ -161,6 +176,8 @@ fn first_data(seen: &[u8]) -> Option<Vec<u8>> {
     }
     None
 }
+
+// Entfernter Hilfs-Wrapper `first_data` (`first_data_from` direkt genutzt).
 
 /// Upstream-Bytes → (event, data); am Ende der Rest.
 fn sse_events(mut src: ByteStream) -> EvStream {
@@ -366,10 +383,16 @@ pub fn stream_response(src: ByteStream, si: StreamIn) -> Response {
     }
     let mut conv = make_conv(&in_fmt, &route, &slug, &gen_id, want_usage, exclude);
     let pname = route.pname.clone();
-    let mut guard = Guard { bill: Some(bill), meter: meter.clone(), started: false };
+    // Guard VOR async_stream! bauen und als Arc mitnehmen: bricht der Client vor dem
+    // ersten Poll ab (Stream wird nie angefangen), fällt das Arc auf 0 und Drop gibt
+    // Ticket/Live frei – früher enthielt der Generator `guard` und wurde dann nie
+    // konstruiert (async_stream baut den Body erst beim ersten Poll) → Slot-Leck.
+    let guard = Arc::new(Mutex::new(Guard { bill: Some(bill), meter: meter.clone(), started: false }));
+    guard.lock().started = true;
     let gid = gen_id.clone();
+    let guard2 = guard.clone();
     let body_stream = async_stream::stream! {
-        guard.started = true;
+        // `guard2` lebt im Stream-Future; bei Abbruch/Drop vor dem Ende räumt `Guard::drop` auf.
         let mut rec = Recorder::new(uid);
         let mut live = { let g = gid.clone(); move |n: i64| core::live::live_tick(&g, n) };
         let mut status = 200i64;
@@ -414,7 +437,8 @@ pub fn stream_response(src: ByteStream, si: StreamIn) -> Response {
             }
         }
         // Abrechnung erst jetzt – alle Chunks sind schon beim Client
-        if let Some(job) = guard.take(status, errtxt) {
+        let job = guard2.lock().take(status, errtxt);
+        if let Some(job) = job {
             let _ = db::blocking(job).await;
         }
     };
@@ -426,6 +450,9 @@ pub fn stream_response(src: ByteStream, si: StreamIn) -> Response {
         .header("x-generation-id", gen_id.as_str());
     if let Ok(v) = axum::http::HeaderValue::from_bytes(pname.as_bytes()) {
         b = b.header("x-llmrouter-provider", v);
+    }
+    if let Some(g) = crate::core::geo::route_geo(&route) {
+        b = b.header("x-llmrouter-geo", g);
     }
     b.body(Body::from_stream(body_stream)).unwrap_or_default()
 }

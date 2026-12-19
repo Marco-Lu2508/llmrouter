@@ -114,8 +114,19 @@ pub async fn run(
     make: &(dyn Fn(&Row) -> Result<Made, String> + Sync),
 ) -> Result<(Row, Up, f64), Response> {
     let mut last: (u16, String) = (503, format!("Für '{model_slug}' ist gerade kein Provider verfügbar"));
-    for (i, route) in routes.iter().enumerate() {
-        let is_last = i == routes.len() - 1;
+    // Strikter No-Fallback (Key/Nutzer/Provider): nur die erste Route bzw. nur Routen des
+    // besten Anbieters versuchen – nie auf einen fremden Anbieter wechseln.
+    let strict_key = key.opt_i64("no_fallback").unwrap_or(0) != 0 || user.opt_i64("no_fallback").unwrap_or(0) != 0;
+    let strict_provider = routes.first().is_some_and(|r| r.opt_i64("pno_fb").map(|v| v != 0).unwrap_or(false));
+    let strict_n = if strict_key {
+        1
+    } else if strict_provider {
+        routes.iter().take_while(|r| r.i64("provider_id") == routes[0].i64("provider_id")).count().max(1)
+    } else {
+        routes.len()
+    };
+    for (i, route) in routes.iter().take(strict_n).enumerate() {
+        let is_last = i + 1 >= strict_n;
         let req = match make(route) {
             Ok(r) => r,
             Err(e) => {
@@ -156,7 +167,7 @@ pub async fn run(
             } else {
                 last = (r.status, if msg.is_empty() { format!("Provider-Fehler {}", r.status) } else { msg });
             }
-            if (RETRY_STATUS.contains(&r.status) || OR_RETRY.contains(&r.status)) && !is_last {
+            if (RETRY_STATUS.contains(&r.status) || OR_RETRY.contains(&r.status)) && !is_last && i + 1 < strict_n {
                 continue;
             }
             return Err(err(if last.0 < 500 { last.0 } else { 502 }, &last.1));

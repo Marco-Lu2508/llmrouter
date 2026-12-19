@@ -34,13 +34,13 @@ function drawRooms() {
   const q = ($('rsearch').value || '').toLowerCase();
   const list = rooms.filter(r => !q || r.title.toLowerCase().includes(q) || Object.values(r.msgs || {}).flat().some(x => (x.content || '').toLowerCase().includes(q)));
   $('rcount').textContent = rooms.length + ' Chat' + (rooms.length === 1 ? '' : 's');
-  $('rooms').innerHTML = list.map(r => `<div class="room ${r.id === curId ? 'on' : ''}" data-id="${esc(r.id)}" title="${esc(r.title)}"><span class="ell">${esc(r.title)}</span><button class="x" data-del="${esc(r.id)}" aria-label="Löschen">✕</button></div>`).join('') || '<div class="empty small">Keine Chats</div>';
+  $('rooms').innerHTML = list.map(r => `<div class="room ${r.id === curId ? 'on' : ''}" data-id="${esc(r.id)}" title="${esc(r.title)}"><span class="ell">${esc(r.title)}</span><button class="x" data-del="${esc(r.id)}" aria-label="${window.LR_TR ? LR_TR('Löschen', 'Delete') : 'Löschen'}">✕</button></div>`).join('') || `<div class="empty small">${window.LR_TR ? LR_TR('Keine Chats', 'No chats') : 'Keine Chats'}</div>`;
   $('rooms').querySelectorAll('.room').forEach(el => {
     el.onclick = (e) => { if (e.target.dataset.del) { rooms = rooms.filter(r => r.id !== e.target.dataset.del); if (curId === e.target.dataset.del) curId = rooms[0] && rooms[0].id; if (!rooms.length) return newRoom(); save(); draw(); return; } curId = el.dataset.id; save(); draw(); if (innerWidth < 900) $('cw').classList.remove('side-open'); };
-    el.ondblclick = () => { const r = rooms.find(x => x.id === el.dataset.id); const t = prompt('Chat umbenennen', r.title); if (t && t.trim()) { r.title = t.trim().slice(0, 80); save(); } };
+    el.ondblclick = () => { const r = rooms.find(x => x.id === el.dataset.id); const t = prompt(window.LR_TR ? LR_TR('Chat umbenennen', 'Rename chat') : 'Chat umbenennen', r.title); if (t && t.trim()) { r.title = t.trim().slice(0, 80); save(); } };
   });
   const r = cur(); const c = r ? roomCost(r) : 0;
-  $('roomcost').textContent = c ? `Dieser Chat: ${lrFmt.usd(c)}` : '';
+  $('roomcost').textContent = c ? `${window.LR_TR ? LR_TR('Dieser Chat', 'This chat') : 'Dieser Chat'}: ${lrFmt.usd(c)}` : '';
 }
 
 // ---- Markdown (eigener, sicherer Renderer: erst escapen, dann nur bekannte Muster) ----
@@ -65,7 +65,7 @@ function md(src) {
       const buf = []; i++;
       while (i < lines.length && !/^```\s*$/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push(`<div class="codeblk"><div class="codeh"><span>${fence[1] || 'code'}</span><button type="button" class="cbtn" data-copycode>${COPYI} Kopieren</button></div><pre><code>${buf.join('\n')}</code></pre></div>`);
+      out.push(`<div class="codeblk"><div class="codeh"><span>${fence[1] || 'code'}</span><button type="button" class="cbtn" data-copycode>${COPYI} ${window.LR_TR ? LR_TR('Kopieren', 'Copy') : 'Kopieren'}</button></div><pre><code>${buf.join('\n')}</code></pre></div>`);
       continue;
     }
     if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes('-')) {
@@ -97,13 +97,13 @@ function draw() {
   const r = cur(); if (!r) return newRoom();
   $('sys').value = r.system || ''; $('temp').value = r.temperature || ''; $('maxt').value = r.max_tokens || '';
   fillReasoning(r); fillTier(r);
-  $('chips').innerHTML = r.models.map(m => `<span class="mchip">${INFO[m].logo}<a href="/${esc(m)}" class="small" style="font-weight:500" target="_blank">${esc(INFO[m].name)}</a><button aria-label="Entfernen" data-rm="${esc(m)}">✕</button></span>`).join('');
+  $('chips').innerHTML = r.models.map(m => `<span class="mchip">${INFO[m].logo}<a href="/${esc(m)}" class="small" style="font-weight:500" target="_blank">${esc(INFO[m].name)}</a><button aria-label="${window.LR_TR ? LR_TR('Entfernen', 'Remove') : 'Entfernen'}" data-rm="${esc(m)}">✕</button></span>`).join('');
   $('chips').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { r.models = r.models.filter(x => x !== b.dataset.rm); save(); draw(); });
   const empty = !Object.values(r.msgs).some(a => a.length);
   if (empty) {
     $('cols').style.display = 'block';
-    $('cols').innerHTML = `<div class="empty-chat">${r.models.length ? '' : '<p class="mut">Wähle oben ein oder mehrere Modelle – bis zu 4 antworten nebeneinander.</p>'}
-      <h2 class="chat-hello">Womit fangen wir an?</h2>
+    $('cols').innerHTML = `<div class="empty-chat">${r.models.length ? '' : `<p class="mut">${window.LR_TR ? LR_TR('Wähle oben ein oder mehrere Modelle – bis zu 4 antworten nebeneinander.', 'Pick one or more models above — up to 4 answer side by side.') : 'Wähle oben ein oder mehrere Modelle – bis zu 4 antworten nebeneinander.'}</p>`}
+      <h2 class="chat-hello">${window.LR_TR ? LR_TR('Womit fangen wir an?', 'What shall we start with?') : 'Womit fangen wir an?'}</h2>
       <div class="ccards">${CARDS.map(([t, a]) => `<button class="ccard" data-auth="${esc(JSON.stringify(a))}"><b>${t}</b><span class="cdesc">${esc(CARD_DESC[t] || '')}</span><span class="logos">${a.map(x => logoFor(x)).join('')}</span></button>`).join('')}</div>
       <div class="prompts">${PROMPTS.map(([t, s]) => `<button class="prompt" data-p="${esc(s)}"><b>${t}</b><span>${s}</span></button>`).join('')}</div></div>`;
     $('cols').querySelectorAll('.ccard').forEach(b => b.onclick = () => { const a = JSON.parse(b.dataset.auth); const pick = []; for (const au of a) { const m = MODELS.find(x => INFO[x].author === au && !pick.includes(x)); if (m) pick.push(m); } if (pick.length) { r.models = pick.slice(0, 3); save(); draw(); } });
@@ -121,9 +121,10 @@ function fillReasoning(r) {
   const rls = (r.models || []).map(m => INFO[m] && INFO[m].rl).filter(Boolean);
   const lv = new Set(); let off = false, toggle = false, dflt = null;
   for (const x of rls) { (x.levels || []).forEach(l => lv.add(l)); if (x.can_off) off = true; if (x.mode === 'toggle') toggle = true; if (!dflt && x.default) dflt = x.default; }
-  const opts = [['', rls.length ? `Standard${dflt ? ' (' + dflt + ')' : ''}` : 'kein Reasoning']];
-  if (off) opts.push(['none', 'aus']);
-  if (toggle && !lv.size) opts.push(['high', 'an']);
+  const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+  const opts = [['', rls.length ? `${TR('Standard', 'Default')}${dflt ? ' (' + dflt + ')' : ''}` : TR('kein Reasoning', 'no reasoning')]];
+  if (off) opts.push(['none', TR('aus', 'off')]);
+  if (toggle && !lv.size) opts.push(['high', TR('an', 'on')]);
   ORDER.filter(l => lv.has(l)).forEach(l => opts.push([l, l]));
   sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
   sel.disabled = !rls.length;
@@ -131,10 +132,11 @@ function fillReasoning(r) {
 }
 // Service-Tier: nur Tiers, die ALLE gewählten Modelle können (sonst würde ein Modell mit 400 abbrechen)
 function fillTier(r) {
-  const sel = $('tier'); const L = { flex: 'Flex – günstiger', fast: 'Fast – schneller', ultrafast: 'Ultrafast' };
+  const sel = $('tier'); const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+  const L = { flex: TR('Flex – günstiger', 'Flex – cheaper'), fast: TR('Fast – schneller', 'Fast – faster'), ultrafast: 'Ultrafast' };
   const sets = (r.models || []).map(m => new Set((INFO[m] && INFO[m].tiers) || []));
   const common = ['flex', 'fast', 'ultrafast'].filter(t => sets.length && sets.every(s => s.has(t)));
-  sel.innerHTML = [['', 'Standard'], ...common.map(t => [t, L[t]])].map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  sel.innerHTML = [['', TR('Standard', 'Default')], ...common.map(t => [t, L[t]])].map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
   sel.disabled = !common.length;
   sel.value = common.includes(r.tier) ? r.tier : '';
 }
@@ -145,12 +147,13 @@ function metaHtml(mt) {
   return `<span>${esc(mt.prov)}</span>${mt.tier && mt.tier !== 'standard' ? `<span class="pill">${esc(mt.tier)}</span>` : ''}<span>${lrFmt.int(mt.pt)} in · ${lrFmt.int(mt.ct)} out</span>${mt.tps ? `<span>${lrFmt.tps(mt.tps)}</span>` : ''}${mt.ttft != null ? `<span>TTFT ${lrFmt.ms(mt.ttft)}</span>` : ''}${mt.cost != null ? `<span>${lrFmt.usd(+mt.cost)}</span>` : ''}`;
 }
 function msgHtml(x, i, m, last) {
-  const imgs = (x.images || []).map(u => `<img src="${esc(u)}" alt="Bild" class="msgimg">`).join('') + (x.imgcount && !x.images ? `<div class="xs mut">${x.imgcount} Bild${x.imgcount > 1 ? 'er' : ''} (nicht gespeichert)</div>` : '');
-  if (x.role === 'user') return `<div class="msg user" data-i="${i}">${imgs}<div class="mdx">${md(x.content)}</div><div class="macts"><button type="button" data-act="edit" data-i="${i}" title="Bearbeiten" aria-label="Bearbeiten">${EDITI}</button><button type="button" data-act="copy" data-i="${i}" title="Kopieren" aria-label="Kopieren">${COPYI}</button></div></div>`;
-  const think = x.reasoning ? `<details class="think" ${!x.content && x.streaming ? 'open' : ''}><summary>${BRAINI} Denkprozess${x.streaming && !x.content ? ' …' : ''}</summary><div>${esc(x.reasoning)}</div></details>` : '';
+  const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+  const imgs = (x.images || []).map(u => `<img src="${esc(u)}" alt="${TR('Bild', 'Image')}" class="msgimg">`).join('') + (x.imgcount && !x.images ? `<div class="xs mut">${x.imgcount} ${TR('Bild', 'image')}${x.imgcount > 1 ? TR('(nicht gespeichert)', 's (not stored)') : ''}</div>` : '');
+  if (x.role === 'user') return `<div class="msg user" data-i="${i}">${imgs}<div class="mdx">${md(x.content)}</div><div class="macts"><button type="button" data-act="edit" data-i="${i}" title="${TR('Bearbeiten', 'Edit')}" aria-label="${TR('Bearbeiten', 'Edit')}">${EDITI}</button><button type="button" data-act="copy" data-i="${i}" title="${TR('Kopieren', 'Copy')}" aria-label="${TR('Kopieren', 'Copy')}">${COPYI}</button></div></div>`;
+  const think = x.reasoning ? `<details class="think" ${!x.content && x.streaming ? 'open' : ''}><summary>${BRAINI} ${TR('Denkprozess', 'Reasoning')}${x.streaming && !x.content ? ' …' : ''}</summary><div>${esc(x.reasoning)}</div></details>` : '';
   const typing = x.streaming && !x.content && !x.reasoning ? '<span class="typing"><i></i><i></i><i></i></span>' : '';
   return `<div class="msg assistant${x.err ? ' err' : ''}" data-i="${i}">${think}${typing}<div class="mdx">${x.err ? esc(x.content) : md(x.content)}</div>
-    ${x.streaming ? '' : `<div class="macts">${metaHtml(x.meta)}<span class="grow"></span><button type="button" data-act="copy" data-i="${i}" title="Kopieren" aria-label="Antwort kopieren">${COPYI}</button>${last ? `<button type="button" data-act="retry" data-m="${esc(m)}" title="Neu generieren" aria-label="Neu generieren">${RETRYI}</button>` : ''}</div>`}</div>`;
+    ${x.streaming ? '' : `<div class="macts">${metaHtml(x.meta)}<span class="grow"></span><button type="button" data-act="copy" data-i="${i}" title="${TR('Kopieren', 'Copy')}" aria-label="${TR('Antwort kopieren', 'Copy answer')}">${COPYI}</button>${last ? `<button type="button" data-act="retry" data-m="${esc(m)}" title="${TR('Neu generieren', 'Regenerate')}" aria-label="${TR('Neu generieren', 'Regenerate')}">${RETRYI}</button>` : ''}</div>`}</div>`;
 }
 function renderCol(m, force) {
   const col = document.querySelector(`.chatcol[data-m="${CSS.escape(m)}"] [data-msgs]`); if (!col) return;
@@ -163,7 +166,7 @@ function renderCol(m, force) {
 // Aktionen in Nachrichten (Kopieren, Code kopieren, Bearbeiten, Neu generieren)
 $('cols').addEventListener('click', async (e) => {
   const cc = e.target.closest('[data-copycode]');
-  if (cc) { await navigator.clipboard.writeText(cc.closest('.codeblk').querySelector('code').innerText); cc.innerHTML = '✓ Kopiert'; setTimeout(() => { cc.innerHTML = COPYI + ' Kopieren'; }, 1400); return; }
+  if (cc) { await navigator.clipboard.writeText(cc.closest('.codeblk').querySelector('code').innerText); const o = cc.innerHTML; cc.innerHTML = '✓ ' + (window.LR_TR ? LR_TR('Kopiert', 'Copied') : 'Kopiert'); setTimeout(() => { cc.innerHTML = o; }, 1400); return; }
   const b = e.target.closest('[data-act]'); if (!b || busy) return;
   const r = cur(), colm = b.closest('.chatcol').dataset.m, i = +b.dataset.i;
   if (b.dataset.act === 'copy') { await navigator.clipboard.writeText(r.msgs[colm][i].content || ''); b.innerHTML = '✓'; setTimeout(() => { b.innerHTML = COPYI; }, 1200); }
@@ -187,7 +190,7 @@ function drawPicker() {
   const q = $('psearch').value.toLowerCase().split(/\s+/).filter(Boolean), r = cur();
   const list = MODELS.filter(m => q.every(t => (m + ' ' + INFO[m].name).toLowerCase().includes(t))).slice(0, 80);
   pidx = Math.min(pidx, Math.max(0, list.length - 1));
-  $('plist').innerHTML = list.map((m, i) => `<div class="it ${i === pidx ? 'on' : ''} ${r.models.includes(m) ? 'sel' : ''}" data-m="${esc(m)}">${INFO[m].logo}<div class="grow"><div style="font-weight:500">${esc(INFO[m].name)}</div><div class="xs mut mono">${esc(m)}${INFO[m].img ? ' · Bilder' : ''}${INFO[m].rl ? ' · Reasoning' : ''}</div></div><span class="xs mut num">$${+(+INFO[m].pin).toFixed(3)}/$${+(+INFO[m].pout).toFixed(3)}</span>${r.models.includes(m) ? '<span class="pill acc">✓</span>' : ''}</div>`).join('') || '<div class="empty">Nichts gefunden</div>';
+  $('plist').innerHTML = list.map((m, i) => `<div class="it ${i === pidx ? 'on' : ''} ${r.models.includes(m) ? 'sel' : ''}" data-m="${esc(m)}">${INFO[m].logo}<div class="grow"><div style="font-weight:500">${esc(INFO[m].name)}</div><div class="xs mut mono">${esc(m)}${INFO[m].img ? ' · ' + (window.LR_TR ? LR_TR('Bilder', 'Images') : 'Bilder') : ''}${INFO[m].rl ? ' · Reasoning' : ''}</div></div><span class="xs mut num">$${+(+INFO[m].pin).toFixed(3)}/$${+(+INFO[m].pout).toFixed(3)}</span>${r.models.includes(m) ? '<span class="pill acc">✓</span>' : ''}</div>`).join('') || `<div class="empty">${window.LR_TR ? LR_TR('Nichts gefunden', 'Nothing found') : 'Nichts gefunden'}</div>`;
   $('plist').querySelectorAll('.it').forEach(el => el.onclick = () => toggleModel(el.dataset.m));
   const on = $('plist').querySelector('.it.on'); if (on) on.scrollIntoView({ block: 'nearest' });
 }
@@ -204,15 +207,15 @@ document.addEventListener('keydown', (e) => {
 // ---- Bilder anhängen (Datei, Drag & Drop, Einfügen) ----
 let pending = [];
 function drawAttach() {
-  $('attachs').innerHTML = pending.map((u, i) => `<span class="att"><img src="${esc(u)}" alt=""><button type="button" data-ri="${i}" aria-label="Bild entfernen">✕</button></span>`).join('');
+  $('attachs').innerHTML = pending.map((u, i) => `<span class="att"><img src="${esc(u)}" alt=""><button type="button" data-ri="${i}" aria-label="${window.LR_TR ? LR_TR('Bild entfernen', 'Remove image') : 'Bild entfernen'}">✕</button></span>`).join('');
   $('attachs').querySelectorAll('[data-ri]').forEach(b => b.onclick = () => { pending.splice(+b.dataset.ri, 1); drawAttach(); upd(); });
   upd();
 }
 function addFiles(files) {
   for (const f of files) {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) continue;
-    if (pending.length >= MAX_IMG) { hint(`max. ${MAX_IMG} Bilder`); break; }
-    if (f.size > MAX_IMG_BYTES) { hint('Bild zu groß (max. 6 MB)'); continue; }
+    if (f.type !== undefined && !/^image\/(png|jpeg|webp|gif)$/.test(f.type)) continue;
+    if (pending.length >= MAX_IMG) { hint((window.LR_TR ? LR_TR('max.', 'max.') : 'max.') + ` ${MAX_IMG} ` + (window.LR_TR ? LR_TR('Bilder', 'images') : 'Bilder')); break; }
+    if (f.size > MAX_IMG_BYTES) { hint(window.LR_TR ? LR_TR('Bild zu groß (max. 6 MB)', 'Image too large (max. 6 MB)') : 'Bild zu groß (max. 6 MB)'); continue; }
     const rd = new FileReader(); rd.onload = () => { pending.push(rd.result); drawAttach(); }; rd.readAsDataURL(f);
   }
 }
@@ -226,11 +229,12 @@ function hint(t) { $('hint').textContent = t; clearTimeout(hintT); hintT = setTi
 // ---- Senden – an alle gewählten Modelle parallel ----
 const inp = $('inp'), send = $('send');
 function upd() {
+  const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
   const r = cur();
   send.disabled = !busy && ((!inp.value.trim() && !pending.length) || !(r && r.models.length));
-  send.innerHTML = busy ? '■' : SENDICON; send.setAttribute('aria-label', busy ? 'Stoppen' : 'Senden');
+  send.innerHTML = busy ? '■' : SENDICON; send.setAttribute('aria-label', busy ? TR('Stoppen', 'Stop') : TR('Senden', 'Send'));
   const noimg = pending.length && r ? r.models.filter(m => !INFO[m].img) : [];
-  $('hint').textContent = noimg.length ? `⚠ ${noimg.map(m => INFO[m].name).join(', ')} kann keine Bilder` : (r && r.models.length > 1 ? `an ${r.models.length} Modelle` : '');
+  $('hint').textContent = noimg.length ? `${TR('kann keine Bilder', 'cannot handle images')}: ${noimg.map(m => INFO[m].name).join(', ')}` : (r && r.models.length > 1 ? `${TR('an', 'to')} ${r.models.length} ${TR('Modelle', 'models')}` : '');
 }
 inp.addEventListener('input', () => { inp.style.height = 'auto'; inp.style.height = Math.min(240, inp.scrollHeight) + 'px'; upd(); });
 inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('f').requestSubmit(); } });
@@ -271,7 +275,7 @@ async function runOne(r, m) {
   const live = () => document.querySelector(`.chatcol[data-m="${CSS.escape(m)}"] [data-live]`);
   const paint = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; renderCol(m);
     const el = first ? (performance.now() - first) / 1000 : 0, l = live();
-    if (l) l.innerHTML = first ? `<span class="dot live"></span> ${lrFmt.tps(el > .25 ? (chars / 4) / el : null)}` : 'wartet…'; }); };
+    if (l) l.innerHTML = first ? `<span class="dot live"></span> ${lrFmt.tps(el > .25 ? (chars / 4) / el : null)}` : (window.LR_TR ? LR_TR('wartet…', 'waiting…') : 'wartet…'); }); };
   renderCol(m, true);
   try {
     const resp = await fetch('/api/chat', { method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-csrf-token': lrCSRF(), 'x-title': 'Web-Chat' }, body: JSON.stringify(body) });
@@ -295,7 +299,7 @@ async function runOne(r, m) {
     }
     const gen = first ? (performance.now() - first) / 1000 : 0, ct = usage ? usage.completion_tokens : Math.round(chars / 4);
     out.meta = { prov, tier: tier === 'priority' ? 'fast' : tier === 'default' ? null : tier, pt: usage ? usage.prompt_tokens : 0, ct, tps: gen > .1 ? ct / gen : null, ttft: first ? first - t0 : null, cost: usage && usage.cost != null ? usage.cost : null };
-    if (!out.content && !out.reasoning) out.content = '_(leere Antwort)_';
+    if (!out.content && !out.reasoning) out.content = window.LR_TR ? LR_TR('_(leere Antwort)_', '_(empty answer)_') : '_(leere Antwort)_';
   } catch (err) {
     if (err.name === 'AbortError') out.meta = { aborted: true };
     else { out.content = '⚠ ' + err.message; out.err = true; }

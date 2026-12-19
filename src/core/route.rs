@@ -74,6 +74,12 @@ pub struct Route {
     /// Region des Anbieters (`providers.region`) und wirksame Geo (`routes.geo` vor `providers.geo`), core::geo
     pub pregion: Option<String>,
     pub pgeo: Option<String>,
+    /// Zusätzliche Geo-Erfüllungen des Anbieters (`providers.geo_also`, z. B. lokal+EU); beim
+    /// Override `routes.geo` wird sie in `routing.rs` geleert (Routen-Geo ersetzt Anbieter-Geo ganz).
+    pub pgeo_also: Option<String>,
+    /// Strikter No-Fallback des Anbieters (`providers.no_fallback`): nach der ersten Route
+    /// dieses Anbieters kein Wechsel auf einen anderen Anbieter (order_routes kürzt).
+    pub pno_fb: bool,
     // übrige Spalten aus `SELECT r.*` + Join-Feldern (für Proxy/Sync, die sie aus der Route lesen)
     pub api_key_enc: Option<String>,
     pub extra_headers: Option<String>,
@@ -156,6 +162,9 @@ impl Route {
             pzdr: r.opt_i64("pzdr"),
             pregion: r.opt_str("pregion").filter(|s| !s.is_empty()).map(str::to_string),
             pgeo: r.opt_str("pgeo").filter(|s| !s.is_empty()).map(str::to_string),
+            pgeo_also: r.opt_str("pgeo_also").filter(|s| !s.is_empty()).map(str::to_string),
+            pno_fb: r.opt_i64("pno_fb").unwrap_or(0) != 0
+                || r.opt_i64("no_fallback").unwrap_or(0) != 0,
             api_key_enc: r.opt_str("api_key_enc").map(str::to_string),
             extra_headers: r.opt_str("extra_headers").map(str::to_string),
             token_field: r.opt_str("token_field").map(str::to_string),

@@ -20,11 +20,11 @@
   <div class="card stat"><div class="k">Verbrauch</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
   <div class="card stat"><div class="k">{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}</div><div class="v">{{ usage.cache_hit|pct if usage.cache_hit is not none else '--' }}</div></div>
   {% if not org_mode and not internal %}
-  <div class="card stat"><div class="k">Rechnung {{ now_month|month }} bisher</div><div class="v">{{ bills[now_month].total|fee }}</div><div class="small mut">{{ bills[now_month].usd|usd }} = {{ bills[now_month].net|fee }} netto{% if bills[now_month].vat %} + {{ bills[now_month].vat|fee }} MwSt{% endif %}{% if x.monthly_fee %} + {{ x.monthly_fee|fee }} Beitrag{% endif %}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Rechnung', 'Invoice') }} {{ now_month|month }} {{ tr('bisher', 'so far') }}</div><div class="v">{{ bills[now_month].total|fee }}</div><div class="small mut">{{ bills[now_month].usd|usd }} = {{ bills[now_month].net|fee }} {{ tr('netto', 'net') }}{% if bills[now_month].vat %} + {{ bills[now_month].vat|fee }} {{ tr('MwSt', 'VAT') }}{% endif %}{% if x.monthly_fee %} + {{ x.monthly_fee|fee }} {{ tr('Beitrag', 'fee') }}{% endif %}</div></div>
   {% endif %}
 </div>
 
-{% if not org_mode and not internal %}
+{% if personal_billing %}
 <h2>Manuelle Buchung</h2>
 <form method="post" action="/admin/users/{{ x.id }}/adjust" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -66,8 +66,8 @@
     {% else %}
     <div><label for="dept">Abteilung</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>– keine Abteilung –</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     {% endif %}
-    {% if not org_mode %}
-    <div><label for="f">Fester Monatsbeitrag € <span class="mut">(zusätzlich zum Verbrauch, meist 0)</span></label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"></div>
+    {% if personal_billing %}
+    <div><label for="f">{{ tr('Fester Monatsbeitrag €', 'Fixed monthly fee €') }} <span class="mut">({{ tr('zusätzlich zum Verbrauch, meist 0', 'on top of usage, usually 0') }})</span></label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"></div>
     {% endif %}
     <div><label for="t">Token-Limit / Monat (leer = ∞)</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
     <div><label for="cl">Kosten-Limit / Monat (leer = ∞)</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
@@ -88,7 +88,7 @@
   </div>
   <div class="row" style="margin:14px 0">
     <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if x.active }}> {{ tr('Account aktiv', 'Account active') }}</label>
-    {% if not org_mode %}<label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> {{ tr('von Zahlung ausgenommen', 'exempt from billing') }}</label>{% endif %}
+    {% if personal_billing %}<label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> {{ tr('von Zahlung ausgenommen', 'exempt from billing') }}</label>{% endif %}
   </div>
   <button class="btn" type="submit">Speichern</button>
 </form>

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use parking_lot::Mutex;
-use regex::Regex;
 use serde_json::Value;
 
 use crate::core::prices::effective_prices_r;
@@ -59,9 +58,18 @@ pub fn median(xs: &[f64]) -> Option<f64> {
 
 static STATS_CACHE: LazyLock<Mutex<HashMap<i64, (f64, RouteStats)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Cache leeren (nach jedem record_usage, wie `_stats_cache.clear()`).
+/// Cache leeren. Der 10-s-TTL in `route_stats` steuert die Frische – `record_usage` ruft das hier
+/// NICHT mehr komplett auf, sondern nur `invalidate_route` für die geschriebene Route (vorher
+/// entwertete jede Buchung den Cache aller Routen und machte die TTL wirkungslos).
 pub fn clear_cache() {
     STATS_CACHE.lock().clear();
+}
+
+/// Nur den Eintrag einer Route verwerfen (nach einer Buchung auf dieser Route).
+pub fn invalidate_route(route_id: Option<i64>) {
+    if let Some(id) = route_id.filter(|r| *r != 0) {
+        STATS_CACHE.lock().remove(&id);
+    }
 }
 
 /// Throughput, Latenz (TTFT), Uptime, Fehlerserie aus den letzten 24 h echter Requests (10 s gecacht).
@@ -254,9 +262,63 @@ pub fn tok_factor(slug: Option<&str>) -> f64 {
     f
 }
 
-static DATA_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""data:[^"]{400,}""#).expect("regex"));
-static B64_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""(data|file_data|b64_json)"\s*:\s*"[A-Za-z0-9+/=]{400,}""#).expect("regex"));
+// Base64-Felder (Bilder/Dateien): der Inhalt zählt pauschal `img` Tokens statt seiner Länge.
+// Die Grenze (400 Zeichen) entspricht dem bisherigen Regex-Verhalten – kurze Base64-Werte bleiben Text.
+const IMG_INLINE_MIN: usize = 400;
+const IMG_INLINE_KEYS: [&str; 3] = ["data", "file_data", "b64_json"];
+
+fn is_data_url(s: &str) -> bool {
+    s.starts_with("data:") && s.len() > IMG_INLINE_MIN
+}
+
+/// Zeichenzahl des Baums ohne Serialisierung: Strings zählen ihre Zeichen, Bild-/Base64-Felder
+/// (`image_url.url` als data-URL, `data`/`file_data`/`b64_json` mit ≥400 Zeichen) je `img*4`
+/// statt ihrer Base64-Länge; Schlüssel und Strukturzeichen wie in der JSON-Darstellung.
+fn tree_char_len(v: &Value, img_chars: i64) -> i64 {
+    match v {
+        Value::Null => 4,
+        Value::Bool(b) => if *b { 4 } else { 5 },
+        Value::Number(n) => n.to_string().len() as i64,
+        Value::String(s) => {
+            if is_data_url(s) {
+                2 + img_chars
+            } else {
+                2 + s.chars().map(|c| if matches!(c, '"' | '\\' | '\n' | '\r' | '\t') { 2 } else { 1 }).sum::<i64>()
+            }
+        }
+        Value::Array(a) => {
+            let inner: i64 = a.iter().map(|x| tree_char_len(x, img_chars)).sum();
+            2 + inner + (a.len().saturating_sub(1) as i64) * 2
+        }
+        Value::Object(o) => {
+            let mut sum: i64 = 2;
+            let mut first = true;
+            for (k, val) in o {
+                if !first {
+                    sum += 2;
+                }
+                first = false;
+                if IMG_INLINE_KEYS.contains(&k.as_str())
+                    && matches!(val, Value::String(s) if s.len() > IMG_INLINE_MIN)
+                {
+                    sum += 6 + img_chars;
+                } else {
+                    sum += 2 + k.chars().count() as i64 + 2 + tree_char_len(val, img_chars);
+                }
+            }
+            sum
+        }
+    }
+}
+
+/// Enthält der JSON-Baum den Schlüssel `key` (reiner Baum-Lauf, keine Serialisierung).
+fn json_has(v: &Value, key: &str) -> bool {
+    match v {
+        Value::Object(o) => o.contains_key(key) || o.values().any(|x| json_has(x, key)),
+        Value::Array(a) => a.iter().any(|x| json_has(x, key)),
+        _ => false,
+    }
+}
 
 /// Python-Wahrheitswert eines JSON-Werts (None/0/\"\"/[]/{} → false).
 fn truthy(v: &Value) -> bool {
@@ -271,18 +333,17 @@ fn truthy(v: &Value) -> bool {
 }
 
 /// Grobe Token-Schätzung (4 Zeichen ≈ 1 Token). Bilder zählen pauschal `img` Tokens statt ihrer Base64-Länge.
+/// Reiner Baum-Lauf ohne Serialisierung/Regex (vorher wurde der ganze Wert zu einem String gemacht).
 pub fn tok_estimate(obj: &Value, img: i64) -> i64 {
     if !truthy(obj) {
         return 0;
     }
-    let s = match obj {
-        Value::String(s) => s.clone(),
-        other => crate::pyjson::dumps(other),
+    let img_chars = (img * 4).max(0);
+    let chars = match obj {
+        Value::String(s) => s.chars().count() as i64,
+        other => tree_char_len(other, img_chars),
     };
-    let placeholder = "x".repeat((img * 4).max(0) as usize);
-    let s = DATA_URL.replace_all(&s, format!("\"{placeholder}\"").as_str()).into_owned();
-    let s = B64_FIELD.replace_all(&s, format!("\"x\":\"{placeholder}\"").as_str()).into_owned();
-    (s.chars().count() as i64 / 4).max(1)
+    (chars / 4).max(1)
 }
 
 /// Token-Profil für die Routenwahl. Ohne body: typischer Request des Modells.
@@ -340,11 +401,6 @@ pub fn request_profile(slug: Option<&str>, body: Option<&Value>, endpoint: &str,
     }
     let cc = json_has(&serde_json::json!([head, msgs]), "cache_control");
     Profile { prompt: pt, prefix: prefix.max(0), out, cc, rate, rate_src: src, raw }
-}
-
-/// Enthält der JSON-Baum den Schlüssel `key` (wie der Python-Test auf den Text `"cache_control"`).
-fn json_has(v: &Value, key: &str) -> bool {
-    serde_json::to_string(v).map(|s| s.contains(&format!("\"{key}\""))).unwrap_or(false)
 }
 
 /// Erwartete Kosten in $ für ein Profil bei Route r (Zeittarif, Aktion, Tier, Langkontext, Batch).

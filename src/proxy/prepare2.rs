@@ -100,9 +100,11 @@ pub(super) fn finish(i: PrepIn) -> Result<Prepared, Rsp> {
             c
         };
     }
-    // `_lr_host` (Geo-Host) nur intern – nie zum Anbieter schicken.
+    // `_lr_*` (Geo-Host, Geo-Wunsch, No-Fallback) nur intern – nie zum Anbieter schicken.
     if let Some(o) = body.as_object_mut() {
         o.remove("_lr_host");
+        o.remove("_lr_geo_wish");
+        o.remove("_lr_no_fallback");
     }
     // M1: parallele Requests pro Nutzer begrenzen + Budget reservieren, damit Limits nicht überzogen werden.
     // H1: gegen die TEUERSTE Kandidaten-Route reservieren (Fallback darf die Schätzung nicht sprengen).

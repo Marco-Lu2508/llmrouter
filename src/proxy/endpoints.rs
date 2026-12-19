@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 
 use super::handle::{MAX_BODY, authenticate, handle, parse_body};
-use super::models::models_bytes;
+use super::models::models_bytes_key;
 use super::upstream::route_headers;
 use super::util::{Rq, Rsp, err, json_response, raw_key, truthy};
 use crate::core;
@@ -95,7 +95,8 @@ async fn models_resp(rq: Rq, default: &'static [&'static str]) -> Response {
         Ok(None) => (None, None),
         Err(e) => return e,
     };
-    let mut body = models_bytes(&rq, user.as_ref(), default).await;
+    // P2-9: Key-Pflicht filtert die Liste (Cache-Schlüssel enthält die Key-ID).
+    let mut body = models_bytes_key(&rq, user.as_ref(), key.as_ref(), default).await;
     // Key mit Modell-Freigabe: nur diese Modelle listen (Nutzer-Liste ist gecacht, Key-Filter danach)
     if let Some(allow) = key.as_ref().and_then(key_models)
         && let Ok(mut v) = serde_json::from_slice::<Value>(&body)

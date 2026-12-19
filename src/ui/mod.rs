@@ -143,8 +143,15 @@ pub fn render_v(req: &ReqInfo, tpl: &str, user: Option<&Row>, sess: Option<&Sess
     set(&mut ctx, "is_en", Value::from(lang == "en"));
     set(&mut ctx, "request", json_value(request));
     set(&mut ctx, "me", user.map(|u| globals::from_row(u.clone())).unwrap_or(Value::from(())));
-    set(&mut ctx, "org_mode", Value::from(crate::ext::org::org_mode_enabled()));
+    let org_mode = crate::ext::org::org_mode_enabled();
+    set(&mut ctx, "org_mode", Value::from(org_mode));
     set(&mut ctx, "strict_cost_privacy", Value::from(crate::ext::org::strict_cost_privacy()));
+    // Einheitliche Abrechnungs-Prädikate für alle Templates:
+    // personal_billing = private Rechnungen/Gebühren/MwSt sind erlaubt (weder Org- noch Kostenstellen-Modus).
+    // costs_visible = einzelne Nutzerkosten dürfen in Admin-Listen gezeigt werden (nicht im strikten Org-Datenschutz).
+    set(&mut ctx, "personal_billing", Value::from(!org_mode && crate::core::billing_mode() != "internal"));
+    set(&mut ctx, "costs_visible", Value::from(!crate::ext::org::strict_cost_privacy()));
+    set(&mut ctx, "query_string", Value::from(req.raw_query.clone()));
     set(&mut ctx, "org_nav", Value::from(user.is_some_and(crate::ext::org::has_scope)));
     set(&mut ctx, "csrf", Value::from(sess.map(|s| s.csrf.clone()).unwrap_or_default()));
     set(&mut ctx, "msg", req.query_param("msg").map(Value::from).unwrap_or(Value::from(())));

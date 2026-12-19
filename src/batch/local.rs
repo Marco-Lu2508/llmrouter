@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::book::convert_and_cost;
-use super::common::{batch_host, effective_geo, now, oid, route_geo_ok, upstream_body_hdrs, upstream_err_text, with_headers};
+use super::common::{batch_host, batch_no_fallback, effective_geo, now, oid, route_geo_ok, upstream_body_hdrs, upstream_err_text, with_headers};
 use crate::core::Route;
 use crate::core::models::resolve_model;
 use crate::core::order::{OrderOpts, order_routes};
@@ -74,7 +74,12 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
     let Some((model, _)) = resolve_model(&slug) else {
         return finish_err(it, json!({"type": "api_error", "message": "kein Provider erreichbar"}));
     };
-    let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None };
+    // Strikter No-Fallback (Batch/Key/Nutzer): nur die gespeicherte Route – order_routes kürzt,
+    // zusätzlich unten hart (allow_fallbacks:false des Anbieters bzw. providers.no_fallback).
+    let strict_fb = batch_no_fallback(b)
+        || k.opt_i64("no_fallback").unwrap_or(0) != 0
+        || u.opt_i64("no_fallback").unwrap_or(0) != 0;
+    let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None, no_fallback: strict_fb };
     let ptype = if endpoint == "embeddings" { Some("openai") } else { None };
     let (eff_geo, eff_conflict) = effective_geo(Some(u), Some(k), &batch_host(b));
     let (geo_rs, _why) = crate::proxy::prepare::geo_filter(routes_for(model.i64("id"), ptype, Some(u)), eff_geo, eff_conflict, None);
@@ -87,6 +92,23 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
             ba != "off" && tiers::factors(r, "standard", None).is_some() && route_geo_ok(b, r)
         })
         .collect();
+    // Hart kürzen: strikt → nur die gespeicherte/erste Route; Anbieter mit no_fallback → nur seine Routen.
+    let routes: Vec<Route> = if strict_fb {
+        // Gespeicherte Route des Items zuerst, dann Schluss (kein Wechsel).
+        let saved = it.i64("route_id");
+        let mut top: Vec<Route> = routes.into_iter().filter(|r| r.route_id == saved).collect();
+        if top.is_empty() {
+            Vec::new()
+        } else {
+            top.truncate(1);
+            top
+        }
+    } else if routes.first().is_some_and(|r| r.pno_fb) {
+        let pid = routes[0].provider_id;
+        routes.into_iter().filter(|r| r.provider_id == pid).collect()
+    } else {
+        routes
+    };
     let mut last = json!({"type": "api_error", "message": "kein Provider erreichbar"});
     for route in routes {
         let Some((url, mut payload, extra_hdrs)) = upstream_body_hdrs(&api, &endpoint, it, &route) else { continue };

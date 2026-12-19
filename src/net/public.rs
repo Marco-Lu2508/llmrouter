@@ -145,7 +145,17 @@ impl reqwest::dns::Resolve for GuardResolver {
 
 /// Öffentlicher Client: eigener DNS-Guard, keine Redirects (werden manuell geprüft), kein Proxy aus
 /// der Umgebung (sonst liefe der Abruf über einen Proxy am DNS-Guard vorbei).
+/// Der Client wird einmal gebaut und wiederverwendet (`OnceLock`): Connection-Pool und DNS-Guard
+/// bleiben identisch, nur der Aufbau (TLS-Config) wird gespart.
 pub fn client() -> reqwest::Client {
+    if cfg!(debug_assertions) && std::env::var("LR_FETCH_CA").is_ok_and(|v| !v.trim().is_empty()) {
+        return build_client();
+    }
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(build_client).clone()
+}
+
+fn build_client() -> reqwest::Client {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(900))

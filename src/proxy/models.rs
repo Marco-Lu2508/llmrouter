@@ -348,10 +348,20 @@ pub fn models_payload(rq: &Rq, user: Option<&Row>, default: &[&str]) -> Value {
     models_payload_for(rq, user, default, "")
 }
 
+/// Wie die Liste, zusätzlich mit Key (P2-9): die Key-Pflicht filtert providers/regions wie der Einzelabruf.
+pub fn models_payload_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, default: &[&str]) -> Value {
+    models_payload_for_key(rq, user, key, default, "")
+}
+
 /// Wie `models_payload`, mit explizitem Host (für Discovery/Settings ohne Rq).
 pub fn models_payload_for(rq: &Rq, user: Option<&Row>, default: &[&str], host: &str) -> Value {
+    models_payload_for_key(rq, user, None, default, host)
+}
+
+/// Wie `models_payload_for`, mit Key-Pflicht (P2-9). Öffentliche Aufrufer ohne Key bleiben unverändert.
+pub fn models_payload_for_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, default: &[&str], host: &str) -> Value {
     let host = if host.is_empty() { super::prepare::request_host_of(&rq.headers) } else { crate::core::geo::host_only(host) };
-    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(user, None, None, &host);
+    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(user, key, None, &host);
     let permitted = core::models::permitted_filter(user);
     // wie OpenRouter: ohne Filter nur Text-/Chatmodelle; Embeddings unter /embeddings/models bzw. ?output_modalities=embeddings
     let mut want: HashSet<String> =
@@ -545,10 +555,16 @@ pub async fn get_model(Path(params): Path<Vec<String>>, req: Request) -> Respons
 
 /// Mit Cache: gleicher Nutzer + gleiche Query + gleicher Fingerprint → vorserialisierte Bytes.
 pub async fn models_bytes(rq: &Rq, user: Option<&Row>, default: &'static [&'static str]) -> Arc<Vec<u8>> {
+    models_bytes_key(rq, user, None, default).await
+}
+
+/// Wie `models_bytes`, mit Key (P2-9): Key-Pflicht gehört in Cache-Schlüssel + Payload.
+pub async fn models_bytes_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, default: &'static [&'static str]) -> Arc<Vec<u8>> {
     let uid = user.map(|u| u.i64("id")).unwrap_or(0);
+    let kid = key.map(|k| k.i64("id")).unwrap_or(0);
     let host = super::prepare::request_host_of(&rq.headers);
     let ck = format!(
-        "{uid}|{}|{}|{}|{}",
+        "{uid}|{kid}|{}|{}|{}|{}",
         default.join(","),
         rq.qp("output_modalities").unwrap_or(""),
         !rq.header("anthropic-version").is_empty(),
@@ -556,6 +572,7 @@ pub async fn models_bytes(rq: &Rq, user: Option<&Row>, default: &'static [&'stat
     );
     let rq2 = rq.clone();
     let user2 = user.cloned();
+    let key2 = key.cloned();
     db::blocking(move || {
         let fp = fingerprint();
         let now = core::now_ts();
@@ -565,7 +582,7 @@ pub async fn models_bytes(rq: &Rq, user: Option<&Row>, default: &'static [&'stat
         {
             return e.body.clone();
         }
-        let v = models_payload(&rq2, user2.as_ref(), default);
+        let v = models_payload_key(&rq2, user2.as_ref(), key2.as_ref(), default);
         let body = Arc::new(serde_json::to_vec(&v).unwrap_or_default());
         if CACHE.len() > 2000 {
             CACHE.clear();

@@ -181,7 +181,8 @@ pub async fn check_input(
     }
 
     if cfg.moderation == "block" && !tx.is_empty() {
-        match moderate(st, &tx, user).await {
+        let guard_host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("").to_string();
+        match moderate_geo(st, &tx, user, key, &guard_host).await {
             Err(ex) => {
                 log(user, key, "moderation", "error", &ex.0.chars().take(120).collect::<String>());
                 return (
@@ -209,20 +210,40 @@ pub async fn check_input(
 /// Aktivierter OpenAI-Provider für /moderations. Admin-Wahl vor Auto-Erkennung über die Base-URL.
 /// Private Provider (owner_user_id) nur für ihren Besitzer.
 pub fn moderation_provider(user: Option<&Row>) -> Option<Row> {
+    moderation_provider_geo(user, None, "")
+}
+
+/// Wie `moderation_provider`, mit Datenresidenz (P1-3): der Moderations-Provider muss die
+/// Pflicht von Nutzer/Key erfüllen – sonst kein Provider (fail-closed, Text geht nie über die Grenze).
+pub fn moderation_provider_geo(user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Row> {
     let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
     let base = "SELECT * FROM providers WHERE type='openai' AND enabled=1 AND via_id IS NULL AND api_key_enc IS NOT NULL \
                 AND (owner_user_id IS NULL OR owner_user_id=?)";
     let want = db::get_setting("gw_moderation_provider");
     let want = want.trim();
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
+    let geo_ok = |p: &Row| -> bool {
+        if duties.conflict || duties.unknown {
+            return false;
+        }
+        if !duties.is_restricted() {
+            return true;
+        }
+        let prim = p.opt_str("geo").filter(|s| !s.trim().is_empty()).map(str::to_string)
+            .or_else(|| p.opt_str("region").filter(|s| !s.trim().is_empty()).map(|r| crate::core::geo::geo_of_region(r).to_string()));
+        crate::core::geo::satisfies_all(&duties, prim.as_deref().or(p.opt_str("geo")), p.opt_str("geo_also"))
+            || crate::core::geo::satisfies_all(&duties, p.opt_str("geo"), p.opt_str("geo_also"))
+    };
     if !want.is_empty()
         && let Some(p) = db::q1(&format!("{base} AND name=?"), &[&uid, &want])
         && is_openai_base(p.str("base_url"))
+        && geo_ok(&p)
     {
         return Some(p);
     }
     db::q(&format!("{base} ORDER BY owner_user_id IS NOT NULL, id"), &[&uid])
         .into_iter()
-        .find(|p| is_openai_base(p.str("base_url")))
+        .find(|p| is_openai_base(p.str("base_url")) && geo_ok(p))
 }
 
 /// OpenAI begrenzt Einträge je Request: Texte in Stücke zu 20.000 Zeichen teilen, höchstens 32 Stück.
@@ -260,7 +281,12 @@ fn net_name(e: &reqwest::Error) -> &'static str {
 
 /// Moderation über den OpenAI-Provider. Fehler → `ModerationError` mit Python-Meldungstext.
 pub async fn moderate(st: &AppState, tx: &[String], user: Option<&Row>) -> Result<ModResult, ModerationError> {
-    let Some(p) = moderation_provider(user) else {
+    moderate_geo(st, tx, user, None, "").await
+}
+
+/// Wie `moderate`, mit Key/Host-Datenresidenz (P1-3, fail-closed).
+pub async fn moderate_geo(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str) -> Result<ModResult, ModerationError> {
+    let Some(p) = moderation_provider_geo(user, key, host) else {
         return Err(ModerationError("kein OpenAI-Provider eingerichtet".into()));
     };
     let url = format!("{}/moderations", p.str("base_url").trim_end_matches('/'));
