@@ -5,9 +5,9 @@
 {% block body %}
 <div class="sticky-sub" aria-hidden="true"><div class="in">
   {{ alogo(m.author, 20, True) }}<span class="fg2 ell grow">{{ m.name or m.slug }}</span>
-  <a class="btn" href="/compare?m={{ m.slug }}">{{ icon('columns') }} Vergleichen</a>
-  <a class="btn" href="#api">{{ icon('terminal') }} API</a>
-  <a class="btn pri" href="/chat?models={{ m.slug }}">{{ icon('flask') }} Modell testen</a>
+  <a class="btn" href="/compare?m={{ m.slug }}" tabindex="-1">{{ icon('columns') }} {{ tr('Vergleichen', 'Compare') }}</a>
+  <a class="btn" href="#api" tabindex="-1">{{ icon('terminal') }} API</a>
+  <a class="btn pri" href="/chat?models={{ m.slug }}" tabindex="-1">{{ icon('flask') }} {{ tr('Modell testen', 'Try model') }}</a>
 </div></div>
 <main id="main" class="page">
   {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}

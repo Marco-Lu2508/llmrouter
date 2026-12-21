@@ -2,7 +2,8 @@
 {% block atitle %}Organisation{% endblock %}
 {% block admincontent %}
 <script src="{{ asset('ext/org.js') }}" defer></script>
-<p class="mut" style="margin-top:-8px">Abteilungen, Rollen und Gruppen-Zuordnungen. Kostenansichten mit Geltungsbereich stehen unter <a class="link" href="/org">Organisation</a>.</p>
+<p class="mut" style="margin-top:-8px">{{ tr('Abteilungen, Rollen und Gruppen-Zuordnungen.', 'Departments, roles and group mappings.') }}
+{% if org_nav %}{{ tr('Kostenansichten mit Geltungsbereich stehen unter', 'Scoped spend views live under') }} <a class="link" href="/org">{{ tr('Organisation', 'Organization') }}</a>.{% else %}{{ tr('Die Kostenansicht unter „Organisation“ erscheint, sobald der Organisationsmodus aktiv ist (erste Abteilung oder erster Identity-Provider angelegt).', 'The spend view under “Organization” appears once organization mode is active (first department or identity provider created).') }}{% endif %}</p>
 
 <h2 style="margin-top:32px">Einstellungen</h2>
 <form method="post" action="/admin/org/settings" class="card pad">

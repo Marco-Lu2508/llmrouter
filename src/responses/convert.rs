@@ -1,7 +1,7 @@
 //! Port von app/responses.py: Usage-Formate und Chat ↔ Responses (Requests/Antworten, Upstream spricht nur Responses).
 use serde_json::{Map, Value, json};
 
-use super::{new_id, pyint0 as gi};
+use super::{RESP_MIN_OUTPUT, new_id, pyint0 as gi};
 use crate::proxy::util::truthy;
 use crate::translate::util::{now_secs, text_of};
 
@@ -118,7 +118,8 @@ pub fn chat_to_responses(p: &Value) -> Value {
     out.insert("store".into(), json!(false));
     let mt = if truthy(p.get("max_completion_tokens")) { p.get("max_completion_tokens") } else { p.get("max_tokens") };
     if truthy(mt) {
-        out.insert("max_output_tokens".into(), json!(gi(mt)));
+        // Responses-API lehnt Werte < 16 mit 400 ab (Chat Completions erlaubt 1) → auf das Minimum anheben
+        out.insert("max_output_tokens".into(), json!(gi(mt).max(RESP_MIN_OUTPUT)));
     }
     for k in ["temperature", "top_p", "parallel_tool_calls", "stream", "service_tier", "user"] {
         if let Some(v) = p.get(k).filter(|v| !v.is_null()) {

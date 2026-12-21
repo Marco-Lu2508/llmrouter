@@ -124,6 +124,60 @@ async fn test_admin_pages_render() {
     assert!(text(&c, &app, "/admin/providers").await.contains("Guthaben leer:"));
 }
 
+/// Keine toten Links im Admin: jede interne Ziel-URL der Admin-Seiten antwortet (kein 404/500). Deaktivierte
+/// Modelle haben keine öffentliche Seite, und `/org` gibt es erst mit Organisationsmodus.
+#[tokio::test]
+async fn test_admin_links_never_point_to_404() {
+    let _g = fix::serial().await;
+    let app = TestApp::spawn().await;
+    reset_db();
+    let up = upstream().await;
+    ensure_users(&app).await;
+    let (kumpel, _bonus, gx) = fill(&up.base);
+    db::ex("UPDATE models SET enabled=0 WHERE slug='anthropic/claude-sonnet-4.5'", &[]);
+    db::set_setting("org_mode", "0");
+    let c = login(&app, ADMIN).await;
+
+    let models = text(&c, &app, "/admin/models").await;
+    assert!(models.contains("href=\"/openai/gpt-x\""), "aktives Modell verlinkt seine öffentliche Seite");
+    assert!(!models.contains("href=\"/anthropic/claude-sonnet-4.5\""), "deaktiviertes Modell: kein Link auf eine 404-Seite");
+    let org = text(&c, &app, "/admin/org").await;
+    assert!(!org.contains("href=\"/org\""), "ohne Organisationsmodus kein Link auf /org");
+
+    let pages = [
+        "/admin".to_string(), "/admin/users".to_string(), format!("/admin/users/{kumpel}"), "/admin/payments".to_string(),
+        "/admin/providers".to_string(), "/admin/models".to_string(), format!("/admin/models/{gx}"), "/admin/logs".to_string(),
+        "/admin/settings".to_string(), "/admin/org".to_string(),
+    ];
+    let href = regex::Regex::new(r##"href="(/[^"#?]*)"##).unwrap();
+    let skip = ["/logout", "/lang/", "/static/", ".csv", "/v1/", "/api/"];
+    let mut links = std::collections::BTreeSet::new();
+    for p in &pages {
+        let html = text(&c, &app, p).await;
+        for cap in href.captures_iter(&html) {
+            let l = cap[1].to_string();
+            if !skip.iter().any(|s| l.contains(s)) {
+                links.insert((l, p.clone()));
+            }
+        }
+    }
+    assert!(links.len() > 20, "Linkliste zu klein: {}", links.len());
+    let mut dead = Vec::new();
+    for (l, from) in &links {
+        let r = c.get(app.url(l)).send().await.expect("GET");
+        if matches!(st(&r), 404 | 500) {
+            dead.push(format!("{} {l} (von {from})", st(&r)));
+        }
+    }
+    assert!(dead.is_empty(), "tote Links: {dead:?}");
+
+    // mit Organisationsmodus erscheint der Link – und die Seite existiert
+    db::set_setting("org_mode", "1");
+    assert!(text(&c, &app, "/admin/org").await.contains("href=\"/org\""), "Organisationsmodus: Link auf /org");
+    assert_eq!(st(&c.get(app.url("/org")).send().await.unwrap()), 200);
+    db::set_setting("org_mode", "");
+}
+
 #[tokio::test]
 async fn test_admin_payments_and_users_filled() {
     let _g = fix::serial().await;

@@ -217,7 +217,7 @@ pre code{font-size:inherit;background:none;border:0;padding:0}
 .prose .hx-kv{width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
 .prose .hx-kv td{padding:4px 0;vertical-align:middle}
 .prose .hx-kv td:first-child{width:70px;color:var(--mut);padding-right:8px;white-space:nowrap}
-.prose .hx-kv code{font-size:11.5px;white-space:nowrap}
+.prose .hx-kv code{font-size:11.5px;overflow-wrap:anywhere}
 
 /* ---- Logos --------------------------------------------------------------------------------------------------- */
 .alogo{border-radius:7px}

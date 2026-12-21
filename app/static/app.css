@@ -169,6 +169,7 @@ tr.subhead td{font-size:12.5px;color:var(--mut);background:var(--muted)}
 .sticky-sub{position:fixed;left:0;right:0;top:56px;z-index:30;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);transform:translateY(-8px);opacity:0;pointer-events:none;transition:.18s;height:48px}
 .sticky-sub.show{transform:none;opacity:1;pointer-events:auto}
 .sticky-sub .in{max-width:1280px;margin:0 auto;padding:0 32px;height:100%;display:flex;align-items:center;gap:10px}
+@media(max-width:640px){.sticky-sub .in{padding:0 12px;gap:8px}.sticky-sub .btn:not(.pri){display:none}.sticky-sub .ell{min-width:0}}
 section.msec{scroll-margin-top:120px;margin-bottom:44px}
 .prow-name{display:flex;align-items:center;gap:10px}
 .upbars{display:inline-flex;gap:2px;align-items:flex-end;vertical-align:middle;margin-right:6px}.upbars i{width:3px;height:12px;border-radius:1px;background:#22c55e}.upbars i.no{background:var(--line)}.upbars i.mid{background:#f59e0b}.upbars i.low{background:#dc2626}

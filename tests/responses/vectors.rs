@@ -211,12 +211,12 @@ fn test_responses_converters_roundtrip() {
     let p = json!({"model": "m", "messages": [{"role": "system", "content": "S"}, {"role": "user", "content": [{"type": "text", "text": "A"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,xx"}}]},
         {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "c1", "content": "R"}], "max_completion_tokens": 10, "reasoning_effort": "low",
+        {"role": "tool", "tool_call_id": "c1", "content": "R"}], "max_completion_tokens": 40, "reasoning_effort": "low",
         "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}});
     let r = rs::chat_to_responses(&p);
     assert_eq!(r["input"][1]["content"][1], json!({"type": "input_image", "image_url": "data:image/png;base64,xx"}));
     assert!(r["input"][2]["type"] == "function_call" && r["input"][3]["type"] == "function_call_output");
-    assert!(r["max_output_tokens"] == 10 && r["reasoning"] == json!({"effort": "low"}) && r["text"]["format"]["type"] == "json_schema");
+    assert!(r["max_output_tokens"] == 40 && r["reasoning"] == json!({"effort": "low"}) && r["text"]["format"]["type"] == "json_schema");
     let inp: Vec<Value> = r["input"].as_array().map(|a| a[1..].to_vec()).unwrap_or_default();
     let back = rs::responses_to_chat_request(&json!({"model": "m", "instructions": "S", "input": inp, "max_output_tokens": 10,
         "text": r["text"], "reasoning": {"effort": "low"}}))
@@ -225,4 +225,15 @@ fn test_responses_converters_roundtrip() {
     assert_eq!(back["messages"][2]["tool_calls"][0]["id"], "c1");
     assert!(back["response_format"]["type"] == "json_schema" && back["reasoning_effort"] == "low");
     assert!(rs::responses_to_chat_request(&json!({"model": "m", "input": "x", "previous_response_id": "r"})).is_err());
+}
+
+/// Die Responses-API nimmt `max_output_tokens` erst ab 16 an (Chat Completions schon ab 1): beim Umsetzen und im
+/// nativen Durchreichen anheben statt den Request mit 400 scheitern zu lassen. (Vektoren 9, 10, 93 bewusst angepasst.)
+#[test]
+fn responses_max_output_tokens_minimum() {
+    let msg = json!([{"role": "user", "content": "ping"}]);
+    assert_eq!(rs::chat_to_responses(&json!({"model": "m", "messages": msg, "max_tokens": 1}))["max_output_tokens"], 16);
+    assert_eq!(rs::chat_to_responses(&json!({"model": "m", "messages": msg, "max_completion_tokens": 300}))["max_output_tokens"], 300);
+    assert!(rs::chat_to_responses(&json!({"model": "m", "messages": msg})).get("max_output_tokens").is_none());
+    assert_eq!(rs::RESP_MIN_OUTPUT, 16);
 }

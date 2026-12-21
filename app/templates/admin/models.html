@@ -18,7 +18,7 @@
   <td><a class="link" href="/admin/models/{{ m.id }}"><b>{{ m.name or m.slug }}</b></a><div class="small mut mono">{{ m.slug }}</div></td>
   <td class="small">{% if m.provs %}{{ m.provs }}{% else %}<span class="pill bad">keine Route</span>{% endif %}</td>
   <td>{% if m.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
-  <td class="num"><a class="btn sm" href="/{{ m.slug }}">Ansehen</a></td>
+  <td class="num">{% if m.enabled %}<a class="btn sm" href="/{{ m.slug }}">{{ tr('Ansehen', 'View') }}</a>{% endif %}</td>
 </tr>
 {% else %}<tr><td colspan="5" class="mut">Noch keine Modelle. <a class="link" href="/admin/providers">Provider anlegen und Modelle holen →</a></td></tr>{% endfor %}
 </tbody></table></div>

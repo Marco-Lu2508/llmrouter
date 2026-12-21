@@ -279,7 +279,7 @@
      }
     ],
     "store": false,
-    "max_output_tokens": 10,
+    "max_output_tokens": 16,
     "text": {
      "format": {
       "type": "json_schema",
@@ -386,7 +386,7 @@
      }
     ],
     "store": false,
-    "max_output_tokens": 5,
+    "max_output_tokens": 16,
     "temperature": 0.2,
     "top_p": 1,
     "parallel_tool_calls": false,
@@ -9441,7 +9441,7 @@
    "out": {
     "model": "gpt-5",
     "input": "x",
-    "max_output_tokens": 10,
+    "max_output_tokens": 16,
     "store": false
    }
   },

@@ -373,6 +373,28 @@ async fn test_chat_layout_contract() {
     }
 }
 
+/// Layout-Verträge außerhalb des Chats: Doku-Tabellen brechen lange Befehle um (sonst wird die ganze Seite breiter
+/// als das Fenster), und die Sticky-Leiste der Modellseite ist versteckt nicht fokussierbar und passt mobil in die Breite.
+#[tokio::test]
+async fn test_docs_and_model_sticky_layout_contract() {
+    let _g = fix::serial().await;
+    let (app, _sc) = world().await;
+    mkuser("layout2@example.org", "user");
+    let c = client_for(&app, "layout2@example.org").await;
+    let refine = text(&c, &app, "/static/refine.css").await;
+    let app_css = text(&c, &app, "/static/app.css").await;
+    let kv = refine.split(".prose .hx-kv code{").nth(1).and_then(|s| s.split('}').next()).expect(".prose .hx-kv code-Regel");
+    assert!(!kv.contains("nowrap"), "Code in Doku-Tabellen muss umbrechen dürfen: {kv}");
+    assert!(kv.contains("overflow-wrap:anywhere"), "lange Tokens ohne Leerzeichen umbrechen: {kv}");
+    let mob = app_css.split("@media(max-width:640px){.sticky-sub").nth(1).and_then(|s| s.split("}}").next()).expect("mobile Sticky-Regel");
+    assert!(mob.contains(".sticky-sub .btn:not(.pri){display:none}"), "mobil nur der Hauptknopf: {mob}");
+    let html = text(&c, &app, "/anthropic/claude-sonnet-4.5").await;
+    let bar = html.split("<div class=\"sticky-sub\"").nth(1).and_then(|s| s.split("</div></div>").next()).expect("Sticky-Leiste");
+    assert!(bar.contains("aria-hidden=\"true\""), "Leiste ist eine versteckte Kopie der Kopfzeilen-Knöpfe");
+    let links = bar.matches("<a ").count();
+    assert!(links >= 3 && bar.matches("tabindex=\"-1\"").count() == links, "versteckte Links nicht per Tab erreichbar: {bar}");
+}
+
 /// Web-Chat: Picker nur mit Chat-Modellen (keine Embedding-/Bildmodelle), Bild-Flag je Modell, Modellnamen sicher
 /// im Script-JSON; /api/chat ohne Sitzung → 401-JSON statt Login-Redirect; /api/chat/generation liefert Kosten nur
 /// für eigene Antworten (fremde → 404, ungültige ID → 400, ohne Sitzung → 401).

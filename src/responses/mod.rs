@@ -42,6 +42,8 @@ pub const INCLUDE_OK: &[&str] = &[
 pub const CLIENT_TOOLS: &[&str] = &["function", "custom", "namespace", "local_shell", "shell", "apply_patch", "clock", "video_read"];
 /// Ohne Übersetzung in Chat-Funktionen.
 pub const NATIVE_ONLY_TOOLS: &[&str] = &["custom", "local_shell", "shell", "apply_patch", "clock", "video_read"];
+/// Kleinstes `max_output_tokens`, das die Responses-API annimmt (darunter 400 `The number must be >= 16`).
+pub const RESP_MIN_OUTPUT: i64 = 16;
 pub const NS_SEP: &str = "__";
 pub const RESPONSES_ONLY_HINTS: &[&str] = &["only supported in v1/responses", "not a chat model", "use the v1/responses endpoint"];
 

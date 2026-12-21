@@ -4,7 +4,7 @@
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
-use super::{CLIENT_TOOLS, INCLUDE_OK, RESP_FIELDS, is_azure, pyint0};
+use super::{CLIENT_TOOLS, INCLUDE_OK, RESP_FIELDS, RESP_MIN_OUTPUT, is_azure, pyint0};
 use crate::core::cost::{Breakdown, cost_breakdown_r};
 use crate::core::Route;
 use crate::db::self;
@@ -630,6 +630,8 @@ pub fn native_payload(b: &Value, route: &Route, tier: Option<&str>) -> Value {
     let want = pyint0(p.get("max_output_tokens"));
     if want <= 0 || want > mo {
         p.insert("max_output_tokens".into(), json!(mo));
+    } else if want < RESP_MIN_OUTPUT {
+        p.insert("max_output_tokens".into(), json!(RESP_MIN_OUTPUT)); // sonst 400 vom Anbieter
     }
     if let Some(Value::Object(r0)) = p.get("reasoning").cloned() {
         let mut r: Map<String, Value> = r0.into_iter().filter(|(k, _)| k == "effort" || k == "summary" || k == "context" || k == "experimental").collect();
