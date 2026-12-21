@@ -345,6 +345,34 @@ async fn test_chat_playground_dept_budget_gate() {
     llmrouter::ext::org::budget::invalidate();
 }
 
+/// Layout-Vertrag des Web-Chats: Strukturelemente nutzen eigene Klassen statt generischer Komponenten
+/// (refine.css `.bar` ist ein 8-px-Fortschrittsbalken mit overflow:hidden, `.empty` ein Leerzustand mit Padding),
+/// und die eingeklappte Seitenleiste legt die Chatfläche über die volle Breite (eine Spalte statt `0 1fr`).
+#[tokio::test]
+async fn test_chat_layout_contract() {
+    let _g = fix::serial().await;
+    let (app, _sc) = world().await;
+    mkuser("layout@example.org", "user");
+    let c = client_for(&app, "layout@example.org").await;
+    let html = text(&c, &app, "/chat").await;
+    assert!(html.contains("class=\"cbar\""), "Composer-Leiste mit eigener Klasse");
+    assert!(!html.contains("class=\"bar\""), "generische .bar (Fortschrittsbalken) darf nicht im Chat landen");
+    let app_css = text(&c, &app, "/static/app.css").await;
+    let refine = text(&c, &app, "/static/refine.css").await;
+    let js = text(&c, &app, "/static/chat.js").await;
+    assert!(js.contains("'chatcols cempty'") && !js.contains("'chatcols empty'"), "Leerzustand mit eigener Klasse");
+    let rule = app_css.split(".chatwrap.collapsed{").nth(1).and_then(|s| s.split('}').next()).expect("collapsed-Regel");
+    let cols = rule.split("grid-template-columns:").nth(1).map(|s| s.split(';').next().unwrap_or("").trim()).expect("Spalten");
+    assert!(!cols.contains(' '), "eingeklappt genau eine Spalte, sonst rutscht der Chat in die 0-px-Spalte: {cols}");
+    // Die generischen Regeln existieren weiter – genau deshalb darf der Chat diese Namen nicht für Struktur nutzen
+    assert!(refine.contains("\n.bar{") && app_css.contains("\n.empty{"), "Annahme zu den generischen Komponenten");
+    for generic in ["bar", "empty"] {
+        for pat in [format!("class=\"{generic}\""), format!("class=\"{generic} "), format!(" {generic}\"")] {
+            assert!(!html.contains(&pat), "Chat-Markup nutzt generische Klasse .{generic}: {pat}");
+        }
+    }
+}
+
 /// Web-Chat: Picker nur mit Chat-Modellen (keine Embedding-/Bildmodelle), Bild-Flag je Modell, Modellnamen sicher
 /// im Script-JSON; /api/chat ohne Sitzung → 401-JSON statt Login-Redirect; /api/chat/generation liefert Kosten nur
 /// für eigene Antworten (fremde → 404, ungültige ID → 400, ohne Sitzung → 401).

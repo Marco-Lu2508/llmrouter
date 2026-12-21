@@ -40,7 +40,7 @@
         <div class="attachs" id="attachs"></div>
         <label class="sr" for="inp">{{ tr('Nachricht', 'Message') }}</label>
         <textarea id="inp" rows="1" placeholder="{{ tr('Frag irgendwas… (Bilder per Drag & Drop oder Einfügen)', 'Ask anything… (drop or paste images)') }}" data-ph-short="{{ tr('Frag irgendwas…', 'Ask anything…') }}"></textarea>
-        <div class="bar">
+        <div class="cbar">
           <label class="btn ghost icon sm" title="{{ tr('Bild anhängen', 'Attach image') }}">{{ icon('image','s14') }}<span class="sr">{{ tr('Bild anhängen', 'Attach image') }}</span><input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label>
           <span class="xs mut chint" id="hint" aria-live="polite"></span>
           <button class="sendbtn" id="send" type="submit" aria-label="{{ tr('Senden', 'Send') }}" disabled>{{ icon('send','s18') }}</button>

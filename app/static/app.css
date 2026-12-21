@@ -211,7 +211,7 @@ code{font-size:12.5px;background:var(--muted);border:1px solid var(--line);paddi
 
 /* Chat */
 .chatwrap{display:grid;grid-template-columns:260px minmax(0,1fr);height:calc(100vh - 56px)}
-.chatwrap.collapsed{grid-template-columns:0 minmax(0,1fr)}.chatwrap.collapsed .chatside{display:none}
+.chatwrap.collapsed{grid-template-columns:minmax(0,1fr)}.chatwrap.collapsed .chatside{display:none}
 @media(max-width:900px){.chatwrap{grid-template-columns:1fr}.chatside{display:none}}
 .chatside{border-right:1px solid var(--line);background:var(--muted);padding:14px 9px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
 .chatside .rooms{overflow-y:auto;flex:1;margin-top:4px}
@@ -240,7 +240,7 @@ code{font-size:12.5px;background:var(--muted);border:1px solid var(--line);paddi
 .composer-wrap{padding:10px 20px 14px}
 .composer{max-width:1024px;margin:0 auto;border:1px solid var(--line);border-radius:18px;background:var(--card);padding:12px 12px 10px 16px;box-shadow:0 1px 2px rgba(3,8,10,.04)}
 .composer textarea{border:0;padding:0;min-height:26px;max-height:240px;resize:none;box-shadow:none!important;background:none}
-.composer .bar{display:flex;align-items:center;gap:6px;margin-top:6px}
+.composer .cbar{display:flex;align-items:center;gap:6px;margin-top:6px;min-height:36px}
 .sendbtn{width:36px;height:36px;border-radius:99px;border:0;background:var(--acc);color:#fff;display:grid;place-items:center;cursor:pointer;margin-left:auto}.sendbtn:disabled{background:var(--line);color:var(--mut);cursor:not-allowed}
 .disclaimer{text-align:center;font-size:11.5px;color:var(--mut);margin-top:8px}
 .empty-chat{display:grid;place-items:center;align-content:center;gap:28px;padding:40px 20px;min-height:100%}
@@ -298,7 +298,7 @@ code{font-size:12.5px;background:var(--muted);border:1px solid var(--line);paddi
 }
 
 /* Chat v3: Umbenennen, Rückgängig, Einstellungs-Punkt, Bearbeiten, Fehler, Picker */
-.chatcols.empty{display:block}
+.chatcols.cempty{display:block}
 .chatside .room .rt{min-width:0;flex:1}
 .chatside .room .dot.live{flex-shrink:0}
 .chatside .room .rbtns{margin-left:auto;display:flex;gap:2px;flex-shrink:0}

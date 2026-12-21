@@ -481,7 +481,7 @@ function drawCols() {
   const prev = new Map([...cols.querySelectorAll('.chatcol')].map((c) => [c.dataset.m, { top: c.scrollTop, bottom: c.scrollHeight - c.scrollTop - c.clientHeight < 60 }]));
   const same = drawnRoom === r.id; drawnRoom = r.id;
   if (roomEmpty(r)) {
-    cols.className = 'chatcols empty'; cols.innerHTML = emptyHtml(r);
+    cols.className = 'chatcols cempty'; cols.innerHTML = emptyHtml(r);
     return;
   }
   cols.className = 'chatcols' + (r.models.length === 1 ? ' one' : '');
