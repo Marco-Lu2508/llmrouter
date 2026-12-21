@@ -262,7 +262,8 @@ async fn test_empty_openrouter_hides_routes_and_comes_back() {
     *FD.lock() = (30.0, 8.003);
     funds::tick(&client).await;
     assert_eq!(funds_row(orp).opt_i64("funds_ok"), Some(1));
-    let ev: Vec<String> = db::q("SELECT action FROM audit WHERE action LIKE 'funds_%' ORDER BY id DESC LIMIT 2", &[])
+    // Nur die Ereignisse DIESES Anbieters: parallel laufende Tests schreiben eigene funds_*-Einträge ins Audit
+    let ev: Vec<String> = db::q("SELECT action FROM audit WHERE action LIKE 'funds_%' AND detail LIKE ? ORDER BY id DESC LIMIT 2", &[&"%\"fd-or\"%"])
         .iter()
         .map(|r| r.str("action").to_string())
         .collect();

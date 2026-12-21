@@ -345,6 +345,83 @@ async fn test_chat_playground_dept_budget_gate() {
     llmrouter::ext::org::budget::invalidate();
 }
 
+/// Web-Chat: Picker nur mit Chat-Modellen (keine Embedding-/Bildmodelle), Bild-Flag je Modell, Modellnamen sicher
+/// im Script-JSON; /api/chat ohne Sitzung → 401-JSON statt Login-Redirect; /api/chat/generation liefert Kosten nur
+/// für eigene Antworten (fremde → 404, ungültige ID → 400, ohne Sitzung → 401).
+#[tokio::test]
+async fn test_chat_page_models_and_generation() {
+    let _g = fix::serial().await;
+    let (app, sc) = world().await;
+    let uid = mkuser("kumpel@example.org", "user");
+    let other = mkuser("chef@example.org", "admin");
+    let pix = fix::model("acme/pixel-gen", "Pixel Gen", "acme");
+    db::ex("UPDATE models SET output_modalities='image' WHERE id=?", &[&pix]);
+    let evil = fix::model("acme/evil-name", "Evil </script><img src=x onerror=alert(1)>", "acme");
+    let rp = fix::route(pix, sc.oa, "pixel-gen", 1.0, 1.0);
+    let re = fix::route(evil, sc.oa, "evil-name", 1.0, 1.0);
+    llmrouter::pages::invalidate();
+    let c = client_for(&app, "kumpel@example.org").await;
+    let html = text(&c, &app, "/chat").await;
+    assert!(!html.contains("</script><img"), "Modellname muss im Script-JSON escaped sein");
+    let raw = html.split("id=\"chat-data\">").nth(1).and_then(|s| s.split("</script>").next()).expect("chat-data");
+    let cd: Value = serde_json::from_str(raw).expect("chat-data ist JSON");
+    let models = cd["models"].as_array().expect("models");
+    let slugs: Vec<&str> = models.iter().filter_map(|m| m["slug"].as_str()).collect();
+    assert!(slugs.contains(&"openai/gpt-x") && slugs.contains(&"anthropic/claude-sonnet-4.5"), "{slugs:?}");
+    assert!(!slugs.contains(&"openai/text-embedding-3-small") && !slugs.contains(&"acme/pixel-gen"), "nur Chat-Modelle: {slugs:?}");
+    let by = |s: &str| models.iter().find(|m| m["slug"] == s).cloned().unwrap_or(Value::Null);
+    assert_eq!(by("anthropic/claude-sonnet-4.5")["img"], true, "Bild-Eingabe laut Modalitäten");
+    assert_eq!(by("openai/gpt-x")["img"], false);
+    assert_eq!(by("acme/evil-name")["name"], "Evil </script><img src=x onerror=alert(1)>");
+    assert_eq!(cd["uid"], uid);
+    // /api/chat ohne Sitzung: JSON-Fehler statt Redirect auf /login
+    let anon = app.new_client(false);
+    let r = anon.post(app.url("/api/chat")).json(&json!({"model": "openai/gpt-x", "messages": []})).send().await.unwrap();
+    assert_eq!(st(&r), 401);
+    let j: Value = r.json().await.unwrap_or_default();
+    assert!(j["error"]["message"].as_str().unwrap_or("").contains("angemeldet"), "{j}");
+    // Bildnachricht über /api/chat: Bild-Teil kommt beim bildfähigen Upstream an, Abrechnung auf dem Playground-Key
+    let t = csrf(&text(&c, &app, "/settings/keys").await);
+    let n0 = fix::SEEN.lock().len();
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let r = c.post(app.url("/api/chat")).header("x-csrf-token", &t)
+        .json(&json!({"model": "anthropic/claude-sonnet-4.5", "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Was ist das?"}, {"type": "image_url", "image_url": {"url": png}}]}]}))
+        .send().await.unwrap();
+    assert_eq!(st(&r), 200, "{}", r.text().await.unwrap_or_default());
+    {
+        let seen = fix::SEEN.lock();
+        assert!(seen.len() > n0, "Upstream-Call erwartet");
+        let body = seen.last().map(|s| s.body.to_string()).unwrap_or_default();
+        assert!(body.contains("iVBORw0KGgo") && body.contains("Was ist das?"), "Bild + Text upstream: {body:.300}");
+    }
+    let pk = db::q1("SELECT id FROM api_keys WHERE user_id=? AND name='Playground'", &[&uid]).expect("Playground-Key").i64("id");
+    assert!(db::q1("SELECT count(*) n FROM usage WHERE key_id=? AND model='anthropic/claude-sonnet-4.5'", &[&pk]).unwrap().i64("n") >= 1);
+    // Generation: eigene Zeile → Kosten + Anbieter-Label; fremde/ungültige/anonyme → Fehler
+    let ins = |u: i64, gid: &str, cost: f64| {
+        db::ex(
+            "INSERT INTO usage(ts,month,user_id,model,provider,prompt_tokens,completion_tokens,cost,status,gen_id,ttft_ms,tps) VALUES(?,?,?,'openai/gpt-x','openai',12,34,?,200,?,250,80.0)",
+            &[&fix::now(), &llmrouter::core::month_of(None), &u, &cost, &gid],
+        )
+    };
+    let own = ins(uid, "gen-chat-own-1", 0.0123);
+    let foreign = ins(other, "gen-chat-foreign-1", 9.0);
+    let r = c.get(app.url("/api/chat/generation?id=gen-chat-own-1")).send().await.unwrap();
+    assert_eq!(st(&r), 200);
+    let g: Value = r.json().await.unwrap();
+    assert_eq!(g["cost"], 0.0123);
+    assert_eq!(g["provider"], "OpenAI");
+    assert_eq!((g["prompt_tokens"].as_i64(), g["completion_tokens"].as_i64()), (Some(12), Some(34)));
+    assert_eq!(st(&c.get(app.url("/api/chat/generation?id=gen-chat-foreign-1")).send().await.unwrap()), 404, "fremde Generation");
+    assert_eq!(st(&c.get(app.url("/api/chat/generation?id=bad%20id%3B")).send().await.unwrap()), 400);
+    assert_eq!(st(&c.get(app.url("/api/chat/generation")).send().await.unwrap()), 400);
+    assert_eq!(st(&anon.get(app.url("/api/chat/generation?id=gen-chat-own-1")).send().await.unwrap()), 401);
+    db::ex("DELETE FROM usage WHERE id IN (?,?)", &[&own, &foreign]);
+    db::ex("DELETE FROM routes WHERE id IN (?,?)", &[&rp, &re]);
+    db::ex("DELETE FROM models WHERE id IN (?,?)", &[&pix, &evil]);
+    llmrouter::pages::invalidate();
+}
+
 #[tokio::test]
 async fn test_home_board_and_account_panel() {
     let _g = fix::serial().await;

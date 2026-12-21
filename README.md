@@ -107,8 +107,11 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   stacked cost/call charts over `24h` / `7d` / `30d`), a **Model Square** card grid with
   1-click slug copy, `/1M` ↔ `/1K` pricing toggle, and uptime bars, plus filtered **Usage Logs**
   with live KPI summaries, cache indicators, and CSV export.
-- **Chat, playground, and media:** chat and media playground in the browser; images, video,
-  speech (TTS/STT), embeddings, and reranking through the same endpoints as OpenRouter.
+- **Chat, playground, and media:** multi-model chat in the browser (up to four models side by side,
+  Markdown with code copy, collapsible reasoning, edit and regenerate, image attachments, reasoning
+  and service-tier controls, per-chat cost, Markdown export; chats stay in the browser's local
+  storage), plus a media playground for images, video, speech (TTS/STT), embeddings, and reranking
+  through the same endpoints as OpenRouter.
 - **Model catalog and rankings:** all enabled models with prices, context, benchmarks
   (Intelligence Index), and throughput; machine-readable via `GET /api/v1/models`.
 - **Presets and auto-router:** model + fallbacks + provider preferences under one name

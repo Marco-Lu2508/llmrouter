@@ -200,6 +200,7 @@ pub fn router() -> Router<AppState> {
     r = r.route("/settings/password", post(settings::settings_password));
     r = r.route("/chat", get(chat::chat_page));
     r = r.route("/api/chat", post(chat::chat_api));
+    r = r.route("/api/chat/generation", get(chat::chat_generation));
     r = r.route("/playground", get(chat::media_playground));
     r = r.route("/api/media/{what}", post(chat::media_playground_api));
     r = r.route("/api/media/videos/{vid}", get(chat::media_playground_video));

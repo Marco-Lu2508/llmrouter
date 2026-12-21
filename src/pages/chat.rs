@@ -69,6 +69,58 @@ pub fn min_head(rs: &[Route]) -> (Option<f64>, String) {
     best.unwrap_or((None, String::new()))
 }
 
+/// Reasoning-Steuerung eines Modells für den Chat, vereinigt über ALLE für den Nutzer erreichbaren Routen: der Router
+/// setzt je Route auf die nächstmögliche Stufe (`reasoning::clamp`), angeboten wird also, was irgendeine Route kann.
+/// Standard und „standardmäßig aus“ kommen von der günstigsten Route (die nimmt der Router zuerst).
+/// Routen ohne steuerbares Reasoning (weder Stufen noch Abschalten noch Schalter) zählen nicht → `None`.
+pub fn chat_reasoning(rs: &[Route]) -> Option<J> {
+    let steer = |v: &J| {
+        v.get("levels").and_then(J::as_array).is_some_and(|a| !a.is_empty())
+            || v.get("can_off").and_then(J::as_bool).unwrap_or(false)
+            || v.get("mode").and_then(J::as_str) == Some("toggle")
+    };
+    let mut by_price: Vec<&Route> = rs.iter().collect();
+    by_price.sort_by(|a, b| core::routing::route_price(a).partial_cmp(&core::routing::route_price(b)).unwrap_or(std::cmp::Ordering::Equal));
+    let all: Vec<J> = by_price.iter().filter_map(|r| reasoning::levels(Some(r))).filter(steer).collect();
+    let first = all.first()?;
+    let has = |v: &J, l: &str| v.get("levels").and_then(J::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(l)));
+    let levels: Vec<&str> = reasoning::tables::ORDER.iter().copied().filter(|l| *l != "none" && all.iter().any(|v| has(v, l))).collect();
+    let can_off = all.iter().any(|v| v.get("can_off").and_then(J::as_bool).unwrap_or(false));
+    let mode = if levels.is_empty() { "toggle" } else { "effort" };
+    let mut out = json!({"mode": mode, "levels": levels, "can_off": can_off,
+                         "default": first.get("default").cloned().unwrap_or(J::Null), "always": !can_off});
+    if first.get("default_off").and_then(J::as_bool).unwrap_or(false) {
+        out["default_off"] = json!(true);
+    }
+    Some(out)
+}
+
+/// Modelle für den Chat: nur Text-Chat-Modelle (keine Bild-/Video-/Audio-/Rerank-/Embedding-Modelle – die können
+/// keine Chat-Completions), meistgenutzte zuerst. Je Modell: Reasoning-Stufen, Service-Tiers (∩ Freigabe), Bilder.
+pub fn chat_models(cat: &super::catalog::Catalog, u: &Row) -> Vec<J> {
+    let mut rows: Vec<&Row> = cat.rows.iter().filter(|r| r.str("kind") == "chat").collect();
+    let tk = |r: &Row| r.get("tokens7").and_then(J::as_f64).unwrap_or(0.0);
+    rows.sort_by(|a, b| {
+        tk(b).partial_cmp(&tk(a)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.str("name").to_lowercase().cmp(&b.str("name").to_lowercase()))
+    });
+    let allowed_t = core::models::allowed_tiers_for(Some(u));
+    rows.iter()
+        .map(|r| {
+            let id = r.get("id").and_then(J::as_i64).unwrap_or(0);
+            let rs = cat.routes.get(&id).cloned().unwrap_or_default();
+            let tv: Vec<&str> = tiers::TIERS
+                .iter()
+                .copied()
+                .filter(|t| *t != "standard" && allowed_t.contains(*t) && rs.iter().any(|x| tiers::factors(x, t, None).is_some()))
+                .collect();
+            let mods: Vec<&str> = r.get("modalities").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect()).unwrap_or_default();
+            json!({"slug": r.get("slug"), "name": r.get("name"), "author": r.get("author"), "logo": alogo_html(Some(r.str("author")), 18, false),
+                   "pin": r.get("price_in"), "pout": r.get("price_out"), "ctx": r.get("ctx").and_then(J::as_f64).filter(|x| *x != 0.0).map(|x| x as i64).unwrap_or(0),
+                   "rl": chat_reasoning(&rs), "img": mods.contains(&"image"), "tiers": tv})
+        })
+        .collect()
+}
+
 /// GET /chat
 pub async fn chat_page(req: ReqInfo) -> Response {
     let (u, s) = match need_user(&req, false, None) {
@@ -77,39 +129,17 @@ pub async fn chat_page(req: ReqInfo) -> Response {
     };
     let host = crate::proxy::prepare::request_host_of(&req.headers);
     let cat = cache::catalog_for_host(Some(&u), &host);
-    let emb: std::collections::HashSet<String> =
-        db::q("SELECT slug FROM models WHERE output_modalities='embeddings'", &[]).iter().map(|r| r.str("slug").to_string()).collect();
-    let mut rows: Vec<&Row> = cat.rows.iter().filter(|r| !emb.contains(r.str("slug"))).collect();
-    let tk = |r: &Row| r.get("tokens7").and_then(J::as_f64).unwrap_or(0.0);
-    rows.sort_by(|a, b| {
-        tk(b).partial_cmp(&tk(a)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.str("name").to_lowercase().cmp(&b.str("name").to_lowercase()))
-    });
     let (ok, why) = core::access_state(&u);
     let q = |k: &str| req.query_param(k).unwrap_or("").to_string();
     let models_q = q("models");
     let pre_src = if models_q.is_empty() { q("model") } else { models_q };
-    let pre: Vec<&str> = pre_src.split(',').filter(|x| !x.is_empty()).collect();
-    let allowed_t = core::models::allowed_tiers_for(Some(&u));
-    let chat_models: Vec<J> = rows
-        .iter()
-        .map(|r| {
-            let id = r.get("id").and_then(J::as_i64).unwrap_or(0);
-            let rs = cat.routes.get(&id).cloned().unwrap_or_default();
-            let lv = rs.first().and_then(|r0| reasoning::levels(Some(r0)));
-            let tv: Vec<&str> = tiers::TIERS.iter().copied().filter(|t| rs.iter().any(|x| tiers::factors(x, t, None).is_some())).collect();
-            let mods: Vec<&str> = r.get("modalities").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect()).unwrap_or_default();
-            json!({"slug": r.get("slug"), "name": r.get("name"), "author": r.get("author"), "logo": alogo_html(Some(r.str("author")), 18, false),
-                   "pin": r.get("price_in"), "pout": r.get("price_out"), "ctx": r.get("ctx").and_then(J::as_f64).filter(|x| *x != 0.0).map(|x| x as i64).unwrap_or(0),
-                   "rl": lv, "img": mods.contains(&"image"), "tools": r.get("tools"),
-                   "tiers": tv.into_iter().filter(|t| allowed_t.contains(*t)).collect::<Vec<_>>()})
-        })
-        .collect();
+    let pre: Vec<&str> = pre_src.split(',').map(str::trim).filter(|x| !x.is_empty()).take(4).collect();
     let mut c: BTreeMap<String, Value> = BTreeMap::new();
-    c.insert("rows".into(), json_value(J::Array(rows.iter().map(|r| J::Object((*r).clone())).collect())));
     c.insert("pre".into(), json_value(json!(pre)));
     c.insert("ok".into(), Value::from(ok));
     c.insert("why".into(), Value::from(why));
-    c.insert("chat_models".into(), json_value(J::Array(chat_models)));
+    c.insert("uid".into(), Value::from(u.i64("id")));
+    c.insert("chat_models".into(), json_value(J::Array(chat_models(&cat, &u))));
     ui::render_v(&req, "chat.html", Some(&u), Some(&s), 200, c)
 }
 
@@ -134,29 +164,57 @@ fn pg_key(u: &Row) -> Option<Row> {
 }
 
 /// POST /api/chat – Playground: Session statt API-Key; derselbe Proxy (Freigabe, Limits, Messung).
+/// Fehler immer als JSON (401 statt Login-Redirect, 403 bei CSRF/IP) – der Chat zeigt sie direkt an.
 pub async fn chat_api(State(st): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
-    let (u, _s) = match need_user(&info, false, None) {
-        Ok(x) => x,
+    let (k, u) = match pg_auth(&info) {
+        Ok(a) => a,
         Err(e) => return e,
     };
-    let Some(k) = pg_key(&u) else {
-        return proxy::err("openai", 500, "Playground-Key fehlt", None).into_response();
-    };
-    // feat-security: IP-Allowlist direkt (hier ist die Client-IP aus ReqInfo bekannt, ohne Layer-Kontext).
-    if let Some(deny) = crate::ext::security_ext::ip_deny(&k, &crate::ui::client_ip(&info)) {
-        return deny;
-    }
-    // R8-6: auch der Playground läuft über die zentrale Key-Prüfung (Team-/Org-Sperren inklusive)
-    if let Err(d) = core::gate::gate(&k, &u, core::gate::Use::Playground, None, false) {
-        return proxy::err("openai", d.status, &d.why, Some(d.kind)).into_response();
-    }
     let raw = match axum::body::to_bytes(body, proxy::MAX_BODY).await {
         Ok(b) => b,
         Err(_) => return proxy::err("openai", 413, &format!("Request zu groß (max. {} MB)", proxy::MAX_BODY / 1_000_000), None).into_response(),
     };
     proxy::handle(&st, &rq_of(&info), "openai", "chat", Some((k, u)), None, Some(&raw), None).await.into_response()
+}
+
+/// GET /api/chat/generation?id=gen-… – Kosten und Messwerte einer eigenen Antwort (Session statt API-Key).
+/// Beim Streaming nimmt der Router die Kosten aus dem Usage-Chunk (abgerechnet wird erst nach dem Stream-Ende),
+/// der Chat holt sie danach hier ab. Wartet bis ~3 s auf die Abrechnungszeile; nur Zeilen des eigenen Nutzers,
+/// auch abgebrochene (499) – die kosten ebenfalls.
+pub async fn chat_generation(req: ReqInfo) -> Response {
+    let Some((u, _s)) = current(&req) else {
+        return proxy::err("openai", 401, "Nicht angemeldet – bitte neu anmelden", None).into_response();
+    };
+    let id = req.query_param("id").unwrap_or("").trim().to_string();
+    if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return proxy::err("openai", 400, "Ungültige Generation-ID", None).into_response();
+    }
+    let uid = u.i64("id");
+    let mut row = None;
+    for i in 0..20 {
+        row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);
+        if row.is_some() || i == 19 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    let Some(r) = row else {
+        return proxy::err("openai", 404, "Generation nicht gefunden", None).into_response();
+    };
+    let g = |k: &str| r.get(k).cloned().unwrap_or(J::Null);
+    let pname = r.str("provider").to_string();
+    let label = db::q1("SELECT label FROM providers WHERE name=?", &[&pname])
+        .and_then(|p| p.opt_str("label").filter(|l| !l.trim().is_empty()).map(str::to_string))
+        .unwrap_or_else(|| pname.clone());
+    super::json_resp(
+        200,
+        &json!({"id": g("gen_id"), "model": g("model"), "provider": label, "provider_name": pname, "status": g("status"),
+                "cost": g("cost"), "service_tier": g("service_tier"), "prompt_tokens": g("prompt_tokens"),
+                "completion_tokens": g("completion_tokens"), "reasoning_tokens": g("reasoning_tokens"), "cached_tokens": g("cached_tokens"),
+                "ttft_ms": g("ttft_ms"), "gen_ms": g("gen_ms"), "tps": g("tps"), "finish_reason": g("finish_reason")}),
+    )
 }
 
 /// GET /playground
@@ -217,10 +275,11 @@ pub async fn media_playground(req: ReqInfo) -> Response {
     ui::render_v(&req, "media.html", Some(&u), Some(&s), 200, c)
 }
 
-/// Session + CSRF-Header (POST) statt API-Key; danach dieselben Prüfungen wie die API (`_pg_auth`).
+/// Session + CSRF-Header (POST) statt API-Key; danach dieselben Prüfungen wie die API (`_pg_auth`):
+/// IP-Allowlist des Playground-Keys und zentrale Key-Prüfung – für Chat und Medien-Playground gleich.
 fn pg_auth(req: &ReqInfo) -> Result<(Row, Row), Response> {
     let Some((u, s)) = current(req) else {
-        return Err(proxy::err("openai", 401, "Nicht eingeloggt", None).into_response());
+        return Err(proxy::err("openai", 401, "Nicht angemeldet – bitte neu anmelden", None).into_response());
     };
     if req.method != axum::http::Method::GET && !compare_digest(req.header("x-csrf-token").unwrap_or("").as_bytes(), s.csrf.as_bytes()) {
         return Err(proxy::err("openai", 403, "CSRF-Token ungültig – Seite neu laden", None).into_response());
@@ -228,6 +287,10 @@ fn pg_auth(req: &ReqInfo) -> Result<(Row, Row), Response> {
     let Some(k) = pg_key(&u) else {
         return Err(proxy::err("openai", 500, "Playground-Key fehlt", None).into_response());
     };
+    // feat-security: IP-Allowlist direkt (hier ist die Client-IP aus ReqInfo bekannt, ohne Layer-Kontext).
+    if let Some(deny) = crate::ext::security_ext::ip_deny(&k, &crate::ui::client_ip(req)) {
+        return Err(deny);
+    }
     // R8-6: zentrale Key-Prüfung wie in der API (Team-/Org-Sperren inklusive)
     if let Err(d) = core::gate::gate(&k, &u, core::gate::Use::Playground, None, false) {
         return Err(proxy::err("openai", d.status, &d.why, Some(d.kind)).into_response());

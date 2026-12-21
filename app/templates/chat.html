@@ -2,60 +2,63 @@
 {% block title %}Chat · {{ site }}{% endblock %}
 {% block body %}
 <div class="chatwrap" id="cw">
-  <aside class="chatside" aria-label="Chats">
-    <div class="row between" style="padding:2px 4px"><b style="font-size:15px">Chat</b><button class="btn ghost icon sm" id="hideside" aria-label="Seitenleiste ausblenden">{{ icon('panel','s14') }}</button></div>
-    <button class="btn" style="justify-content:flex-start" id="newroom">{{ icon('edit','s14') }} Neuer Chat <span class="grow"></span><kbd class="k">⌘</kbd><kbd class="k">/</kbd></button>
-    <div class="with-icon">{{ icon('search','s14') }}<label class="sr" for="rsearch">Chats durchsuchen</label><input id="rsearch" placeholder="Chats durchsuchen…"></div>
-    <div class="row between small mut" style="padding:8px 6px 0;border-top:1px solid var(--line);margin-top:6px"><span id="rcount">0 Chats</span><button class="btn ghost sm" id="clearrooms">Alle löschen</button></div>
-    <div class="rooms" id="rooms"></div>
+  <aside class="chatside" id="chatside" aria-label="{{ tr('Chats', 'Chats') }}">
+    <div class="row between" style="padding:2px 4px"><b style="font-size:15px">Chat</b><button type="button" class="btn ghost icon sm" id="hideside" aria-label="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}" title="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}">{{ icon('panel','s14') }}</button></div>
+    <button type="button" class="btn" style="justify-content:flex-start" id="newroom">{{ icon('edit','s14') }} {{ tr('Neuer Chat', 'New chat') }} <span class="grow"></span><kbd class="k" data-mod>⌘</kbd><kbd class="k">/</kbd></button>
+    <div class="with-icon">{{ icon('search','s14') }}<label class="sr" for="rsearch">{{ tr('Chats durchsuchen', 'Search chats') }}</label><input id="rsearch" type="search" placeholder="{{ tr('Chats durchsuchen…', 'Search chats…') }}" autocomplete="off"></div>
+    <div class="row between small mut" style="padding:8px 6px 0;border-top:1px solid var(--line);margin-top:6px"><span id="rcount"></span><button type="button" class="btn ghost sm" id="clearrooms">{{ tr('Alle löschen', 'Delete all') }}</button></div>
+    <div class="rooms" id="rooms" role="list"></div>
+    <div class="chatundo small" id="undo" hidden></div>
     <div class="chatcost small mut" id="roomcost"></div>
-    {% if not ok %}<div class="flash bad small" style="margin:0">Gesperrt: {{ why }}</div>{% endif %}
+    {% if not ok %}<div class="flash bad small" style="margin:0">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
   </aside>
-  <section class="chatmain">
+  <section class="chatmain" id="chatmain">
     <div class="chatbar">
-      <button class="btn icon sm" id="openside" aria-label="Chats zeigen">{{ icon('panel','s14') }}</button>
+      <button type="button" class="btn icon sm" id="openside" aria-label="{{ tr('Chats zeigen', 'Show chats') }}" aria-controls="chatside" aria-expanded="false">{{ icon('panel','s14') }}</button>
       <div class="row" id="chips" style="gap:6px"></div>
-      <button class="btn" id="addmodel">{{ icon('plus','s14') }}<span class="hide-sm"> Modell hinzufügen</span> <kbd class="k hide-sm">⌘</kbd><kbd class="k hide-sm">J</kbd></button>
+      <button type="button" class="btn" id="addmodel" title="{{ tr('Modell hinzufügen', 'Add model') }}">{{ icon('plus','s14') }}<span class="hide-sm"> {{ tr('Modell hinzufügen', 'Add model') }}</span> <kbd class="k hide-sm" data-mod>⌘</kbd><kbd class="k hide-sm">J</kbd></button>
       <span class="grow"></span>
-      <button class="btn icon" id="export" title="Chat als Markdown herunterladen" aria-label="Chat exportieren">{{ icon('file') }}</button>
-      <div class="pop"><button class="btn icon" data-menu aria-label="Einstellungen">{{ icon('settings') }}</button>
+      <button type="button" class="btn icon" id="export" title="{{ tr('Chat als Markdown herunterladen', 'Download chat as Markdown') }}" aria-label="{{ tr('Chat exportieren', 'Export chat') }}">{{ icon('download') }}</button>
+      <div class="pop"><button type="button" class="btn icon setbtn" id="setbtn" data-menu aria-label="{{ tr('Einstellungen', 'Settings') }}" title="{{ tr('Einstellungen für diesen Chat', 'Settings for this chat') }}">{{ icon('settings') }}<span class="setdot" aria-hidden="true"></span></button>
         <div class="popbox chatset">
-          <label for="sys">System-Prompt</label><textarea id="sys" rows="4" placeholder="Du bist ein hilfreicher Assistent." data-setting="system"></textarea>
+          <label for="sys">{{ tr('System-Prompt', 'System prompt') }}</label><textarea id="sys" rows="4" maxlength="20000" placeholder="{{ tr('Du bist ein hilfreicher Assistent.', 'You are a helpful assistant.') }}" data-setting="system"></textarea>
           <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
-            <div><label for="temp">Temperatur</label><input id="temp" type="number" step="0.1" min="0" max="2" placeholder="Standard" data-setting="temperature"></div>
-            <div><label for="maxt">Max. Tokens</label><input id="maxt" type="number" min="1" placeholder="Standard" data-setting="max_tokens"></div>
+            <div><label for="temp">{{ tr('Temperatur', 'Temperature') }}</label><input id="temp" type="number" inputmode="decimal" step="0.1" min="0" max="2" placeholder="{{ tr('Standard', 'Default') }}" data-setting="temperature"></div>
+            <div><label for="maxt">{{ tr('Max. Tokens', 'Max tokens') }}</label><input id="maxt" type="number" inputmode="numeric" step="1" min="1" placeholder="{{ tr('Standard', 'Default') }}" data-setting="max_tokens"></div>
           </div>
           <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
-            <div><label for="reff">Reasoning</label><select id="reff" data-setting="reasoning"><option value="">Standard</option></select></div>
-            <div><label for="tier">Service-Tier</label><select id="tier" data-setting="tier"><option value="">Standard</option></select></div>
+            <div><label for="reff">Reasoning</label><select id="reff" data-setting="reasoning"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
+            <div><label for="tier">{{ tr('Service-Tier', 'Service tier') }}</label><select id="tier" data-setting="tier"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
           </div>
-          <div class="xs mut" style="margin-top:8px">Gilt nur für diesen Chat. Flex = günstiger &amp; langsamer, Fast = schneller &amp; teurer.</div>
+          <div class="xs mut" style="margin-top:8px">{{ tr('Gilt nur für diesen Chat. Reasoning wird je Modell auf die nächste unterstützte Stufe gesetzt; Tiers gibt es nur, wenn alle Modelle sie können (Flex = günstiger & langsamer, Fast = schneller & teurer).', 'Applies to this chat only. Reasoning is set to the closest level each model supports; tiers are offered only if every model supports them (Flex = cheaper & slower, Fast = faster & pricier).') }}</div>
+          <div class="row" style="margin-top:10px;justify-content:flex-end"><button type="button" class="btn ghost sm" id="resetset">{{ tr('Zurücksetzen', 'Reset') }}</button></div>
         </div></div>
     </div>
     <div class="chatcols" id="cols"></div>
     <div class="composer-wrap">
-      <form class="composer" id="f">
+      <form class="composer" id="f" autocomplete="off">
         <div class="attachs" id="attachs"></div>
-        <label class="sr" for="inp">Nachricht</label>
-        <textarea id="inp" rows="1" placeholder="Frag irgendwas… (Bilder per Drag &amp; Drop oder Einfügen)"></textarea>
+        <label class="sr" for="inp">{{ tr('Nachricht', 'Message') }}</label>
+        <textarea id="inp" rows="1" placeholder="{{ tr('Frag irgendwas… (Bilder per Drag & Drop oder Einfügen)', 'Ask anything… (drop or paste images)') }}" data-ph-short="{{ tr('Frag irgendwas…', 'Ask anything…') }}"></textarea>
         <div class="bar">
-          <label class="btn ghost icon sm" title="Bild anhängen" aria-label="Bild anhängen">{{ icon('image','s14') }}<input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label>
-          <span class="xs mut" id="hint"></span>
-          <button class="sendbtn" id="send" type="submit" aria-label="Senden" disabled>{{ icon('arrowr','s18') }}</button>
+          <label class="btn ghost icon sm" title="{{ tr('Bild anhängen', 'Attach image') }}">{{ icon('image','s14') }}<span class="sr">{{ tr('Bild anhängen', 'Attach image') }}</span><input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label>
+          <span class="xs mut chint" id="hint" aria-live="polite"></span>
+          <button class="sendbtn" id="send" type="submit" aria-label="{{ tr('Senden', 'Send') }}" disabled>{{ icon('send','s18') }}</button>
         </div>
       </form>
-      <div class="disclaimer">Antworten sind KI-generiert und können falsch sein. Verbrauch läuft über deinen Account (<a class="link" href="/settings/activity">Aktivität</a>). Chats bleiben nur in diesem Browser.</div>
+      <div class="disclaimer">{{ tr('Antworten sind KI-generiert und können falsch sein. Verbrauch läuft über deinen Account', 'Answers are AI-generated and can be wrong. Usage is billed to your account') }} (<a class="link" href="/settings/activity">{{ tr('Aktivität', 'Activity') }}</a>). {{ tr('Chats bleiben nur in diesem Browser.', 'Chats stay in this browser only.') }}</div>
     </div>
   </section>
 </div>
 
-<div class="modal" id="picker" role="dialog" aria-modal="true" aria-label="Modell wählen">
+<div class="modal" id="picker" role="dialog" aria-modal="true" aria-label="{{ tr('Modell wählen', 'Choose model') }}">
   <div class="box">
-    <div class="srch">{{ icon('search','s18') }}<input class="big" id="psearch" placeholder="Modelle suchen…" autocomplete="off"></div>
-    <div class="list" id="plist"></div>
+    <div class="srch">{{ icon('search','s18') }}<label class="sr" for="psearch">{{ tr('Modelle suchen', 'Search models') }}</label><input class="big" id="psearch" placeholder="{{ tr('Modelle suchen…', 'Search models…') }}" autocomplete="off" role="combobox" aria-controls="plist" aria-expanded="true"><button type="button" class="btn ghost icon sm" id="pclose" aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s14') }}</button></div>
+    <div class="phint xs mut" id="phint"></div>
+    <div class="list" id="plist" role="listbox" aria-multiselectable="true"></div>
   </div>
 </div>
 
-<script type="application/json" id="chat-data">{{ {"models": chat_models, "pre": pre, "sendicon": icon('send','s18')|string, "copyicon": icon('copy','s14')|string, "editicon": icon('edit','s14')|string, "retryicon": icon('retry','s14')|string, "brainicon": icon('brain','s14')|string}|tojson }}</script>
+<script type="application/json" id="chat-data">{{ {"models": chat_models, "pre": pre, "uid": uid, "icons": {"send": icon('send','s18')|string, "stop": icon('stop','s18')|string, "copy": icon('copy','s14')|string, "check": icon('check','s14')|string, "edit": icon('edit','s14')|string, "retry": icon('retry','s14')|string, "brain": icon('brain','s14')|string, "x": icon('x','s14')|string, "alert": icon('alert','s14')|string}}|tojson }}</script>
 <script src="{{ asset('chat.js') }}" defer></script>
 {% endblock %}
