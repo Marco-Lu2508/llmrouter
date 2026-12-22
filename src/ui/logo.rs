@@ -58,7 +58,7 @@ pub fn mod_chip(m: &str) -> String {
         "video" => ("vid", "video", "Video"),
         other => ("txt", "text", other),
     };
-    format!("<span class=\"mod {cls}\" title=\"{}\">{}</span>", escape(label), icon(ic, ""))
+    format!("<span class=\"mod {cls}\" title=\"{}\">{}</span>", escape(&super::msgs::msg(label)), icon(ic, ""))
 }
 
 #[cfg(test)]

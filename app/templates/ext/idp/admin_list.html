@@ -1,63 +1,63 @@
 {% extends "admin/_layout.html" %}
-{% block atitle %}Anmeldung &amp; SSO{% endblock %}
+{% block atitle %}{{ tr('Anmeldung & SSO', 'Sign-in & SSO') }}{% endblock %}
 {% block admincontent %}
 <script src="{{ asset('ext/idp-admin.js') }}" defer></script>
-<p class="lead" style="margin-top:-8px">Identitätsanbieter für die Anmeldung: OpenID Connect (z. B. {{ site }}) und LDAP. Nutzer werden über diese Anbieter angelegt und ihren Abteilungen zugeordnet.</p>
+<p class="lead" style="margin-top:-8px">{% if is_en %}Identity providers for sign-in: OpenID Connect (e.g. {{ site }}) and LDAP. Users are created via these providers and assigned to their departments.{% else %}Identitätsanbieter für die Anmeldung: OpenID Connect (z. B. {{ site }}) und LDAP. Nutzer werden über diese Anbieter angelegt und ihren Abteilungen zugeordnet.{% endif %}</p>
 
 <form method="post" action="/admin/idp/password-login" class="card pad" style="margin-top:32px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label class="chk"><input type="checkbox" name="password_login" value="1" {{ 'checked' if password_login }}> <span>Passwort-Login für Nicht-Admins erlauben</span></label>
-  {% if not password_login_allowed %}<p class="xs mut" style="margin:8px 0 0">Abgeschaltet wirkt nur, solange mindestens ein Anbieter aktiv ist.</p>{% endif %}
-  <div style="margin-top:12px"><button class="btn sm" type="submit">Speichern</button></div>
+  <label class="chk"><input type="checkbox" name="password_login" value="1" {{ 'checked' if password_login }}> <span>{{ tr('Passwort-Login für Nicht-Admins erlauben', 'Allow password sign-in for non-admins') }}</span></label>
+  {% if not password_login_allowed %}<p class="xs mut" style="margin:8px 0 0">{{ tr('Abgeschaltet wirkt nur, solange mindestens ein Anbieter aktiv ist.', 'Turning this off only takes effect while at least one provider is active.') }}</p>{% endif %}
+  <div style="margin-top:12px"><button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </form>
 
 <div class="row between" style="margin-top:32px">
-  <h2 style="margin:0">Anbieter</h2>
-  <button class="btn pri" type="button" data-open-dialog="idp-new">{{ icon('plus','s14') }} Neuer Anbieter</button>
+  <h2 style="margin:0">{{ tr('Anbieter', 'Providers') }}</h2>
+  <button class="btn pri" type="button" data-open-dialog="idp-new">{% if is_en %}{{ icon('plus','s14') }} New provider{% else %}{{ icon('plus','s14') }} Neuer Anbieter{% endif %}</button>
 </div>
 
 <div class="tbl-card tbl" style="margin-top:14px"><table>
-<thead><tr><th>Name</th><th>Typ / Vorlage</th><th>Kurzname</th><th>Status</th><th class="num">Verknüpfte Nutzer</th><th>Letzter Login</th><th><span class="sr">Aktionen</span></th></tr></thead>
+<thead><tr><th>Name</th><th>{{ tr('Typ / Vorlage', 'Type / template') }}</th><th>{{ tr('Kurzname', 'Short name') }}</th><th>Status</th><th class="num">{{ tr('Verknüpfte Nutzer', 'Linked users') }}</th><th>{{ tr('Letzter Login', 'Last sign-in') }}</th><th><span class="sr">{{ tr('Aktionen', 'Actions') }}</span></th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr>
   <td><a class="link" href="/admin/idp/{{ r.id }}"><b>{{ r.label }}</b></a></td>
   <td class="small">{{ 'LDAP' if r.kind == 'ldap' else 'OIDC' }} · {{ r.preset_label or r.preset }}</td>
   <td class="mono small">{{ r.slug }}</td>
-  <td>{% if r.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+  <td>{% if r.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</td>
   <td class="num">{{ r.users }}</td>
   <td class="small">{{ r.last_login|tsplain if r.last_login else '–' }}</td>
   <td class="r" style="white-space:nowrap">
-    <a class="btn sm" href="/admin/idp/{{ r.id }}">Bearbeiten</a>
-    <form class="inline" method="post" action="/admin/idp/{{ r.id }}/delete" data-confirm="Anbieter „{{ r.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>
+    <a class="btn sm" href="/admin/idp/{{ r.id }}">{{ tr('Bearbeiten', 'Edit') }}</a>
+    <form class="inline" method="post" action="/admin/idp/{{ r.id }}/delete" data-confirm="{% if is_en %}Delete provider "{{ r.label }}"? Linked sign-ins will be removed, accounts will remain.{% else %}Anbieter „{{ r.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
   </td>
 </tr>
 {% else %}
-<tr><td colspan="7" class="empty">Noch keine Anbieter. Über <b>Neuer Anbieter</b> oben rechts.</td></tr>
+<tr><td colspan="7" class="empty">{% if is_en %}No providers yet. Use <b>New provider</b> at the top right.{% else %}Noch keine Anbieter. Über <b>Neuer Anbieter</b> oben rechts.{% endif %}</td></tr>
 {% endfor %}
 </tbody></table></div>
 
-<p class="small mut" style="margin-top:16px">Gruppen-Zuordnungen (Gruppe → Abteilung/Rolle) pflegst du unter <a class="link" href="/admin/org#maps">Organisation → Gruppen-Zuordnungen</a>.</p>
+<p class="small mut" style="margin-top:16px">{% if is_en %}You manage group mappings (group → department/role) under <a class="link" href="/admin/org#maps">Organization → Group mappings</a>.{% else %}Gruppen-Zuordnungen (Gruppe → Abteilung/Rolle) pflegst du unter <a class="link" href="/admin/org#maps">Organisation → Gruppen-Zuordnungen</a>.{% endif %}</p>
 
 <dialog id="idp-new" class="dlg" style="width:min(520px,94vw)">
   <form method="post" action="/admin/idp">
-    <div class="dlg-h"><b>Neuer Anbieter</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="Schließen">✕</button></div>
+    <div class="dlg-h"><b>{{ tr('Neuer Anbieter', 'New provider') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields" style="grid-template-columns:1fr 1fr">
-      <div><label for="nk">Typ + Vorlage</label><select id="nk" name="preset_key" data-presets>
+      <div><label for="nk">{{ tr('Typ + Vorlage', 'Type + template') }}</label><select id="nk" name="preset_key" data-presets>
         {% for p in presets %}<option value="{{ p.kind }}|{{ p.preset }}" data-kind="{{ p.kind }}">{{ p.label }} ({{ 'LDAP' if p.kind == 'ldap' else 'OIDC' }})</option>{% endfor %}
       </select>
       <input type="hidden" name="kind" value="oidc" data-preset-kind><input type="hidden" name="preset" value="authentik" data-preset-name></div>
-      <div><label for="nl">Name</label><input id="nl" name="label" maxlength="60" required placeholder="z. B. Firmen-SSO"></div>
+      <div><label for="nl">Name</label><input id="nl" name="label" maxlength="60" required placeholder="{{ tr('z. B. Firmen-SSO', 'e.g. Company SSO') }}"></div>
     </div>
-    <div style="margin-top:12px"><label for="ns">Kurzname (für die URL)</label><input id="ns" name="slug" maxlength="40" required placeholder="firmen-sso" pattern="[a-z0-9][a-z0-9-]{0,39}"></div>
+    <div style="margin-top:12px"><label for="ns">{{ tr('Kurzname (für die URL)', 'Short name (for the URL)') }}</label><input id="ns" name="slug" maxlength="40" required placeholder="firmen-sso" pattern="[a-z0-9][a-z0-9-]{0,39}"></div>
     <p class="xs mut" style="margin-top:8px" data-preset-hint></p>
-    <button class="btn pri" type="submit" style="margin-top:14px">Anlegen</button>
+    <button class="btn pri" type="submit" style="margin-top:14px">{{ tr('Anlegen', 'Create') }}</button>
   </form>
 </dialog>
 
 <details style="margin-top:32px">
-  <summary class="small">Vorlagen-Hinweise</summary>
+  <summary class="small">{{ tr('Vorlagen-Hinweise', 'Template notes') }}</summary>
   <div class="tbl-card tbl" style="margin-top:10px"><table><tbody>
   {% for p in presets %}<tr><td style="width:200px"><b>{{ p.label }}</b> <span class="mut small">({{ 'LDAP' if p.kind == 'ldap' else 'OIDC' }})</span></td><td class="small">{{ p.hint }}</td></tr>{% endfor %}
   </tbody></table></div>

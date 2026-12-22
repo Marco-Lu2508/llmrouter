@@ -1,35 +1,40 @@
-    <section class="msec" id="keys-api"><h2>Keys-API &amp; OAuth</h2>
-      <p class="fg2">Alles, was du sonst in den Einstellungen klickst, geht auch per API: Provider-Endpunkte eines Modells abfragen,
-        Keys automatisch anlegen und sperren, den Kontostand lesen – und Apps per OAuth einen eigenen Key holen lassen.</p>
+    <section class="msec" id="keys-api"><h2>{{ tr('Keys-API & OAuth', 'Keys API & OAuth') }}</h2>
+      <p class="fg2">{{ tr('Alles, was du sonst in den Einstellungen klickst, geht auch per API: Provider-Endpunkte eines Modells abfragen, Keys automatisch anlegen und sperren, den Kontostand lesen – und Apps per OAuth einen eigenen Key holen lassen.', 'Everything you otherwise click in the settings also works via API: query a model\'s provider endpoints, automatically create and block keys, read the account balance – and let apps get their own key via OAuth.') }}</p>
 
-      <h3 style="margin-top:18px">Endpunkte eines Modells</h3>
-      <p class="fg2 small">Jeder Anbieter eines Chat-Modells mit Preis ($/Token, als String), Kontext, Max-Output, Quantisierung,
+      <h3 style="margin-top:18px">{{ tr('Endpunkte eines Modells', 'Endpoints of a model') }}</h3>
+      <p class="fg2 small">{% if is_en %}Every provider of a chat model with price ($/token, as a string), context, max output, quantization,
+        supported parameters, status (<code>0</code> = ok, <code>&lt; 0</code> = disrupted) and uptime over the last 30&nbsp;min.
+        The prices are the same ones that are billed (incl. time-based pricing and promotions). Without a key you see the public
+        providers, with a key exactly those your account is allowed to use. Suffixes like <code>:nitro</code> are ignored.{% else %}Jeder Anbieter eines Chat-Modells mit Preis ($/Token, als String), Kontext, Max-Output, Quantisierung,
         unterstützten Parametern, Status (<code>0</code> = ok, <code>&lt; 0</code> = gestört) und Uptime der letzten 30&nbsp;min.
         Die Preise sind dieselben, die abgerechnet werden (inkl. Zeittarif und Aktionen). Ohne Key siehst du die öffentlichen
-        Anbieter, mit Key genau die, die dein Account nutzen darf. Suffixe wie <code>:nitro</code> werden ignoriert.</p>
-      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/models/anthropic/claude-sonnet-4.5/endpoints \
+        Anbieter, mit Key genau die, die dein Account nutzen darf. Suffixe wie <code>:nitro</code> werden ignoriert.{% endif %}</p>
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/models/anthropic/claude-sonnet-4.5/endpoints \
   -H "Authorization: Bearer ${{ key_env() }}"</code></pre></div>
-      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{"data": {"id": "anthropic/claude-sonnet-4.5", "name": "Claude Sonnet 4.5", "architecture": {…},
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{"data": {"id": "anthropic/claude-sonnet-4.5", "name": "Claude Sonnet 4.5", "architecture": {…},
   "endpoints": [{"name": "Anthropic | claude-sonnet-4-5", "provider_name": "Anthropic", "tag": "anthropic",
                  "context_length": 1000000, "max_completion_tokens": 64000, "quantization": "unknown",
                  "pricing": {"prompt": "0.000003", "completion": "0.000015",
                              "input_cache_read": "0.0000003", "input_cache_write": "0.00000375"},
                  "status": 0, "uptime_last_30m": 100, "supports_implicit_caching": false, …}]}}</code></pre></div>
 
-      <h3 style="margin-top:18px">Management-Keys</h3>
-      <p class="fg2 small">Unter <a class="link" href="/settings/keys">API-Keys</a> beim Erstellen <b>Management-Key</b> anhaken.
+      <h3 style="margin-top:18px">{{ tr('Management-Keys', 'Management keys') }}</h3>
+      <p class="fg2 small">{% if is_en %}Under <a class="link" href="/settings/keys">API keys</a>, check <b>Management key</b> when creating.
+        Such a key can <b>only</b> manage keys (your account's own, normal keys) – it rejects model requests, and
+        cannot create additional management keys. Ideal for scripts that, e.g., create a key with a limit per customer or per CI run.{% else %}Unter <a class="link" href="/settings/keys">API-Keys</a> beim Erstellen <b>Management-Key</b> anhaken.
         So ein Key kann <b>nur</b> Keys verwalten (eigene, normale Keys deines Accounts) – Modell-Requests lehnt er ab, und
-        weitere Management-Keys kann er nicht anlegen. Ideal für Skripte, die z. B. pro Kunde oder pro CI-Lauf einen Key mit Limit erzeugen.</p>
+        weitere Management-Keys kann er nicht anlegen. Ideal für Skripte, die z. B. pro Kunde oder pro CI-Lauf einen Key mit Limit erzeugen.{% endif %}</p>
       <div class="tbl-card"><table><tbody>
-        <tr><td style="width:300px"><code>GET /api/v1/keys</code></td><td class="small fg2">Liste, 100 pro Seite; <code>?offset=100</code>, <code>?include_disabled=true</code></td></tr>
-        <tr><td><code>POST /api/v1/keys</code></td><td class="small fg2"><code>name</code> (Pflicht), <code>limit</code> ($ oder <code>null</code>), <code>limit_reset</code> (<code>daily</code> | <code>weekly</code> | <code>monthly</code> | <code>null</code>), <code>expires_at</code> (ISO 8601, optional)</td></tr>
-        <tr><td><code>GET /api/v1/keys/{hash}</code></td><td class="small fg2">ein Key</td></tr>
+        <tr><td style="width:300px"><code>GET /api/v1/keys</code></td><td class="small fg2">{% if is_en %}List, 100 per page; <code>?offset=100</code>, <code>?include_disabled=true</code>{% else %}Liste, 100 pro Seite; <code>?offset=100</code>, <code>?include_disabled=true</code>{% endif %}</td></tr>
+        <tr><td><code>POST /api/v1/keys</code></td><td class="small fg2">{% if is_en %}<code>name</code> (required), <code>limit</code> ($ or <code>null</code>), <code>limit_reset</code> (<code>daily</code> | <code>weekly</code> | <code>monthly</code> | <code>null</code>), <code>expires_at</code> (ISO 8601, optional){% else %}<code>name</code> (Pflicht), <code>limit</code> ($ oder <code>null</code>), <code>limit_reset</code> (<code>daily</code> | <code>weekly</code> | <code>monthly</code> | <code>null</code>), <code>expires_at</code> (ISO 8601, optional){% endif %}</td></tr>
+        <tr><td><code>GET /api/v1/keys/{hash}</code></td><td class="small fg2">{{ tr('ein Key', 'a key') }}</td></tr>
         <tr><td><code>PATCH /api/v1/keys/{hash}</code></td><td class="small fg2"><code>name</code>, <code>disabled</code>, <code>limit</code>, <code>limit_reset</code>, <code>expires_at</code></td></tr>
-        <tr><td><code>DELETE /api/v1/keys/{hash}</code></td><td class="small fg2">löschen → <code>{"deleted": true}</code></td></tr>
+        <tr><td><code>DELETE /api/v1/keys/{hash}</code></td><td class="small fg2">{% if is_en %}delete → <code>{"deleted": true}</code>{% else %}löschen → <code>{"deleted": true}</code>{% endif %}</td></tr>
       </tbody></table></div>
-      <p class="fg2 small"><code>limit_reset</code> setzt das Limit täglich/wöchentlich/monatlich (Europe/Berlin) zurück, <code>null</code> = Gesamtlimit.
-        <code>hash</code> identifiziert den Key – der Key selbst steht nur einmal in der Antwort auf <code>POST</code>, danach nie wieder.</p>
-      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code># Key mit 5 $ Monatslimit anlegen
+      <p class="fg2 small">{% if is_en %}<code>limit_reset</code> resets the limit daily/weekly/monthly (Europe/Berlin), <code>null</code> = total limit.
+        <code>hash</code> identifies the key – the key itself appears only once in the response to <code>POST</code>, never again after that.{% else %}<code>limit_reset</code> setzt das Limit täglich/wöchentlich/monatlich (Europe/Berlin) zurück, <code>null</code> = Gesamtlimit.
+        <code>hash</code> identifiziert den Key – der Key selbst steht nur einmal in der Antwort auf <code>POST</code>, danach nie wieder.{% endif %}</p>
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Key mit 5 $ Monatslimit anlegen
 curl -X POST {{ base_url }}/api/v1/keys \
   -H "Authorization: Bearer ${{ brand_env() }}_MGMT_KEY" \
   -H "Content-Type: application/json" \
@@ -43,39 +48,47 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
   -d '{"disabled": true}'</code></pre></div>
 
       <h3 style="margin-top:18px">Credits</h3>
-      <p class="fg2 small">Mit jedem Key (normal oder Management). {{ site }} rechnet <b>nachträglich</b> ab, deshalb bedeuten die Zahlen:</p>
+      <p class="fg2 small">{% if is_en %}With every key (normal or management). {{ site }} bills <b>in arrears</b>, so the numbers mean:{% else %}Mit jedem Key (normal oder Management). {{ site }} rechnet <b>nachträglich</b> ab, deshalb bedeuten die Zahlen:{% endif %}</p>
       <div class="tbl-card"><table><tbody>
-        <tr><td style="width:200px"><code>total_usage</code></td><td class="small fg2">gesamter abgerechneter Verbrauch aller Zeit in $ (wie in der Aktivität, inkl. manueller Buchungen)</td></tr>
-        <tr><td><code>total_credits</code></td><td class="small fg2">davon schon bezahlt: Verbrauch in $ aller Monate, die als bezahlt markiert sind</td></tr>
-        <tr><td><code>open_usage</code></td><td class="small fg2"><code>total_usage − total_credits</code>: laufender Monat + offene Rechnungen in $</td></tr>
-        <tr><td><code>paid_eur</code></td><td class="small fg2">Summe deiner Zahlungen in € (inkl. MwSt und Monatsbeitrag)</td></tr>
+        <tr><td style="width:200px"><code>total_usage</code></td><td class="small fg2">{{ tr('gesamter abgerechneter Verbrauch aller Zeit in $ (wie in der Aktivität, inkl. manueller Buchungen)', 'total billed usage of all time in $ (as in activity, incl. manual bookings)') }}</td></tr>
+        <tr><td><code>total_credits</code></td><td class="small fg2">{{ tr('davon schon bezahlt: Verbrauch in $ aller Monate, die als bezahlt markiert sind', 'of which already paid: usage in $ for all months marked as paid') }}</td></tr>
+        <tr><td><code>open_usage</code></td><td class="small fg2">{% if is_en %}<code>total_usage − total_credits</code>: current month + open invoices in ${% else %}<code>total_usage − total_credits</code>: laufender Monat + offene Rechnungen in ${% endif %}</td></tr>
+        <tr><td><code>paid_eur</code></td><td class="small fg2">{{ tr('Summe deiner Zahlungen in € (inkl. MwSt und Monatsbeitrag)', 'Total of your payments in € (incl. VAT and monthly fee)') }}</td></tr>
       </tbody></table></div>
-      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl {{ base_url }}/api/v1/credits -H "Authorization: Bearer ${{ key_env() }}"
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/credits -H "Authorization: Bearer ${{ key_env() }}"
 # → {"data": {"total_credits": 41.2, "total_usage": 48.75, "open_usage": 7.55, "paid_eur": 45.1, "billing_mode": "postpaid"}}</code></pre></div>
-      <p class="fg2 small">„Guthaben“ (<code>total_credits − total_usage</code>) ist also nie positiv – ein negativer Wert ist kein Fehler,
-        sondern der noch nicht bezahlte Verbrauch.</p>
+      <p class="fg2 small">{% if is_en %}“balance” (<code>total_credits − total_usage</code>) is therefore never positive – a negative value is not an error,
+        but the usage not yet paid for.{% else %}„Guthaben“ (<code>total_credits − total_usage</code>) ist also nie positiv – ein negativer Wert ist kein Fehler,
+        sondern der noch nicht bezahlte Verbrauch.{% endif %}</p>
 
-      <h3 style="margin-top:18px">OAuth mit PKCE</h3>
-      <p class="fg2 small">So holt sich eine App einen eigenen Key, ohne dass jemand ihn kopieren muss:</p>
+      <h3 style="margin-top:18px">{{ tr('OAuth mit PKCE', 'OAuth with PKCE') }}</h3>
+      <p class="fg2 small">{{ tr('So holt sich eine App einen eigenen Key, ohne dass jemand ihn kopieren muss:', 'This is how an app gets its own key, without anyone having to copy it:') }}</p>
       <ol class="fg2 small" style="line-height:1.7">
-        <li>App erzeugt einen zufälligen <code>code_verifier</code> (43–128 Zeichen) und daraus
-          <code>code_challenge = base64url(sha256(code_verifier))</code> ohne <code>=</code>.</li>
-        <li>App öffnet <code>{{ base_url }}/auth?callback_url=…&amp;code_challenge=…&amp;code_challenge_method=S256</code>.
-          Der Nutzer meldet sich an, sieht den Namen der App und erlaubt den Zugriff (optional mit Ausgabenlimit).</li>
-        <li>{{ site }} legt den Key <code>App: &lt;host&gt;</code> an und leitet zurück auf <code>callback_url?code=…</code>.</li>
-        <li>App tauscht den Code (10&nbsp;min gültig, nur einmal) gegen den Key.</li>
+        <li>{% if is_en %}The app generates a random <code>code_verifier</code> (43–128 characters) and from it
+          <code>code_challenge = base64url(sha256(code_verifier))</code> without <code>=</code>.{% else %}App erzeugt einen zufälligen <code>code_verifier</code> (43–128 Zeichen) und daraus
+          <code>code_challenge = base64url(sha256(code_verifier))</code> ohne <code>=</code>.{% endif %}</li>
+        <li>{% if is_en %}The app opens <code>{{ base_url }}/auth?callback_url=…&amp;code_challenge=…&amp;code_challenge_method=S256</code>.
+          The user signs in, sees the app's name and allows access (optionally with a spending limit).{% else %}App öffnet <code>{{ base_url }}/auth?callback_url=…&amp;code_challenge=…&amp;code_challenge_method=S256</code>.
+          Der Nutzer meldet sich an, sieht den Namen der App und erlaubt den Zugriff (optional mit Ausgabenlimit).{% endif %}</li>
+        <li>{% if is_en %}{{ site }} creates the key <code>App: &lt;host&gt;</code> and redirects back to <code>callback_url?code=…</code>.{% else %}{{ site }} legt den Key <code>App: &lt;host&gt;</code> an und leitet zurück auf <code>callback_url?code=…</code>.{% endif %}</li>
+        <li>{{ tr('App tauscht den Code (10 min gültig, nur einmal) gegen den Key.', 'The app exchanges the code (valid for 10 min, single use) for the key.') }}</li>
       </ol>
-      <div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>curl -X POST {{ base_url }}/api/v1/auth/keys \
+      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl -X POST {{ base_url }}/api/v1/auth/keys \
   -H "Content-Type: application/json" \
   -d '{"code": "&lt;code aus der Callback-URL&gt;", "code_verifier": "&lt;dein verifier&gt;", "code_challenge_method": "S256"}'
 # → {"key": "sk-lr-v1-…", "user_id": "7"}</code></pre></div>
-      <p class="fg2 small"><code>callback_url</code> muss <code>https://</code> sein – <code>http://</code> nur für <code>localhost</code>
+      <p class="fg2 small">{% if is_en %}<code>callback_url</code> must be <code>https://</code> – <code>http://</code> only for <code>localhost</code>
+        and <code>127.0.0.1</code> (local tools). <code>code_challenge_method=plain</code> also works (then the challenge is the verifier itself),
+        S256 is more secure. Errors come as <code>400</code> with plain text: wrong verifier, code expired or already redeemed.
+        The user can revoke the key at any time under <a class="link" href="/settings/keys">API keys</a>.{% else %}<code>callback_url</code> muss <code>https://</code> sein – <code>http://</code> nur für <code>localhost</code>
         und <code>127.0.0.1</code> (lokale Tools). <code>code_challenge_method=plain</code> geht auch (dann ist die Challenge der Verifier selbst),
         S256 ist sicherer. Fehler kommen als <code>400</code> mit Klartext: falscher Verifier, Code abgelaufen oder schon eingelöst.
-        Den Key widerruft der Nutzer jederzeit unter <a class="link" href="/settings/keys">API-Keys</a>.</p>
+        Den Key widerruft der Nutzer jederzeit unter <a class="link" href="/settings/keys">API-Keys</a>.{% endif %}</p>
 
-      <h3 style="margin-top:18px">CSV-Export</h3>
-      <p class="fg2 small">In der <a class="link" href="/settings/activity">Aktivität</a> lädt <b>CSV</b> alle Requests mit den aktuellen
+      <h3 style="margin-top:18px">{{ tr('CSV-Export', 'CSV export') }}</h3>
+      <p class="fg2 small">{% if is_en %}In <a class="link" href="/settings/activity">Activity</a>, <b>CSV</b> downloads all requests with the current
+        filters (model, key, time range) – UTF-8 with BOM, comma-separated, times in Europe/Berlin, up to 200,000 rows.
+        Directly: <code>{{ base_url }}/settings/activity.csv?days=30</code> (signed in in the browser).{% else %}In der <a class="link" href="/settings/activity">Aktivität</a> lädt <b>CSV</b> alle Requests mit den aktuellen
         Filtern (Modell, Key, Zeitraum) herunter – UTF-8 mit BOM, Komma-getrennt, Zeiten in Europe/Berlin, bis 200.000 Zeilen.
-        Direkt: <code>{{ base_url }}/settings/activity.csv?days=30</code> (im Browser angemeldet).</p>
+        Direkt: <code>{{ base_url }}/settings/activity.csv?days=30</code> (im Browser angemeldet).{% endif %}</p>
     </section>

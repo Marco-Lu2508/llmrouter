@@ -51,8 +51,8 @@ pub async fn docs_clients(req: ReqInfo) -> Response {
     let mut c: BTreeMap<String, Value> = BTreeMap::new();
     c.insert("items".into(), json_value(J::Array(items)));
     c.insert("cats".into(), json_value(J::Array(cats)));
-    c.insert("api_label".into(), json_value(J::Object(harnesses::api_label().clone())));
-    c.insert("status_label".into(), json_value(J::Object(harnesses::status_label().clone())));
+    c.insert("api_label".into(), json_value(J::Object(harnesses::api_label())));
+    c.insert("status_label".into(), json_value(J::Object(harnesses::status_label())));
     c.insert("geo_hosts".into(), json_value(J::Array(geo_hosts_ctx())));
     ui::render_v(&req, "docs_clients.html", u, s, 200, c)
 }

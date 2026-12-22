@@ -25,6 +25,32 @@ const RENDER_KEYS: &[&str] = &["snippet", "where", "test", "model", "reasoning",
 static META: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("harnesses/meta.json")).expect("meta.json eingebettet"));
 
+/// Englische Texte (deutscher Quelltext → Englisch) für Einträge, Snippet-Kommentare und Labels.
+static EN: LazyLock<std::collections::HashMap<String, String>> = LazyLock::new(|| {
+    let v: Value = serde_json::from_str(include_str!("harnesses/en.json")).expect("en.json eingebettet");
+    v["text"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default()
+});
+
+/// Text in der Sprache des Requests (Englisch nur, wenn eine Übersetzung vorliegt).
+fn tx(s: &str, en: bool) -> String {
+    if en && let Some(e) = EN.get(s) {
+        return e.clone();
+    }
+    s.to_string()
+}
+
+/// Snippets: nur Kommentarzeilen übersetzen, Code bleibt unverändert.
+fn tx_snippet(s: &str, en: bool) -> String {
+    if !en {
+        return s.to_string();
+    }
+    s.split('\n').map(|l| EN.get(l).map(String::as_str).unwrap_or(l)).collect::<Vec<_>>().join("\n")
+}
+
+fn tx_map(m: &Map<String, Value>, en: bool) -> Map<String, Value> {
+    m.iter().map(|(k, v)| (k.clone(), v.as_str().map(|s| Value::String(tx(s, en))).unwrap_or_else(|| v.clone()))).collect()
+}
+
 /// Alle Einträge in Python-Reihenfolge: cli, ide, chat, sdk, auto (HARNESSES).
 static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
     [CLI, IDE, CHAT, SDK, AUTO]
@@ -38,27 +64,28 @@ pub fn harnesses() -> &'static [Harness] {
     &HARNESSES
 }
 
-/// Kategorien: (id, Anzeigename, Icon) – CATS.
+/// Kategorien: (id, Anzeigename, Icon) – CATS (Anzeigename in der Sprache des Requests).
 pub fn cats() -> Vec<(String, String, String)> {
+    let en = crate::ui::i18n::is_en();
     META["cats"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|c| {
             let a = c.as_array()?;
-            Some((a.first()?.as_str()?.into(), a.get(1)?.as_str()?.into(), a.get(2)?.as_str()?.into()))
+            Some((a.first()?.as_str()?.into(), tx(a.get(1)?.as_str()?, en), a.get(2)?.as_str()?.into()))
         })
         .collect()
 }
 
-/// API-Bezeichnungen (API_LABEL).
-pub fn api_label() -> &'static Map<String, Value> {
-    META["api_label"].as_object().expect("meta.json: api_label")
+/// API-Bezeichnungen (API_LABEL), in der Sprache des Requests.
+pub fn api_label() -> Map<String, Value> {
+    tx_map(META["api_label"].as_object().expect("meta.json: api_label"), crate::ui::i18n::is_en())
 }
 
-/// Status-Bezeichnungen (STATUS_LABEL).
-pub fn status_label() -> &'static Map<String, Value> {
-    META["status_label"].as_object().expect("meta.json: status_label")
+/// Status-Bezeichnungen (STATUS_LABEL), in der Sprache des Requests.
+pub fn status_label() -> Map<String, Value> {
+    tx_map(META["status_label"].as_object().expect("meta.json: status_label"), crate::ui::i18n::is_en())
 }
 
 /// Zertifikat-Wege (CERTS): Schlüssel → [Label, Text].
@@ -104,27 +131,29 @@ fn strip_ca(s: &str) -> String {
 
 /// Katalog für die Seite: Platzhalter gerendert, Zertifikat-Label/-Text ergänzt (catalog()).
 pub fn catalog(base: &str, site: &str) -> Vec<Harness> {
+    let en = crate::ui::i18n::is_en();
     HARNESSES
         .iter()
         .map(|h| {
             let mut x = h.clone();
             for k in RENDER_KEYS {
                 if let Some(Value::String(s)) = h.get(*k) {
-                    x.insert((*k).to_string(), Value::String(render_snippet(s, base, site)));
+                    let s = if *k == "snippet" { tx_snippet(s, en) } else { tx(s, en) };
+                    x.insert((*k).to_string(), Value::String(render_snippet(&s, base, site)));
                 }
             }
             // Zertifikat-Hinweise nur, wenn die Instanz eine eigene CA nutzt (LR_CA_CERT)
             let c = h.get("cert").and_then(Value::as_str).filter(|_| brand::ca_name().is_some());
             let (label, text) = match c.and_then(|k| certs().get(k)).and_then(Value::as_array) {
                 Some(v) => (
-                    v.first().and_then(Value::as_str).unwrap_or("").to_string(),
-                    render_snippet(v.get(1).and_then(Value::as_str).unwrap_or(""), base, site),
+                    tx(v.first().and_then(Value::as_str).unwrap_or(""), en),
+                    render_snippet(&tx(v.get(1).and_then(Value::as_str).unwrap_or(""), en), base, site),
                 ),
-                None if c.is_some() => ("Zertifikat".to_string(), render_snippet(c.unwrap_or(""), base, site)),
+                None if c.is_some() => (crate::ui::i18n::t("Zertifikat", "Certificate").to_string(), render_snippet(&tx(c.unwrap_or(""), en), base, site)),
                 None => (String::new(), String::new()),
             };
             if let Some(Value::String(raw)) = h.get("cert") {
-                x.insert("cert".into(), Value::String(render_snippet(raw, base, site)));
+                x.insert("cert".into(), Value::String(render_snippet(&tx(raw, en), base, site)));
             }
             x.insert("cert_label".into(), Value::String(label));
             x.insert("cert_text".into(), Value::String(text));

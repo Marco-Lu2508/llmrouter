@@ -319,6 +319,11 @@ pub fn mprice(v: &Value) -> String {
 
 /// Aktivität: verbrauchte Medien-Einheiten lesbar (2 Bilder, 5 s Video, 120 Zeichen …).
 pub fn media_units_text(kind: &Value, n: &Value) -> String {
+    media_units_text_lang(kind, n, false)
+}
+
+/// Wie [`media_units_text`], auf Englisch mit `en` (2 images, 5 s video, 120 characters …).
+pub fn media_units_text_lang(kind: &Value, n: &Value, en: bool) -> String {
     let v = match n.kind() {
         ValueKind::Number | ValueKind::Bool => num(n),
         ValueKind::String => match n.as_str().and_then(|s| s.trim().parse::<f64>().ok()) {
@@ -330,10 +335,15 @@ pub fn media_units_text(kind: &Value, n: &Value) -> String {
     };
     let g = if v.fract() != 0.0 { super::pyfmt::g(v) } else { format!("{}", v as i64) };
     match kind.as_str().unwrap_or("") {
+        "image" if en => format!("{g} image{}", if v != 1.0 { "s" } else { "" }),
         "image" => format!("{g} Bild{}", if v != 1.0 { "er" } else { "" }),
+        "video" if en => format!("{g} s video"),
         "video" => format!("{g} s Video"),
+        "speech" if en => format!("{g} characters"),
         "speech" => format!("{g} Zeichen"),
+        "transcription" if en => format!("{} s audio", fixed(v, 0)),
         "transcription" => format!("{} s Audio", fixed(v, 0)),
+        "rerank" if en => format!("{g} docs"),
         "rerank" => format!("{g} Dok."),
         _ => g,
     }
@@ -467,6 +477,8 @@ mod tests {
         assert_eq!(round_half_even(2.5), 2);
         assert_eq!(media_units_text(&Value::from("image"), &f(2.0)), "2 Bilder");
         assert_eq!(media_units_text(&Value::from("image"), &f(1.0)), "1 Bild");
+        assert_eq!(media_units_text_lang(&Value::from("image"), &f(2.0), true), "2 images");
+        assert_eq!(media_units_text_lang(&Value::from("speech"), &f(120.0), true), "120 characters");
         assert_eq!(media_units_text(&Value::from("video"), &f(5.5)), "5.5 s Video");
         assert_eq!(escape("a<b>&'\""), "a&lt;b&gt;&amp;&#39;&#34;");
         assert_eq!(clean_desc("Short text..."), "Short text …");

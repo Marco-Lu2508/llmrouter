@@ -74,7 +74,7 @@
           </a>
           <a href="/settings/credits">{{ icon('credit') }} {{ tr('Mein Verbrauch & Budget', 'My Usage & Budget') if not personal_billing else tr('Credits & Abrechnung', 'Credits & billing') }}</a>
           <a href="/settings/activity">{{ icon('activity') }} {{ tr('Meine Aktivität', 'My activity') }}</a>
-          <a href="/settings/keys">{{ icon('key') }} API-Keys</a>
+          <a href="/settings/keys">{% if is_en %}{{ icon('key') }} API keys{% else %}{{ icon('key') }} API-Keys{% endif %}</a>
           <a href="/settings/account">{{ icon('settings') }} {{ tr('Account & Sicherheit', 'Account & security') }}</a>
           {% if org_nav %}<a href="/org">{{ icon('building') }} {{ tr('Organisation', 'Organization') }}</a>{% endif %}
           {% if me.role == 'admin' %}<a href="/admin">{{ icon('shield') }} Admin</a>{% endif %}
@@ -160,8 +160,8 @@
 {% endif %}
 {% block body %}
 <main id="main" class="page {% if show_shell %}app-main{% endif %} {% block pageclass %}{% endblock %}">
-  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
-  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg }}</div>{% endif %}
+  {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
 {% if not show_shell %}

@@ -164,7 +164,7 @@ pub async fn model_page(req: ReqInfo, Path((author, name)): Path<(String, String
         }
     }
     let eol_all = !eol.is_empty() && eol.len() == routes.len();
-    let secs: Vec<J> = SECTIONS.iter().filter(|x| x.0 != "reasoning" || rlv.as_ref().is_some_and(|v| !v.is_null())).map(|x| json!([x.0, x.1, x.2])).collect();
+    let secs: Vec<J> = SECTIONS.iter().filter(|x| x.0 != "reasoning" || rlv.as_ref().is_some_and(|v| !v.is_null())).map(|x| json!([x.0, crate::ui::msgs::msg(x.1), x.2])).collect();
     let crate_ = core::stats::measured_cache_rate(Some(&slug), None);
     let favs = u.map(|u| db::q1("SELECT 1 FROM favorites WHERE user_id=? AND model_id=?", &[&u.i64("id"), &mid]).is_some()).unwrap_or(false);
     let mx = |f: fn(&core::Route) -> Option<i64>| routes.iter().map(|r| f(r).unwrap_or(0)).max().unwrap_or(0);

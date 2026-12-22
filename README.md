@@ -102,7 +102,10 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
 - **Account security & redemption codes:** built-in **TOTP 2FA** with one-time backup codes,
   **active session management** (view devices/IPs and revoke individual sessions), and
   admin-generated **redemption codes** for credits or monthly access grants.
-- **Web console & analytics:** bilingual (`EN` / `DE`) light & dark interface with a `⌘K`
+- **English and German throughout:** pages, docs, admin console, chat, and API error messages
+  follow the language switch, the browser's `Accept-Language`, or the instance default
+  (*Admin → Settings → Default language*, used for API clients without a language header).
+- **Web console & analytics:** light & dark interface with a `⌘K`
   command palette, an **Admin Analytics Dashboard** (5-KPI strip, per-model health banner,
   stacked cost/call charts over `24h` / `7d` / `30d`), a **Model Square** card grid with
   1-click slug copy, `/1M` ↔ `/1K` pricing toggle, and uptime bars, plus filtered **Usage Logs**

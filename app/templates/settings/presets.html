@@ -3,51 +3,51 @@
 {% block settings %}
 {% set c = cur.cfg if cur else {} %}{% set pv = c.provider or {} %}
 <h1>Presets</h1>
-<p class="lead">Gespeicherte Kombis aus Modell, Fallback-Modellen, Provider-Vorgaben, Parametern und System-Prompt. Was im Request steht, gewinnt.</p>
+<p class="lead">{{ tr('Gespeicherte Kombis aus Modell, Fallback-Modellen, Provider-Vorgaben, Parametern und System-Prompt. Was im Request steht, gewinnt.', 'Saved combinations of model, fallback models, provider defaults, parameters, and system prompt. What is in the request wins.') }}</p>
 <div class="codebox" style="margin-top:10px"><pre><code>"model": "@preset/coding"                     // Modell + alles aus dem Preset
 "model": "openai/gpt-6.2@preset/coding"       // eigenes Modell, Rest aus dem Preset
 "preset": "coding"                            // als eigenes Feld</code></pre></div>
 
 <div class="tbl-card tbl" style="margin-top:16px"><table>
-  <thead><tr><th>Preset</th><th>Modell</th><th>Provider</th><th>Parameter</th><th class="r">Genutzt</th><th></th></tr></thead>
+  <thead><tr><th>Preset</th><th>{{ tr('Modell', 'Model') }}</th><th>Provider</th><th>{{ tr('Parameter', 'Parameters') }}</th><th class="r">{{ tr('Genutzt', 'Used') }}</th><th></th></tr></thead>
   <tbody>{% for x in rows %}{% set r = x.r %}{% set cf = x.cfg %}
   <tr><td><code>@preset/{{ r.slug }}</code>{% if r.name and r.name != r.slug %}<div class="xs mut">{{ r.name }}</div>{% endif %}</td>
-    <td class="small mono">{{ cf.model or '– (aus dem Request)' }}{% if cf.models %}<div class="xs mut">dann {{ cf.models|join(', ') }}</div>{% endif %}</td>
-    <td class="small">{% set p = cf.provider or {} %}{% if p.sort %}<span class="pill">{{ {'price':'Preis','throughput':'Tempo','latency':'Latenz'}[p.sort] }}</span> {% endif %}{% if p.order %}Reihenfolge {{ p.order|join(' → ') }} {% endif %}{% if p.only %}nur {{ p.only|join(', ') }} {% endif %}{% if p.ignore %}ohne {{ p.ignore|join(', ') }} {% endif %}{% if p.max_price %}max. {{ p.max_price.prompt or '–' }}/{{ p.max_price.completion or '–' }} $/M {% endif %}{% if p.data_collection %}<span class="pill">kein Training</span> {% endif %}{% if p.zdr %}<span class="pill">ZDR</span>{% endif %}{% if not p %}<span class="mut">Standard</span>{% endif %}</td>
-    <td class="small mono">{{ x.json or '' }}{% if cf.system %}<div class="xs mut">+ System-Prompt ({{ cf.system|length }} Zeichen)</div>{% endif %}</td>
+    <td class="small mono">{{ cf.model or tr('– (aus dem Request)', '– (from the request)') }}{% if cf.models %}<div class="xs mut">{% if is_en %}then {{ cf.models|join(', ') }}{% else %}dann {{ cf.models|join(', ') }}{% endif %}</div>{% endif %}</td>
+    <td class="small">{% set p = cf.provider or {} %}{% if p.sort %}<span class="pill">{{ {'price':tr('Preis', 'Price'),'throughput':tr('Tempo', 'Speed'),'latency':tr('Latenz', 'Latency')}[p.sort] }}</span> {% endif %}{% if p.order %}{{ tr('Reihenfolge', 'Order') }} {{ p.order|join(' → ') }} {% endif %}{% if p.only %}{{ tr('nur', 'only') }} {{ p.only|join(', ') }} {% endif %}{% if p.ignore %}{{ tr('ohne', 'without') }} {{ p.ignore|join(', ') }} {% endif %}{% if p.max_price %}max. {{ p.max_price.prompt or '–' }}/{{ p.max_price.completion or '–' }} $/M {% endif %}{% if p.data_collection %}<span class="pill">{{ tr('kein Training', 'no training') }}</span> {% endif %}{% if p.zdr %}<span class="pill">ZDR</span>{% endif %}{% if not p %}<span class="mut">Standard</span>{% endif %}</td>
+    <td class="small mono">{{ x.json or '' }}{% if cf.system %}<div class="xs mut">{% if is_en %}+ System prompt ({{ cf.system|length }} characters){% else %}+ System-Prompt ({{ cf.system|length }} Zeichen){% endif %}</div>{% endif %}</td>
     <td class="num r small">{{ r.uses or 0 }}{% if r.last_used_at %}<div class="xs mut">{{ r.last_used_at|ts }}</div>{% endif %}</td>
-    <td class="r" style="white-space:nowrap"><a class="btn sm" href="/settings/presets?edit={{ r.slug }}#form">Bearbeiten</a>
-      <form class="inline" method="post" action="/settings/presets/{{ r.slug }}/delete" data-confirm="Preset @preset/{{ r.slug }} löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Löschen</button></form></td></tr>
-  {% else %}<tr><td colspan="6" class="empty">Noch keine Presets.</td></tr>{% endfor %}</tbody></table></div>
+    <td class="r" style="white-space:nowrap"><a class="btn sm" href="/settings/presets?edit={{ r.slug }}#form">{{ tr('Bearbeiten', 'Edit') }}</a>
+      <form class="inline" method="post" action="/settings/presets/{{ r.slug }}/delete" data-confirm="{% if is_en %}Delete preset @preset/{{ r.slug }}?{% else %}Preset @preset/{{ r.slug }} löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
+  {% else %}<tr><td colspan="6" class="empty">{{ tr('Noch keine Presets.', 'No presets yet.') }}</td></tr>{% endfor %}</tbody></table></div>
 
-<h2 id="form" style="margin-top:28px">{{ 'Preset bearbeiten' if cur else 'Neues Preset' }}</h2>
+<h2 id="form" style="margin-top:28px">{{ tr('Preset bearbeiten', 'Edit preset') if cur else tr('Neues Preset', 'New preset') }}</h2>
 <form method="post" action="/settings/presets" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields" style="grid-template-columns:1fr 1fr">
-    <div><label>Name (für @preset/…)</label><input name="slug" required pattern="[a-z0-9][a-z0-9._\-]{0,62}" placeholder="z. B. coding" value="{{ cur.r.slug if cur else '' }}" {{ 'readonly' if cur }}></div>
-    <div><label>Beschreibung</label><input name="name" maxlength="80" value="{{ cur.r.name if cur else '' }}"></div>
-    <div><label>Modell</label><input name="model" list="pmodels" placeholder="leer = aus dem Request" value="{{ c.model or '' }}"></div>
-    <div><label>Fallback-Modelle (Komma)</label><input name="models" list="pmodels" placeholder="z. B. anthropic/claude-sonnet-5.5" value="{{ (c.models or [])|join(', ') }}"></div>
+    <div><label>{{ tr('Name (für @preset/…)', 'Name (for @preset/…)') }}</label><input name="slug" required pattern="[a-z0-9][a-z0-9._\-]{0,62}" placeholder="{{ tr('z. B. coding', 'e.g. coding') }}" value="{{ cur.r.slug if cur else '' }}" {{ 'readonly' if cur }}></div>
+    <div><label>{{ tr('Beschreibung', 'Description') }}</label><input name="name" maxlength="80" value="{{ cur.r.name if cur else '' }}"></div>
+    <div><label>{{ tr('Modell', 'Model') }}</label><input name="model" list="pmodels" placeholder="{{ tr('leer = aus dem Request', 'empty = from the request') }}" value="{{ c.model or '' }}"></div>
+    <div><label>{{ tr('Fallback-Modelle (Komma)', 'Fallback models (comma-separated)') }}</label><input name="models" list="pmodels" placeholder="{{ tr('z. B. anthropic/claude-sonnet-5.5', 'e.g. anthropic/claude-sonnet-5.5') }}" value="{{ (c.models or [])|join(', ') }}"></div>
   </div>
   <datalist id="pmodels">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
   <h3 style="margin:18px 0 10px">Provider</h3>
   <div class="fields" style="grid-template-columns:1fr 1fr 1fr">
-    <div><label>Sortierung</label><select name="sort"><option value="">Standard (Preis + Cache)</option>{% for v, l in [('price','Preis'),('throughput','Tempo (tok/s)'),('latency','Latenz')] %}<option value="{{ v }}" {{ 'selected' if pv.sort == v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div><label>Max. Prompt-Preis ($/1M)</label><input name="max_prompt" inputmode="decimal" value="{{ (pv.max_price or {}).prompt or '' }}"></div>
-    <div><label>Max. Output-Preis ($/1M)</label><input name="max_completion" inputmode="decimal" value="{{ (pv.max_price or {}).completion or '' }}"></div>
-    <div><label>Reihenfolge</label><input name="order" placeholder="z. B. anthropic, bedrock" value="{{ (pv.order or [])|join(', ') }}"></div>
-    <div><label>Nur diese</label><input name="only" value="{{ (pv.only or [])|join(', ') }}"></div>
-    <div><label>Ohne diese</label><input name="ignore" value="{{ (pv.ignore or [])|join(', ') }}"></div>
+    <div><label>{{ tr('Sortierung', 'Sorting') }}</label><select name="sort"><option value="">{{ tr('Standard (Preis + Cache)', 'Default (price + cache)') }}</option>{% for v, l in [('price',tr('Preis', 'Price')),('throughput',tr('Tempo (tok/s)', 'Speed (tok/s)')),('latency',tr('Latenz', 'Latency'))] %}<option value="{{ v }}" {{ 'selected' if pv.sort == v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label>{{ tr('Max. Prompt-Preis ($/1M)', 'Max. prompt price ($/1M)') }}</label><input name="max_prompt" inputmode="decimal" value="{{ (pv.max_price or {}).prompt or '' }}"></div>
+    <div><label>{{ tr('Max. Output-Preis ($/1M)', 'Max. output price ($/1M)') }}</label><input name="max_completion" inputmode="decimal" value="{{ (pv.max_price or {}).completion or '' }}"></div>
+    <div><label>{{ tr('Reihenfolge', 'Order') }}</label><input name="order" placeholder="{{ tr('z. B. anthropic, bedrock', 'e.g. anthropic, bedrock') }}" value="{{ (pv.order or [])|join(', ') }}"></div>
+    <div><label>{{ tr('Nur diese', 'Only these') }}</label><input name="only" value="{{ (pv.only or [])|join(', ') }}"></div>
+    <div><label>{{ tr('Ohne diese', 'Exclude these') }}</label><input name="ignore" value="{{ (pv.ignore or [])|join(', ') }}"></div>
   </div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin-top:12px">
-    <label class="chk small"><input type="checkbox" name="allow_fallbacks" value="0" {{ 'checked' if pv.allow_fallbacks is sameas false }}> kein Fallback auf andere Provider</label>
-    <label class="chk small"><input type="checkbox" name="require_parameters" value="1" {{ 'checked' if pv.require_parameters }}> nur Provider, die alle Parameter können</label>
-    <label class="chk small"><input type="checkbox" name="data_collection" value="deny" {{ 'checked' if pv.data_collection == 'deny' }}> kein Training mit meinen Daten</label>
-    <label class="chk small"><input type="checkbox" name="zdr" value="1" {{ 'checked' if pv.zdr }}> nur Zero Data Retention</label>
+    <label class="chk small"><input type="checkbox" name="allow_fallbacks" value="0" {{ 'checked' if pv.allow_fallbacks is sameas false }}> {{ tr('kein Fallback auf andere Provider', 'no fallback to other providers') }}</label>
+    <label class="chk small"><input type="checkbox" name="require_parameters" value="1" {{ 'checked' if pv.require_parameters }}> {{ tr('nur Provider, die alle Parameter können', 'only providers that support all parameters') }}</label>
+    <label class="chk small"><input type="checkbox" name="data_collection" value="deny" {{ 'checked' if pv.data_collection == 'deny' }}> {{ tr('kein Training mit meinen Daten', 'no training on my data') }}</label>
+    <label class="chk small"><input type="checkbox" name="zdr" value="1" {{ 'checked' if pv.zdr }}> {{ tr('nur Zero Data Retention', 'only Zero Data Retention') }}</label>
   </div>
-  <h3 style="margin:18px 0 10px">Parameter &amp; System-Prompt</h3>
-  <label>Parameter (JSON)</label><textarea name="params" rows="3" class="mono" style="min-height:76px" placeholder='{"temperature": 0.2, "reasoning": {"effort": "high"}}'>{{ cur.json if cur else '' }}</textarea>
-  <label style="margin-top:10px">System-Prompt (kommt vor einen vorhandenen)</label><textarea name="system" rows="4" style="min-height:110px">{{ c.system or '' }}</textarea>
-  <div class="row" style="gap:8px;margin-top:14px"><button class="btn pri" type="submit">Speichern</button>{% if cur %}<a class="btn" href="/settings/presets">Abbrechen</a>{% endif %}</div>
+  <h3 style="margin:18px 0 10px">{{ tr('Parameter & System-Prompt', 'Parameters & System prompt') }}</h3>
+  <label>{{ tr('Parameter (JSON)', 'Parameters (JSON)') }}</label><textarea name="params" rows="3" class="mono" style="min-height:76px" placeholder='{"temperature": 0.2, "reasoning": {"effort": "high"}}'>{{ cur.json if cur else '' }}</textarea>
+  <label style="margin-top:10px">{{ tr('System-Prompt (kommt vor einen vorhandenen)', 'System prompt (prepended to an existing one)') }}</label><textarea name="system" rows="4" style="min-height:110px">{{ c.system or '' }}</textarea>
+  <div class="row" style="gap:8px;margin-top:14px"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>{% if cur %}<a class="btn" href="/settings/presets">{{ tr('Abbrechen', 'Cancel') }}</a>{% endif %}</div>
 </form>
 {% endblock %}

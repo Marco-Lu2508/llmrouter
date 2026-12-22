@@ -53,38 +53,38 @@
     const p = m.params || {};
     if (kind === 'image') {
       const needImg = !!(p.input_references && p.input_references.min > 0);
-      fields.append(field(needImg ? 'Prompt (falls das Modell einen braucht)' : 'Prompt', el('textarea', { name: 'prompt', rows: 5, required: !needImg, placeholder: needImg ? 'z. B. was ersetzt oder geändert werden soll' : 'Ein roter Fuchs als Astronaut im All, Studiolicht' })));
-      if (enumOf(p.size)) fields.append(field('Größe', select('size', enumOf(p.size), enumOf(p.size)[0])));
-      if (enumOf(p.aspect_ratio)) fields.append(field('Seitenverhältnis', select('aspect_ratio', enumOf(p.aspect_ratio), enumOf(p.aspect_ratio).includes('1:1') ? '1:1' : '')));
-      if (enumOf(p.resolution)) fields.append(field('Auflösung', select('resolution', enumOf(p.resolution), enumOf(p.resolution)[0])));
-      if (enumOf(p.quality)) fields.append(field('Qualität', select('quality', enumOf(p.quality), 'auto')));
-      if (p.n && p.n.max > 1) fields.append(field('Anzahl', el('input', { name: 'n', type: 'number', min: 1, max: Math.min(p.n.max, 4), value: 1 })));
-      if (p.input_references && p.input_references.max > 0) fields.append(field(needImg ? 'Eingabebild (nötig)' : 'Referenzbilder (optional)', el('input', { name: 'refs', type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: p.input_references.max > 1, required: needImg }), needImg ? 'Dieses Modell bearbeitet ein vorhandenes Bild' : `bis ${p.input_references.max} Bilder – dann Bild-zu-Bild`));
-      if (p.mask) fields.append(field('Maske (optional)', el('input', { name: 'mask', type: 'file', accept: 'image/png' }), 'Weiß = Bereich, der bearbeitet wird'));
+      fields.append(field(needImg ? TR('Prompt (falls das Modell einen braucht)', 'Prompt (if the model needs one)') : 'Prompt', el('textarea', { name: 'prompt', rows: 5, required: !needImg, placeholder: needImg ? TR('z. B. was ersetzt oder geändert werden soll', 'e.g. what should be replaced or changed') : TR('Ein roter Fuchs als Astronaut im All, Studiolicht', 'A red fox as an astronaut in space, studio lighting') })));
+      if (enumOf(p.size)) fields.append(field(TR('Größe', 'Size'), select('size', enumOf(p.size), enumOf(p.size)[0])));
+      if (enumOf(p.aspect_ratio)) fields.append(field(TR('Seitenverhältnis', 'Aspect ratio'), select('aspect_ratio', enumOf(p.aspect_ratio), enumOf(p.aspect_ratio).includes('1:1') ? '1:1' : '')));
+      if (enumOf(p.resolution)) fields.append(field(TR('Auflösung', 'Resolution'), select('resolution', enumOf(p.resolution), enumOf(p.resolution)[0])));
+      if (enumOf(p.quality)) fields.append(field(TR('Qualität', 'Quality'), select('quality', enumOf(p.quality), 'auto')));
+      if (p.n && p.n.max > 1) fields.append(field(TR('Anzahl', 'Count'), el('input', { name: 'n', type: 'number', min: 1, max: Math.min(p.n.max, 4), value: 1 })));
+      if (p.input_references && p.input_references.max > 0) fields.append(field(needImg ? TR('Eingabebild (nötig)', 'Input image (required)') : TR('Referenzbilder (optional)', 'Reference images (optional)'), el('input', { name: 'refs', type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: p.input_references.max > 1, required: needImg }), needImg ? TR('Dieses Modell bearbeitet ein vorhandenes Bild', 'This model edits an existing image') : TR(`bis ${p.input_references.max} Bilder – dann Bild-zu-Bild`, `up to ${p.input_references.max} images – then image-to-image`)));
+      if (p.mask) fields.append(field(TR('Maske (optional)', 'Mask (optional)'), el('input', { name: 'mask', type: 'file', accept: 'image/png' }), TR('Weiß = Bereich, der bearbeitet wird', 'White = area that gets edited')));
     } else if (kind === 'video') {
-      fields.append(field('Prompt', el('textarea', { name: 'prompt', rows: 5, required: true, placeholder: 'Langsame Kamerafahrt auf ein Neon-Schild im Regen' })));
+      fields.append(field('Prompt', el('textarea', { name: 'prompt', rows: 5, required: true, placeholder: TR('Langsame Kamerafahrt auf ein Neon-Schild im Regen', 'Slow camera move towards a neon sign in the rain') })));
       const durs = (p.durations || []).filter((d) => d > 0);
-      if (durs.length) fields.append(field('Dauer (s)', select('duration', durs, durs.includes(5) ? 5 : durs[0])));
-      if ((p.resolutions || []).length) fields.append(field('Auflösung', select('resolution', p.resolutions, p.resolutions.includes('720p') ? '720p' : p.resolutions[0])));
-      if ((p.aspect_ratios || []).length) fields.append(field('Seitenverhältnis', select('aspect_ratio', p.aspect_ratios, p.aspect_ratios.includes('16:9') ? '16:9' : p.aspect_ratios[0])));
-      if ((p.sizes || []).length && !(p.resolutions || []).length) fields.append(field('Größe', select('size', p.sizes, p.sizes[0])));
-      if (p.audio) { const c = el('input', { type: 'checkbox', name: 'generate_audio', checked: true }); fields.append(el('label', { cls: 'row small', style: 'gap:6px' }, c, document.createTextNode('mit Ton'))); }
-      if ((p.frame_images || []).length) fields.append(field('Startbild (optional)', el('input', { name: 'first', type: 'file', accept: 'image/png,image/jpeg,image/webp' }), 'Bild-zu-Video'));
-      fields.append(el('div', { cls: 'xs fg2', text: 'Videos dauern meist 30 s bis einige Minuten und kosten pro Sekunde – vor dem Start wird die Obergrenze gegen dein Limit geprüft.' }));
+      if (durs.length) fields.append(field(TR('Dauer (s)', 'Duration (s)'), select('duration', durs, durs.includes(5) ? 5 : durs[0])));
+      if ((p.resolutions || []).length) fields.append(field(TR('Auflösung', 'Resolution'), select('resolution', p.resolutions, p.resolutions.includes('720p') ? '720p' : p.resolutions[0])));
+      if ((p.aspect_ratios || []).length) fields.append(field(TR('Seitenverhältnis', 'Aspect ratio'), select('aspect_ratio', p.aspect_ratios, p.aspect_ratios.includes('16:9') ? '16:9' : p.aspect_ratios[0])));
+      if ((p.sizes || []).length && !(p.resolutions || []).length) fields.append(field(TR('Größe', 'Size'), select('size', p.sizes, p.sizes[0])));
+      if (p.audio) { const c = el('input', { type: 'checkbox', name: 'generate_audio', checked: true }); fields.append(el('label', { cls: 'row small', style: 'gap:6px' }, c, document.createTextNode(TR('mit Ton', 'with sound')))); }
+      if ((p.frame_images || []).length) fields.append(field(TR('Startbild (optional)', 'Start image (optional)'), el('input', { name: 'first', type: 'file', accept: 'image/png,image/jpeg,image/webp' }), TR('Bild-zu-Video', 'Image-to-video')));
+      fields.append(el('div', { cls: 'xs fg2', text: TR('Videos dauern meist 30 s bis einige Minuten und kosten pro Sekunde – vor dem Start wird die Obergrenze gegen dein Limit geprüft.', 'Videos usually take 30 s to a few minutes and are billed per second – before the start, the maximum cost is checked against your limit.') }));
     } else if (kind === 'speech') {
-      fields.append(field('Text', el('textarea', { name: 'input', rows: 6, required: true, maxlength: 4000, placeholder: 'Hallo! Dieser Text wird vorgelesen.' })));
+      fields.append(field('Text', el('textarea', { name: 'input', rows: 6, required: true, maxlength: 4000, placeholder: TR('Hallo! Dieser Text wird vorgelesen.', 'Hello! This text will be read aloud.') })));
       const voices = enumOf(p.voice);
-      if (voices) fields.append(field('Stimme', select('voice', voices, voices[0])));
-      else fields.append(field('Stimme', el('input', { name: 'voice', placeholder: 'z. B. alloy' }), 'Stimmen-ID des Modells'));
+      if (voices) fields.append(field(TR('Stimme', 'Voice'), select('voice', voices, voices[0])));
+      else fields.append(field(TR('Stimme', 'Voice'), el('input', { name: 'voice', placeholder: TR('z. B. alloy', 'e.g. alloy') }), TR('Stimmen-ID des Modells', 'Voice ID of the model')));
       const fm = enumOf(p.response_format) || ['mp3'];
       fields.append(field('Format', select('response_format', fm.filter((x) => ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(x)).length ? fm.filter((x) => ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(x)) : fm, fm.includes('mp3') ? 'mp3' : fm[0])));
-      if (p.speed) fields.append(field('Tempo', el('input', { name: 'speed', type: 'number', step: '0.05', min: p.speed.min || 0.25, max: p.speed.max || 4, value: 1 })));
+      if (p.speed) fields.append(field(TR('Tempo', 'Speed'), el('input', { name: 'speed', type: 'number', step: '0.05', min: p.speed.min || 0.25, max: p.speed.max || 4, value: 1 })));
     } else if (kind === 'transcription') {
-      fields.append(field('Audiodatei', el('input', { name: 'file', type: 'file', required: true, accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac' }), 'max. 25 MB · mp3, wav, m4a, ogg, webm, flac, aac'));
-      fields.append(field('Sprache (optional)', el('input', { name: 'language', placeholder: 'de', maxlength: 5 })));
+      fields.append(field(TR('Audiodatei', 'Audio file'), el('input', { name: 'file', type: 'file', required: true, accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac' }), 'max. 25 MB · mp3, wav, m4a, ogg, webm, flac, aac'));
+      fields.append(field(TR('Sprache (optional)', 'Language (optional)'), el('input', { name: 'language', placeholder: 'de', maxlength: 5 })));
     } else if (kind === 'rerank') {
-      fields.append(field('Suchanfrage', el('input', { name: 'query', required: true, placeholder: 'Wie setze ich einen Reverse Proxy auf?' })));
-      fields.append(field('Dokumente (eins pro Zeile)', el('textarea', { name: 'documents', rows: 8, required: true, placeholder: 'Caddy konfigurieren\nPizza backen\nnginx als Reverse Proxy' })));
+      fields.append(field(TR('Suchanfrage', 'Query'), el('input', { name: 'query', required: true, placeholder: TR('Wie setze ich einen Reverse Proxy auf?', 'How do I set up a reverse proxy?') })));
+      fields.append(field(TR('Dokumente (eins pro Zeile)', 'Documents (one per line)'), el('textarea', { name: 'documents', rows: 8, required: true, placeholder: TR('Caddy konfigurieren\nPizza backen\nnginx als Reverse Proxy', 'Configure Caddy\nBake pizza\nnginx as a reverse proxy') })));
       fields.append(field('Top N (optional)', el('input', { name: 'top_n', type: 'number', min: 1, max: 100 })));
     }
   }

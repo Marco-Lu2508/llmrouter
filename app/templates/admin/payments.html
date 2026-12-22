@@ -8,84 +8,82 @@
 </div>
 {% else %}
 {% if post %}
-<p class="mut">Abgerechnet wird <b>nach Monatsende</b>: Jede Zelle zeigt, was der Nutzer für den Monat schuldet – Verbrauch zu API-Preisen, in € umgerechnet (1 € = {{ ('%.4f'|format(rate)).replace('.', ',') }} $){% if users|selectattr('monthly_fee')|list %}, plus fester Beitrag{% endif %}. Hat er bezahlt, klick auf <b>„offen“</b> (nochmal klicken nimmt es zurück). Der laufende Monat ist noch nicht abrechenbar. Ist ein abgeschlossener Monat am {{ grace_days + 1 }}. des Folgemonats noch offen, sind seine Keys gesperrt (HTTP <code>402</code>), bis du ihn als bezahlt markierst.</p>
+<p class="mut">{{ tr('Abgerechnet wird', 'Billing is') }} <b>{{ tr('nach Monatsende', 'at month-end') }}</b>{{ tr(': Jede Zelle zeigt, was der Nutzer für den Monat schuldet – Verbrauch zu API-Preisen, in € umgerechnet (1 € =', ': Each cell shows what the user owes for the month – usage at API prices, converted to € (1 € =') }} {{ ('%.4f'|format(rate)).replace('.', ',') }} $){% if users|selectattr('monthly_fee')|list %}{{ tr(', plus fester Beitrag', ', plus a fixed fee') }}{% endif %}{{ tr('. Hat er bezahlt, klick auf', '. Once they have paid, click') }} <b>{{ tr('„offen“', '“open”') }}</b> {{ tr('(nochmal klicken nimmt es zurück). Der laufende Monat ist noch nicht abrechenbar. Ist ein abgeschlossener Monat am', '(clicking again undoes it). The current month cannot be billed yet. If a completed month is still open on the') }} {{ grace_days + 1 }}{{ tr('. des Folgemonats noch offen, sind seine Keys gesperrt (HTTP', '. of the following month, their keys are blocked (HTTP') }} <code>402</code>{{ tr('), bis du ihn als bezahlt markierst.', '), until you mark it as paid.') }}</p>
 {% else %}
-<p class="mut">Vorkasse: Klick auf eine Zelle gibt den Monat frei (Betrag = Monatsbeitrag). Ohne Freigabe für den aktuellen Monat liefern alle Keys des Nutzers <code>402</code>.</p>
+<p class="mut">{% if is_en %}Prepaid: Clicking a cell releases the month (amount = monthly fee). Without approval for the current month, all of the user's keys return <code>402</code>.{% else %}Vorkasse: Klick auf eine Zelle gibt den Monat frei (Betrag = Monatsbeitrag). Ohne Freigabe für den aktuellen Monat liefern alle Keys des Nutzers <code>402</code>.{% endif %}</p>
 {% endif %}
 <div class="tbl-card tbl"><table>
-<thead><tr><th>Nutzer</th>{% for m in months %}<th style="text-align:center">{{ m|month }}{% if m == now_month %} ●{% endif %}</th>{% endfor %}</tr></thead>
+<thead><tr><th>{{ tr('Nutzer', 'User') }}</th>{% for m in months %}<th style="text-align:center">{{ m|month }}{% if m == now_month %} ●{% endif %}</th>{% endfor %}</tr></thead>
 <tbody>
 {% for x in users %}
-<tr><td><a class="link" href="/admin/users/{{ x.id }}">{{ x.name or x.email }}</a>{% if not x.active %} <span class="pill">inaktiv</span>{% endif %}{% if x.exempt %} <span class="pill">frei</span>{% endif %}{% if x.monthly_fee %}<div class="small mut">+ {{ x.monthly_fee|fee }}/Monat</div>{% endif %}</td>
+<tr><td><a class="link" href="/admin/users/{{ x.id }}">{{ x.name or x.email }}</a>{% if not x.active %} <span class="pill">{{ tr('inaktiv', 'inactive') }}</span>{% endif %}{% if x.exempt %} <span class="pill">{{ tr('frei', 'exempt') }}</span>{% endif %}{% if x.monthly_fee %}<div class="small mut">+ {{ x.monthly_fee|fee }}/Monat</div>{% endif %}</td>
 {% for m in months %}{% set p = paid.get((x.id, m)) %}{% set b = bills[(x.id, m)] %}
 <td class="mcell" style="text-align:center">
   {% if post and m == now_month %}
-    <div class="bcell run" title="Läuft noch – bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>läuft</span></div>
+    <div class="bcell run" title="{% if is_en %}Still running – so far {{ b.usd|usd }} = {{ b.net|fee }} net{% if b.vat %} + {{ b.vat|fee }} VAT{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}Läuft noch – bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('läuft', 'running') }}</span></div>
   {% else %}
   <form method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ m }}">
-  {% if p %}<button class="bcell paid" type="submit" title="Bezahlt am {{ p.created_at|tsplain }}{{ ' · ' ~ p.note if p.note }} – klicken zum Zurücknehmen"><b>✓ {{ p.amount|fee }}</b><span>bezahlt</span></button>
+  {% if p %}<button class="bcell paid" type="submit" title="{% if is_en %}Paid on {{ p.created_at|tsplain }}{{ ' · ' ~ p.note if p.note }} – click to undo{% else %}Bezahlt am {{ p.created_at|tsplain }}{{ ' · ' ~ p.note if p.note }} – klicken zum Zurücknehmen{% endif %}"><b>✓ {{ p.amount|fee }}</b><span>{{ tr('bezahlt', 'paid') }}</span></button>
   {% elif x.exempt %}<span class="bcell"><b>–</b></span>
-  {% elif post and b.total <= 0 %}<span class="bcell zero"><b>{{ 0|fee }}</b><span>nichts</span></span>
-  {% else %}<button class="bcell open" type="submit" data-confirm="{{ x.name or x.email }}: {{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?" title="Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>offen</span></button>{% endif %}
+  {% elif post and b.total <= 0 %}<span class="bcell zero"><b>{{ 0|fee }}</b><span>{{ tr('nichts', 'nothing') }}</span></span>
+  {% else %}<button class="bcell open" type="submit" data-confirm="{% if is_en %}Mark {{ x.name or x.email }}: {{ m|month }} ({{ b.total|fee }}) as paid?{% else %}{{ x.name or x.email }}: {{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?{% endif %}" title="{% if is_en %}Usage {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + VAT {{ b.vat|fee }}{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('offen', 'open') }}</span></button>{% endif %}
   </form>
   {% endif %}
 </td>{% endfor %}</tr>
-{% else %}<tr><td colspan="{{ months|length + 1 }}" class="mut">Noch keine Nutzer (außer dir).</td></tr>{% endfor %}
+{% else %}<tr><td colspan="{{ months|length + 1 }}" class="mut">{{ tr('Noch keine Nutzer (außer dir).', 'No users yet (other than you).') }}</td></tr>{% endfor %}
 </tbody>
-<tfoot><tr><th>Summe bezahlt</th>{% for m in months %}<th style="text-align:center">{{ '–' if post and m == now_month else totals[m]|fee }}</th>{% endfor %}</tr>
-{% if post %}<tr><th>Summe offen</th>{% for m in months %}<th style="text-align:center;{{ 'color:var(--bad)' if owed[m] > 0 and m != now_month }}">{{ '–' if m == now_month else owed[m]|fee }}</th>{% endfor %}</tr>{% endif %}</tfoot>
+<tfoot><tr><th>{{ tr('Summe bezahlt', 'Total paid') }}</th>{% for m in months %}<th style="text-align:center">{{ '–' if post and m == now_month else totals[m]|fee }}</th>{% endfor %}</tr>
+{% if post %}<tr><th>{{ tr('Summe offen', 'Total outstanding') }}</th>{% for m in months %}<th style="text-align:center;{{ 'color:var(--bad)' if owed[m] > 0 and m != now_month }}">{{ '–' if m == now_month else owed[m]|fee }}</th>{% endfor %}</tr>{% endif %}</tfoot>
 </table></div>
 
-<h2>Zahlung mit abweichendem Betrag</h2>
+<h2>{{ tr('Zahlung mit abweichendem Betrag', 'Payment with a different amount') }}</h2>
 <form method="post" action="/admin/payments/toggle" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
-    <div><label for="pu">Nutzer</label><select id="pu" name="user_id">{% for x in users %}<option value="{{ x.id }}">{{ x.name or x.email }}</option>{% endfor %}</select></div>
-    <div><label for="pm">Monat</label><input id="pm" name="month" type="month" value="{{ prev_month if post else now_month }}" {% if post %}max="{{ prev_month }}"{% endif %} required></div>
-    <div><label for="pa">Betrag (€)</label><input id="pa" name="amount" inputmode="decimal" placeholder="leer = Rechnungsbetrag"></div>
-    <div><label for="pn">Notiz</label><input id="pn" name="note" placeholder="PayPal, bar …"></div>
+    <div><label for="pu">{{ tr('Nutzer', 'User') }}</label><select id="pu" name="user_id">{% for x in users %}<option value="{{ x.id }}">{{ x.name or x.email }}</option>{% endfor %}</select></div>
+    <div><label for="pm">{{ tr('Monat', 'Month') }}</label><input id="pm" name="month" type="month" value="{{ prev_month if post else now_month }}" {% if post %}max="{{ prev_month }}"{% endif %} required></div>
+    <div><label for="pa">{{ tr('Betrag (€)', 'Amount (€)') }}</label><input id="pa" name="amount" inputmode="decimal" placeholder="{{ tr('leer = Rechnungsbetrag', 'empty = invoice amount') }}"></div>
+    <div><label for="pn">{{ tr('Notiz', 'Note') }}</label><input id="pn" name="note" placeholder="{{ tr('PayPal, bar …', 'PayPal, cash …') }}"></div>
   </div>
-  <button class="btn" type="submit" style="margin-top:12px">Als bezahlt markieren / zurücknehmen</button>
+  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Als bezahlt markieren / zurücknehmen', 'Mark as paid / undo') }}</button>
 </form>
 
-<h2 style="margin-top:28px">Letzte Zahlungen</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Wann</th><th>Nutzer</th><th>Monat</th><th class="num">Betrag</th><th>Notiz</th></tr></thead><tbody>
+<h2 style="margin-top:28px">{{ tr('Letzte Zahlungen', 'Recent payments') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Wann', 'When') }}</th><th>{{ tr('Nutzer', 'User') }}</th><th>{{ tr('Monat', 'Month') }}</th><th class="num">{{ tr('Betrag', 'Amount') }}</th><th>{{ tr('Notiz', 'Note') }}</th></tr></thead><tbody>
 {% for p in log %}<tr><td>{{ p.created_at|ts }}</td><td>{{ p.name or p.email }}</td><td>{{ p.month|month }}</td><td class="num">{{ p.amount|fee }}</td><td>{{ p.note or '' }}</td></tr>{% else %}<tr><td colspan="5" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
 
-<h2 style="margin-top:28px">Einlöse-Codes</h2>
+<h2 style="margin-top:28px">{{ tr('Einlöse-Codes', 'Redemption codes') }}</h2>
 {% if new_codes %}
 <div class="keybox" role="status" style="margin-bottom:12px">
-  <b>Neue Codes – nur jetzt sichtbar, bitte sofort kopieren!</b>
+  <b>{{ tr('Neue Codes – nur jetzt sichtbar, bitte sofort kopieren!', 'New codes – visible only now, please copy them immediately!') }}</b>
   <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in new_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
 </div>
 {% endif %}
 <form method="post" action="/admin/codes" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
-    <div><label for="cl">Bezeichnung</label><input id="cl" name="label" placeholder="z. B. Gutschein Weihnachten" maxlength="80"></div>
-    <div><label for="ca">Betrag pro Code ($)</label><input id="ca" name="amount_usd" inputmode="decimal" value="0"></div>
-    <div><label for="cm">Monats-Freischaltung (JJJJ-MM, optional)</label><input id="cm" name="month_grant" placeholder="leer = keine"></div>
-    <div><label for="cn">Anzahl (1–50)</label><input id="cn" name="count" inputmode="numeric" value="1"></div>
-    <div><label for="cu">Max. Einlösungen je Code</label><input id="cu" name="max_uses" inputmode="numeric" value="1"></div>
-    <div><label for="ce">Gültig (Tage, leer = unbegrenzt)</label><input id="ce" name="expires_days" inputmode="numeric" placeholder="leer"></div>
+    <div><label for="cl">{{ tr('Bezeichnung', 'Label') }}</label><input id="cl" name="label" placeholder="{{ tr('z. B. Gutschein Weihnachten', 'e.g. Christmas voucher') }}" maxlength="80"></div>
+    <div><label for="ca">{{ tr('Betrag pro Code ($)', 'Amount per code ($)') }}</label><input id="ca" name="amount_usd" inputmode="decimal" value="0"></div>
+    <div><label for="cm">{{ tr('Monats-Freischaltung (JJJJ-MM, optional)', 'Monthly unlock (YYYY-MM, optional)') }}</label><input id="cm" name="month_grant" placeholder="{{ tr('leer = keine', 'empty = none') }}"></div>
+    <div><label for="cn">{{ tr('Anzahl (1–50)', 'Count (1–50)') }}</label><input id="cn" name="count" inputmode="numeric" value="1"></div>
+    <div><label for="cu">{{ tr('Max. Einlösungen je Code', 'Max. redemptions per code') }}</label><input id="cu" name="max_uses" inputmode="numeric" value="1"></div>
+    <div><label for="ce">{{ tr('Gültig (Tage, leer = unbegrenzt)', 'Valid for (days, empty = unlimited)') }}</label><input id="ce" name="expires_days" inputmode="numeric" placeholder="leer"></div>
   </div>
-  <button class="btn" type="submit" style="margin-top:12px">Codes erzeugen</button>
+  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Codes erzeugen', 'Generate codes') }}</button>
 </form>
-<div class="tbl-card tbl" style="margin-top:12px"><table><thead><tr><th>Präfix</th><th>Bezeichnung</th><th class="num">Betrag</th><th>Monat</th><th class="num">Genutzt</th><th>Läuft ab</th><th>Status</th><th><span class="sr">Aktion</span></th></tr></thead><tbody>
+<div class="tbl-card tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Präfix', 'Prefix') }}</th><th>{{ tr('Bezeichnung', 'Label') }}</th><th class="num">{{ tr('Betrag', 'Amount') }}</th><th>{{ tr('Monat', 'Month') }}</th><th class="num">{{ tr('Genutzt', 'Used') }}</th><th>{{ tr('Läuft ab', 'Expires') }}</th><th>Status</th><th><span class="sr">{{ tr('Aktion', 'Action') }}</span></th></tr></thead><tbody>
 {% for c in codes %}<tr><td class="mono small">{{ c.prefix }}-…</td><td>{{ c.label or '–' }}</td><td class="num">{{ c.amount_usd|usd if c.amount_usd else '–' }}</td><td>{{ c.month_grant or '–' }}</td><td class="num">{{ c.used_count }} / {{ c.max_uses }}</td><td class="small">{{ c.expires_at|ago if c.expires_at and c.expires_at > now_ts else ('abgelaufen' if c.expires_at else '–') }}</td>
-<td>{% if c.active %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">deaktiviert</span>{% endif %}</td>
-<td class="r" style="white-space:nowrap"><form class="inline" method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if c.active else 'Aktivieren' }}</button></form>
-<form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="Code {{ c.prefix }}-… löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form></td></tr>
-{% else %}<tr><td colspan="8" class="mut">Noch keine Codes.</td></tr>{% endfor %}</tbody></table></div>
-<p class="small mut" style="margin-top:8px">Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.</p>
+<td>{% if c.active %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('deaktiviert', 'disabled') }}</span>{% endif %}</td>
+<td class="r" style="white-space:nowrap"><form class="inline" method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if c.active else tr('Aktivieren', 'Enable') }}</button></form>
+<form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="{% if is_en %}Delete code {{ c.prefix }}-…?{% else %}Code {{ c.prefix }}-… löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
+{% else %}<tr><td colspan="8" class="mut">{{ tr('Noch keine Codes.', 'No codes yet.') }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="small mut" style="margin-top:8px">{{ tr('Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.', 'Codes are only shown once when generated – only the hash and prefix are stored.') }}</p>
 {% endif %}
 
 <h2 style="margin-top:28px">{{ tr('Anbieter-Abgleich', 'Upstream Billing Reconciliation') }}</h2>
-<p class="small fg2" style="max-width:780px">Jeden Tag vergleicht {{ site }}, was die Anbieter wirklich berechnet haben, mit dem, was bei uns verbucht ist.
-Fehlt etwas (z. B. abgebrochene Requests ohne Token-Zahlen), wird es bei den betroffenen Nutzern nachgebucht – war es zu viel, gutgeschrieben.
-Abgleich aktiv für: {% for x in recon_src %}<span class="pill">{{ x.name }}</span> {% else %}<span class="mut">–</span>{% endfor %}
-· OpenAI/Anthropic brauchen dafür einen Abrechnungs-Key (Anbieter bearbeiten).
-{% if est_open and est_open.n %}<br>Ohne Abgleich geschätzt diesen Monat: {{ est_open.n }} Requests, {{ est_open.c|usd }} (Obergrenze).{% endif %}</p>
-<div class="tbl-card tbl"><table><thead><tr><th>Tag (UTC)</th><th>Anbieter</th><th class="num">Anbieter</th><th class="num">bei uns</th><th class="num">Differenz</th><th class="num">gebucht</th><th>Hinweis</th></tr></thead><tbody>
-{% for d in recon %}<tr><td>{{ d.day }}</td><td>{{ d.plabel or d.pname }}</td><td class="num">{{ d.real|usd if d.real is not none else '–' }}</td><td class="num">{{ d.ours|usd if d.ours is not none else '–' }}</td><td class="num">{{ d.diff|usd if d.diff is not none else '–' }}</td><td class="num">{{ d.booked|usd if d.booked else '–' }}</td><td class="small">{{ d.note or '' }}</td></tr>{% else %}<tr><td colspan="7" class="mut">Noch kein Tag abgeglichen (frühestens am übernächsten Morgen).</td></tr>{% endfor %}</tbody></table></div>
+<p class="small fg2" style="max-width:780px">{{ tr('Jeden Tag vergleicht', 'Every day') }} {{ site }}{{ tr(', was die Anbieter wirklich berechnet haben, mit dem, was bei uns verbucht ist. Fehlt etwas (z. B. abgebrochene Requests ohne Token-Zahlen), wird es bei den betroffenen Nutzern nachgebucht – war es zu viel, gutgeschrieben. Abgleich aktiv für:', ', what providers actually charged, with what we booked. If something is missing (e.g. aborted requests without token counts), it is booked afterwards for the affected users – if it was too much, it is credited. Reconciliation active for:') }} {% for x in recon_src %}<span class="pill">{{ x.name }}</span> {% else %}<span class="mut">–</span>{% endfor %}
+{{ tr('· OpenAI/Anthropic brauchen dafür einen Abrechnungs-Key (Anbieter bearbeiten).', '· OpenAI/Anthropic require a billing key for this (edit provider).') }}
+{% if est_open and est_open.n %}<br>{{ tr('Ohne Abgleich geschätzt diesen Monat:', 'Estimated without reconciliation this month:') }} {{ est_open.n }} Requests, {{ est_open.c|usd }} {{ tr('(Obergrenze).', '(upper limit).') }}{% endif %}</p>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Tag (UTC)', 'Day (UTC)') }}</th><th>{{ tr('Anbieter', 'Provider') }}</th><th class="num">{{ tr('Anbieter', 'Provider') }}</th><th class="num">{{ tr('bei uns', 'ours') }}</th><th class="num">{{ tr('Differenz', 'Difference') }}</th><th class="num">{{ tr('gebucht', 'booked') }}</th><th>{{ tr('Hinweis', 'Note') }}</th></tr></thead><tbody>
+{% for d in recon %}<tr><td>{{ d.day }}</td><td>{{ d.plabel or d.pname }}</td><td class="num">{{ d.real|usd if d.real is not none else '–' }}</td><td class="num">{{ d.ours|usd if d.ours is not none else '–' }}</td><td class="num">{{ d.diff|usd if d.diff is not none else '–' }}</td><td class="num">{{ d.booked|usd if d.booked else '–' }}</td><td class="small">{{ d.note or '' }}</td></tr>{% else %}<tr><td colspan="7" class="mut">{{ tr('Noch kein Tag abgeglichen (frühestens am übernächsten Morgen).', 'No day reconciled yet (earliest on the morning after next).') }}</td></tr>{% endfor %}</tbody></table></div>
 {% endblock %}

@@ -208,3 +208,125 @@ async fn test_admin_payments_and_users_filled() {
     let d = text(&c, &app, &format!("/admin/users/{kumpel}")).await;
     assert!(d.contains(USER) && d.contains("openai/gpt-x"), "Nutzer-Detail mit Verbrauch");
 }
+
+
+/// Sichtbarer Text einer Seite: ohne script/style/code/pre/textarea, ohne Tags, Entities aufgelöst.
+fn visible_text(html: &str) -> String {
+    let re_block = regex::Regex::new(r"(?is)<(script|style|code|pre|textarea|kbd)\b.*?</(script|style|code|pre|textarea|kbd)>").unwrap();
+    let re_tag = regex::Regex::new(r"(?s)<[^>]*>").unwrap();
+    let t = re_block.replace_all(html, " ");
+    let t = re_tag.replace_all(&t, " ");
+    t.replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+/// Englische Oberfläche: keine deutschen UI-Texte mehr (Seiten, Admin, Doku; Daten aus der Test-DB ausgenommen).
+#[tokio::test]
+async fn test_english_ui_has_no_german_leftovers() {
+    let _g = fix::serial().await;
+    let app = TestApp::spawn().await;
+    reset_db();
+    let up = upstream().await;
+    ensure_users(&app).await;
+    let (kumpel, _bonus, gx) = fill(&up.base);
+    let c = login(&app, ADMIN).await;
+    let r = c.get(app.url("/lang/en")).send().await.expect("GET /lang/en");
+    assert!(st(&r) < 400, "Sprachwahl");
+    let pages = [
+        "/".to_string(), "/models".to_string(), "/openai/gpt-x".to_string(), "/rankings".to_string(), "/docs".to_string(),
+        "/docs/clients".to_string(), "/docs/admin".to_string(), "/chat".to_string(), "/playground".to_string(),
+        "/settings/keys".to_string(), "/settings/activity".to_string(), "/settings/account".to_string(), "/settings/credits".to_string(),
+        "/admin".to_string(), "/admin/users".to_string(), format!("/admin/users/{kumpel}"), "/admin/payments".to_string(),
+        "/admin/providers".to_string(), "/admin/models".to_string(), format!("/admin/models/{gx}"), "/admin/logs".to_string(),
+        "/admin/settings".to_string(), "/admin/org".to_string(), "/admin/guardrails".to_string(), "/admin/idp".to_string(),
+    ];
+    // deutsche Funktionswörter und typische UI-Begriffe; Umlaute zählen ebenfalls
+    let de = regex::Regex::new(r"[äöüÄÖÜß]|\b(und|nicht|oder|für|mit|über|ist|sind|wird|werden|der|das|dem|den|des|ein|eine|einen|keine|kein|auch|noch|nur|alle|wenn|dann|bitte|dein|deine|hier|jetzt|zurück|weiter|Anbieter|Modell|Modelle|Kosten|Nutzer|Speichern|Abbrechen|Einstellungen|Abrechnung|Guthaben|Verbrauch|Zeitraum|gespeichert|ungültig|aktiv|Ansehen|Preise|Fehler|Gesamt|Anfragen|Abteilung|Rolle|Passwort)\b").unwrap();
+    // Daten aus fill()/ensure_users() (Namen, Notizen) sind keine UI-Texte
+    let data = ["Bonus Beate", "Kumpel", "Leerer Anbieter", "Kontostand"];
+    let mut found: Vec<String> = Vec::new();
+    for p in &pages {
+        let r = c.get(app.url(p)).send().await.expect("GET");
+        assert_eq!(st(&r), 200, "{p}");
+        let html = r.text().await.unwrap_or_default();
+        assert!(html.contains("<html lang=\"en\""), "{p}: html lang=en");
+        for line in visible_text(&html).split('\n') {
+            let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            if t.is_empty() || data.iter().any(|d| t.contains(d)) {
+                continue;
+            }
+            if let Some(m) = de.find(&t) {
+                found.push(format!("{p}: „{}“ in „{}“", m.as_str(), t.chars().take(120).collect::<String>()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "deutsche Reste im EN-Modus ({}):\n{}", found.len(), found.join("\n"));
+}
+
+/// API-Fehler folgen der Request-Sprache: Accept-Language/Cookie, sonst die Admin-Einstellung default_lang.
+#[tokio::test]
+async fn test_api_errors_follow_request_language() {
+    let _g = fix::serial().await;
+    let app = TestApp::spawn().await;
+    reset_db();
+    let http = reqwest::Client::new();
+    let body = serde_json::json!({"model": "openai/gpt-x", "messages": [{"role": "user", "content": "hi"}]});
+    let call = |lang: Option<&'static str>| {
+        let mut rq = http.post(app.url("/v1/chat/completions")).bearer_auth("test-invalid-key").json(&body);
+        if let Some(l) = lang {
+            rq = rq.header("accept-language", l);
+        }
+        rq.send()
+    };
+    let msg = |v: serde_json::Value| v["error"]["message"].as_str().unwrap_or_default().to_string();
+    let de = call(None).await.expect("POST");
+    assert_eq!(st(&de), 401);
+    assert_eq!(msg(de.json().await.expect("json")), "Ungültiger API-Key", "ohne Sprache: Standard Deutsch");
+    let en = call(Some("en-US,en;q=0.9")).await.expect("POST");
+    assert_eq!(st(&en), 401);
+    assert_eq!(msg(en.json().await.expect("json")), "Invalid API key", "Accept-Language en");
+    // gzip darf die Übersetzung nicht verhindern (Kompression liegt außerhalb der Sprach-Schicht)
+    let gz = http.post(app.url("/v1/chat/completions")).bearer_auth("test-invalid-key").header("accept-language", "en").header("accept-encoding", "gzip").json(&body).send().await.expect("POST");
+    assert_eq!(msg(gz.json().await.expect("json")), "Invalid API key", "mit Accept-Encoding gzip");
+    db::set_setting("default_lang", "en");
+    let dflt = call(None).await.expect("POST");
+    assert_eq!(msg(dflt.json().await.expect("json")), "Invalid API key", "default_lang=en ohne Header");
+    let de2 = call(Some("de-DE")).await.expect("POST");
+    assert_eq!(msg(de2.json().await.expect("json")), "Ungültiger API-Key", "Header schlägt default_lang");
+    db::set_setting("default_lang", "de");
+}
+
+/// Meldungs-Katalog: exakte Einträge, Rust-Formatmuster und zusammengesetzte Meldungen.
+#[test]
+fn test_message_catalog_translates_runtime_messages() {
+    use llmrouter::ui::msgs::to_en;
+    let (exact, pats) = llmrouter::ui::msgs::catalog_size();
+    assert!(exact > 500 && pats > 200, "Katalog geladen: {exact} exakt, {pats} Muster");
+    assert_eq!(to_en("Ungültiger API-Key").as_deref(), Some("Invalid API key"));
+    assert_eq!(to_en("Request zu groß (max. 32 MB)").as_deref(), Some("Request too large (max. 32 MB)"));
+    assert_eq!(to_en("  Ungültiger API-Key ").as_deref(), Some("  Invalid API key "), "Leerraum bleibt");
+    assert_eq!(to_en("openai/gpt-x"), None, "Unbekanntes bleibt unverändert");
+    assert_eq!(to_en("Ungültiger API-Key · Request zu groß (max. 2 MB)").as_deref(), Some("Invalid API key · Request too large (max. 2 MB)"));
+}
+
+
+/// Routing-Notizen (in usage gespeichert, deutsch) sind zusammengesetzt – auch verschachtelt komplett englisch.
+#[test]
+fn test_message_catalog_translates_route_notes() {
+    use llmrouter::ui::msgs::to_en;
+    let de_word = regex::Regex::new(r"[äöüÄÖÜß]|\b(und|nicht|für|mit|aus|dort|nur|ursprünglich|antwortete|Günstigster|Gespräch|Bleibt|bei|wäre|lohnt|erst|nach)\b").unwrap();
+    let notes = [
+        "Günstigster Provider für diesen Request",
+        "Günstigster Provider für dieses Gespräch (Gespräch dort warm, ~71 % aus Cache)",
+        "Fallback: Provider A antwortete 402 · ursprünglich: Günstigster Provider für dieses Gespräch (Gespräch dort warm, ~74 % aus Cache)",
+        "Günstigster Provider für dieses Gespräch (Präfix dort warm (andere Gespräche), ~65 % aus Cache) · ohne provider-b",
+        "Bleibt bei Provider A: Gespräch dort warm (~0 % aus Cache, letzter Request vor 3 s). Provider B wäre pro Folge-Request ≈0.00065 $ günstiger, der Wechsel kostet jetzt aber ≈0.00012 $ mehr – lohnt erst nach ~2 Requests, erwartet sind noch ~59",
+    ];
+    for n in notes {
+        let en = to_en(n).unwrap_or_else(|| panic!("keine Übersetzung für „{n}“"));
+        assert!(!de_word.is_match(&en), "deutsche Reste: „{n}“ → „{en}“");
+    }
+    assert_eq!(
+        to_en(notes[2]).as_deref(),
+        Some("Fallback: Provider A responded 402 · originally: Cheapest provider for this conversation (Conversation warm there, ~74 % from cache)")
+    );
+}

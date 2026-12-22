@@ -1,9 +1,9 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}Teams{% endblock %}
 {% block admincontent %}
-<p class="lead" style="margin-top:-8px">Alle Teams mit Verbrauch im {{ now_month|month }}. Team-Kosten stehen auf den Rechnungen der jeweiligen Key-Besitzer – das Team ist nur Budget und Auswertung.</p>
+<p class="lead" style="margin-top:-8px">{% if is_en %}All teams with usage in {{ now_month|month }}. Team costs appear on the invoices of the respective key owners – the team is only for budget and reporting.{% else %}Alle Teams mit Verbrauch im {{ now_month|month }}. Team-Kosten stehen auf den Rechnungen der jeweiligen Key-Besitzer – das Team ist nur Budget und Auswertung.{% endif %}</p>
 <div class="tbl-card tbl" style="margin-top:14px"><table>
-<thead><tr><th>Team</th><th>Owner</th><th class="num">Mitglieder</th><th class="num">Aktive Keys</th><th class="num">Tokens</th><th class="num">Verbrauch</th><th>Budget</th><th><span class="sr">Aktionen</span></th></tr></thead>
+<thead><tr><th>Team</th><th>Owner</th><th class="num">{{ tr('Mitglieder', 'Members') }}</th><th class="num">{{ tr('Aktive Keys', 'Active keys') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Verbrauch', 'Usage') }}</th><th>Budget</th><th><span class="sr">{{ tr('Aktionen', 'Actions') }}</span></th></tr></thead>
 <tbody>
 {% for r in rows %}{% set t = r.t %}{% set us = r.usage %}
 <tr><td><a class="link" href="/settings/teams/{{ t.id }}"><b>{{ t.name }}</b></a><div class="xs mut mono">{{ t.slug }}</div></td>
@@ -13,9 +13,9 @@
   <td class="num">{{ us.cost|usd }}{% if t.monthly_cost_limit %}<div class="small mut">/ {{ t.monthly_cost_limit|usd }}</div>{% endif %}</td>
   <td class="small">{% if t.monthly_cost_limit or t.monthly_token_limit %}{% set pv = (us.cost / t.monthly_cost_limit) if t.monthly_cost_limit else (us.tokens / t.monthly_token_limit) %}
     <div style="height:5px;background:var(--line);border-radius:99px;overflow:hidden;width:110px"><div style="height:100%;width:{{ [100, pv * 100]|min }}%;background:{{ '#dc2626' if pv >= 1 else ('#f59e0b' if pv > 0.8 else 'var(--acc)') }}"></div></div>
-    <div class="xs mut">{{ '%.0f'|format(pv * 100) }} %</div>{% else %}<span class="mut">kein Budget</span>{% endif %}</td>
-  <td class="num" style="white-space:nowrap"><a class="btn sm" href="/settings/teams/{{ t.id }}">Öffnen</a>
-    <form class="inline" method="post" action="/admin/teams/{{ t.id }}/delete" data-confirm="Team „{{ t.name }}“ löschen? Alle Team-Keys werden deaktiviert."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form></td></tr>
-{% else %}<tr><td colspan="8" class="empty">Noch keine Teams. Nutzer legen Teams selbst unter <b>Einstellungen → Teams</b> an.</td></tr>{% endfor %}
+    <div class="xs mut">{{ '%.0f'|format(pv * 100) }} %</div>{% else %}<span class="mut">{{ tr('kein Budget', 'no budget') }}</span>{% endif %}</td>
+  <td class="num" style="white-space:nowrap"><a class="btn sm" href="/settings/teams/{{ t.id }}">{{ tr('Öffnen', 'Open') }}</a>
+    <form class="inline" method="post" action="/admin/teams/{{ t.id }}/delete" data-confirm="{% if is_en %}Delete team “{{ t.name }}”? All team keys will be disabled.{% else %}Team „{{ t.name }}“ löschen? Alle Team-Keys werden deaktiviert.{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
+{% else %}<tr><td colspan="8" class="empty">{% if is_en %}No teams yet. Users create teams themselves under <b>Settings → Teams</b>.{% else %}Noch keine Teams. Nutzer legen Teams selbst unter <b>Einstellungen → Teams</b> an.{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endblock %}

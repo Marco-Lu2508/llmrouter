@@ -1,22 +1,24 @@
 {% extends "admin/_layout.html" %}
-{% block atitle %}SCIM-Token für {{ label }}{% endblock %}
+{% block atitle %}{{ tr('SCIM-Token für', 'SCIM token for') }} {{ label }}{% endblock %}
 {% block admincontent %}
 <div class="card pad" style="margin-top:8px">
-  <div class="flash warn" role="alert"><b>Wichtig:</b> Das Token wird nur jetzt angezeigt und danach nicht mehr gezeigt.
+  <div class="flash warn" role="alert">{% if is_en %}<b>Important:</b> The token is shown only now and will not be shown again.
+  Copy it now into the identity provider (tenant URL + token). If you lose it, simply generate a new token –
+  it will replace this one immediately.{% else %}<b>Wichtig:</b> Das Token wird nur jetzt angezeigt und danach nicht mehr gezeigt.
   Kopiere es nun in den Identitätsanbieter (Tenant-URL + Token). Wer es verliert, erzeugt einfach ein neues Token –
-  das ersetzt dieses sofort.</div>
-  <p style="margin-top:24px"><b>Tenant-URL</b> <span class="small mut">– beim Identitätsanbieter als Base-URL eintragen</span></p>
+  das ersetzt dieses sofort.{% endif %}</div>
+  <p style="margin-top:24px">{% if is_en %}<b>Tenant URL</b> <span class="small mut">– enter as the base URL at the identity provider</span>{% else %}<b>Tenant-URL</b> <span class="small mut">– beim Identitätsanbieter als Base-URL eintragen</span>{% endif %}</p>
   <div class="row" style="gap:8px;margin-top:8px">
     <code id="scimtenant" style="flex:1;word-break:break-all">{{ tenant_url }}</code>
-    <button class="btn sm" type="button" data-copy="#scimtenant">{{ icon('copy', 's14') }} Kopieren</button>
+    <button class="btn sm" type="button" data-copy="#scimtenant">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button>
   </div>
-  <p style="margin-top:24px"><b>Token</b> <span class="small mut">– Bearer-Token für {{ label }} ({{ slug }})</span></p>
+  <p style="margin-top:24px">{% if is_en %}<b>Token</b> <span class="small mut">– Bearer token for {{ label }} ({{ slug }})</span>{% else %}<b>Token</b> <span class="small mut">– Bearer-Token für {{ label }} ({{ slug }})</span>{% endif %}</p>
   <div class="row" style="gap:8px;margin-top:8px">
     <code id="scimtoken" style="flex:1;word-break:break-all">{{ token }}</code>
-    <button class="btn sm" type="button" data-copy="#scimtoken">{{ icon('copy', 's14') }} Kopieren</button>
+    <button class="btn sm" type="button" data-copy="#scimtoken">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button>
   </div>
   <div class="row" style="gap:8px;margin-top:32px">
-    <a class="btn pri" href="/admin/idp/{{ idp_id }}">Weiter zum Anbieter</a>
+    {% if is_en %}<a class="btn pri" href="/admin/idp/{{ idp_id }}">Continue to provider</a>{% else %}<a class="btn pri" href="/admin/idp/{{ idp_id }}">Weiter zum Anbieter</a>{% endif %}
   </div>
 </div>
 {% endblock %}

@@ -266,7 +266,7 @@ pub async fn media_playground(req: ReqInfo) -> Response {
     let vids = db::q("SELECT * FROM videos WHERE user_id=? ORDER BY created_at DESC LIMIT 12", &[&u.i64("id")]);
     let mut c: BTreeMap<String, Value> = BTreeMap::new();
     c.insert("kind".into(), Value::from(kind.clone()));
-    c.insert("tabs".into(), json_value(json!(MEDIA_PG)));
+    c.insert("tabs".into(), json_value(J::Array(MEDIA_PG.iter().map(|(k, l, i)| json!([k, crate::ui::msgs::msg(l), i])).collect())));
     c.insert("pre".into(), Value::from(model.clone()));
     c.insert("ok".into(), Value::from(ok));
     c.insert("why".into(), Value::from(why));

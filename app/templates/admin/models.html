@@ -1,41 +1,41 @@
 {% extends "admin/_layout.html" %}
-{% block atitle %}Modelle{% endblock %}
+{% block atitle %}{{ tr('Modelle', 'Models') }}{% endblock %}
 {% block admincontent %}
 <form method="post" action="/admin/models/bulk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row" style="margin-bottom:12px">
-  <label class="sr" for="mq">Filtern</label><input id="mq" placeholder="filtern …" style="max-width:280px" data-filter-rows="tbody tr[data-id]">
-  <label class="sr" for="ba">Aktion</label><select id="ba" name="action" style="width:auto"><option value="enable">aktivieren</option><option value="disable">deaktivieren</option><option value="delete">löschen</option></select>
-  <button class="btn sm" type="submit" data-confirm-if-delete="Ausgewählte Modelle löschen?">Auf Auswahl anwenden</button>
-  <span class="grow"></span><a class="btn pri sm" href="/admin/providers" >+ Von Provider importieren</a>
+  <label class="sr" for="mq">{{ tr('Filtern', 'Filter') }}</label><input id="mq" placeholder="{{ tr('filtern …', 'filter …') }}" style="max-width:280px" data-filter-rows="tbody tr[data-id]">
+  <label class="sr" for="ba">{{ tr('Aktion', 'Action') }}</label><select id="ba" name="action" style="width:auto"><option value="enable">{{ tr('aktivieren', 'enable') }}</option><option value="disable">{{ tr('deaktivieren', 'disable') }}</option><option value="delete">{{ tr('löschen', 'delete') }}</option></select>
+  <button class="btn sm" type="submit" data-confirm-if-delete="{{ tr('Ausgewählte Modelle löschen?', 'Delete selected models?') }}">{{ tr('Auf Auswahl anwenden', 'Apply to selection') }}</button>
+  <span class="grow"></span><a class="btn pri sm" href="/admin/providers" >{{ tr('+ Von Provider importieren', '+ Import from provider') }}</a>
 </div>
 <div class="tbl-card tbl"><table>
-<thead><tr><th><input type="checkbox" aria-label="alle" data-check-all="input[name=sel]"></th><th>Modell</th><th>Provider</th><th>Status</th><th></th></tr></thead>
+<thead><tr><th><input type="checkbox" aria-label="{{ tr('alle', 'all') }}" data-check-all="input[name=sel]"></th><th>{{ tr('Modell', 'Model') }}</th><th>Provider</th><th>Status</th><th></th></tr></thead>
 <tbody>
 {% for m in rows %}
 <tr data-id="{{ (m.slug ~ ' ' ~ (m.name or ''))|lower }}">
   <td><input type="checkbox" name="sel" value="{{ m.id }}" aria-label="{{ m.slug }}"></td>
   <td><a class="link" href="/admin/models/{{ m.id }}"><b>{{ m.name or m.slug }}</b></a><div class="small mut mono">{{ m.slug }}</div></td>
-  <td class="small">{% if m.provs %}{{ m.provs }}{% else %}<span class="pill bad">keine Route</span>{% endif %}</td>
-  <td>{% if m.enabled %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
+  <td class="small">{% if m.provs %}{{ m.provs }}{% else %}<span class="pill bad">{{ tr('keine Route', 'no route') }}</span>{% endif %}</td>
+  <td>{% if m.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</td>
   <td class="num">{% if m.enabled %}<a class="btn sm" href="/{{ m.slug }}">{{ tr('Ansehen', 'View') }}</a>{% endif %}</td>
 </tr>
-{% else %}<tr><td colspan="5" class="mut">Noch keine Modelle. <a class="link" href="/admin/providers">Provider anlegen und Modelle holen →</a></td></tr>{% endfor %}
+{% else %}<tr><td colspan="5" class="mut">{% if is_en %}No models yet. <a class="link" href="/admin/providers">Create a provider and fetch models →</a>{% else %}Noch keine Modelle. <a class="link" href="/admin/providers">Provider anlegen und Modelle holen →</a>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 </form>
 
-<details style="margin-top:20px"><summary>Modell manuell anlegen</summary>
+<details style="margin-top:20px"><summary>{{ tr('Modell manuell anlegen', 'Create model manually') }}</summary>
 <form method="post" action="/admin/models" class="card pad" style="margin-top:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
-    <div><label for="ms">Slug (autor/modell)</label><input id="ms" name="slug" placeholder="openai/gpt-5" required></div>
+    <div><label for="ms">{{ tr('Slug (autor/modell)', 'Slug (author/model)') }}</label><input id="ms" name="slug" placeholder="openai/gpt-5" required></div>
     <div><label for="mn">Name</label><input id="mn" name="name" placeholder="GPT-5"></div>
-    <div><label for="mp">Provider</label><select id="mp" name="provider_id"><option value="0">– später –</option>{% for p in providers %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="mp">Provider</label><select id="mp" name="provider_id"><option value="0">{{ tr('– später –', '– later –') }}</option>{% for p in providers %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
     <div><label for="mu">Upstream-ID</label><input id="mu" name="upstream_model" placeholder="gpt-5"></div>
     <div><label for="mi">$ In / 1M</label><input id="mi" name="price_in" value="0"></div>
     <div><label for="mo">$ Out / 1M</label><input id="mo" name="price_out" value="0"></div>
-    <div><label for="mc">Kontext</label><input id="mc" name="context_length"></div>
+    <div><label for="mc">{{ tr('Kontext', 'Context') }}</label><input id="mc" name="context_length"></div>
   </div>
-  <button class="btn" type="submit">Anlegen</button>
+  <button class="btn" type="submit">{{ tr('Anlegen', 'Create') }}</button>
 </form></details>
 {% endblock %}

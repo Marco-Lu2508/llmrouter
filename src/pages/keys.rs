@@ -69,7 +69,7 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
     .filter(|r| r.opt_i64("key_id").is_some())
     .map(|r| (r.i64("key_id"), J::Object(r)))
     .collect();
-    let resets: serde_json::Map<String, J> = core::KEY_RESETS.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let resets: serde_json::Map<String, J> = core::KEY_RESETS.iter().map(|(k, v)| (k.to_string(), json!(crate::ui::msgs::msg(v)))).collect();
     let mut c: BTreeMap<String, Value> = BTreeMap::new();
     c.insert("keys".into(), json_value(J::Array(keys.into_iter().map(J::Object).collect())));
     c.insert("kusage".into(), int_map(usage));

@@ -1,11 +1,11 @@
 {% extends "admin/_layout.html" %}
 {% from "_macros.html" import statuspill %}
-{% block atitle %}Nutzer{% endblock %}
+{% block atitle %}{{ tr('Nutzer', 'User') }}{% endblock %}
 {% block admincontent %}
-<p><a class="link" href="/admin/users">← alle Nutzer</a></p>
+<p><a class="link" href="/admin/users">{{ tr('← alle Nutzer', '← all users') }}</a></p>
 <div class="row between">
-  <div><h2 style="margin:0">{{ x.name or x.email }}</h2><div class="mut">{{ x.email }} · seit {{ x.created_at|ts }} · letzter Login {{ x.last_login_at|ago }}</div></div>
-  {% if ok %}<span class="pill ok">Zugang aktiv · {{ why }}</span>{% else %}<span class="pill bad">gesperrt · {{ why }}</span>{% endif %}
+  <div><h2 style="margin:0">{{ x.name or x.email }}</h2><div class="mut">{% if is_en %}{{ x.email }} · since {{ x.created_at|ts }} · last sign-in {{ x.last_login_at|ago }}{% else %}{{ x.email }} · seit {{ x.created_at|ts }} · letzter Login {{ x.last_login_at|ago }}{% endif %}</div></div>
+  {% if ok %}<span class="pill ok">{% if is_en %}Access active · {{ why }}{% else %}Zugang aktiv · {{ why }}{% endif %}</span>{% else %}<span class="pill bad">{% if is_en %}blocked · {{ why }}{% else %}gesperrt · {{ why }}{% endif %}</span>{% endif %}
 </div>
 
 {% if hide_costs %}
@@ -17,7 +17,7 @@
 <div class="grid g4" style="margin-top:16px">
   <div class="card stat"><div class="k">Requests {{ now_month|month }}</div><div class="v">{{ usage.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ usage.tokens|short }}</div><div class="small mut">{{ usage.input_plain|short }} in · {{ usage.cache_read|short }} Cache-Read · {{ usage.cache_write|short }} Cache-Write · {{ usage.completion|short }} out</div></div>
-  <div class="card stat"><div class="k">Verbrauch</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Verbrauch', 'Usage') }}</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
   <div class="card stat"><div class="k">{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}</div><div class="v">{{ usage.cache_hit|pct if usage.cache_hit is not none else '--' }}</div></div>
   {% if not org_mode and not internal %}
   <div class="card stat"><div class="k">{{ tr('Rechnung', 'Invoice') }} {{ now_month|month }} {{ tr('bisher', 'so far') }}</div><div class="v">{{ bills[now_month].total|fee }}</div><div class="small mut">{{ bills[now_month].usd|usd }} = {{ bills[now_month].net|fee }} {{ tr('netto', 'net') }}{% if bills[now_month].vat %} + {{ bills[now_month].vat|fee }} {{ tr('MwSt', 'VAT') }}{% endif %}{% if x.monthly_fee %} + {{ x.monthly_fee|fee }} {{ tr('Beitrag', 'fee') }}{% endif %}</div></div>
@@ -25,112 +25,112 @@
 </div>
 
 {% if personal_billing %}
-<h2>Manuelle Buchung</h2>
+<h2>{{ tr('Manuelle Buchung', 'Manual adjustment') }}</h2>
 <form method="post" action="/admin/users/{{ x.id }}/adjust" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="small mut" style="margin-top:0">Für Kosten außerhalb von {{ site }} (z. B. Startwert / Altkosten). Wird im aktuellen Monat als Verbrauch gebucht und zählt bei Limits mit. Negativ = Gutschrift.</p>
+  <p class="small mut" style="margin-top:0">{% if is_en %}For costs outside {{ site }} (e.g. starting balance / legacy costs). Booked as usage in the current month and counts toward limits. Negative = credit.{% else %}Für Kosten außerhalb von {{ site }} (z. B. Startwert / Altkosten). Wird im aktuellen Monat als Verbrauch gebucht und zählt bei Limits mit. Negativ = Gutschrift.{% endif %}</p>
   <div class="row wrap" style="gap:8px;align-items:flex-end">
-    <div><label>Betrag</label><input name="amount" inputmode="decimal" placeholder="9,65" style="width:110px" required></div>
-    <div><label>Währung</label><select name="currency"><option value="eur">€</option><option value="usd">$</option></select></div>
-    <div><label>Kurs EUR→USD</label><input name="rate" value="{{ eur_usd }}" style="width:90px" inputmode="decimal"></div>
-    <div style="flex:1;min-width:200px"><label>Notiz</label><input name="note" maxlength="200" placeholder="z. B. Startwert"></div>
-    <button class="btn pri" type="submit" data-confirm="Buchung anlegen?">Buchen</button>
+    <div><label>{{ tr('Betrag', 'Amount') }}</label><input name="amount" inputmode="decimal" placeholder="9,65" style="width:110px" required></div>
+    <div><label>{{ tr('Währung', 'Currency') }}</label><select name="currency"><option value="eur">€</option><option value="usd">$</option></select></div>
+    <div><label>{{ tr('Kurs EUR→USD', 'Rate EUR→USD') }}</label><input name="rate" value="{{ eur_usd }}" style="width:90px" inputmode="decimal"></div>
+    <div style="flex:1;min-width:200px"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
+    <button class="btn pri" type="submit" data-confirm="{{ tr('Buchung anlegen?', 'Create entry?') }}">{{ tr('Buchen', 'Post') }}</button>
   </div>
-  {% if manual %}<div class="tbl" style="margin-top:12px"><table><thead><tr><th>Datum</th><th>Notiz</th><th class="r">Betrag</th></tr></thead><tbody>
+  {% if manual %}<div class="tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Datum', 'Date') }}</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r">{{ tr('Betrag', 'Amount') }}</th></tr></thead><tbody>
   {% for r in manual %}<tr><td class="small">{{ r.ts|ts }}</td><td class="small">{{ r.error }}</td><td class="num r">{{ r.cost|usd }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 </form>
 
-<h2>{{ 'Abrechnung' if post else 'Monatsfreigaben' }}</h2>
+<h2>{{ tr('Abrechnung', 'Billing') if post else tr('Monatsfreigaben', 'Monthly approvals') }}</h2>
 <div class="tbl-card tbl">
-{% if x.role == 'admin' or x.exempt %}<p class="mut" style="margin-top:0">{{ 'Admin' if x.role == 'admin' else 'Ausgenommen' }} – zahlt nichts.</p>{% endif %}
+{% if x.role == 'admin' or x.exempt %}<p class="mut" style="margin-top:0">{% if is_en %}{{ 'Admin' if x.role == 'admin' else 'Exempt' }} – pays nothing.{% else %}{{ 'Admin' if x.role == 'admin' else 'Ausgenommen' }} – zahlt nichts.{% endif %}</p>{% endif %}
 <table><thead><tr>{% for m in months %}<th style="text-align:center">{{ m|month }}{% if m == now_month %} ●{% endif %}</th>{% endfor %}</tr></thead>
 <tbody><tr>{% for m in months %}{% set b = bills[m] %}<td class="mcell" style="text-align:center">
-  {% if post and m == now_month %}<div class="bcell run" title="bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>läuft</span></div>
+  {% if post and m == now_month %}<div class="bcell run" title="{% if is_en %}so far {{ b.usd|usd }} = {{ b.net|fee }} net{% if b.vat %} + {{ b.vat|fee }} VAT{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('läuft', 'running') }}</span></div>
   {% else %}<form method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ m }}"><input type="hidden" name="back" value="/admin/users/{{ x.id }}">
-  {% if m in paid %}<button class="bcell paid" type="submit" title="{{ paid[m].created_at|tsplain }} – klicken zum Zurücknehmen"><b>✓ {{ paid[m].amount|fee }}</b><span>bezahlt</span></button>
-  {% elif post and b.total <= 0 %}<span class="bcell zero"><b>0,00 €</b><span>nichts</span></span>
-  {% else %}<button class="bcell open" type="submit" data-confirm="{{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?" title="Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}"><b>{{ b.total|fee }}</b><span>offen</span></button>{% endif %}
+  {% if m in paid %}<button class="bcell paid" type="submit" title="{% if is_en %}{{ paid[m].created_at|tsplain }} – click to revert{% else %}{{ paid[m].created_at|tsplain }} – klicken zum Zurücknehmen{% endif %}"><b>✓ {{ paid[m].amount|fee }}</b><span>{{ tr('bezahlt', 'paid') }}</span></button>
+  {% elif post and b.total <= 0 %}<span class="bcell zero"><b>0,00 €</b><span>{{ tr('nichts', 'nothing') }}</span></span>
+  {% else %}<button class="bcell open" type="submit" data-confirm="{% if is_en %}Mark {{ m|month }} ({{ b.total|fee }}) as paid?{% else %}{{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?{% endif %}" title="{% if is_en %}Usage {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + VAT {{ b.vat|fee }}{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('offen', 'open') }}</span></button>{% endif %}
   </form>{% endif %}
 </td>{% endfor %}</tr></tbody></table></div>
 {% endif %}
 {% endif %}
 
-<h2>Einstellungen</h2>
+<h2>{{ tr('Einstellungen', 'Settings') }}</h2>
 <form method="post" action="/admin/users/{{ x.id }}" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
     <div><label for="n">Name</label><input id="n" name="name" value="{{ x.name or '' }}"></div>
-    <div><label for="r">Rolle</label><select id="r" name="role"><option value="user" {{ 'selected' if x.role == 'user' }}>Nutzer</option><option value="finance" {{ 'selected' if x.role == 'finance' }}>Finanzen (alle Kosten lesen, Budgets setzen)</option><option value="admin" {{ 'selected' if x.role == 'admin' }}>Admin</option></select></div>
+    <div><label for="r">{{ tr('Rolle', 'Role') }}</label><select id="r" name="role"><option value="user" {{ 'selected' if x.role == 'user' }}>{{ tr('Nutzer', 'User') }}</option><option value="finance" {{ 'selected' if x.role == 'finance' }}>{{ tr('Finanzen (alle Kosten lesen, Budgets setzen)', 'Finance (read all costs, set budgets)') }}</option><option value="admin" {{ 'selected' if x.role == 'admin' }}>Admin</option></select></div>
     {% if x.dept_src and x.dept_src.startswith('idp:') %}
-    <div><label>Abteilung</label><input value="{{ user_dept.name if user_dept else '–' }}" disabled><div class="xs mut" style="margin-top:3px">Vom IdP verwaltet{% if user_dept and user_dept.cost_center %} · Kostenstelle {{ user_dept.cost_center }}{% endif %} – darunter manuell festlegen.</div></div>
+    <div><label>{{ tr('Abteilung', 'Department') }}</label><input value="{{ user_dept.name if user_dept else '–' }}" disabled><div class="xs mut" style="margin-top:3px">{{ tr('Vom IdP verwaltet', 'Managed by IdP') }}{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· cost center') }} {{ user_dept.cost_center }}{% endif %} {{ tr('– darunter manuell festlegen.', '– set manually below.') }}</div></div>
     {% else %}
-    <div><label for="dept">Abteilung</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>– keine Abteilung –</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div><label for="dept">{{ tr('Abteilung', 'Department') }}</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     {% endif %}
     {% if personal_billing %}
     <div><label for="f">{{ tr('Fester Monatsbeitrag €', 'Fixed monthly fee €') }} <span class="mut">({{ tr('zusätzlich zum Verbrauch, meist 0', 'on top of usage, usually 0') }})</span></label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"></div>
     {% endif %}
-    <div><label for="t">Token-Limit / Monat (leer = ∞)</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
-    <div><label for="cl">Kosten-Limit / Monat (leer = ∞)</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
-    <div><label for="rg">Datenresidenz-Pflicht</label><select id="rg" name="required_geo"><option value="">– keine –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if x.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">Z. B. EU = nur Anbieter in der EU. Clients können nicht lockern.</div></div>
-    <div><label for="no">Notiz (nur für dich)</label><input id="no" name="note" value="{{ x.note or '' }}"></div>
+    <div><label for="t">{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
+    <div><label for="cl">{{ tr('Kosten-Limit / Monat (leer = ∞)', 'Cost limit / month (empty = ∞)') }}</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
+    <div><label for="rg">{{ tr('Datenresidenz-Pflicht', 'Required data residency') }}</label><select id="rg" name="required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if x.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">{{ tr('Z. B. EU = nur Anbieter in der EU. Clients können nicht lockern.', 'e.g. EU = providers in the EU only. Clients cannot loosen this.') }}</div></div>
+    <div><label for="no">{{ tr('Notiz (nur für dich)', 'Note (only for you)') }}</label><input id="no" name="note" value="{{ x.note or '' }}"></div>
   </div>
-  <label for="am">Erlaubte Modelle (nichts gewählt = alle)</label>
+  <label for="am">{{ tr('Erlaubte Modelle (nichts gewählt = alle)', 'Allowed models (nothing selected = all)') }}</label>
   <select id="am" name="allowed_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in allowed }}>{{ m.slug }}</option>{% endfor %}</select>
-  <label for="bm" style="margin-top:16px">Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span></label>
+  <label for="bm" style="margin-top:16px">{% if is_en %}Blocked models <span class="xs mut">(in addition to "Allowed models" and department rules)</span>{% else %}Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span>{% endif %}</label>
   <select id="bm" name="blocked_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in blocked }}>{{ m.slug }}</option>{% endfor %}</select>
-  <div style="margin-top:12px"><label for="bp">Sperr-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span></label><textarea id="bp" name="blocked_patterns" rows="4" style="width:100%" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
+  <div style="margin-top:12px"><label for="bp">{% if is_en %}Block patterns <span class="xs mut">(one per line, `*` at the end = prefix, e.g. <span class="mono">anthropic/*</span>)</span>{% else %}Sperr-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span>{% endif %}</label><textarea id="bp" name="blocked_patterns" rows="4" style="width:100%" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
   {% set at = (x.allowed_tiers|fromjson) if x.allowed_tiers else ['standard', 'flex'] %}
-  <label style="margin-top:12px">Erlaubte Service-Tiers <span class="xs mut">(Standard immer · Admins dürfen alle)</span></label>
+  <label style="margin-top:12px">{% if is_en %}Allowed service tiers <span class="xs mut">(Standard always · admins may use all)</span>{% else %}Erlaubte Service-Tiers <span class="xs mut">(Standard immer · Admins dürfen alle)</span>{% endif %}</label>
   <div class="row" style="gap:16px;margin-bottom:4px">
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in at }}> Flex <span class="xs mut">– günstiger, langsamer</span></label>
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in at }}> Fast / Priority <span class="xs mut">– 1,5–2,5× Preis</span></label>
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in at }}> Ultrafast <span class="xs mut">– bis 6× Preis</span></label>
+    <label class="chk"><input type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in at }}> Flex <span class="xs mut">{{ tr('– günstiger, langsamer', '– cheaper, slower') }}</span></label>
+    <label class="chk"><input type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in at }}> Fast / Priority <span class="xs mut">{{ tr('– 1,5–2,5× Preis', '– 1.5–2.5× price') }}</span></label>
+    <label class="chk"><input type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in at }}> Ultrafast <span class="xs mut">{{ tr('– bis 6× Preis', '– up to 6× price') }}</span></label>
   </div>
   <div class="row" style="margin:14px 0">
     <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if x.active }}> {{ tr('Account aktiv', 'Account active') }}</label>
     {% if personal_billing %}<label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> {{ tr('von Zahlung ausgenommen', 'exempt from billing') }}</label>{% endif %}
   </div>
-  <button class="btn" type="submit">Speichern</button>
+  <button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button>
 </form>
-{% if x.id != me.id %}<form method="post" action="/admin/users/{{ x.id }}/delete" data-confirm="{{ x.email }} wirklich löschen? Keys und Zahlungen gehen verloren." style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">Nutzer löschen</button></form>{% endif %}
+{% if x.id != me.id %}<form method="post" action="/admin/users/{{ x.id }}/delete" data-confirm="{% if is_en %}Really delete {{ x.email }}? Keys and payments will be lost.{% else %}{{ x.email }} wirklich löschen? Keys und Zahlungen gehen verloren.{% endif %}" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Nutzer löschen', 'Delete user') }}</button></form>{% endif %}
 
 {% if x.dept_src and x.dept_src.startswith('idp:') %}
-<h2 style="margin-top:32px">Abteilung manuell festlegen</h2>
+<h2 style="margin-top:32px">{{ tr('Abteilung manuell festlegen', 'Set department manually') }}</h2>
 <form method="post" action="/admin/users/{{ x.id }}" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dept_manual" value="1">
-  <p class="small mut" style="margin-top:0">Die Abteilung kommt aktuell vom Identitätsanbieter ({{ user_dept.name if user_dept else '–' }}). Manuell festlegen übernimmt sie hierher – der Anbieter ändert sie dann nicht mehr.</p>
+  <p class="small mut" style="margin-top:0">{% if is_en %}The department currently comes from the identity provider ({{ user_dept.name if user_dept else '–' }}). Setting it manually moves it here – the provider will no longer change it.{% else %}Die Abteilung kommt aktuell vom Identitätsanbieter ({{ user_dept.name if user_dept else '–' }}). Manuell festlegen übernimmt sie hierher – der Anbieter ändert sie dann nicht mehr.{% endif %}</p>
   <div class="row wrap" style="gap:8px;align-items:flex-end">
-    <div><label for="mdept">Abteilung</label><select id="mdept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>– keine Abteilung –</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
-    <button class="btn pri" type="submit" data-confirm="Abteilung manuell festlegen? Der Identitätsanbieter ändert sie danach nicht mehr.">Manuell festlegen</button>
+    <div><label for="mdept">{{ tr('Abteilung', 'Department') }}</label><select id="mdept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <button class="btn pri" type="submit" data-confirm="{{ tr('Abteilung manuell festlegen? Der Identitätsanbieter ändert sie danach nicht mehr.', 'Set department manually? The identity provider will no longer change it afterwards.') }}">{{ tr('Manuell festlegen', 'Set manually') }}</button>
   </div>
 </form>
 {% endif %}
 
-<h2 style="margin-top:32px">Abteilung, Rollen und Herkunft</h2>
+<h2 style="margin-top:32px">{{ tr('Abteilung, Rollen und Herkunft', 'Department, roles, and origin') }}</h2>
 <div class="card pad">
-  <p class="small" style="margin-top:0">Abteilung: <b>{{ user_dept.name if user_dept else '–' }}</b>{% if user_dept and user_dept.cost_center %} · Kostenstelle {{ user_dept.cost_center }}{% endif %}
-    · Herkunft: {% if x.dept_src and x.dept_src.startswith('idp:') %}<span class="pill">aus IdP</span> <span class="mono small">{{ x.dept_src }}</span>{% elif x.dept_src %}<span class="pill">manuell</span>{% else %}–{% endif %}<br>
-  Globale Rolle: <b>{% if x.role == 'admin' %}Admin{% elif x.role == 'finance' %}Finanzen{% else %}Nutzer{% endif %}</b>{% if x.role_src %} · Rollen-Herkunft <span class="mono small">{{ x.role_src }}</span>{% endif %}
-    · Anmeldung: {{ auth_label }}{% if x.auth_source %} (<span class="mono small">{{ x.auth_source }}</span>){% endif %}</p>
+  <p class="small" style="margin-top:0">{{ tr('Abteilung:', 'Department:') }} <b>{{ user_dept.name if user_dept else '–' }}</b>{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· Cost center') }} {{ user_dept.cost_center }}{% endif %}
+    {{ tr('· Herkunft:', '· Origin:') }} {% if x.dept_src and x.dept_src.startswith('idp:') %}<span class="pill">{{ tr('aus IdP', 'from IdP') }}</span> <span class="mono small">{{ x.dept_src }}</span>{% elif x.dept_src %}<span class="pill">{{ tr('manuell', 'manual') }}</span>{% else %}–{% endif %}<br>
+  {{ tr('Globale Rolle:', 'Global role:') }} <b>{% if x.role == 'admin' %}Admin{% elif x.role == 'finance' %}{{ tr('Finanzen', 'Finance') }}{% else %}{{ tr('Nutzer', 'User') }}{% endif %}</b>{% if x.role_src %} {{ tr('· Rollen-Herkunft', '· Role origin') }} <span class="mono small">{{ x.role_src }}</span>{% endif %}
+    {{ tr('· Anmeldung:', '· Sign-in:') }} {{ auth_label }}{% if x.auth_source %} (<span class="mono small">{{ x.auth_source }}</span>){% endif %}</p>
   {% if dept_roles %}
-  <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Abteilung</th><th>Rolle</th><th>Herkunft</th></tr></thead><tbody>
-  {% for r in dept_roles %}<tr><td>{{ r.dname }}</td><td>{% if r.role == 'manager' %}Abteilungs-Admin{% else %}Kosten ansehen{% endif %}</td><td>{% if r.source == 'manual' %}<span class="pill">manuell</span>{% else %}<span class="pill">aus IdP</span>{% endif %}</td></tr>{% endfor %}
+  <div class="tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th>{{ tr('Rolle', 'Role') }}</th><th>{{ tr('Herkunft', 'Origin') }}</th></tr></thead><tbody>
+  {% for r in dept_roles %}<tr><td>{{ r.dname }}</td><td>{% if r.role == 'manager' %}{{ tr('Abteilungs-Admin', 'Department admin') }}{% else %}{{ tr('Kosten ansehen', 'View costs') }}{% endif %}</td><td>{% if r.source == 'manual' %}<span class="pill">{{ tr('manuell', 'manual') }}</span>{% else %}<span class="pill">{{ tr('aus IdP', 'from IdP') }}</span>{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-  {% else %}<p class="small mut" style="margin-top:12px">Keine Abteilungsrollen.</p>{% endif %}
-  <p class="small mut" style="margin:12px 0 0">Abteilungsrollen vergeben/entfernen: <a class="link" href="/admin/org">Organisation</a> (Abschnitt Abteilungsrollen).</p>
-  <h3 style="margin-top:20px">Verknüpfte Anmeldungen</h3>
+  {% else %}<p class="small mut" style="margin-top:12px">{{ tr('Keine Abteilungsrollen.', 'No department roles.') }}</p>{% endif %}
+  <p class="small mut" style="margin:12px 0 0">{% if is_en %}Assign/remove department roles: <a class="link" href="/admin/org">Organization</a> (Department roles section).{% else %}Abteilungsrollen vergeben/entfernen: <a class="link" href="/admin/org">Organisation</a> (Abschnitt Abteilungsrollen).{% endif %}</p>
+  <h3 style="margin-top:20px">{{ tr('Verknüpfte Anmeldungen', 'Linked sign-ins') }}</h3>
   {% if identities %}
-  <div class="tbl"><table><thead><tr><th>Anbieter</th><th>E-Mail beim Anbieter</th><th>Letzter Login</th></tr></thead><tbody>
+  <div class="tbl"><table><thead><tr><th>{{ tr('Anbieter', 'Provider') }}</th><th>{{ tr('E-Mail beim Anbieter', 'Email at provider') }}</th><th>{{ tr('Letzter Login', 'Last sign-in') }}</th></tr></thead><tbody>
   {% for i in identities %}<tr><td>{{ i.idp_label }} <span class="xs mut">({{ i.idp_kind }})</span></td><td class="small">{{ i.email or '–' }}</td><td class="small">{{ i.last_login_at|ago if i.last_login_at else '–' }}</td></tr>{% endfor %}
   </tbody></table></div>
-  {% else %}<p class="small mut">Keine verknüpften Anmeldungen.</p>{% endif %}
+  {% else %}<p class="small mut">{{ tr('Keine verknüpften Anmeldungen.', 'No linked sign-ins.') }}</p>{% endif %}
 </div>
 
-<h2>API-Keys</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Name</th><th>Key</th><th>Zuletzt</th><th>Status</th><th></th></tr></thead><tbody>
-{% for k in keys %}<tr><td>{{ k.name }}</td><td class="mono small">{{ k.prefix }}</td><td>{{ k.last_used_at|ago }}</td><td>{% if k.active %}<span class="pill ok">aktiv</span>{% else %}<span class="pill">aus</span>{% endif %}</td>
-<td class="num">{% if k.name != 'Playground' %}<form class="inline" method="post" action="/admin/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Sperren' if k.active else 'Entsperren' }}</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="mut">Keine Keys.</td></tr>{% endfor %}</tbody></table></div>
+<h2>{{ tr('API-Keys', 'API keys') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>Name</th><th>Key</th><th>{{ tr('Zuletzt', 'Last used') }}</th><th>Status</th><th></th></tr></thead><tbody>
+{% for k in keys %}<tr><td>{{ k.name }}</td><td class="mono small">{{ k.prefix }}</td><td>{{ k.last_used_at|ago }}</td><td>{% if k.active %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</td>
+<td class="num">{% if k.name != 'Playground' %}<form class="inline" method="post" action="/admin/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Sperren', 'Block') if k.active else tr('Entsperren', 'Unblock') }}</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">{{ tr('Keine Keys.', 'No keys.') }}</td></tr>{% endfor %}</tbody></table></div>
 
 {% if not hide_costs %}
 <div class="grid g2" style="margin-top:14px">

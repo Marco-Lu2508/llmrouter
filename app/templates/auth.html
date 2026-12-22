@@ -4,14 +4,14 @@
 {% set buttons = idp_buttons() if idp_buttons is defined else [] %}
 {% set pw_allowed = password_login_allowed if password_login_allowed is defined else true %}
 <main id="main" class="auth">
-  <a class="auth-logo" href="/" aria-label="{{ site }} Startseite">{% include "_logo.html" %}<span>{{ site }}</span></a>
-  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
-  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg }}</div>{% endif %}
+  <a class="auth-logo" href="/" aria-label="{% if is_en %}{{ site }} home page{% else %}{{ site }} Startseite{% endif %}">{% include "_logo.html" %}<span>{{ site }}</span></a>
+  {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   <div class="card">
     {% if mode == 'closed' %}
-      <h1>Registrierung geschlossen</h1><p class="fg2">Neue Accounts gibt's gerade nicht. Frag den Admin.</p>
-      {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} Mit {{ b.label }} anmelden</a>{% endif %}{% endfor %}
-      <a class="btn" href="/login" style="width:100%">Zum Login</a>
+      <h1>{{ tr('Registrierung geschlossen', 'Registration closed') }}</h1><p class="fg2">{{ tr('Neue Accounts gibt\'s gerade nicht. Frag den Admin.', 'New accounts aren\'t available right now. Ask the admin.') }}</p>
+      {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{% if is_en %}{{ icon('lock','s14') }} Sign in with {{ b.label }}{% else %}{{ icon('lock','s14') }} Mit {{ b.label }} anmelden{% endif %}</a>{% endif %}{% endfor %}
+      <a class="btn" href="/login" style="width:100%">{{ tr('Zum Login', 'Go to login') }}</a>
     {% elif mode == 'signup' %}
       <h1>{{ tr('Admin-Account anlegen', 'Create Admin Account') if first else tr('Account erstellen', 'Create Account') }}</h1>
       <p class="fg2" style="margin-top:0">{% if first %}{{ tr('Du bist der Erste – dieser Account wird', 'You are the first — this account becomes') }} <b>Admin</b>.{% elif org_mode %}{{ tr('Melde dich mit deinem Firmen-Account an, um API-Keys zu verwalten und deinen eigenen Verbrauch zu sehen.', 'Sign in with your organization account to manage API keys and track your own usage.') }}{% else %}{{ tr('Danach kannst du API-Keys erstellen und deinen Verbrauch einsehen.', 'Create your account to manage API keys and track your usage.') }}{% endif %}</p>

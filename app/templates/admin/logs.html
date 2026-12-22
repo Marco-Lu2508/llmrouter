@@ -46,12 +46,12 @@
 <td class="num small"><div class="nw" style="font-weight:500">{{ r.prompt_tokens|int }} / {{ r.completion_tokens|int }}</div>{% if r.cached_tokens or r.cache_write_tokens %}<div class="xs mut">{% if r.cached_tokens %}Cache ↓ {{ r.cached_tokens|int }}{% endif %}{% if r.cache_write_tokens %} ↑ {{ r.cache_write_tokens|int }}{% endif %}</div>{% endif %}</td>
 <td class="num small nw"><span class="cost-pill">{{ '$0.00' if not r.cost else ('$%.4f'|format(r.cost) if r.cost < 0.01 else '$%.2f'|format(r.cost)) }}</span></td>
 <td class="small"><div class="timing-box"><span class="timing-bar" aria-hidden="true"></span><div class="na-tlines"><div class="nw xs"><span class="mut">First token</span> <b class="okc">{{ '%.1fs'|format(r.ttft_ms / 1000) if r.ttft_ms else '–' }}</b></div><div class="nw xs"><span class="mut">Duration</span> <b class="okc">{{ '%.1fs'|format(r.latency_ms / 1000) if r.latency_ms else '–' }}</b></div></div></div></td>
-<td class="small">{% if r.rescued_by %}{{ statuspill(r.status, r.rescued_by) }}<div class="xs mut">weiter über {{ r.rescued_by }}</div>{% elif r.status and r.status >= 400 %}{{ statuspill(r.status, r.rescued_by) }}{% if r.error %}<details><summary class="xs badc">Error</summary><pre style="white-space:pre-wrap;max-width:300px;font-size:11px">{{ r.error }}</pre></details>{% endif %}{% else %}<span class="xs mut">Standard</span>{% endif %}</td>
+<td class="small">{% if r.rescued_by %}{{ statuspill(r.status, r.rescued_by) }}<div class="xs mut">{% if is_en %}continued via {{ r.rescued_by }}{% else %}weiter über {{ r.rescued_by }}{% endif %}</div>{% elif r.status and r.status >= 400 %}{{ statuspill(r.status, r.rescued_by) }}{% if r.error %}<details><summary class="xs badc">Error</summary><pre style="white-space:pre-wrap;max-width:300px;font-size:11px">{{ r.error }}</pre></details>{% endif %}{% else %}<span class="xs mut">Standard</span>{% endif %}</td>
 </tr>
 {% else %}<tr><td colspan="9" class="mut">{{ tr('Keine Einträge.', 'No entries.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 
-<nav class="logs-pager row" style="margin-top:12px" aria-label="Seitennavigation">
+<nav class="logs-pager row" style="margin-top:12px" aria-label="{{ tr('Seitennavigation', 'Pagination') }}">
 {% set pages = ((total + per - 1) // per) if per else 1 %}
 {% if page > 1 %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page - 1 }}">{{ icon('chevl','s14') }} {{ tr('neuer', 'newer') }}</a>{% endif %}
 {% if pages > 1 %}

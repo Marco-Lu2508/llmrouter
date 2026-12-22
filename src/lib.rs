@@ -119,6 +119,8 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn(web::login_wall))
         .layer(middleware::from_fn(web::security_headers))
         .layer(middleware::from_fn(web::mark_no_compress))
+        // Sprache des Requests für alle Texte aus Rust; innerhalb der Kompression, damit JSON-Meldungen lesbar sind
+        .layer(middleware::from_fn(ui::i18n::lang_layer))
         .layer(web::compression())
         .layer(middleware::from_fn(web::pagecache::layer))
         .with_state(state);

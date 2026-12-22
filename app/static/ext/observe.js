@@ -4,11 +4,11 @@
   const body = document.getElementById("obs-status");
   if (!body) return;
   const fmt = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" }) : "–");
-  const num = (v) => Number(v || 0).toLocaleString("de-DE");
+  const num = (v) => Number(v || 0).toLocaleString(window.LR_LANG === "en" ? "en-US" : "de-DE");
   const pill = (on) => {
     const s = document.createElement("span");
     s.className = on ? "pill ok" : "pill";
-    s.textContent = on ? "an" : "aus";
+    s.textContent = window.LR_TR ? (on ? LR_TR("an", "on") : LR_TR("aus", "off")) : (on ? "an" : "aus");
     return s;
   };
   const set = (row, f, node) => {

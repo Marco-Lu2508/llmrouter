@@ -142,7 +142,7 @@ fn kind_label(k: Value) -> String {
         "chat" => return "Chat".into(),
         _ => {}
     }
-    media::LABEL.iter().find(|(a, _)| *a == ks).map(|(_, b)| b.to_string()).unwrap_or(ks)
+    media::LABEL.iter().find(|(a, _)| *a == ks).map(|(_, b)| crate::ui::msgs::msg(b).into_owned()).unwrap_or(ks)
 }
 
 fn tojson(v: Value) -> Value {
@@ -220,6 +220,16 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_function("tr", |state: &minijinja::State, de: String, en: String| {
         if state.lookup("lang").is_some_and(|v| v.as_str() == Some("en")) { en } else { de }
     });
+    // Laufzeit-Meldungen aus Rust (Flash-Meldungen, Routing-Notizen, Labels) im EN-Modus übersetzen
+    env.add_filter("tmsg", |state: &minijinja::State, v: Value| {
+        if v.is_safe() || !state.lookup("lang").is_some_and(|l| l.as_str() == Some("en")) {
+            return v;
+        }
+        match v.as_str().and_then(super::msgs::to_en) {
+            Some(en) => Value::from(en),
+            None => v,
+        }
+    });
     env.add_function("asset", |p: String| crate::assets::asset_url(&p));
     // Instanz-Name und abgeleitete Kennungen (Doku-Beispiele, Client-Konfigs, eigene CA)
     env.add_function("site_name", crate::brand::site_name);
@@ -271,7 +281,9 @@ pub fn register(env: &mut Environment<'static>) {
         let (p, u) = media::headline(&to_row(&mp));
         list([p.map(Value::from).unwrap_or(Value::from(())), Value::from(u)])
     });
-    env.add_function("media_units_text", |k: Value, n: Value| fmt::media_units_text(&k, &n));
+    env.add_function("media_units_text", |state: &minijinja::State, k: Value, n: Value| {
+        fmt::media_units_text_lang(&k, &n, is_en_state(state))
+    });
     env.add_function("or_variant", or_variant);
     env.add_function("cache_rate_pct", || pyfmt::g(core::cache_rate() * 100.0));
     env.add_function("idp_buttons", || list(ext::idp::login_buttons().into_iter().map(from_json)));

@@ -36,7 +36,7 @@ const SKU_SPECIAL: &[(&str, &str)] = &[
 
 /// Einheit → Anzeige-Text (unbekannt → unverändert).
 fn unit_de(u: &str) -> String {
-    UNIT_DE.iter().find(|(k, _)| *k == u).map(|(_, v)| v.to_string()).unwrap_or_else(|| u.to_string())
+    UNIT_DE.iter().find(|(k, _)| *k == u).map(|(_, v)| crate::ui::msgs::msg(v).into_owned()).unwrap_or_else(|| u.to_string())
 }
 
 /// Zahl aus einem JSON-Feld; fehlend/null/keine Zahl → None.
@@ -177,7 +177,13 @@ pub fn price_rows(mp: &Row) -> Vec<Row> {
 }
 
 /// media.headline(mp) → typischer Einstiegspreis für Listen/Karten: (Preis $, Einheit). None = nach Verbrauch.
+/// Die Einheit steht in der Sprache des Requests (Deutsch ohne Request-Kontext).
 pub fn headline(mp: &Row) -> (Option<f64>, String) {
+    let (p, u) = headline_de(mp);
+    (p, crate::ui::msgs::msg(&u).into_owned())
+}
+
+fn headline_de(mp: &Row) -> (Option<f64>, String) {
     let kind = mp.get("kind").and_then(Value::as_str).unwrap_or("");
     match kind {
         "image" => {

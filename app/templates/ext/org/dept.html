@@ -1,30 +1,30 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
-<p style="margin-top:0"><a class="link" href="/org?m={{ month }}">← Organisation</a>
+<p style="margin-top:0"><a class="link" href="/org?m={{ month }}">{{ tr('← Organisation', '← Organization') }}</a>
 {% for a in ancestors %}{% if a.id != d.id %} · <a class="link" href="/org/d/{{ a.id }}?m={{ month }}">{{ a.name }}</a>{% endif %}{% endfor %}</p>
 <div class="row between wrap" style="gap:12px">
   <h1 style="margin:0">{{ d.name }} {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}</h1>
   <form method="get" action="/org/d/{{ d.id }}" class="row" style="gap:8px;align-items:flex-end">
-    <div><label for="om">Monat</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
-    <a class="btn" href="/org/d/{{ d.id }}?m={{ prev_m }}">← Vormonat</a>
-    <a class="btn" href="/org/d/{{ d.id }}?m={{ next_m }}">Folgemonat →</a>
+    <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
+    <a class="btn" href="/org/d/{{ d.id }}?m={{ prev_m }}">{{ tr('← Vormonat', '← Previous month') }}</a>
+    <a class="btn" href="/org/d/{{ d.id }}?m={{ next_m }}">{{ tr('Folgemonat →', 'Next month →') }}</a>
     <a class="btn pri" href="/org/export.csv?m={{ month }}&d={{ d.id }}">CSV</a>
   </form>
 </div>
 
 {% if masked %}
-<div class="flash warn" role="status" style="margin-top:20px">{{ members_n }} {{ 'Person' if members_n == 1 else 'Personen' }} in dieser Abteilung – im Datenschutz-Modus werden Abteilungen mit weniger als {{ min_group }} Personen nicht ausgewertet.</div>
+<div class="flash warn" role="status" style="margin-top:20px">{% if is_en %}{{ members_n }} {{ 'person' if members_n == 1 else 'people' }} in this department – in privacy mode, departments with fewer than {{ min_group }} people are not evaluated.{% else %}{{ members_n }} {{ 'Person' if members_n == 1 else 'Personen' }} in dieser Abteilung – im Datenschutz-Modus werden Abteilungen mit weniger als {{ min_group }} Personen nicht ausgewertet.{% endif %}</div>
 {% else %}
 <div class="grid g4" style="margin-top:20px">
-  <div class="card stat"><div class="k">Kosten {{ month|month }} (inkl. Unterabteilungen)</div><div class="v">{{ cost|usd }}</div><div class="small mut">{% if delta_pct is not none %}{{ '%+.1f%%'|format(delta_pct) }} zum Vormonat{% endif %}</div></div>
+  <div class="card stat"><div class="k">{% if is_en %}Cost {{ month|month }} (incl. sub-departments){% else %}Kosten {{ month|month }} (inkl. Unterabteilungen){% endif %}</div><div class="v">{{ cost|usd }}</div><div class="small mut">{% if delta_pct is not none %}{{ '%+.1f%%'|format(delta_pct) }} {{ tr('zum Vormonat', 'vs. previous month') }}{% endif %}</div></div>
   <div class="card stat"><div class="k">Requests</div><div class="v">{{ requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ tokens|short }}</div></div>
-  <div class="card stat"><div class="k">Mitglieder</div><div class="v">{{ members_n|int }}</div></div>
+  <div class="card stat"><div class="k">{{ tr('Mitglieder', 'Members') }}</div><div class="v">{{ members_n|int }}</div></div>
 </div>
 {% endif %}
 
 {% if not detail_allowed %}
-<div class="flash warn" role="status" style="margin-top:32px">Einzelauswertung ausgeschaltet (Datenschutz/Betriebsrat) – es werden nur Anzahl der Mitglieder und Summen gezeigt, keine Personen-Kosten.</div>
+<div class="flash warn" role="status" style="margin-top:32px">{{ tr('Einzelauswertung ausgeschaltet (Datenschutz/Betriebsrat) – es werden nur Anzahl der Mitglieder und Summen gezeigt, keine Personen-Kosten.', 'Individual breakdown disabled (privacy/works council) – only member count and totals are shown, no per-person costs.') }}</div>
 {% endif %}
 
 {% if can_budget %}
@@ -32,67 +32,67 @@
 <form method="post" action="/org/d/{{ d.id }}/budget" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
   <div class="fields">
-    <div><label for="bcl">Kosten-Limit $ / Monat (inkl. Unterabteilungen, leer = ∞)</label><input id="bcl" name="monthly_cost_limit" inputmode="decimal" value="{{ d.monthly_cost_limit or '' }}"></div>
-    <div><label for="btl">Token-Limit / Monat (leer = ∞)</label><input id="btl" name="monthly_token_limit" inputmode="numeric" value="{{ d.monthly_token_limit or '' }}"></div>
-    <div><label for="bwp">Warnen ab (%)</label><input id="bwp" name="budget_warn_pct" type="number" min="1" max="100" value="{{ d.budget_warn_pct or 80 }}"></div>
-    <div><label for="bcc">Kostenstelle</label><input id="bcc" name="cost_center" maxlength="40" value="{{ d.cost_center or '' }}"></div>
+    <div><label for="bcl">{{ tr('Kosten-Limit $ / Monat (inkl. Unterabteilungen, leer = ∞)', 'Cost limit $ / month (incl. sub-departments, empty = ∞)') }}</label><input id="bcl" name="monthly_cost_limit" inputmode="decimal" value="{{ d.monthly_cost_limit or '' }}"></div>
+    <div><label for="btl">{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input id="btl" name="monthly_token_limit" inputmode="numeric" value="{{ d.monthly_token_limit or '' }}"></div>
+    <div><label for="bwp">{{ tr('Warnen ab (%)', 'Warn at (%)') }}</label><input id="bwp" name="budget_warn_pct" type="number" min="1" max="100" value="{{ d.budget_warn_pct or 80 }}"></div>
+    <div><label for="bcc">{{ tr('Kostenstelle', 'Cost center') }}</label><input id="bcc" name="cost_center" maxlength="40" value="{{ d.cost_center or '' }}"></div>
   </div>
   {% if budget.pct is not none %}
-  <div style="margin-top:12px"><div class="row between small"><span>Ausschöpfung {{ month|month }}</span><span class="num">{{ '%.0f'|format(budget.pct) }} %</span></div>
+  <div style="margin-top:12px"><div class="row between small"><span>{% if is_en %}Utilization {{ month|month }}{% else %}Ausschöpfung {{ month|month }}{% endif %}</span><span class="num">{{ '%.0f'|format(budget.pct) }} %</span></div>
   <div style="height:8px;background:var(--line);border-radius:99px;margin-top:6px;overflow:hidden"><div style="height:100%;width:{{ budget.bar }}%;background:{{ '#dc2626' if budget.pct >= 100 else ('#f59e0b' if budget.warn else 'var(--acc)') }}"></div></div></div>
   {% endif %}
-  <button class="btn pri" type="submit" style="margin-top:12px">Budget speichern</button>
+  <button class="btn pri" type="submit" style="margin-top:12px">{{ tr('Budget speichern', 'Save budget') }}</button>
 </form>
 {% elif budget.pct is not none %}
-<p class="small mut" style="margin-top:32px">Budget {{ month|month }}: {{ '%.0f'|format(budget.pct) }} % ausgeschöpft{% if budget.limit_cost %} ({{ cost|usd }} / {{ budget.limit_cost|usd }}){% endif %}.</p>
+<p class="small mut" style="margin-top:32px">Budget {{ month|month }}: {{ '%.0f'|format(budget.pct) }} {{ tr('% ausgeschöpft', '% used') }}{% if budget.limit_cost %} ({{ cost|usd }} / {{ budget.limit_cost|usd }}){% endif %}.</p>
 {% endif %}
 
-<h2 style="margin-top:32px">Modell-Regeln</h2>
+<h2 style="margin-top:32px">{{ tr('Modell-Regeln', 'Model rules') }}</h2>
 <div class="card pad">
-  <p class="small mut" style="margin-top:0">Gilt für diese Abteilung und alle Unterabteilungen. Freigaben wirken als Schnittmenge über alle Ebenen; Sperren der Ober-Abteilungen können Unterabteilungen nicht aufheben. Setzen dürfen nur Admins (<a class="link" href="/admin/org">Organisation</a>).</p>
+  <p class="small mut" style="margin-top:0">{% if is_en %}Applies to this department and all sub-departments. Approvals apply as an intersection across all levels; blocks by parent departments cannot be lifted by sub-departments. Only admins (<a class="link" href="/admin/org">Organization</a>) may set these.{% else %}Gilt für diese Abteilung und alle Unterabteilungen. Freigaben wirken als Schnittmenge über alle Ebenen; Sperren der Ober-Abteilungen können Unterabteilungen nicht aufheben. Setzen dürfen nur Admins (<a class="link" href="/admin/org">Organisation</a>).{% endif %}</p>
   {% for r in model_rules %}
-  <p class="small" style="margin:12px 0 0"><b>{{ r.name }}</b>{% if r.id == d.id %} <span class="pill">diese Abteilung</span>{% endif %}<br>
-  {% if r.allowed %}Nur diese Modelle: <span class="mono">{{ r.allowed|join(', ') }}</span><br>{% endif %}
+  <p class="small" style="margin:12px 0 0"><b>{{ r.name }}</b>{% if r.id == d.id %} <span class="pill">{{ tr('diese Abteilung', 'this department') }}</span>{% endif %}<br>
+  {% if r.allowed %}{{ tr('Nur diese Modelle:', 'Only these models:') }} <span class="mono">{{ r.allowed|join(', ') }}</span><br>{% endif %}
   {% if r.blocked %}Gesperrt: <span class="mono">{{ r.blocked|join(', ') }}</span><br>{% endif %}
   {% if r.tiers %}Service-Tiers: <span class="mono">{{ r.tiers|join(', ') }}</span><br>{% endif %}
-  {% if r.required_geo %}Datenresidenz: nur <b>{{ r.required_geo|upper }}</b> (gilt auch für Unterabteilungen)<br>{% endif %}
-  {% if r.keys_self_service or r.max_keys %}Keys selbst anlegen: {% if r.keys_self_service == '0' %}verboten{% elif r.keys_self_service == '1' %}erlaubt{% endif %}{% if r.max_keys %} · max. {{ r.max_keys }} pro Nutzer{% endif %}<br>{% endif %}
-  {% if not r.allowed and not r.blocked and not r.tiers and not r.required_geo %}<span class="mut">keine Einschränkung</span>{% endif %}</p>
+  {% if r.required_geo %}{{ tr('Datenresidenz: nur', 'Data residency: only') }} <b>{{ r.required_geo|upper }}</b> {{ tr('(gilt auch für Unterabteilungen)', '(also applies to sub-departments)') }}<br>{% endif %}
+  {% if r.keys_self_service or r.max_keys %}{{ tr('Keys selbst anlegen:', 'Create keys themselves:') }} {% if r.keys_self_service == '0' %}{{ tr('verboten', 'forbidden') }}{% elif r.keys_self_service == '1' %}{{ tr('erlaubt', 'allowed') }}{% endif %}{% if r.max_keys %} · max. {{ r.max_keys }} {{ tr('pro Nutzer', 'per user') }}{% endif %}<br>{% endif %}
+  {% if not r.allowed and not r.blocked and not r.tiers and not r.required_geo %}<span class="mut">{{ tr('keine Einschränkung', 'no restriction') }}</span>{% endif %}</p>
   {% else %}
-  <p class="small mut" style="margin:0">Keine Regeln.</p>
+  <p class="small mut" style="margin:0">{{ tr('Keine Regeln.', 'No rules.') }}</p>
   {% endfor %}
 </div>
 
 {% if not masked %}
-<h2 style="margin-top:32px">12 Monate</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Monat</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
+<h2 style="margin-top:32px">{{ tr('12 Monate', '12 months') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
 {% for r in months12|reverse %}<tr{% if r.m == month %} style="font-weight:600"{% endif %}><td>{{ r.m|month }}</td><td class="num">{{ r.requests|int }}</td><td class="num">{{ r.tokens|short }}</td><td class="num">{{ r.cost|usd }}</td></tr>{% endfor %}
 </tbody></table></div>
 
-<h2 style="margin-top:32px">Top-Modelle {{ month|month }}</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Modell</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">Kosten</th></tr></thead><tbody>
+<h2 style="margin-top:32px">{% if is_en %}Top models {{ month|month }}{% else %}Top-Modelle {{ month|month }}{% endif %}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Modell', 'Model') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
 {% for r in top_models %}<tr><td class="mono small">{{ r.model }}</td><td class="num">{{ r.n|int }}</td><td class="num">{{ (r.pt + r.ct)|short }}</td><td class="num">{{ r.pt|short }}</td><td class="num">{{ r.ct|short }}</td><td class="num">{{ r.c|usd }}</td></tr>
-{% else %}<tr><td colspan="6" class="mut">Keine Daten in diesem Monat.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="6" class="mut">{{ tr('Keine Daten in diesem Monat.', 'No data this month.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
 
 {% if children %}
-<h2 style="margin-top:32px">Unterabteilungen</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Abteilung</th><th>Kostenstelle</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Kosten</th></tr></thead><tbody>
-{% for c in children %}<tr><td><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }}</a></td><td class="mono small">{{ c.d.cost_center or '–' }}</td>{% if c.masked %}<td colspan="3" class="small mut">zu wenige Personen</td>{% else %}<td class="num">{{ c.requests|int }}</td><td class="num">{{ c.tokens|short }}</td><td class="num">{{ c.cost|usd }}</td>{% endif %}</tr>{% endfor %}
+<h2 style="margin-top:32px">{{ tr('Unterabteilungen', 'Sub-departments') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th>{{ tr('Kostenstelle', 'Cost center') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
+{% for c in children %}<tr><td><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }}</a></td><td class="mono small">{{ c.d.cost_center or '–' }}</td>{% if c.masked %}<td colspan="3" class="small mut">{{ tr('zu wenige Personen', 'too few people') }}</td>{% else %}<td class="num">{{ c.requests|int }}</td><td class="num">{{ c.tokens|short }}</td><td class="num">{{ c.cost|usd }}</td>{% endif %}</tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
 
-<h2 style="margin-top:32px">Mitglieder ({{ members_n }})</h2>
+<h2 style="margin-top:32px">{% if is_en %}Members ({{ members_n }}){% else %}Mitglieder ({{ members_n }}){% endif %}</h2>
 {% if detail_allowed %}
-<div class="tbl-card tbl"><table><thead><tr><th>Name</th><th>E-Mail</th><th class="num">Kosten {{ month|month }}</th><th>Limit / Monat</th><th class="num">Keys</th><th>Letzte Aktivität</th></tr></thead><tbody>
+<div class="tbl-card tbl"><table><thead><tr><th>Name</th><th>E-Mail</th><th class="num">{% if is_en %}Cost {{ month|month }}{% else %}Kosten {{ month|month }}{% endif %}</th><th>{{ tr('Limit / Monat', 'Limit / month') }}</th><th class="num">Keys</th><th>{{ tr('Letzte Aktivität', 'Last activity') }}</th></tr></thead><tbody>
 {% for m in members %}{% set x = m.u %}
 <tr><td><a class="link" href="/org/u/{{ x.id }}?m={{ month }}">{{ x.name or x.email }}</a></td><td class="small">{{ x.email }}</td><td class="num">{{ m.cost|usd }}</td>
 <td class="small">{% if x.monthly_cost_limit %}{{ x.monthly_cost_limit|usd }}{% endif %}{% if x.monthly_cost_limit and x.monthly_token_limit %} · {% endif %}{% if x.monthly_token_limit %}{{ x.monthly_token_limit|short }} Tokens{% endif %}{% if not x.monthly_cost_limit and not x.monthly_token_limit %}∞{% endif %}</td>
 <td class="num">{{ m.nkeys }}</td><td class="small">{{ m.last|ago if m.last else '–' }}</td></tr>
-{% else %}<tr><td colspan="6" class="mut">Keine Mitglieder.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="6" class="mut">{{ tr('Keine Mitglieder.', 'No members.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}
-<div class="card pad mut">{{ members_n }} Mitglieder{% if not masked %} · Gesamtkosten {{ month|month }}: {{ cost|usd }}{% endif %}. Einzelpersonen werden nicht gezeigt.</div>
+<div class="card pad mut">{{ members_n }} {{ tr('Mitglieder', 'members') }}{% if not masked %} {{ tr('· Gesamtkosten', '· Total cost') }} {{ month|month }}: {{ cost|usd }}{% endif %}{{ tr('. Einzelpersonen werden nicht gezeigt.', '. Individuals are not shown.') }}</div>
 {% endif %}
 {% endblock %}

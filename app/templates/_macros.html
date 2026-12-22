@@ -6,31 +6,31 @@
       <span class="name ell">{{ r.name }}</span>
       {% for mm in r.modalities|sortmods %}{{ modchip(mm) }}{% endfor %}
       {% if r.media_unit is defined %}<span class="pill">{{ kind_label(r.kind) }}</span>{% endif %}
-      {% if r.pareto %}<span class="pill ok" title="Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger (Artificial Analysis)">effizient</span>{% endif %}
-      {% if me %}<button class="star {{ 'on' if r.fav }}" data-fav="{{ r.slug }}" title="Anpinnen" aria-label="{{ r.name }} anpinnen">{{ icon('star','s14') }}</button>{% endif %}
+      {% if r.pareto %}<span class="pill ok" title="{{ tr('Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger (Artificial Analysis)', 'Pareto-efficient: no other model is smarter and cheaper per task at the same time (Artificial Analysis)') }}">{{ tr('effizient', 'efficient') }}</span>{% endif %}
+      {% if me %}<button class="star {{ 'on' if r.fav }}" data-fav="{{ r.slug }}" title="{{ tr('Anpinnen', 'Pin') }}" aria-label="{{ r.name }} anpinnen">{{ icon('star','s14') }}</button>{% endif %}
     </div>
-    <p class="desc">{{ r.desc or ('Modell von ' ~ r.author ~ ', verfügbar über ' ~ r.providers|join(', ') ~ '.') }}</p>
+    <p class="desc">{{ r.desc or (tr('Modell von ', 'Model by ') ~ r.author ~ tr(', verfügbar über ', ', available via ') ~ r.providers|join(', ') ~ '.') }}</p>
     <div class="meta">
-      <span>von&nbsp;{{ r.author }}</span>
+      <span>{% if is_en %}by&nbsp;{{ r.author }}{% else %}von&nbsp;{{ r.author }}{% endif %}</span>
       <span>{{ r.m|mdate }}</span>
-      {% if r.ctx %}<span>{{ r.ctx|ctxs }} Kontext</span>{% endif %}
+      {% if r.ctx %}<span>{% if is_en %}{{ r.ctx|ctxs }} context{% else %}{{ r.ctx|ctxs }} Kontext{% endif %}</span>{% endif %}
       {% if r.tps %}<span>{{ r.tps|tps }}</span>{% endif %}
-      {% if r.media_unit is defined %}<span title="Requests der letzten 7 Tage über {{ site }}">{% if r.req7 %}{{ r.req7 }} Request{{ 's' if r.req7 != 1 }} in 7 Tagen{% else %}noch nicht genutzt{% endif %}</span>
-      {% else %}<span title="Tokens der letzten 7 Tage über {{ site }}">{% if r.tokens7 %}{{ r.tokens7|tok }} Tokens in 7 Tagen{% else %}noch nicht genutzt{% endif %}</span>{% endif %}
+      {% if r.media_unit is defined %}<span title="{% if is_en %}Requests in the last 7 days via {{ site }}{% else %}Requests der letzten 7 Tage über {{ site }}{% endif %}">{% if r.req7 %}{{ r.req7 }} Request{{ 's' if r.req7 != 1 }} {{ tr('in 7 Tagen', 'in 7 days') }}{% else %}{{ tr('noch nicht genutzt', 'not used yet') }}{% endif %}</span>
+      {% else %}<span title="{% if is_en %}Tokens in the last 7 days via {{ site }}{% else %}Tokens der letzten 7 Tage über {{ site }}{% endif %}">{% if r.tokens7 %}{{ r.tokens7|tok }} {{ tr('Tokens in 7 Tagen', 'Tokens in 7 days') }}{% else %}{{ tr('noch nicht genutzt', 'not used yet') }}{% endif %}</span>{% endif %}
     </div>
-    {% if r.price_notes %}<div class="pnotes">{% for n in r.price_notes %}<em class="pnote {{ n.k }}" title="{{ n.h }}">{{ n.t }}{% if n.ts %}&nbsp;am&nbsp;<time data-localtime="{{ n.ts }}" data-fmt="short">{{ n.ts|date }}</time>{% endif %}</em>{% endfor %}</div>{% endif %}
+    {% if r.price_notes %}<div class="pnotes">{% for n in r.price_notes %}<em class="pnote {{ n.k }}" title="{{ n.h }}">{{ n.t }}{% if n.ts %}{{ tr(' am ', ' on ') }}<time data-localtime="{{ n.ts }}" data-fmt="short">{{ n.ts|date }}</time>{% endif %}</em>{% endfor %}</div>{% endif %}
   </div>
   <div class="mc-side">
     {% if r.media_unit is defined %}
-      <div class="mc-p" title="Günstigster Provider{% if r.media_price is none %}, abgerechnet wird der echte Anbieterpreis{% endif %}">{% if r.media_price is not none %}<b>{{ r.media_price|mprice }}</b><span>pro {{ r.media_unit }}</span>{% else %}<b class="fg2">nach Verbrauch</b><span>Anbieterpreis</span>{% endif %}</div>
+      <div class="mc-p" title="{% if is_en %}Cheapest provider{% if r.media_price is none %}, billed at the actual provider price{% endif %}{% else %}Günstigster Provider{% if r.media_price is none %}, abgerechnet wird der echte Anbieterpreis{% endif %}{% endif %}">{% if r.media_price is not none %}<b>{{ r.media_price|mprice }}</b><span>{% if is_en %}per {{ r.media_unit }}{% else %}pro {{ r.media_unit }}{% endif %}</span>{% else %}<b class="fg2">{{ tr('nach Verbrauch', 'by usage') }}</b><span>{{ tr('Anbieterpreis', 'provider price') }}</span>{% endif %}</div>
     {% elif r.price_in == 0 and r.price_out == 0 %}
-      <div class="mc-p"><b class="okc">kostenlos</b><span>Input und Output</span></div>
+      <div class="mc-p"><b class="okc">{{ tr('kostenlos', 'free') }}</b><span>{{ tr('Input und Output', 'Input and output') }}</span></div>
     {% else %}
-      <div class="mc-p" title="Günstigster Provider, pro 1 Mio. Input-Tokens"><b>{{ r.price_in|pm }}</b><span>Input /M</span></div>
-      <div class="mc-p" title="Günstigster Provider, pro 1 Mio. Output-Tokens"><b>{{ r.price_out|pm }}</b><span>Output /M</span></div>
-      {% if r.eff is not none %}<div class="mc-p mc-eff" title="Effektivpreis: ein typischer Request beim bevorzugten Provider, auf 1 Mio. Tokens umgerechnet – inklusive Cache-Treffern"><b>{{ r.eff|round(4)|price }}</b><span>Effektiv /M</span></div>{% endif %}
+      <div class="mc-p" title="{{ tr('Günstigster Provider, pro 1 Mio. Input-Tokens', 'Cheapest provider, per 1M input tokens') }}"><b>{{ r.price_in|pm }}</b><span>Input /M</span></div>
+      <div class="mc-p" title="{{ tr('Günstigster Provider, pro 1 Mio. Output-Tokens', 'Cheapest provider, per 1M output tokens') }}"><b>{{ r.price_out|pm }}</b><span>Output /M</span></div>
+      {% if r.eff is not none %}<div class="mc-p mc-eff" title="{{ tr('Effektivpreis: ein typischer Request beim bevorzugten Provider, auf 1 Mio. Tokens umgerechnet – inklusive Cache-Treffern', 'Effective price: a typical request to the preferred provider, converted to 1M tokens – including cache hits') }}"><b>{{ r.eff|round(4)|price }}</b><span>{{ tr('Effektiv /M', 'Effective /M') }}</span></div>{% endif %}
     {% endif %}
-    {% if r.aa is not none %}<div class="mc-p mc-aa" title="Artificial Analysis Intelligence Index{% if r.aa_coding is not none %}, Coding {{ '%.1f'|format(r.aa_coding) }}{% endif %}{% if r.aa_agentic is not none %}, Agentic {{ '%.1f'|format(r.aa_agentic) }}{% endif %}{% if r.aa_cost is not none %}, ${{ '%.2f'|format(r.aa_cost) }} pro Task{% endif %}. Quelle: artificialanalysis.ai"><b>{{ '%.1f'|format(r.aa) }}</b><span>AA-Index</span>{% if r.aa_cost %}<span>${{ '%.2f'|format(r.aa_cost) }} pro Task</span>{% endif %}</div>{% endif %}
+    {% if r.aa is not none %}<div class="mc-p mc-aa" title="{% if is_en %}Artificial Analysis Intelligence Index{% if r.aa_coding is not none %}, Coding {{ '%.1f'|format(r.aa_coding) }}{% endif %}{% if r.aa_agentic is not none %}, Agentic {{ '%.1f'|format(r.aa_agentic) }}{% endif %}{% if r.aa_cost is not none %}, ${{ '%.2f'|format(r.aa_cost) }} per task{% endif %}. Source: artificialanalysis.ai{% else %}Artificial Analysis Intelligence Index{% if r.aa_coding is not none %}, Coding {{ '%.1f'|format(r.aa_coding) }}{% endif %}{% if r.aa_agentic is not none %}, Agentic {{ '%.1f'|format(r.aa_agentic) }}{% endif %}{% if r.aa_cost is not none %}, ${{ '%.2f'|format(r.aa_cost) }} pro Task{% endif %}. Quelle: artificialanalysis.ai{% endif %}"><b>{{ '%.1f'|format(r.aa) }}</b><span>AA-Index</span>{% if r.aa_cost %}<span>{% if is_en %}${{ '%.2f'|format(r.aa_cost) }} per task{% else %}${{ '%.2f'|format(r.aa_cost) }} pro Task{% endif %}</span>{% endif %}</div>{% endif %}
   </div>
 </a>
 {%- endmacro %}
@@ -93,7 +93,7 @@
 {%- endmacro %}
 
 {%- macro statuspill(st, rescued=none) -%}
-{% if st and st < 400 %}<span class="pill ok">{{ st }}</span>{% elif st == 499 %}<span class="pill warn">abgebrochen</span>{% elif rescued %}<span class="pill" title="Nur ein Fehlversuch bei diesem Anbieter – die Anfrage lief automatisch über {{ rescued }} weiter und war erfolgreich">{{ st }} → umgeleitet</span>{% else %}<span class="pill bad">{{ st }}</span>{% endif %}
+{% if st and st < 400 %}<span class="pill ok">{{ st }}</span>{% elif st == 499 %}<span class="pill warn">{{ tr('abgebrochen', 'canceled') }}</span>{% elif rescued %}<span class="pill" title="{% if is_en %}Only one failed attempt with this provider – the request automatically continued via {{ rescued }} and succeeded{% else %}Nur ein Fehlversuch bei diesem Anbieter – die Anfrage lief automatisch über {{ rescued }} weiter und war erfolgreich{% endif %}">{% if is_en %}{{ st }} → redirected{% else %}{{ st }} → umgeleitet{% endif %}</span>{% else %}<span class="pill bad">{{ st }}</span>{% endif %}
 {%- endmacro %}
 
 {%- macro codetabs(slug, base_url, id='api') -%}
@@ -105,7 +105,7 @@
     </div>
   </div>
   <div style="padding:12px">
-  <div class="codebox" data-codepane="oa"><button class="cp" data-copy>Kopieren</button><pre><code>from openai import OpenAI
+  <div class="codebox" data-codepane="oa"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
 
 client = OpenAI(
     base_url="{{ base_url }}/api/v1",
@@ -117,7 +117,7 @@ completion = client.chat.completions.create(
     messages=[{"role": "user", "content": "What is the meaning of life?"}],
 )
 print(completion.choices[0].message.content)</code></pre></div>
-  <div class="codebox" data-codepane="an" hidden><button class="cp" data-copy>Kopieren</button><pre><code>import anthropic
+  <div class="codebox" data-codepane="an" hidden><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>import anthropic
 
 client = anthropic.Anthropic(
     base_url="{{ base_url }}",
@@ -130,7 +130,7 @@ message = client.messages.create(
     messages=[{"role": "user", "content": "What is the meaning of life?"}],
 )
 print(message.content[0].text)</code></pre></div>
-  <div class="codebox" data-codepane="py" hidden><button class="cp" data-copy>Kopieren</button><pre><code>import requests, json
+  <div class="codebox" data-codepane="py" hidden><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>import requests, json
 
 response = requests.post(
     url="{{ base_url }}/api/v1/chat/completions",
@@ -144,7 +144,7 @@ response = requests.post(
         "messages": [{"role": "user", "content": "What is the meaning of life?"}],
     }),
 )</code></pre></div>
-  <div class="codebox" data-codepane="ts" hidden><button class="cp" data-copy>Kopieren</button><pre><code>import OpenAI from "openai";
+  <div class="codebox" data-codepane="ts" hidden><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>import OpenAI from "openai";
 
 const openai = new OpenAI({
   baseURL: "{{ base_url }}/api/v1",
@@ -156,7 +156,7 @@ const completion = await openai.chat.completions.create({
   messages: [{ role: "user", content: "What is the meaning of life?" }],
 });
 console.log(completion.choices[0].message);</code></pre></div>
-  <div class="codebox" data-codepane="curl" hidden><button class="cp" data-copy>Kopieren</button><pre><code># OpenAI-Format
+  <div class="codebox" data-codepane="curl" hidden><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># OpenAI-Format
 curl {{ base_url }}/api/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer ${{ key_env() }}" \

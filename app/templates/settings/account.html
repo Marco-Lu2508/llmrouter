@@ -2,109 +2,109 @@
 {% block stitle %}Account{% endblock %}
 {% block settings %}
 <h1>Account</h1>
-<p class="lead">{{ me.email }} · {{ 'Admin' if me.role == 'admin' else 'Nutzer' }} · seit {{ me.created_at|date }}</p>
+<p class="lead">{% if is_en %}{{ me.email }} · {{ 'Admin' if me.role == 'admin' else 'User' }} · since {{ me.created_at|date }}{% else %}{{ me.email }} · {{ 'Admin' if me.role == 'admin' else 'Nutzer' }} · seit {{ me.created_at|date }}{% endif %}</p>
 {% if blocked_hint %}
-<div class="flash warn" role="status" style="margin-top:18px">Für dich gesperrte Modelle: <span class="mono">{{ blocked_hint|join(', ') }}</span> – Anfragen dafür werden mit 403 abgelehnt. Dein Admin kann das ändern.</div>
+<div class="flash warn" role="status" style="margin-top:18px">{% if is_en %}Models blocked for you: <span class="mono">{{ blocked_hint|join(', ') }}</span> – requests for them are rejected with 403. Your admin can change this.{% else %}Für dich gesperrte Modelle: <span class="mono">{{ blocked_hint|join(', ') }}</span> – Anfragen dafür werden mit 403 abgelehnt. Dein Admin kann das ändern.{% endif %}</div>
 {% endif %}
 <form method="post" action="/settings/account" class="card pad" style="margin-top:18px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields"><div><label for="n">Anzeigename</label><input id="n" name="name" value="{{ me.name or '' }}" maxlength="80"></div></div>
-  <button class="btn" type="submit" style="margin-top:12px">Speichern</button>
+  <div class="fields"><div><label for="n">{{ tr('Anzeigename', 'Display name') }}</label><input id="n" name="name" value="{{ me.name or '' }}" maxlength="80"></div></div>
+  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Speichern', 'Save') }}</button>
 </form>
-<h2 style="margin-top:28px">Verknüpfte Anmeldungen</h2>
+<h2 style="margin-top:28px">{{ tr('Verknüpfte Anmeldungen', 'Linked sign-ins') }}</h2>
 <div class="card pad" style="margin-top:10px">
   {% if identities %}
   <div class="tbl-card tbl" style="margin:0"><table>
-    <thead><tr><th>Anbieter</th><th>E-Mail beim Anbieter</th><th>Letzte Anmeldung</th><th><span class="sr">Aktion</span></th></tr></thead>
+    <thead><tr><th>{{ tr('Anbieter', 'Provider') }}</th><th>{{ tr('E-Mail beim Anbieter', 'Provider email') }}</th><th>{{ tr('Letzte Anmeldung', 'Last sign-in') }}</th><th><span class="sr">{{ tr('Aktion', 'Action') }}</span></th></tr></thead>
     <tbody>
     {% for x in identities %}
       <tr><td>{{ x.label }}</td><td class="small">{{ x.email or '–' }}</td><td class="small">{{ x.last_login_at|tsplain if x.last_login_at else '–' }}</td>
-      <td class="r">{% if x.can_unlink %}<form class="inline" method="post" action="/settings/identities/{{ x.idp_id }}/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Trennen</button></form>{% endif %}</td></tr>
+      <td class="r">{% if x.can_unlink %}<form class="inline" method="post" action="/settings/identities/{{ x.idp_id }}/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Trennen', 'Unlink') }}</button></form>{% endif %}</td></tr>
     {% endfor %}
     </tbody></table></div>
   {% else %}
-    <p class="small fg2" style="margin:0">Keine verknüpften Anmeldungen.</p>
+    <p class="small fg2" style="margin:0">{{ tr('Keine verknüpften Anmeldungen.', 'No linked sign-ins.') }}</p>
   {% endif %}
   {% if linkable %}
   <div style="margin-top:16px">
-    <p class="small" style="margin:0 0 10px">Weitere Anbieter verknüpfen:</p>
+    <p class="small" style="margin:0 0 10px">{{ tr('Weitere Anbieter verknüpfen:', 'Link more providers:') }}</p>
     {% for b in linkable %}
-      {% if b.kind == 'oidc' %}<a class="btn sm" href="/auth/oidc/{{ b.slug }}/start?link=1&amp;next=/settings/account" style="margin-right:8px">Mit {{ b.label }} verknüpfen</a>
-      {% elif b.kind == 'ldap' %}<form method="post" action="/auth/ldap/{{ b.slug }}/link" class="inline" style="margin-right:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="text" name="username" placeholder="Benutzername" autocomplete="username" required style="width:160px"><input type="password" name="password" placeholder="Passwort" autocomplete="current-password" required style="width:140px"><button class="btn sm" type="submit">{{ b.label }} verknüpfen</button></form>{% endif %}
+      {% if b.kind == 'oidc' %}<a class="btn sm" href="/auth/oidc/{{ b.slug }}/start?link=1&amp;next=/settings/account" style="margin-right:8px">{% if is_en %}Link with {{ b.label }}{% else %}Mit {{ b.label }} verknüpfen{% endif %}</a>
+      {% elif b.kind == 'ldap' %}<form method="post" action="/auth/ldap/{{ b.slug }}/link" class="inline" style="margin-right:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="text" name="username" placeholder="{{ tr('Benutzername', 'Username') }}" autocomplete="username" required style="width:160px"><input type="password" name="password" placeholder="{{ tr('Passwort', 'Password') }}" autocomplete="current-password" required style="width:140px"><button class="btn sm" type="submit">{% if is_en %}Link {{ b.label }}{% else %}{{ b.label }} verknüpfen{% endif %}</button></form>{% endif %}
     {% endfor %}
   </div>
   {% endif %}
 </div>
-<h2 style="margin-top:28px">Passwort ändern</h2>
+<h2 style="margin-top:28px">{{ tr('Passwort ändern', 'Change password') }}</h2>
 <form method="post" action="/settings/password" class="card pad" style="margin-top:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
-    <div><label for="o">Aktuelles Passwort</label><input id="o" type="password" name="old" autocomplete="current-password" required></div>
-    <div><label for="n1">Neues Passwort</label><input id="n1" type="password" name="new" autocomplete="new-password" minlength="10" required></div>
-    <div><label for="n2">Wiederholen</label><input id="n2" type="password" name="new2" autocomplete="new-password" minlength="10" required></div>
+    <div><label for="o">{{ tr('Aktuelles Passwort', 'Current password') }}</label><input id="o" type="password" name="old" autocomplete="current-password" required></div>
+    <div><label for="n1">{{ tr('Neues Passwort', 'New password') }}</label><input id="n1" type="password" name="new" autocomplete="new-password" minlength="10" required></div>
+    <div><label for="n2">{{ tr('Wiederholen', 'Repeat') }}</label><input id="n2" type="password" name="new2" autocomplete="new-password" minlength="10" required></div>
   </div>
-  <button class="btn" type="submit" style="margin-top:12px">Passwort ändern</button>
+  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Passwort ändern', 'Change password') }}</button>
 </form>
-<h2 style="margin-top:28px">Zwei-Faktor-Anmeldung (2FA)</h2>
+<h2 style="margin-top:28px">{{ tr('Zwei-Faktor-Anmeldung (2FA)', 'Two-factor authentication (2FA)') }}</h2>
 <div class="card pad" style="margin-top:10px">
   {% if totp_enabled %}
-    <p class="small" style="margin:0 0 10px">Aktiv. Beim Login mit Passwort ist zusätzlich ein Code aus deiner Authenticator-App nötig (oder ein Backup-Code – noch {{ totp_backup_count }} übrig).</p>
+    <p class="small" style="margin:0 0 10px">{% if is_en %}Active. When you sign in with a password, you also need a code from your authenticator app (or a backup code – {{ totp_backup_count }} remaining).{% else %}Aktiv. Beim Login mit Passwort ist zusätzlich ein Code aus deiner Authenticator-App nötig (oder ein Backup-Code – noch {{ totp_backup_count }} übrig).{% endif %}</p>
     <form method="post" action="/settings/account/2fa/disable" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="fields">
-        <div><label>Passwort</label><input type="password" name="password" autocomplete="current-password" required></div>
-        <div><label>Code (App oder Backup-Code)</label><input type="text" name="code" autocomplete="one-time-code" required></div>
+        <div><label>{{ tr('Passwort', 'Password') }}</label><input type="password" name="password" autocomplete="current-password" required></div>
+        <div><label>{{ tr('Code (App oder Backup-Code)', 'Code (app or backup code)') }}</label><input type="text" name="code" autocomplete="one-time-code" required></div>
       </div>
-      <button class="btn danger" type="submit" style="margin-top:10px" data-confirm="Zwei-Faktor deaktivieren?">2FA deaktivieren</button>
+      <button class="btn danger" type="submit" style="margin-top:10px" data-confirm="{{ tr('Zwei-Faktor deaktivieren?', 'Disable two-factor authentication?') }}">{{ tr('2FA deaktivieren', 'Disable 2FA') }}</button>
     </form>
   {% else %}
-    <p class="small" style="margin:0 0 10px">Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:</p>
+    <p class="small" style="margin:0 0 10px">{{ tr('Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:', 'Not active. Set up two-factor authentication to add extra protection to your account:') }}</p>
     {% if totp_otpauth is defined and totp_otpauth %}
-      <p class="small">Öffne diese Adresse in deiner Authenticator-App oder gib den Schlüssel von Hand ein:</p>
+      <p class="small">{{ tr('Öffne diese Adresse in deiner Authenticator-App oder gib den Schlüssel von Hand ein:', 'Open this address in your authenticator app or enter the key manually:') }}</p>
       <p class="mono small" style="word-break:break-all">{{ totp_otpauth }}</p>
       <p class="mono" id="totp-secret">{{ totp_secret }}</p>
       <form method="post" action="/settings/account/2fa/confirm" class="stack" style="margin-top:10px">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div><label>Code aus der App</label><input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" required></div>
-        <button class="btn pri" type="submit" style="margin-top:10px">2FA aktivieren</button>
+        <div><label>{{ tr('Code aus der App', 'Code from the app') }}</label><input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" required></div>
+        <button class="btn pri" type="submit" style="margin-top:10px">{{ tr('2FA aktivieren', 'Enable 2FA') }}</button>
       </form>
     {% else %}
       <form method="post" action="/settings/account/2fa/start">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn" type="submit">Einrichten starten</button>
+        <button class="btn" type="submit">{{ tr('Einrichten starten', 'Start setup') }}</button>
       </form>
     {% endif %}
   {% endif %}
   {% if totp_backup_codes %}
     <div class="keybox" role="status" style="margin-top:16px">
-      <b>Backup-Codes – nur jetzt sichtbar, bitte sofort sicher aufbewahren!</b>
+      <b>{{ tr('Backup-Codes – nur jetzt sichtbar, bitte sofort sicher aufbewahren!', 'Backup codes – shown only now, please store them securely right away!') }}</b>
       <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in totp_backup_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
-      <p class="small mut" style="margin:8px 0 0">Jeder Code funktioniert einmal. Ohne sie und ohne App bleibt nur der Admin-Weg.</p>
+      <p class="small mut" style="margin:8px 0 0">{{ tr('Jeder Code funktioniert einmal. Ohne sie und ohne App bleibt nur der Admin-Weg.', 'Each code works once. Without them and without the app, only the admin route remains.') }}</p>
     </div>
   {% endif %}
 </div>
-<h2 style="margin-top:28px">Aktive Sitzungen &amp; Geräte</h2>
+<h2 style="margin-top:28px">{{ tr('Aktive Sitzungen & Geräte', 'Active sessions & devices') }}</h2>
 <div class="card pad" style="margin-top:10px">
   {% if active_sessions %}
   <div class="tbl-card tbl" style="margin:0"><table>
-    <thead><tr><th>Gerät / Browser</th><th>IP-Adresse</th><th>Angemeldet am</th><th>Zuletzt aktiv</th><th><span class="sr">Aktion</span></th></tr></thead>
+    <thead><tr><th>{{ tr('Gerät / Browser', 'Device / browser') }}</th><th>{{ tr('IP-Adresse', 'IP address') }}</th><th>{{ tr('Angemeldet am', 'Signed in on') }}</th><th>{{ tr('Zuletzt aktiv', 'Last active') }}</th><th><span class="sr">{{ tr('Aktion', 'Action') }}</span></th></tr></thead>
     <tbody>
     {% for x in active_sessions %}
-      <tr><td>{% if x.is_current %}<span class="pill ok">Aktuelle Sitzung</span> {% endif %}{{ x.device or 'Unbekannt' }}<div class="xs mut">{{ x.user_agent or '' }}</div></td>
+      <tr><td>{% if x.is_current %}<span class="pill ok">{{ tr('Aktuelle Sitzung', 'Current session') }}</span> {% endif %}{{ x.device or tr('Unbekannt', 'Unknown') }}<div class="xs mut">{{ x.user_agent or '' }}</div></td>
       <td class="mono small">{{ x.ip or '–' }}</td>
       <td class="small">{{ x.created_at|tsplain if x.created_at else '–' }}</td>
       <td class="small">{{ x.last_seen_at|ago if x.last_seen_at else '–' }}</td>
-      <td class="r">{% if not x.is_current %}<form class="inline" method="post" action="/settings/account/sessions/{{ x.jti }}/revoke" data-confirm="Diese Sitzung widerrufen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Widerrufen</button></form>{% endif %}</td></tr>
+      <td class="r">{% if not x.is_current %}<form class="inline" method="post" action="/settings/account/sessions/{{ x.jti }}/revoke" data-confirm="{{ tr('Diese Sitzung widerrufen?', 'Revoke this session?') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Widerrufen', 'Revoke') }}</button></form>{% endif %}</td></tr>
     {% endfor %}
     </tbody></table></div>
   {% else %}
-    <p class="small fg2" style="margin:0">Keine registrierten Sitzungen.</p>
+    <p class="small fg2" style="margin:0">{{ tr('Keine registrierten Sitzungen.', 'No registered sessions.') }}</p>
   {% endif %}
-  <form method="post" action="/settings/account/sessions/revoke-others" style="margin-top:12px" data-confirm="Alle anderen Sitzungen abmelden?">
+  <form method="post" action="/settings/account/sessions/revoke-others" style="margin-top:12px" data-confirm="{{ tr('Alle anderen Sitzungen abmelden?', 'Sign out all other sessions?') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="btn sm danger" type="submit">Alle anderen abmelden</button>
+    <button class="btn sm danger" type="submit">{{ tr('Alle anderen abmelden', 'Sign out all others') }}</button>
   </form>
 </div>
-<h2 style="margin-top:28px">Darstellung</h2>
-<div class="card pad row between" style="margin-top:10px"><span>Hell / Dunkel</span><button class="btn" data-theme-toggle>{{ icon('moon') }} Umschalten</button></div>
+<h2 style="margin-top:28px">{{ tr('Darstellung', 'Appearance') }}</h2>
+<div class="card pad row between" style="margin-top:10px"><span>{{ tr('Hell / Dunkel', 'Light / Dark') }}</span><button class="btn" data-theme-toggle>{% if is_en %}{{ icon('moon') }} Toggle{% else %}{{ icon('moon') }} Umschalten{% endif %}</button></div>
 {% endblock %}

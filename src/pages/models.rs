@@ -267,7 +267,7 @@ pub async fn models_page(req: ReqInfo) -> Response {
         .iter()
         .map(|(k, lab)| (*k, *lab, if *k == "all" { every.len() } else { every.iter().filter(|r| s(r, "kind") == *k).count() }))
         .filter(|x| x.2 > 0 || x.0 == "chat" || x.0 == "all")
-        .map(|(k, l, n)| json!([k, l, n]))
+        .map(|(k, l, n)| json!([k, crate::ui::msgs::msg(l), n]))
         .collect();
     let rows: Vec<Row> = if kind == "all" { every.clone() } else { every.iter().filter(|r| s(r, "kind") == kind).cloned().collect() };
     let all_rows = rows.clone();
@@ -318,9 +318,9 @@ pub async fn models_page(req: ReqInfo) -> Response {
     let mut authors: Vec<String> = all_rows.iter().map(|r| s(r, "author").to_string()).collect::<BTreeSet<_>>().into_iter().collect();
     authors.sort_by_cached_key(|a| std::cmp::Reverse(cnt("author", a)));
     let providers: Vec<String> = all_rows.iter().flat_map(|r| list(r, "providers").into_iter().map(String::from)).collect::<BTreeSet<_>>().into_iter().collect();
-    let mut tabs: Vec<J> = vec![json!(["all", "Alle", all_rows.len()])];
+    let mut tabs: Vec<J> = vec![json!(["all", crate::ui::msgs::msg("Alle"), all_rows.len()])];
     for (k, l) in [("text", "Text"), ("image", "Bild"), ("file", "Datei"), ("audio", "Audio"), ("video", "Video")] {
-        tabs.push(json!([k, l, all_rows.iter().filter(|r| list(r, "modalities").contains(&k)).count()]));
+        tabs.push(json!([k, crate::ui::msgs::msg(l), all_rows.iter().filter(|r| list(r, "modalities").contains(&k)).count()]));
     }
     let active = [
         !fl.f_mod.is_empty(), !fl.f_auth.is_empty(), !fl.f_prov.is_empty(), fl.ctx_min != 0, fl.pmax.is_some(), fl.tps_min != 0.0,

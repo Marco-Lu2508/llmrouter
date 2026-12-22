@@ -186,17 +186,18 @@
     const inv = (x) => (dark() && x ? " class=\"inv\"" : "");
     const p = h.P.n.p, e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const usd = (v) => (v ? "$" + (+v).toFixed(v < 1 ? 3 : 2).replace(/\.?0+$/, "") : "$0");
+    const T = (de, en) => (window.LR_TR ? window.LR_TR(de, en) : de);
     if (h.kind === "model") {
       const m = h.q.s.m;
       tip.innerHTML = `<div class="ot-h">${m.logo ? `<img src="${e(m.logo)}" alt="">` : ""}<b>${e(m.name)}</b></div>
         <div class="ot-s mono">${e(m.slug)}</div>
-        <div class="ot-r"><span>${usd(m.pin)} in · ${usd(m.pout)} out <span class=\"mut\">/ 1M</span></span>${m.ctx ? `<span>${Math.round(m.ctx / 1000)}K Kontext</span>` : ""}</div>
-        <div class="ot-r mut"><span>über ${e(p.name)}</span>${m.t ? `<span>${lrFmt.short(m.t)} Tokens / 30 Tage</span>` : ""}</div>`;
+        <div class="ot-r"><span>${usd(m.pin)} in · ${usd(m.pout)} out <span class=\"mut\">/ 1M</span></span>${m.ctx ? `<span>${Math.round(m.ctx / 1000)}K ${T("Kontext", "context")}</span>` : ""}</div>
+        <div class="ot-r mut"><span>${T("über", "via")} ${e(p.name)}</span>${m.t ? `<span>${lrFmt.short(m.t)} ${T("Tokens / 30 Tage", "tokens / 30 days")}</span>` : ""}</div>`;
     } else {
       const ms = p.models.slice().sort((a, b) => (b.t || 0) - (a.t || 0));
-      tip.innerHTML = `<div class="ot-h">${p.logo ? `<img src="${e(p.logo)}" alt=""${inv(p.mono)}>` : ""}<b>${e(p.name)}</b><span class="pill">${p.type === "anthropic" ? "Anthropic-API" : "OpenAI-kompatibel"}</span></div>
-        <div class="ot-s">${ms.length} Modell${ms.length === 1 ? "" : "e"}${p.tokens ? " · " + lrFmt.short(p.tokens) + " Tokens / 30 Tage" : ""}</div>
-        <ul>${ms.slice(0, 6).map((m) => `<li>${m.logo ? `<img src="${e(m.logo)}" alt="">` : "<i></i>"}<span>${e(m.name)}</span><span class="mut">${usd(m.pin)}/M</span></li>`).join("")}${ms.length > 6 ? `<li class="mut">+ ${ms.length - 6} weitere</li>` : ""}</ul>`;
+      tip.innerHTML = `<div class="ot-h">${p.logo ? `<img src="${e(p.logo)}" alt=""${inv(p.mono)}>` : ""}<b>${e(p.name)}</b><span class="pill">${p.type === "anthropic" ? "Anthropic-API" : T("OpenAI-kompatibel", "OpenAI-compatible")}</span></div>
+        <div class="ot-s">${ms.length} ${ms.length === 1 ? T("Modell", "model") : T("Modelle", "models")}${p.tokens ? " · " + lrFmt.short(p.tokens) + T(" Tokens / 30 Tage", " tokens / 30 days") : ""}</div>
+        <ul>${ms.slice(0, 6).map((m) => `<li>${m.logo ? `<img src="${e(m.logo)}" alt="">` : "<i></i>"}<span>${e(m.name)}</span><span class="mut">${usd(m.pin)}/M</span></li>`).join("")}${ms.length > 6 ? `<li class="mut">+ ${ms.length - 6} ${T("weitere", "more")}</li>` : ""}</ul>`;
     }
     tip.hidden = false;
   }

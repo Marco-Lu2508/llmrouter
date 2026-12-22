@@ -99,7 +99,7 @@ fn team_render(req: &ReqInfo, u: &Row, s: &security::Session, t: &Row, role: &Op
         ("usage_sel", usage_sel),
         ("roles", roles_map()),
         ("new_key", json!(new_key)),
-        ("resets", Value::Object(core::KEY_RESETS.iter().map(|(k, v)| (k.to_string(), json!(v))).collect())),
+        ("resets", Value::Object(core::KEY_RESETS.iter().map(|(k, v)| (k.to_string(), json!(crate::ui::msgs::msg(v)))).collect())),
     ]);
     let _ = &mut ctx;
     let resp = render(req, "ext/teams/team.html", Some(u), Some(s), 200, ctx);

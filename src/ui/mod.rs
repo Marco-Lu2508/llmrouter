@@ -4,6 +4,7 @@ pub mod globals;
 pub mod i18n;
 pub mod icons;
 pub mod logo;
+pub mod msgs;
 pub mod pyfmt;
 pub mod req;
 pub mod session;
@@ -42,6 +43,13 @@ fn formatter(out: &mut Output, state: &mut State, v: &Value) -> Result<(), Error
     };
     let html = matches!(state.auto_escape(), AutoEscape::Html);
     if html && !v.is_safe() {
+        // EN-Seiten: deutsche Laufzeit-Meldungen aus Rust (Banner, Notizen, Labels) über den Katalog übersetzen
+        if v.kind() == ValueKind::String
+            && state.lookup("lang").is_some_and(|l| l.as_str() == Some("en"))
+            && let Some(en) = msgs::output_en(&s)
+        {
+            return out.write_str(&fmt::escape(&en)).map_err(Error::from);
+        }
         out.write_str(&fmt::escape(&s)).map_err(Error::from)
     } else {
         out.write_str(&s).map_err(Error::from)

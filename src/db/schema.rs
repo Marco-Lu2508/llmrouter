@@ -402,4 +402,5 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("max_parallel", "32"),
     ("vat_pct", "19"),
     ("default_required_geo", ""),
+    ("default_lang", "de"),
 ];

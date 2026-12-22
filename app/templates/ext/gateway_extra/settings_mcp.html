@@ -1,8 +1,8 @@
 {% extends "settings/_layout.html" %}
-{% block stitle %}MCP-Server{% endblock %}
+{% block stitle %}{{ tr('MCP-Server', 'MCP servers') }}{% endblock %}
 {% block settings %}
-<h1>MCP-Server</h1>
-<p class="lead">Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. MCP-Aufrufe kosten nichts.</p>
+<h1>{{ tr('MCP-Server', 'MCP servers') }}</h1>
+<p class="lead">{% if is_en %}Tools the admin has enabled for you. Connect your client using the URL and your API key for {{ site }} (<a class="link" href="/settings/keys">API keys</a>) – the admin provides access to the actual server. MCP calls cost nothing.{% else %}Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. MCP-Aufrufe kosten nichts.{% endif %}</p>
 {% for r in rows %}{% set url = base ~ '/mcp/' ~ r.name %}
 <h2>{{ r.label or r.name }} <span class="xs mut mono">{{ r.name }}</span></h2>
 <div class="tbl-card" style="margin-bottom:12px"><table><tbody>
@@ -11,10 +11,10 @@
   <tr><td><b>Header</b></td><td><code>Authorization: Bearer sk-lr-…</code></td></tr>
 </tbody></table></div>
 <div class="small b" style="margin:10px 0 4px"><b>Claude Code</b></div>
-<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>claude mcp add --transport http {{ r.name }} {{ url }} \
+<div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>claude mcp add --transport http {{ r.name }} {{ url }} \
   --header "Authorization: Bearer ${{ key_env() }}"</code></pre></div>
 <div class="small b" style="margin:10px 0 4px"><b>OpenCode</b> <span class="xs mut">(opencode.json)</span></div>
-<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+<div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "{{ r.name }}": {
@@ -26,7 +26,7 @@
   }
 }</code></pre></div>
 <div class="small b" style="margin:10px 0 4px"><b>Cursor</b> <span class="xs mut">(~/.cursor/mcp.json)</span></div>
-<div class="codebox"><button class="cp" data-copy>Kopieren</button><pre><code>{
+<div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "mcpServers": {
     "{{ r.name }}": {
       "url": "{{ url }}",
@@ -35,14 +35,14 @@
   }
 }</code></pre></div>
 {% else %}
-<div class="card pad" style="margin-top:16px"><b class="fg2">Noch keine MCP-Server für dich freigegeben.</b> <span class="mut">Der Admin kann Server unter Admin → MCP-Server hinterlegen und freigeben.</span></div>
+<div class="card pad" style="margin-top:16px">{% if is_en %}<b class="fg2">No MCP servers have been approved for you yet.</b> <span class="mut">The admin can add and approve servers under Admin → MCP Servers.</span>{% else %}<b class="fg2">Noch keine MCP-Server für dich freigegeben.</b> <span class="mut">Der Admin kann Server unter Admin → MCP-Server hinterlegen und freigeben.</span>{% endif %}</div>
 {% endfor %}
-{% if rows %}<p class="small mut" style="margin-top:12px">Vorher den Key als Umgebungsvariable setzen: <code>export {{ key_env() }}="sk-lr-v1-…"</code></p>{% endif %}
+{% if rows %}<p class="small mut" style="margin-top:12px">{% if is_en %}First set the key as an environment variable: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% else %}Vorher den Key als Umgebungsvariable setzen: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% endif %}</p>{% endif %}
 
-<h2>Deine letzten Aufrufe</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>Zeit</th><th>Server</th><th>Methode</th><th class="r">Status</th><th class="r">Dauer</th></tr></thead><tbody>
+<h2>{{ tr('Deine letzten Aufrufe', 'Your recent calls') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>Server</th><th>{{ tr('Methode', 'Method') }}</th><th class="r">Status</th><th class="r">{{ tr('Dauer', 'Duration') }}</th></tr></thead><tbody>
 {% for l in log %}<tr><td class="small">{{ l.ts|ts }}</td><td class="mono small">{{ l.server }}</td><td class="mono small">{{ l.method or '–' }}</td>
   <td class="r"><span class="pill {{ 'ok' if l.status and l.status < 400 else 'bad' }}">{{ l.status }}</span></td><td class="num r small">{{ l.ms }} ms</td></tr>
-{% else %}<tr><td colspan="5" class="mut">Noch keine Aufrufe.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="5" class="mut">{{ tr('Noch keine Aufrufe.', 'No calls yet.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endblock %}

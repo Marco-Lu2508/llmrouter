@@ -39,8 +39,8 @@
   <td class="mono small" style="white-space:nowrap">{{ p.key_hint or tr('– kein Key –', '– none –') }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} {{ tr('Anbieter', 'providers') }}</div>{% else %}{{ p.nroutes }}{% endif %}</td>
   <td style="white-space:nowrap">{% if p.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}
     {% set ti = testinfo[p.id] %}{% if ti %}<div class="xs" style="margin-top:4px">{% if ti.ok %}<span class="pill ok">{{ ti.latency_ms }} ms · {{ ti.models }}</span>{% else %}<span class="pill bad">HTTP {{ ti.status or '–' }}</span>{% endif %}</div>{% endif %}
-    {% set ks = poolinfo[p.id] %}{% if ks %}<div class="xs mut" style="margin-top:4px">{{ ks|length }} Pool-Keys</div>{% endif %}
-    {% set tpi = tpinfo[p.id] %}{% if tpi %}{% set nf = now_f[p.id] %}<div class="xs" style="margin-top:4px" title="Zeittarif: {{ tpi.label }} = Preise × {{ tpi.factor }}">
+    {% set ks = poolinfo[p.id] %}{% if ks %}<div class="xs mut" style="margin-top:4px">{% if is_en %}{{ ks|length }} pool keys{% else %}{{ ks|length }} Pool-Keys{% endif %}</div>{% endif %}
+    {% set tpi = tpinfo[p.id] %}{% if tpi %}{% set nf = now_f[p.id] %}<div class="xs" style="margin-top:4px" title="{% if is_en %}Time-based pricing: {{ tpi.label }} = prices × {{ tpi.factor }}{% else %}Zeittarif: {{ tpi.label }} = Preise × {{ tpi.factor }}{% endif %}">
       {% if nf[1] %}<span class="pill warn">{{ nf[1] }} ×{{ '%g'|format(nf[0]) }}</span>{% else %}<span class="pill">×{{ '%g'|format(tpi.factor) }}</span>{% endif %}</div>{% endif %}</td>
   <td class="r" style="white-space:nowrap">
     <form method="post" action="/admin/providers/{{ p.id }}/test" class="inline-block">
@@ -55,7 +55,7 @@
         <form method="post" action="/admin/providers/{{ p.id }}/toggle" class="inline-block">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="menu-item" type="submit">{{ tr('Deaktivieren', 'Disable') if p.enabled else tr('Aktivieren', 'Enable') }}</button></form>
-        <form method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen dieses Providers werden entfernt (Verbrauchsdaten bleiben).">
+        <form method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{% if is_en %}Delete {{ p.label or p.name }}? All {{ p.nroutes }} model routes of this provider will be removed (usage data is retained).{% else %}{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen dieses Providers werden entfernt (Verbrauchsdaten bleiben).{% endif %}">
           <input type="hidden" name="csrf" value="{{ csrf }}"><button class="menu-item danger" type="submit">{{ tr('Provider löschen', 'Delete provider') }}</button></form>
       </div></div>
   </td>
@@ -65,98 +65,98 @@
 
 {% for p in rows %}
 <dialog id="preprice{{ p.id }}" class="dlg">
-  <form method="post" action="/admin/providers/{{ p.id }}/reprice" data-confirm="Alle Preise von {{ p.label or p.name }} überschreiben?">
-    <div class="dlg-h"><b>Preise neu laden – {{ p.label or p.name }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
-    <input type="hidden" name="csrf" value="{{ csrf }}"><label>Marge in %</label><input name="margin" value="0" inputmode="decimal">
-    <div class="xs mut" style="margin:6px 0 12px">Überschreibt Input/Output/Cache/Langer-Kontext-Preise aller Katalog-Modelle dieses Providers. Eigene Modelle bleiben.</div>
-    <button class="btn pri" type="submit">Jetzt aktualisieren</button></form>
+  <form method="post" action="/admin/providers/{{ p.id }}/reprice" data-confirm="{% if is_en %}Overwrite all prices from {{ p.label or p.name }}?{% else %}Alle Preise von {{ p.label or p.name }} überschreiben?{% endif %}">
+    <div class="dlg-h"><b>{% if is_en %}Reload prices – {{ p.label or p.name }}{% else %}Preise neu laden – {{ p.label or p.name }}{% endif %}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><label>{{ tr('Marge in %', 'Margin in %') }}</label><input name="margin" value="0" inputmode="decimal">
+    <div class="xs mut" style="margin:6px 0 12px">{{ tr('Überschreibt Input/Output/Cache/Langer-Kontext-Preise aller Katalog-Modelle dieses Providers. Eigene Modelle bleiben.', 'Overrides input/output/cache/long-context prices for all catalog models of this provider. Custom models remain unchanged.') }}</div>
+    <button class="btn pri" type="submit">{{ tr('Jetzt aktualisieren', 'Update now') }}</button></form>
 </dialog>
 <dialog id="pedit{{ p.id }}" class="dlg" style="width:min(620px,94vw)">
   <form method="post" action="/admin/providers">
-    <div class="dlg-h"><b>{{ p.label or p.name }} bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
+    <div class="dlg-h"><b>{% if is_en %}Edit {{ p.label or p.name }}{% else %}{{ p.label or p.name }} bearbeiten{% endif %}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}">
     <div class="fields" style="grid-template-columns:1fr 1fr">
       <div><label>Name (ID)</label><input name="name" value="{{ p.name }}" required></div>
-      <div><label>Anzeigename</label><input name="label" value="{{ p.label or '' }}"></div>
-      <div><label>Typ</label><select name="type"><option value="openai" {{ 'selected' if p.type == 'openai' }}>OpenAI-kompatibel</option><option value="anthropic" {{ 'selected' if p.type == 'anthropic' }}>Anthropic Messages</option><option value="bedrock" {{ 'selected' if p.type == 'bedrock' }}>AWS Bedrock (API-Key)</option><option value="kiro" {{ 'selected' if p.type == 'kiro' }}>Kiro (API-Key)</option><option value="openrouter" {{ 'selected' if p.type == 'openrouter' }}>OpenRouter (echte Anbieter)</option><option value="azure" {{ 'selected' if p.type == 'azure' }}>Azure / Microsoft Foundry</option></select></div>
-      <div><label>Token-Feld</label><select name="token_field"><option {{ 'selected' if p.token_field == 'max_tokens' }}>max_tokens</option><option {{ 'selected' if p.token_field == 'max_completion_tokens' }}>max_completion_tokens</option></select></div>
+      <div><label>{{ tr('Anzeigename', 'Display name') }}</label><input name="label" value="{{ p.label or '' }}"></div>
+      <div><label>{{ tr('Typ', 'Type') }}</label><select name="type"><option value="openai" {{ 'selected' if p.type == 'openai' }}>{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</option><option value="anthropic" {{ 'selected' if p.type == 'anthropic' }}>Anthropic Messages</option><option value="bedrock" {{ 'selected' if p.type == 'bedrock' }}>AWS Bedrock (API-Key)</option><option value="kiro" {{ 'selected' if p.type == 'kiro' }}>Kiro (API-Key)</option><option value="openrouter" {{ 'selected' if p.type == 'openrouter' }}>{{ tr('OpenRouter (echte Anbieter)', 'OpenRouter (real providers)') }}</option><option value="azure" {{ 'selected' if p.type == 'azure' }}>Azure / Microsoft Foundry</option></select></div>
+      <div><label>{{ tr('Token-Feld', 'Token field') }}</label><select name="token_field"><option {{ 'selected' if p.token_field == 'max_tokens' }}>max_tokens</option><option {{ 'selected' if p.token_field == 'max_completion_tokens' }}>max_completion_tokens</option></select></div>
       {% if p.type == 'azure' %}
-      <div><label>Auth-Modus</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
-        <div class="xs mut">Key = reiner Key im Feld unten. Entra = JSON aus den Feldern unten (Tenant/Client/Secret + optional Subscription/RG/Account für den ARM-Import).</div></div>
-      <div><label>Resource-Region</label><input name="region" value="{{ p.region or '' }}" placeholder="germanywestcentral">
-        <div class="xs mut">Region der Foundry-Resource (Geo wird daraus abgeleitet, falls leer).</div></div>
-      <div><label>Geo (Datenresidenz)</label><input name="geo" value="{{ p.geo or '' }}" placeholder="eu / global / us …">
+      <div><label>{{ tr('Auth-Modus', 'Auth mode') }}</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
+        <div class="xs mut">{{ tr('Key = reiner Key im Feld unten. Entra = JSON aus den Feldern unten (Tenant/Client/Secret + optional Subscription/RG/Account für den ARM-Import).', 'Key = plain key in the field below. Entra = JSON from the fields below (tenant/client/secret + optional subscription/RG/account for the ARM import).') }}</div></div>
+      <div><label>{{ tr('Resource-Region', 'Resource region') }}</label><input name="region" value="{{ p.region or '' }}" placeholder="germanywestcentral">
+        <div class="xs mut">{{ tr('Region der Foundry-Resource (Geo wird daraus abgeleitet, falls leer).', 'Region of the Foundry resource (geo is derived from it if empty).') }}</div></div>
+      <div><label>{{ tr('Geo (Datenresidenz)', 'Geo (data residency)') }}</label><input name="geo" value="{{ p.geo or '' }}" placeholder="eu / global / us …">
         <div class="xs mut">{{ tr('Leer = unbekannt (erfüllt nie eine Pflicht, fail-closed).', 'Empty = unknown (never satisfies a requirement, fail-closed).') }}</div></div>
       <div><label>{{ tr('Zusätzliche Geo (geo_also)', 'Additional geo (geo_also)') }}</label><input name="geo_also" value="{{ p.geo_also or '' }}" placeholder="eu">
         <div class="xs mut">{{ tr('Nur für bestätigte lokale Standorte, z. B. EU on-prem. Leer = wie Geo oben.', 'Confirmed local sites only, e.g. EU on-prem. Empty = as geo above.') }}</div></div>
       <div><label class="chk" title="{{ tr('Striktes No-Failover: Fällt dieser Provider aus, gibt es keinen Fallback auf andere Provider (insbesondere keine Cloud).', 'Strict no-failover: if this provider fails there is no fallback to other providers (in particular no cloud).') }}"><input type="checkbox" name="no_fallback" value="1" {{ 'checked' if p.no_fallback }}> {{ tr('Kein Failover auf andere Provider', 'No failover to other providers') }}</label></div>
-      <div><label>Entra Tenant-ID</label><input name="tenant_id" autocomplete="off"></div>
-      <div><label>Entra Client-ID</label><input name="client_id" autocomplete="off"></div>
-      <div><label>Entra Client-Secret (leer = behalten, nur neu speichern)</label><input type="password" name="client_secret" autocomplete="off"></div>
-      <div><label>Subscription-ID (ARM-Import, optional)</label><input name="subscription_id" autocomplete="off"></div>
-      <div><label>Resource-Group (optional)</label><input name="resource_group" autocomplete="off"></div>
-      <div><label>Account-Name (optional)</label><input name="account_name" autocomplete="off"></div>
+      <div><label>{{ tr('Entra Tenant-ID', 'Entra tenant ID') }}</label><input name="tenant_id" autocomplete="off"></div>
+      <div><label>{{ tr('Entra Client-ID', 'Entra client ID') }}</label><input name="client_id" autocomplete="off"></div>
+      <div><label>{{ tr('Entra Client-Secret (leer = behalten, nur neu speichern)', 'Entra client secret (empty = keep existing, only save new)') }}</label><input type="password" name="client_secret" autocomplete="off"></div>
+      <div><label>{{ tr('Subscription-ID (ARM-Import, optional)', 'Subscription ID (ARM import, optional)') }}</label><input name="subscription_id" autocomplete="off"></div>
+      <div><label>{{ tr('Resource-Group (optional)', 'Resource group (optional)') }}</label><input name="resource_group" autocomplete="off"></div>
+      <div><label>{{ tr('Account-Name (optional)', 'Account name (optional)') }}</label><input name="account_name" autocomplete="off"></div>
       {% endif %}
     </div>
     <label>Base-URL</label><input name="base_url" value="{{ p.base_url }}" required>
-    {% if p.type == 'azure' %}<div class="xs mut">Resource-Host ohne Pfad, z. B. <code>https://meine-resource.services.ai.azure.com</code> oder <code>https://meine-resource.openai.azure.com</code>. Dialekt je Route (OpenAI-v1 / Claude-Messages), <code>model</code> = Deployment-Name.</div>{% endif %}
-    <label style="margin-top:10px">Neuer API-Key (leer = behalten)</label><input type="password" name="api_key" autocomplete="off">
-    {% if p.type in ('openai', 'anthropic') %}<label style="margin-top:10px">Abrechnungs-Key (nur lesen, für den Tagesabgleich{% if p.type == 'openai' %} – Admin-Key mit api.usage.read{% else %} – Admin-Key sk-ant-admin…{% endif %}){% if p.billing_key_enc %} · <span class="pill ok">hinterlegt</span>{% endif %}</label><input type="password" name="billing_key" autocomplete="off" placeholder="{{ 'leer = behalten, - = entfernen' if p.billing_key_enc else 'optional' }}">{% endif %}
-    {% if p.type == 'openrouter' %}<label style="margin-top:10px">Gebühr beim Credits-Kauf in % (wird auf alle Preise aufgeschlagen)</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(p.fee_pct or 5.5) }}">{% endif %}
+    {% if p.type == 'azure' %}<div class="xs mut">{% if is_en %}Resource host without path, e.g. <code>https://meine-resource.services.ai.azure.com</code> or <code>https://meine-resource.openai.azure.com</code>. Dialect per route (OpenAI-v1 / Claude-Messages), <code>model</code> = deployment name.{% else %}Resource-Host ohne Pfad, z. B. <code>https://meine-resource.services.ai.azure.com</code> oder <code>https://meine-resource.openai.azure.com</code>. Dialekt je Route (OpenAI-v1 / Claude-Messages), <code>model</code> = Deployment-Name.{% endif %}</div>{% endif %}
+    <label style="margin-top:10px">{{ tr('Neuer API-Key (leer = behalten)', 'New API key (empty = keep)') }}</label><input type="password" name="api_key" autocomplete="off">
+    {% if p.type in ('openai', 'anthropic') %}<label style="margin-top:10px">{{ tr('Abrechnungs-Key (nur lesen, für den Tagesabgleich', 'Billing key (read-only, for daily reconciliation') }}{% if p.type == 'openai' %} {{ tr('– Admin-Key mit api.usage.read', '– Admin key with api.usage.read') }}{% else %} {{ tr('– Admin-Key sk-ant-admin…', '– Admin key sk-ant-admin…') }}{% endif %}){% if p.billing_key_enc %} · <span class="pill ok">{{ tr('hinterlegt', 'stored') }}</span>{% endif %}</label><input type="password" name="billing_key" autocomplete="off" placeholder="{{ tr('leer = behalten, - = entfernen', 'empty = keep, - = remove') if p.billing_key_enc else 'optional' }}">{% endif %}
+    {% if p.type == 'openrouter' %}<label style="margin-top:10px">{{ tr('Gebühr beim Credits-Kauf in % (wird auf alle Preise aufgeschlagen)', 'Fee on credit purchase in % (added to all prices)') }}</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(p.fee_pct or 5.5) }}">{% endif %}
     <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
-      <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai','OpenAI-Batch (/v1/batches)'),('anthropic','Anthropic Message-Batches'),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off','Batch aus')] %}<option value="{{ v }}" {{ 'selected' if p.batch_api == v }}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label>Batch-Preisfaktor</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(p.batch_factor) if p.batch_factor else '1' }}" title="0.5 = 50 % Rabatt"></div>
+      <div><label>{{ tr('Batch-API', 'Batch API') }}</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI batch (/v1/batches)')),('anthropic',tr('Anthropic Message-Batches', 'Anthropic Message Batches')),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if p.batch_api == v }}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(p.batch_factor) if p.batch_factor else '1' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>
     </div>
-    <details style="margin-top:10px"><summary class="small">Erweitert (Extra-Header, Zeittarif)</summary>
-      <label style="margin-top:10px">Extra-Header (JSON)</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
-      <label style="margin-top:10px">Zeittarif / Peak–Off-Peak (JSON)</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
-      <div class="xs mut" style="margin-top:4px">Leer = keine Zeittarife. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten Preise × factor. days: 0=Mo … 6=So. Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.</div>
+    <details style="margin-top:10px"><summary class="small">{{ tr('Erweitert (Extra-Header, Zeittarif)', 'Advanced (extra headers, time-based pricing)') }}</summary>
+      <label style="margin-top:10px">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
+      <label style="margin-top:10px">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
+      <div class="xs mut" style="margin-top:4px">{% if is_en %}Empty = no time-based pricing. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – prices × factor apply within the windows. days: 0=Mon … 6=Sun. Holidays: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% else %}Leer = keine Zeittarife. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten Preise × factor. days: 0=Mo … 6=So. Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% endif %}</div>
     </details>
     <div class="row" style="margin:12px 0"><label class="chk"><input type="checkbox" name="stream_usage" value="1" {{ 'checked' if p.stream_usage }}> stream_options.include_usage</label>
-      <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if p.enabled }}> aktiv</label>
-      <label class="chk"><input type="checkbox" name="private" value="1" {{ 'checked' if p.owner_user_id }}> privat (nur ich, ohne Abrechnung)</label>
-      <label class="chk" title="Gleicher Preis wie ein anderer Provider → dieser Provider zuerst (z. B. Abo mit festen Kosten)"><input type="checkbox" name="tie_prefer" value="1" {{ 'checked' if p.tie_prefer }}> bei gleichem Preis bevorzugen</label>
-      <label class="chk" title="Abo mit festen Kosten: immer zuerst, egal wie billig andere sind – auch gegen Client-Vorgaben (provider.only/ignore/order). Ausfall / leeres Kontingent → die anderen übernehmen."><input type="checkbox" name="pin_first" value="1" {{ 'checked' if p.pin_first }}> immer zuerst (Abo)</label></div>
+      <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if p.enabled }}> {{ tr('aktiv', 'active') }}</label>
+      <label class="chk"><input type="checkbox" name="private" value="1" {{ 'checked' if p.owner_user_id }}> {{ tr('privat (nur ich, ohne Abrechnung)', 'private (only me, no billing)') }}</label>
+      <label class="chk" title="{{ tr('Gleicher Preis wie ein anderer Provider → dieser Provider zuerst (z. B. Abo mit festen Kosten)', 'Same price as another provider → this provider first (e.g. subscription with fixed costs)') }}"><input type="checkbox" name="tie_prefer" value="1" {{ 'checked' if p.tie_prefer }}> {{ tr('bei gleichem Preis bevorzugen', 'prefer on a price tie') }}</label>
+      <label class="chk" title="{{ tr('Abo mit festen Kosten: immer zuerst, egal wie billig andere sind – auch gegen Client-Vorgaben (provider.only/ignore/order). Ausfall / leeres Kontingent → die anderen übernehmen.', 'Flat-rate subscription: always first, no matter how cheap others are – even against client settings (provider.only/ignore/order). Outage / exhausted quota → the others take over.') }}"><input type="checkbox" name="pin_first" value="1" {{ 'checked' if p.pin_first }}> {{ tr('immer zuerst (Abo)', 'always first (subscription)') }}</label></div>
     {% if p.type == 'bedrock' %}
     <div class="row" style="margin:0 0 12px;gap:14px;flex-wrap:wrap">
-      <label class="chk"><input type="checkbox" name="import_global" value="1" {{ 'checked' if p.extra_headers and 'x-lr-import-global' in p.extra_headers and '1' in p.extra_headers }}> Globale Profile importieren (global.*)</label>
-      <span class="small mut">Standard aus = nur EU-Profile; globale Profile verarbeiten Daten weltweit.</span>
+      <label class="chk"><input type="checkbox" name="import_global" value="1" {{ 'checked' if p.extra_headers and 'x-lr-import-global' in p.extra_headers and '1' in p.extra_headers }}> {{ tr('Globale Profile importieren (global.*)', 'Import global profiles (global.*)') }}</label>
+      <span class="small mut">{{ tr('Standard aus = nur EU-Profile; globale Profile verarbeiten Daten weltweit.', 'Off by default = EU profiles only; global profiles process data worldwide.') }}</span>
     </div>{% endif %}
-    <div class="row" style="margin:0 0 12px;gap:14px;flex-wrap:wrap" title="Für Clients mit provider.data_collection=deny bzw. provider.zdr=true. Bei OpenRouter-Anbietern prüft OpenRouter selbst.">
-      <label class="small">Training mit API-Daten <select name="data_collection" style="width:auto;display:inline-block;margin-left:6px">
-        <option value="" {{ 'selected' if not p.data_collection }}>unbekannt</option><option value="deny" {{ 'selected' if p.data_collection == 'deny' }}>nein (kein Training)</option><option value="allow" {{ 'selected' if p.data_collection == 'allow' }}>ja / möglich</option></select></label>
+    <div class="row" style="margin:0 0 12px;gap:14px;flex-wrap:wrap" title="{{ tr('Für Clients mit provider.data_collection=deny bzw. provider.zdr=true. Bei OpenRouter-Anbietern prüft OpenRouter selbst.', 'For clients with provider.data_collection=deny or provider.zdr=true. For OpenRouter providers, OpenRouter checks this itself.') }}">
+      <label class="small">{{ tr('Training mit API-Daten', 'Training on API data') }} <select name="data_collection" style="width:auto;display:inline-block;margin-left:6px">
+        <option value="" {{ 'selected' if not p.data_collection }}>{{ tr('unbekannt', 'unknown') }}</option><option value="deny" {{ 'selected' if p.data_collection == 'deny' }}>{{ tr('nein (kein Training)', 'no (no training)') }}</option><option value="allow" {{ 'selected' if p.data_collection == 'allow' }}>{{ tr('ja / möglich', 'yes / possible') }}</option></select></label>
       <label class="chk small"><input type="checkbox" name="zdr" value="1" {{ 'checked' if p.zdr }}> Zero Data Retention</label></div>
-    <div class="row between"><button class="btn pri" type="submit">Speichern</button>
-      <button class="btn danger" type="submit" form="pdel{{ p.id }}">Provider löschen</button></div>
+    <div class="row between"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>
+      <button class="btn danger" type="submit" form="pdel{{ p.id }}">{{ tr('Provider löschen', 'Delete provider') }}</button></div>
   </form>
-  <form id="pdel{{ p.id }}" method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen werden entfernt (Verbrauchsdaten bleiben)."><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+  <form id="pdel{{ p.id }}" method="post" action="/admin/providers/{{ p.id }}/delete" data-confirm="{% if is_en %}Delete {{ p.label or p.name }}? All {{ p.nroutes }} model routes will be removed (usage data is kept).{% else %}{{ p.label or p.name }} löschen? Alle {{ p.nroutes }} Modell-Routen werden entfernt (Verbrauchsdaten bleiben).{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 </dialog>
 {% endfor %}
 
 {% for p in rows %}
 <section style="margin-top:36px">
-  <h2>Pool-Keys – {{ p.label or p.name }}</h2>
-  <p class="mut small">Zusätzliche Keys dieses Providers (verschlüsselt gespeichert, nie angezeigt). Mit Einträgen hier rotiert der Router gewichtet über alle gesunden Pool-Keys plus dem primären Key; ohne Einträge gilt nur der primäre Key. Bei 429 kühlt ein Key ab (60–300 s), bei 401/403 wird er nach 3 Fehlern deaktiviert.</p>
+  <h2>{% if is_en %}Pool keys – {{ p.label or p.name }}{% else %}Pool-Keys – {{ p.label or p.name }}{% endif %}</h2>
+  <p class="mut small">{{ tr('Zusätzliche Keys dieses Providers (verschlüsselt gespeichert, nie angezeigt). Mit Einträgen hier rotiert der Router gewichtet über alle gesunden Pool-Keys plus dem primären Key; ohne Einträge gilt nur der primäre Key. Bei 429 kühlt ein Key ab (60–300 s), bei 401/403 wird er nach 3 Fehlern deaktiviert.', 'Additional keys for this provider (stored encrypted, never shown). With entries here, the router rotates with weights across all healthy pool keys plus the primary key; with no entries, only the primary key applies. On 429 a key cools down (60–300 s); on 401/403 it is disabled after 3 errors.') }}</p>
   {% set ks = poolinfo[p.id] %}
   {% if ks %}<div class="tbl-card tbl"><table class="ptable">
-  <thead><tr><th>Label</th><th>Key</th><th>Status</th><th class="num">Fehler</th><th class="num">Gewicht</th><th>Letzte Fehlermeldung</th><th class="r">Aktionen</th></tr></thead>
+  <thead><tr><th>Label</th><th>Key</th><th>Status</th><th class="num">{{ tr('Fehler', 'Errors') }}</th><th class="num">{{ tr('Gewicht', 'Weight') }}</th><th>{{ tr('Letzte Fehlermeldung', 'Last error message') }}</th><th class="r">{{ tr('Aktionen', 'Actions') }}</th></tr></thead>
   <tbody>
   {% for k in ks %}
   <tr>
     <td>{{ k.label or '–' }}</td>
     <td class="mono small">{{ k.mask }}</td>
-    <td>{% if not k.enabled %}<span class="pill bad">deaktiviert</span>{% elif k.cooldown %}<span class="pill warn">Abkühlung</span>{% else %}<span class="pill ok">aktiv</span>{% endif %}</td>
+    <td>{% if not k.enabled %}<span class="pill bad">{{ tr('deaktiviert', 'disabled') }}</span>{% elif k.cooldown %}<span class="pill warn">{{ tr('Abkühlung', 'Cooldown') }}</span>{% else %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% endif %}</td>
     <td class="num">{{ k.fail_count }}</td>
     <td class="num">{{ k.weight }}</td>
     <td class="small mut">{{ k.last_error or '–' }}</td>
     <td class="r" style="white-space:nowrap">
-      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/toggle" class="inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if k.enabled else 'Aktivieren' }}</button></form>
-      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/delete" class="inline-block" data-confirm="Pool-Key {{ k.label or k.mask }} löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>
+      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/toggle" class="inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if k.enabled else tr('Aktivieren', 'Enable') }}</button></form>
+      <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/delete" class="inline-block" data-confirm="{% if is_en %}Delete pool key {{ k.label or k.mask }}?{% else %}Pool-Key {{ k.label or k.mask }} löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
     </td>
   </tr>
   {% endfor %}
   </tbody></table></div>
-  {% else %}<p class="mut small">Noch keine Pool-Keys – es gilt der primäre Key.</p>{% endif %}
+  {% else %}<p class="mut small">{{ tr('Noch keine Pool-Keys – es gilt der primäre Key.', 'No pool keys yet – the primary key applies.') }}</p>{% endif %}
   <form method="post" action="/admin/providers/{{ p.id }}/keys" class="card pad" style="margin-top:16px">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
@@ -175,55 +175,55 @@
   <label for="preset">{{ tr('Vorlage', 'Preset') }}</label>
   <div class="row wrap" style="gap:6px;margin-bottom:10px" role="group" aria-label="{{ tr('Lokale KI-Server-Vorlagen', 'Local AI server presets') }}">
     <span class="small fg2">{{ tr('Lokale KI-Server:', 'Local AI servers:') }}</span>
-    <button type="button" class="btn sm pill-btn" data-local-preset data-name="llamacpp-lokal" data-label="llama.cpp (lokal)" data-url="http://127.0.0.1:8080/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">llama.cpp</button>
-    <button type="button" class="btn sm pill-btn" data-local-preset data-name="ollama-lokal" data-label="Ollama (lokal)" data-url="http://127.0.0.1:11434/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">Ollama (lokal)</button>
-    <button type="button" class="btn sm pill-btn" data-local-preset data-name="vllm-lokal" data-label="vLLM (lokal)" data-url="http://127.0.0.1:8000/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">vLLM</button>
-    <button type="button" class="btn sm pill-btn" data-local-preset data-name="sglang-lokal" data-label="SGLang (lokal)" data-url="http://127.0.0.1:30000/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">SGLang</button>
-    <button type="button" class="btn sm pill-btn" data-local-preset data-name="lmstudio-lokal" data-label="LM Studio (lokal)" data-url="http://127.0.0.1:1234/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">LM Studio</button>
+    <button type="button" class="btn sm pill-btn" data-local-preset data-name="llamacpp-lokal" data-label="{{ tr('llama.cpp (lokal)', 'llama.cpp (local)') }}" data-url="http://127.0.0.1:8080/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">llama.cpp</button>
+    <button type="button" class="btn sm pill-btn" data-local-preset data-name="ollama-lokal" data-label="{{ tr('Ollama (lokal)', 'Ollama (local)') }}" data-url="http://127.0.0.1:11434/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">{{ tr('Ollama (lokal)', 'Ollama (local)') }}</button>
+    <button type="button" class="btn sm pill-btn" data-local-preset data-name="vllm-lokal" data-label="{{ tr('vLLM (lokal)', 'vLLM (local)') }}" data-url="http://127.0.0.1:8000/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">vLLM</button>
+    <button type="button" class="btn sm pill-btn" data-local-preset data-name="sglang-lokal" data-label="{{ tr('SGLang (lokal)', 'SGLang (local)') }}" data-url="http://127.0.0.1:30000/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">SGLang</button>
+    <button type="button" class="btn sm pill-btn" data-local-preset data-name="lmstudio-lokal" data-label="{{ tr('LM Studio (lokal)', 'LM Studio (local)') }}" data-url="http://127.0.0.1:1234/v1" data-geo="local" data-geo-also="eu" data-no-fallback="1">LM Studio</button>
     <span class="xs mut">{{ tr('Setzt Geo „local“ (+ „eu“ als bestätigt), aktiviert striktes No-Failover und den OpenAI-kompatiblen Typ. Host/Port danach an deine Installation anpassen.', 'Sets geo “local” (+ “eu” as confirmed), enables strict no-failover and the OpenAI-compatible type. Adjust host/port to your installation afterwards.') }}</span>
   </div>
   <select id="preset" style="max-width:320px;margin-bottom:14px">
-    <option value="">– eigene Eingabe –</option>
+    <option value="">{{ tr('– eigene Eingabe –', '– custom entry –') }}</option>
     {% for n, l, t, u, tf in presets %}<option value="{{ n }}" data-label="{{ l }}" data-type="{{ t }}" data-url="{{ u }}" data-tf="{{ tf }}" data-tie="{{ 1 if n in tie_presets else 0 }}">{{ l }}</option>{% endfor %}
   </select>
   <div class="fields">
     <div><label for="pn">Name (ID)</label><input id="pn" name="name" placeholder="openai" required></div>
-    <div><label for="pl">Anzeigename</label><input id="pl" name="label" placeholder="OpenAI"></div>
-    <div><label for="pt">Typ</label><select id="pt" name="type"><option value="openai">OpenAI-kompatibel</option><option value="anthropic">Anthropic Messages</option><option value="bedrock">AWS Bedrock (API-Key)</option><option value="kiro">Kiro (API-Key)</option><option value="openrouter">OpenRouter (echte Anbieter)</option><option value="azure">Azure / Microsoft Foundry</option></select></div>
-    <div><label for="ptf">Token-Feld</label><select id="ptf" name="token_field"><option>max_tokens</option><option>max_completion_tokens</option></select></div>
+    <div><label for="pl">{{ tr('Anzeigename', 'Display name') }}</label><input id="pl" name="label" placeholder="OpenAI"></div>
+    <div><label for="pt">{{ tr('Typ', 'Type') }}</label><select id="pt" name="type"><option value="openai">{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</option><option value="anthropic">Anthropic Messages</option><option value="bedrock">AWS Bedrock (API-Key)</option><option value="kiro">Kiro (API-Key)</option><option value="openrouter">{{ tr('OpenRouter (echte Anbieter)', 'OpenRouter (real providers)') }}</option><option value="azure">Azure / Microsoft Foundry</option></select></div>
+    <div><label for="ptf">{{ tr('Token-Feld', 'Token field') }}</label><select id="ptf" name="token_field"><option>max_tokens</option><option>max_completion_tokens</option></select></div>
   </div>
   <div id="azfields" hidden>
     <div class="fields">
-      <div><label>Auth-Modus</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
-        <div class="xs mut">Key-Modus: reiner Key im Feld „API-Key“. Entra-Modus: die Felder Tenant/Client/Secret (+ optional Subscription/RG/Account für den ARM-Import) werden als verschlüsseltes JSON gespeichert.</div></div>
-      <div><label>Resource-Region</label><input name="region" placeholder="germanywestcentral">
-        <div class="xs mut">Region der Foundry-Resource; Geo wird abgeleitet (EU-Region → eu).</div></div>
-      <div><label>Entra Tenant-ID</label><input name="tenant_id" autocomplete="off"></div>
-      <div><label>Entra Client-ID</label><input name="client_id" autocomplete="off"></div>
-      <div><label>Entra Client-Secret</label><input type="password" name="client_secret" autocomplete="off"></div>
-      <div><label>Subscription-ID (ARM-Import, optional)</label><input name="subscription_id" autocomplete="off"></div>
-      <div><label>Resource-Group (optional)</label><input name="resource_group" autocomplete="off"></div>
-      <div><label>Account-Name (optional)</label><input name="account_name" autocomplete="off"></div>
+      <div><label>{{ tr('Auth-Modus', 'Auth mode') }}</label><select name="auth_mode"><option value="key">API-Key</option><option value="entra">Microsoft Entra ID</option></select>
+        <div class="xs mut">{{ tr('Key-Modus: reiner Key im Feld „API-Key“. Entra-Modus: die Felder Tenant/Client/Secret (+ optional Subscription/RG/Account für den ARM-Import) werden als verschlüsseltes JSON gespeichert.', 'Key mode: plain key in the "API-Key" field. Entra mode: the Tenant/Client/Secret fields (+ optional Subscription/RG/Account for the ARM import) are stored as encrypted JSON.') }}</div></div>
+      <div><label>{{ tr('Resource-Region', 'Resource region') }}</label><input name="region" placeholder="germanywestcentral">
+        <div class="xs mut">{{ tr('Region der Foundry-Resource; Geo wird abgeleitet (EU-Region → eu).', 'Region of the Foundry resource; geo is derived (EU region → eu).') }}</div></div>
+      <div><label>{{ tr('Entra Tenant-ID', 'Entra tenant ID') }}</label><input name="tenant_id" autocomplete="off"></div>
+      <div><label>{{ tr('Entra Client-ID', 'Entra client ID') }}</label><input name="client_id" autocomplete="off"></div>
+      <div><label>{{ tr('Entra Client-Secret', 'Entra client secret') }}</label><input type="password" name="client_secret" autocomplete="off"></div>
+      <div><label>{{ tr('Subscription-ID (ARM-Import, optional)', 'Subscription-ID (ARM import, optional)') }}</label><input name="subscription_id" autocomplete="off"></div>
+      <div><label>{{ tr('Resource-Group (optional)', 'Resource group (optional)') }}</label><input name="resource_group" autocomplete="off"></div>
+      <div><label>{{ tr('Account-Name (optional)', 'Account name (optional)') }}</label><input name="account_name" autocomplete="off"></div>
     </div>
-    <div class="xs mut" style="margin-bottom:12px">Base-URL = Resource-Host ohne Pfad (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> ist der Deployment-Name. Deployments werden über ARM geladen (nur mit Entra + Subscription/RG/Account), Preise automatisch aus der Azure-Retail-API; ohne Preis kein Import.</div>
+    <div class="xs mut" style="margin-bottom:12px">{% if is_en %}Base URL = resource host without path (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> is the deployment name. Deployments are loaded via ARM (only with Entra + Subscription/RG/Account), prices automatically from the Azure Retail API; no import without a price.{% else %}Base-URL = Resource-Host ohne Pfad (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> ist der Deployment-Name. Deployments werden über ARM geladen (nur mit Entra + Subscription/RG/Account), Preise automatisch aus der Azure-Retail-API; ohne Preis kein Import.{% endif %}</div>
   </div>
   <div class="fields" style="grid-template-columns:2fr 2fr">
     <div><label for="pu">Base-URL</label><input id="pu" name="base_url" placeholder="https://api.openai.com/v1" required></div>
     <div><label for="pk">API-Key</label><input id="pk" type="password" name="api_key" autocomplete="off" placeholder="sk-…"></div>
   </div>
-  <details style="margin-bottom:12px"><summary>Erweitert</summary>
-    <div style="margin-top:10px"><label for="ph">Extra-Header (JSON)</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
+  <details style="margin-bottom:12px"><summary>{{ tr('Erweitert', 'Advanced') }}</summary>
+    <div style="margin-top:10px"><label for="ph">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
     {% set P = none %}<div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
-          <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai','OpenAI-Batch (/v1/batches)'),('anthropic','Anthropic Message-Batches'),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off','Batch aus')] %}<option value="{{ v }}" {{ 'selected' if v == 'local' }}>{{ l }}</option>{% endfor %}</select></div>
-          <div><label>Batch-Preisfaktor</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(P.batch_factor) if P and P.batch_factor else '0.5' }}" title="0.5 = 50 % Rabatt"></div>
+          <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI Batch (/v1/batches)')),('anthropic','Anthropic Message-Batches'),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if v == 'local' }}>{{ l }}</option>{% endfor %}</select></div>
+          <div><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(P.batch_factor) if P and P.batch_factor else '0.5' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>
         </div>
-    <div class="xs mut">Bei OpenAI, Anthropic, Groq, Mistral, Together und xAI wird die native Batch-API mit 50 % automatisch gesetzt.</div>
-    <label for="ptp" style="margin-top:10px">Zeittarif / Peak–Off-Peak (JSON)</label><textarea id="ptp" name="time_pricing" class="mono" rows="3" placeholder="leer = keine; bei DeepSeek wird der offizielle Peak-Tarif automatisch gesetzt"></textarea>
-    <div class="xs mut" style="margin-top:4px">Leer = keine Zeittarife. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten die Modellpreise × factor (2 = doppelt, 0.5 = halb). days: 0=Mo … 6=So. Fenster über Mitternacht gehen (22:00–06:00). Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = an Feiertagen nie Faktor, on = ganztägig Faktor; Datum in der Tarif-Zeitzone). Bei DeepSeek sind Tarif + chinesische Feiertage 2026/27 vorausgefüllt.</div>
-    <label class="chk" style="margin-top:10px"><input type="checkbox" name="stream_usage" value="1" checked> <code>stream_options.include_usage</code> senden (exakte Token-Zahlen bei Streams; abschalten, falls der Provider das Feld ablehnt)</label>
+    <div class="xs mut">{{ tr('Bei OpenAI, Anthropic, Groq, Mistral, Together und xAI wird die native Batch-API mit 50 % automatisch gesetzt.', 'For OpenAI, Anthropic, Groq, Mistral, Together and xAI, the native batch API is automatically set to 50%.') }}</div>
+    <label for="ptp" style="margin-top:10px">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea id="ptp" name="time_pricing" class="mono" rows="3" placeholder="{{ tr('leer = keine; bei DeepSeek wird der offizielle Peak-Tarif automatisch gesetzt', 'empty = none; for DeepSeek, the official peak pricing is set automatically') }}"></textarea>
+    <div class="xs mut" style="margin-top:4px">{% if is_en %}Empty = no time-based pricing. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – within the windows, model prices × factor apply (2 = double, 0.5 = half). days: 0=Mon … 6=Sun. Windows can span midnight (22:00–06:00). Holidays: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = never apply the factor on holidays, on = apply the factor all day; date in the pricing time zone). For DeepSeek, pricing + Chinese holidays 2026/27 are prefilled.{% else %}Leer = keine Zeittarife. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten die Modellpreise × factor (2 = doppelt, 0.5 = halb). days: 0=Mo … 6=So. Fenster über Mitternacht gehen (22:00–06:00). Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = an Feiertagen nie Faktor, on = ganztägig Faktor; Datum in der Tarif-Zeitzone). Bei DeepSeek sind Tarif + chinesische Feiertage 2026/27 vorausgefüllt.{% endif %}</div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" name="stream_usage" value="1" checked> <code>stream_options.include_usage</code> {{ tr('senden (exakte Token-Zahlen bei Streams; abschalten, falls der Provider das Feld ablehnt)', 'send (exact token counts for streams; turn off if the provider rejects the field)') }}</label>
   </details>
-  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="tie_prefer" value="1" id="ptie"> bei gleichem Preis bevorzugen – kostet ein anderer Provider genau gleich viel, kommt dieser zuerst (sinnvoll bei Abos mit festen Kosten)</label>
-  <label class="chk" style="margin:0 0 6px"><input type="checkbox" name="pin_first" value="1"> immer zuerst – egal wie billig andere sind (Abo), auch gegen Client-Vorgaben (only/ignore/order); fällt er aus oder ist das Kontingent leer, übernehmen die anderen</label>
+  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="tie_prefer" value="1" id="ptie"> {{ tr('bei gleichem Preis bevorzugen – kostet ein anderer Provider genau gleich viel, kommt dieser zuerst (sinnvoll bei Abos mit festen Kosten)', 'prefer on a price tie – if another provider costs exactly the same, this one comes first (useful for subscriptions with fixed costs)') }}</label>
+  <label class="chk" style="margin:0 0 6px"><input type="checkbox" name="pin_first" value="1"> {{ tr('immer zuerst – egal wie billig andere sind (Abo), auch gegen Client-Vorgaben (only/ignore/order); fällt er aus oder ist das Kontingent leer, übernehmen die anderen', 'always first – no matter how cheap others are (subscription), even against client settings (only/ignore/order); if it fails or the quota is exhausted, the others take over') }}</label>
   <label class="chk" style="margin:0 0 6px"><input type="checkbox" name="no_fallback" value="1" id="pno_fallback" title="{{ tr('Striktes No-Failover: Fällt dieser Provider aus, gibt es keinen Fallback auf andere Provider (insbesondere keine Cloud).', 'Strict no-failover: if this provider fails there is no fallback to other providers (in particular no cloud).') }}"> {{ tr('Kein Failover auf andere Provider (strikt, auch keine Cloud)', 'No failover to other providers (strict, no cloud either)') }}</label>
   <div class="fields" style="grid-template-columns:1fr 1fr;margin:4px 0 6px">
     <div><label for="pgeo">{{ tr('Geo (Datenresidenz)', 'Geo (data residency)') }}</label><input id="pgeo" name="geo" placeholder="local / eu">
@@ -231,9 +231,9 @@
     <div><label for="pgeo_also">{{ tr('Zusätzliche Geo (geo_also)', 'Additional geo (geo_also)') }}</label><input id="pgeo_also" name="geo_also" placeholder="eu">
       <div class="xs mut">{{ tr('Zusätzlich erfüllte Geo, z. B. „eu“ für einen bestätigten EU-Standort vor Ort.', 'Additionally satisfied geo, e.g. “eu” for a confirmed on-prem EU site.') }}</div></div>
   </div>
-  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="private" value="1" id="pprivate"> privat – nur ich sehe und nutze den Provider, ohne Abrechnung, nicht in Statistiken</label>
-  <div class="xs mut" id="orhint" style="margin:0 0 12px" hidden>OpenRouter: Key von openrouter.ai/keys (am besten mit Ausgabelimit am Key). {{ site }} legt jeden Anbieter dahinter (Baidu, Novita, Together …) als eigenen Provider an, nagelt jeden Request auf genau diesen Anbieter fest und rechnet OpenRouters Preis + 5,5 % Gebühr (aufgerundet). Anbieter, die du schon direkt hast, bleiben standardmäßig weg.</div>
-  <div class="xs mut" id="kirohint" style="margin:0 0 12px" hidden>Kiro: API-Key (<code>ksk_…</code>) aus app.kiro.dev → API Keys (nur Pro, Pro+, Pro Max, Power). Base-URL = Region deines Kiro-Profils (<code>q.us-east-1</code> oder <code>q.eu-central-1</code>), {{ site }} probiert beim Speichern beide. Modelle heißen <code>kiro/&lt;modell&gt;</code>, damit normale Anfragen nie still Kiro-Credits verbrauchen. Kiro erlaubt die Nutzung nur in eigenen Kiro-Apps – Sperr-Risiko für den Account.</div>
+  <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="private" value="1" id="pprivate"> {{ tr('privat – nur ich sehe und nutze den Provider, ohne Abrechnung, nicht in Statistiken', 'private – only I see and use the provider, no billing, not in statistics') }}</label>
+  <div class="xs mut" id="orhint" style="margin:0 0 12px" hidden>{% if is_en %}OpenRouter: key from openrouter.ai/keys (best with a spending limit on the key). {{ site }} creates each provider behind it (Baidu, Novita, Together …) as its own provider, pins every request to exactly that provider, and charges OpenRouter's price + 5.5% fee (rounded up). Providers you already have directly are excluded by default.{% else %}OpenRouter: Key von openrouter.ai/keys (am besten mit Ausgabelimit am Key). {{ site }} legt jeden Anbieter dahinter (Baidu, Novita, Together …) als eigenen Provider an, nagelt jeden Request auf genau diesen Anbieter fest und rechnet OpenRouters Preis + 5,5 % Gebühr (aufgerundet). Anbieter, die du schon direkt hast, bleiben standardmäßig weg.{% endif %}</div>
+  <div class="xs mut" id="kirohint" style="margin:0 0 12px" hidden>{% if is_en %}Kiro: API key (<code>ksk_…</code>) from app.kiro.dev → API Keys (Pro, Pro+, Pro Max, Power only). Base URL = region of your Kiro profile (<code>q.us-east-1</code> or <code>q.eu-central-1</code>), {{ site }} tries both when saving. Models are named <code>kiro/&lt;modell&gt;</code> so normal requests never silently consume Kiro credits. Kiro only allows use in its own Kiro apps – risk of the account being blocked.{% else %}Kiro: API-Key (<code>ksk_…</code>) aus app.kiro.dev → API Keys (nur Pro, Pro+, Pro Max, Power). Base-URL = Region deines Kiro-Profils (<code>q.us-east-1</code> oder <code>q.eu-central-1</code>), {{ site }} probiert beim Speichern beide. Modelle heißen <code>kiro/&lt;modell&gt;</code>, damit normale Anfragen nie still Kiro-Credits verbrauchen. Kiro erlaubt die Nutzung nur in eigenen Kiro-Apps – Sperr-Risiko für den Account.{% endif %}</div>
   <button class="btn pri" type="submit">{{ tr('Speichern & Modelle holen', 'Save & fetch models') }}</button>
 </form>
 

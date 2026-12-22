@@ -12,30 +12,30 @@
   <label style="margin-top:10px">{{ tr('Läuft ab', 'Expires') }}</label>
   <div class="row" style="gap:8px">
     <select name="expires" data-exp-select style="flex:1">
-      {% if k %}<option value="keep" selected>{{ ('unverändert (' ~ (k.expires_at|tsplain) ~ ')') if k.expires_at else 'unverändert (nie)' }}</option>{% endif %}
-      <option value="">nie</option><option value="1d">in 1 Tag</option><option value="7d">in 7 Tagen</option><option value="30d">in 30 Tagen</option>
-      <option value="90d">in 90 Tagen</option><option value="365d">in 1 Jahr</option><option value="date">Datum wählen…</option>
+      {% if k %}<option value="keep" selected>{{ (tr('unverändert (', 'unchanged (') ~ (k.expires_at|tsplain) ~ ')') if k.expires_at else tr('unverändert (nie)', 'unchanged (never)') }}</option>{% endif %}
+      <option value="">{{ tr('nie', 'never') }}</option><option value="1d">{{ tr('in 1 Tag', 'in 1 day') }}</option><option value="7d">{{ tr('in 7 Tagen', 'in 7 days') }}</option><option value="30d">{{ tr('in 30 Tagen', 'in 30 days') }}</option>
+      <option value="90d">{{ tr('in 90 Tagen', 'in 90 days') }}</option><option value="365d">{{ tr('in 1 Jahr', 'in 1 year') }}</option><option value="date">{{ tr('Datum wählen…', 'Choose date…') }}</option>
     </select>
-    <input type="date" data-exp-date hidden aria-label="Ablaufdatum">
+    <input type="date" data-exp-date hidden aria-label="{{ tr('Ablaufdatum', 'Expiry date') }}">
   </div>
   <input type="hidden" name="tz" data-tzname value="">
-  <details style="margin-top:10px"><summary class="small">Nur bestimmte Modelle erlauben{% if kmods %} <span class="pill">{{ kmods|length }}</span>{% endif %}</summary>
-    <div class="small mut" style="margin:6px 0">Nichts angehakt = alle Modelle, die dein Account nutzen darf.</div>
-    <input type="search" placeholder="Filtern …" data-filter-rows=".mchk-{{ k.id if k else 'new' }}" style="margin-bottom:6px">
+  <details style="margin-top:10px"><summary class="small">{{ tr('Nur bestimmte Modelle erlauben', 'Allow only specific models') }}{% if kmods %} <span class="pill">{{ kmods|length }}</span>{% endif %}</summary>
+    <div class="small mut" style="margin:6px 0">{{ tr('Nichts angehakt = alle Modelle, die dein Account nutzen darf.', 'Nothing checked = all models your account can use.') }}</div>
+    <input type="search" placeholder="{{ tr('Filtern …', 'Filter …') }}" data-filter-rows=".mchk-{{ k.id if k else 'new' }}" style="margin-bottom:6px">
     <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px">
       {% for m in mlist %}<label class="chk small mchk-{{ k.id if k else 'new' }}" data-id="{{ m|lower }}" style="display:flex"><input type="checkbox" name="models" value="{{ m }}" {{ 'checked' if m in kmods }}> <span class="mono">{{ m }}</span></label>
-      {% else %}<div class="mut small">Noch keine Modelle.</div>{% endfor %}
+      {% else %}<div class="mut small">{{ tr('Noch keine Modelle.', 'No models yet.') }}</div>{% endfor %}
     </div>
   </details>
   <div style="margin-top:12px"><label>{{ tr('Datenresidenz', 'Data residency') }} <span class="xs mut">({{ tr('Clients können strenger wählen, aber nie lockern', 'Clients may tighten, never loosen') }}{% if eff_geo %} – {{ tr('deine Pflicht:', 'your requirement:') }} {{ eff_geo|upper }}{% if eff_conflict %} ({{ tr('widersprüchlich', 'conflicting') }}){% endif %}{% endif %})</span></label>
     <select name="required_geo"><option value="">– {{ tr('keine eigene Pflicht', 'no own requirement') }} –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if k and k.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}{% if not geos|selectattr('v', 'equalto', 'local')|list %}<option value="local" {{ 'selected' if k and k.required_geo == 'local' }}>LOCAL</option>{% endif %}</select>
     <div class="xs mut" style="margin-top:3px">{{ tr('„local“ = nur lokale Server (z. B. llama.cpp/Ollama auf deinem Netz), nie Cloud.', '“local” = local servers only (e.g. llama.cpp/Ollama on your network), never cloud.') }}</div></div>
   <div style="margin-top:12px"><label class="chk" title="{{ tr('Striktes No-Failover: Fällt der gewählte lokale Anbieter aus, gibt es keinen Fallback auf andere Provider (insbesondere keine Cloud).', 'Strict no-failover: if the chosen local provider fails there is no fallback to other providers (in particular no cloud).') }}"><input type="checkbox" name="no_fallback" value="1" {{ 'checked' if k and k.no_fallback }}> {{ tr('Kein Failover auf andere Provider', 'No failover to other providers') }} <span class="xs mut">({{ tr('nur lokale/vor Ort gewählte Anbieter, keine Cloud', 'chosen local/on-prem providers only, no cloud') }})</span></label></div>
-  <div style="margin-top:12px"><label>IP-Allowlist <span class="xs mut">– nur diese IPs dürfen den Key nutzen (leer = alle). IPv4, IPv6 oder CIDR, durch Kommas getrennt, z. B. 192.168.0.0/16, 2001:db8::/32</span></label>
-    <input name="ip_allowlist" placeholder="leer = alle IPs erlaubt" value="{{ k.ip_allowlist or '' if k else '' }}" maxlength="2000"></div>
+  <div style="margin-top:12px"><label>{% if is_en %}IP allowlist <span class="xs mut">– only these IPs may use the key (empty = all). IPv4, IPv6 or CIDR, separated by commas, e.g. 192.168.0.0/16, 2001:db8::/32</span>{% else %}IP-Allowlist <span class="xs mut">– nur diese IPs dürfen den Key nutzen (leer = alle). IPv4, IPv6 oder CIDR, durch Kommas getrennt, z. B. 192.168.0.0/16, 2001:db8::/32</span>{% endif %}</label>
+    <input name="ip_allowlist" placeholder="{{ tr('leer = alle IPs erlaubt', 'empty = all IPs allowed') }}" value="{{ k.ip_allowlist or '' if k else '' }}" maxlength="2000"></div>
   {% if not k %}
   <label class="chk small" style="display:flex;margin-top:10px;gap:6px;align-items:flex-start"><input type="checkbox" name="is_mgmt" value="1">
-    <span>Management-Key (nur Key-Verwaltung per API, keine Modell-Requests)</span></label>
+    <span>{{ tr('Management-Key (nur Key-Verwaltung per API, keine Modell-Requests)', 'Management key (key management via API only, no model requests)') }}</span></label>
   {% endif %}
 {% endmacro %}
 {% block settings %}
@@ -58,8 +58,8 @@
   <thead><tr><th>Name</th><th>Key</th><th>{{ tr('Zuletzt benutzt', 'Last used') }}</th><th class="r">{{ tr('Verbrauch', 'Spend') }} {{ now_month|month }}</th><th>Limit</th><th>{{ tr('Läuft ab', 'Expires') }}</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for k in keys %}{% set ku = kusage.get(k.id) %}{% set st = kstate[k.id] %}{% set km = kmodels[k.id] %}
-  <tr{% if not st[0][0] or not k.active %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b><div class="xs mut" style="white-space:nowrap">erstellt <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span></div>
-      {% if km %}<div class="xs mut" title="{{ km|join(', ') }}">nur {{ km|length }} Modell{{ 'e' if km|length != 1 }}</div>{% endif %}
+  <tr{% if not st[0][0] or not k.active %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b><div class="xs mut" style="white-space:nowrap">{% if is_en %}created <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span>{% else %}erstellt <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span>{% endif %}</div>
+      {% if km %}<div class="xs mut" title="{{ km|join(', ') }}">{% if is_en %}only {{ km|length }} model{{ 's' if km|length != 1 }}{% else %}nur {{ km|length }} Modell{{ 'e' if km|length != 1 }}{% endif %}</div>{% endif %}
       {% if k.required_geo %}<div class="xs mut">{{ tr('Datenresidenz:', 'Data residency:') }} {{ k.required_geo|upper }}</div>{% endif %}
       {% if k.no_fallback %}<div class="xs"><span class="pill local">{{ tr('kein Failover', 'no failover') }}</span></div>{% endif %}
       {% if k.rpm %}<div class="xs mut">max. {{ k.rpm }}/min</div>{% endif %}
@@ -73,33 +73,33 @@
         <div class="num">{% if k.limit_cost %}{{ u2.cost|usd }} / {{ k.limit_cost|usd }}{% else %}{{ u2.tokens|tok }} / {{ k.limit_tokens|tok }}{% endif %}</div>
         <div style="height:5px;background:var(--line);border-radius:99px;margin:4px 0;overflow:hidden;width:120px"><div style="height:100%;width:{{ [100, pctv * 100]|min }}%;background:{{ '#dc2626' if pctv >= 1 else ('#f59e0b' if pctv > 0.8 else 'var(--acc)') }}"></div></div>
         <div class="xs mut">{{ resets[k.limit_reset or 'never'] }}</div>
-      {% else %}<span class="mut">kein Limit</span>{% endif %}</td>
-    <td class="small" style="white-space:nowrap">{% if k.expires_at %}{{ k.expires_at|ts }}<div class="xs mut">{{ k.expires_at|ago if k.expires_at < now_ts else 'in ' ~ ((k.expires_at - now_ts) // 86400)|int ~ ' Tagen' }}</div>{% else %}<span class="mut">nie</span>{% endif %}</td>
-    <td>{% if k.is_mgmt %}<span class="pill acc" title="Nur Key-Verwaltung per API (/api/v1/keys), keine Modell-Requests">Management</span> {% endif %}{% if k.name == 'Playground' %}<span class="pill acc">Web-Chat</span>
-        {% elif not k.active %}<span class="pill">deaktiviert</span>
-        {% elif not st[0][0] %}<span class="pill bad" title="{{ st[0][2] }}">{{ 'abgelaufen' if st[0][1] == 401 else 'Limit erreicht' }}</span>
-        {% else %}<span class="pill ok">aktiv</span>{% endif %}</td>
+      {% else %}<span class="mut">{{ tr('kein Limit', 'no limit') }}</span>{% endif %}</td>
+    <td class="small" style="white-space:nowrap">{% if k.expires_at %}{{ k.expires_at|ts }}<div class="xs mut">{{ k.expires_at|ago if k.expires_at < now_ts else 'in ' ~ ((k.expires_at - now_ts) // 86400)|int ~ tr(' Tagen', ' days') }}</div>{% else %}<span class="mut">{{ tr('nie', 'never') }}</span>{% endif %}</td>
+    <td>{% if k.is_mgmt %}<span class="pill acc" title="{{ tr('Nur Key-Verwaltung per API (/api/v1/keys), keine Modell-Requests', 'Key management via API only (/api/v1/keys), no model requests') }}">Management</span> {% endif %}{% if k.name == 'Playground' %}<span class="pill acc">{{ tr('Web-Chat', 'Web chat') }}</span>
+        {% elif not k.active %}<span class="pill">{{ tr('deaktiviert', 'disabled') }}</span>
+        {% elif not st[0][0] %}<span class="pill bad" title="{{ st[0][2] }}">{{ 'abgelaufen' if st[0][1] == 401 else tr('Limit erreicht', 'Limit reached') }}</span>
+        {% else %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% endif %}</td>
     <td class="r" style="white-space:nowrap">{% if k.name != 'Playground' %}
-      <button class="btn sm" type="button" data-open-dialog="kedit{{ k.id }}">Bearbeiten</button>
+      <button class="btn sm" type="button" data-open-dialog="kedit{{ k.id }}">{{ tr('Bearbeiten', 'Edit') }}</button>
       <dialog id="kedit{{ k.id }}" class="dlg" style="width:min(480px,94vw);text-align:left">
         <form method="post" action="/settings/keys/{{ k.id }}/edit" data-keyform>
-          <div class="dlg-h"><b>Key „{{ k.name }}“ bearbeiten</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
+          <div class="dlg-h"><b>{% if is_en %}Edit key "{{ k.name }}"{% else %}Key „{{ k.name }}“ bearbeiten{% endif %}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
           <input type="hidden" name="csrf" value="{{ csrf }}">
           {{ keyform(k, km) }}
-          <button class="btn pri" type="submit" style="margin-top:12px">Speichern</button>
+          <button class="btn pri" type="submit" style="margin-top:12px">{{ tr('Speichern', 'Save') }}</button>
         </form></dialog>
-      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ 'Deaktivieren' if k.active else 'Aktivieren' }}</button></form>
-      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/delete" data-confirm="Key „{{ k.name }}“ löschen?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">Löschen</button></form>{% endif %}
+      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if k.active else tr('Aktivieren', 'Enable') }}</button></form>
+      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/delete" data-confirm="{% if is_en %}Delete key "{{ k.name }}"?{% else %}Key „{{ k.name }}“ löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>{% endif %}
     </td></tr>
-  {% else %}<tr><td colspan="8" class="empty"><b class="fg2">Noch keine Keys.</b> Ein Key gilt für die OpenAI- und die Anthropic-API, mit eigenem Limit und Ablaufdatum. Erstell ihn über <b>Key erstellen</b> oben rechts.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="8" class="empty">{% if is_en %}<b class="fg2">No keys yet.</b> A key applies to the OpenAI and Anthropic APIs, with its own limit and expiry date. Create one using <b>Create key</b> at the top right.{% else %}<b class="fg2">Noch keine Keys.</b> Ein Key gilt für die OpenAI- und die Anthropic-API, mit eigenem Limit und Ablaufdatum. Erstell ihn über <b>Key erstellen</b> oben rechts.{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-<p class="small mut" style="margin-top:8px">Limits pro Key gelten zusätzlich zu deinem Account-Limit. Erreicht ein Key sein Limit, antwortet er mit <code>429</code>, ein abgelaufener Key mit <code>401</code>. Den Stand fragt dein Programm über <code>GET /api/v1/key</code> ab. <b>Management-Keys</b> verwalten per <a class="link" href="/docs#keys-api">Keys-API</a> deine übrigen Keys und können selbst keine Modelle aufrufen.</p>
-<h2 style="margin-top:28px">Einrichten</h2>
+<p class="small mut" style="margin-top:8px">{% if is_en %}Per-key limits apply in addition to your account limit. When a key reaches its limit, it responds with <code>429</code>; an expired key responds with <code>401</code>. Your program can query the status via <code>GET /api/v1/key</code>. <b>Management keys</b> manage your other keys via the <a class="link" href="/docs#keys-api">Keys API</a> and cannot call models themselves.{% else %}Limits pro Key gelten zusätzlich zu deinem Account-Limit. Erreicht ein Key sein Limit, antwortet er mit <code>429</code>, ein abgelaufener Key mit <code>401</code>. Den Stand fragt dein Programm über <code>GET /api/v1/key</code> ab. <b>Management-Keys</b> verwalten per <a class="link" href="/docs#keys-api">Keys-API</a> deine übrigen Keys und können selbst keine Modelle aufrufen.{% endif %}</p>
+<h2 style="margin-top:28px">{{ tr('Einrichten', 'Setup') }}</h2>
 <div class="tbl-card" style="margin-top:10px"><table><tbody>
-  <tr><td style="width:220px"><b>OpenAI-kompatibel</b></td><td><code>{{ base_url }}/api/v1</code></td></tr>
-  <tr><td><b>Anthropic-kompatibel</b></td><td><code>{{ base_url }}</code></td></tr>
+  <tr><td style="width:220px"><b>{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</b></td><td><code>{{ base_url }}/api/v1</code></td></tr>
+  <tr><td><b>{{ tr('Anthropic-kompatibel', 'Anthropic-compatible') }}</b></td><td><code>{{ base_url }}</code></td></tr>
   <tr><td><b>Claude Code</b></td><td><code>ANTHROPIC_BASE_URL={{ base_url }} ANTHROPIC_AUTH_TOKEN=&lt;key&gt; claude</code></td></tr>
-  <tr><td><b>Batch (bis 50 % billiger)</b></td><td>OpenAI-SDK: Base-URL wie oben, dann <code>client.batches</code> · Anthropic-SDK: <code>client.messages.batches</code> – <a class="link" href="/settings/batches">Anleitung</a></td></tr>
+  <tr><td><b>{{ tr('Batch (bis 50 % billiger)', 'Batch (up to 50% cheaper)') }}</b></td><td>{% if is_en %}OpenAI SDK: base URL as above, then <code>client.batches</code> · Anthropic SDK: <code>client.messages.batches</code> – <a class="link" href="/settings/batches">Guide</a>{% else %}OpenAI-SDK: Base-URL wie oben, dann <code>client.batches</code> · Anthropic-SDK: <code>client.messages.batches</code> – <a class="link" href="/settings/batches">Anleitung</a>{% endif %}</td></tr>
 </tbody></table></div>
-<p class="small mut"><a class="link" href="/docs">Ausführliche Doku →</a></p>
+<p class="small mut"><a class="link" href="/docs">{{ tr('Ausführliche Doku →', 'Detailed docs →') }}</a></p>
 {% endblock %}

@@ -1,25 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Modelle vergleichen · {{ site }}{% endblock %}
+{% block title %}{{ tr('Modelle vergleichen ·', 'Compare models ·') }} {{ site }}{% endblock %}
 {% block content %}
-<div class="row between wrap"><div><h1>Modelle vergleichen</h1><p class="lead">Bis zu 4 Modelle nebeneinander.</p></div>
-  <a class="btn pri" href="/chat?models={{ picked|map(attribute='slug')|join(',') }}">{{ icon('flask') }} Alle im Chat testen</a></div>
+<div class="row between wrap"><div><h1>{{ tr('Modelle vergleichen', 'Compare models') }}</h1><p class="lead">{{ tr('Bis zu 4 Modelle nebeneinander.', 'Up to 4 models side by side.') }}</p></div>
+  <a class="btn pri" href="/chat?models={{ picked|map(attribute='slug')|join(',') }}">{% if is_en %}{{ icon('flask') }} Test all in chat{% else %}{{ icon('flask') }} Alle im Chat testen{% endif %}</a></div>
 <form method="get" class="row wrap" style="margin:18px 0">
   {% for i in range(4) %}{% set cur = picked[i].slug if picked|length > i else '' %}
-  <label class="sr" for="cm{{ i }}">Modell {{ i + 1 }}</label>
-  <select id="cm{{ i }}" name="m" style="width:260px" data-autosubmit><option value="">– Modell {{ i + 1 }} –</option>{% for r in all %}<option value="{{ r.slug }}" {{ 'selected' if r.slug == cur }}>{{ r.name }}</option>{% endfor %}</select>
+  <label class="sr" for="cm{{ i }}">{% if is_en %}Model {{ i + 1 }}{% else %}Modell {{ i + 1 }}{% endif %}</label>
+  <select id="cm{{ i }}" name="m" style="width:260px" data-autosubmit><option value="">{% if is_en %}– Model {{ i + 1 }} –{% else %}– Modell {{ i + 1 }} –{% endif %}</option>{% for r in all %}<option value="{{ r.slug }}" {{ 'selected' if r.slug == cur }}>{{ r.name }}</option>{% endfor %}</select>
   {% endfor %}
 </form>
 {% if picked %}
 <div class="tbl-card tbl"><table class="cmp">
   <thead><tr><th style="width:200px"></th>{% for r in picked %}<th><div class="row">{{ alogo(r.author, 22) }}<a class="u" href="/{{ r.slug }}" style="color:var(--fg);font-size:14px">{{ r.name }}</a></div><div class="xs mut mono" style="font-weight:450">{{ r.slug }}</div></th>{% endfor %}</tr></thead>
   <tbody>
-    {% for label, key, f in [('Input-Preis /M','price_in','pm'),('Output-Preis /M','price_out','pm'),('Kontext','ctx','ctxs'),('Max. Output','max_out','ctxs'),('Durchsatz (bester)','tps','tps'),('Latenz (beste)','latency','ms'),('Tokens (7 Tage)','tokens7','tok')] %}
+    {% for label, key, f in [(tr('Input-Preis /M', 'Input price /M'),'price_in','pm'),(tr('Output-Preis /M', 'Output price /M'),'price_out','pm'),(tr('Kontext', 'Context'),'ctx','ctxs'),('Max. Output','max_out','ctxs'),(tr('Durchsatz (bester)', 'Throughput (best)'),'tps','tps'),(tr('Latenz (beste)', 'Latency (best)'),'latency','ms'),(tr('Tokens (7 Tage)', 'Tokens (7 days)'),'tokens7','tok')] %}
     <tr><td class="fg2">{{ label }}</td>{% for r in picked %}<td class="num">{% if f == 'pm' %}{{ r[key]|pm }}{% elif f == 'ctxs' %}{{ r[key]|ctxs }}{% elif f == 'tps' %}{{ r[key]|tps }}{% elif f == 'ms' %}{{ r[key]|ms }}{% else %}{{ r[key]|tok }}{% endif %}</td>{% endfor %}</tr>
     {% endfor %}
-    <tr><td class="fg2">Eingabe</td>{% for r in picked %}<td>{% for mm in r.modalities %}{{ modchip(mm) }} {% endfor %}</td>{% endfor %}</tr>
-    <tr><td class="fg2">Provider</td>{% for r in picked %}<td class="small">{% set pv = r.providers %}{{ pv[:6]|join(', ') }}{% if pv|length > 6 %} <span class="mut">und {{ pv|length - 6 }} weitere</span>{% endif %}</td>{% endfor %}</tr>
-    <tr><td class="fg2">Autor</td>{% for r in picked %}<td><div class="row">{{ alogo(r.author, 16) }}{{ r.author }}</div></td>{% endfor %}</tr>
-    <tr><td class="fg2">Beschreibung</td>{% for r in picked %}<td class="small fg2" style="vertical-align:top;max-width:320px">{{ r.desc[:300] }}{{ '…' if r.desc|length > 300 }}</td>{% endfor %}</tr>
+    <tr><td class="fg2">{{ tr('Eingabe', 'Input') }}</td>{% for r in picked %}<td>{% for mm in r.modalities %}{{ modchip(mm) }} {% endfor %}</td>{% endfor %}</tr>
+    <tr><td class="fg2">Provider</td>{% for r in picked %}<td class="small">{% set pv = r.providers %}{{ pv[:6]|join(', ') }}{% if pv|length > 6 %} <span class="mut">{% if is_en %}and {{ pv|length - 6 }} more{% else %}und {{ pv|length - 6 }} weitere{% endif %}</span>{% endif %}</td>{% endfor %}</tr>
+    <tr><td class="fg2">{{ tr('Autor', 'Author') }}</td>{% for r in picked %}<td><div class="row">{{ alogo(r.author, 16) }}{{ r.author }}</div></td>{% endfor %}</tr>
+    <tr><td class="fg2">{{ tr('Beschreibung', 'Description') }}</td>{% for r in picked %}<td class="small fg2" style="vertical-align:top;max-width:320px">{{ r.desc[:300] }}{{ '…' if r.desc|length > 300 }}</td>{% endfor %}</tr>
   </tbody></table></div>
-{% else %}<div class="card empty">Noch keine Modelle.</div>{% endif %}
+{% else %}<div class="card empty">{{ tr('Noch keine Modelle.', 'No models yet.') }}</div>{% endif %}
 {% endblock %}

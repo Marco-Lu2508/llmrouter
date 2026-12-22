@@ -1,14 +1,14 @@
 {% extends "settings/_layout.html" %}
 {% block stitle %}Teams{% endblock %}
 {% block settings %}
-<div class="row between wrap"><div><h1>Teams</h1><p class="lead">Gemeinsames Budget und gemeinsame Auswertung für mehrere Accounts. Abgerechnet wird weiterhin pro Person: Was ein Team-Key verbraucht, steht auf der Monatsrechnung seines Besitzers.</p></div>
-  <div class="pop"><button class="btn pri" data-menu>{{ icon('plus','s14') }} Team erstellen</button>
+<div class="row between wrap"><div><h1>Teams</h1><p class="lead">{{ tr('Gemeinsames Budget und gemeinsame Auswertung für mehrere Accounts. Abgerechnet wird weiterhin pro Person: Was ein Team-Key verbraucht, steht auf der Monatsrechnung seines Besitzers.', 'Shared budget and shared analytics for multiple accounts. Billing is still per person: what a team key consumes appears on its owner\'s monthly invoice.') }}</p></div>
+  <div class="pop"><button class="btn pri" data-menu>{% if is_en %}{{ icon('plus','s14') }} Create team{% else %}{{ icon('plus','s14') }} Team erstellen{% endif %}</button>
     <div class="popbox" style="width:360px"><form method="post" action="/settings/teams"><input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="tn">Name</label><input id="tn" name="name" maxlength="60" placeholder="z. B. Familie, Projekt X" required autofocus>
-      <button class="btn pri" type="submit" style="margin-top:12px;width:100%">Erstellen</button></form></div></div>
+      <label for="tn">Name</label><input id="tn" name="name" maxlength="60" placeholder="{{ tr('z. B. Familie, Projekt X', 'e.g. Family, Project X') }}" required autofocus>
+      <button class="btn pri" type="submit" style="margin-top:12px;width:100%">{{ tr('Erstellen', 'Create') }}</button></form></div></div>
 </div>
 <div class="tbl-card tbl" style="margin-top:16px"><table>
-  <thead><tr><th>Team</th><th>Deine Rolle</th><th class="r">Mitglieder</th><th class="r">Verbrauch {{ now_month|month }}</th><th>Budget</th><th></th></tr></thead>
+  <thead><tr><th>Team</th><th>{{ tr('Deine Rolle', 'Your role') }}</th><th class="r">{{ tr('Mitglieder', 'Members') }}</th><th class="r">{% if is_en %}Usage {{ now_month|month }}{% else %}Verbrauch {{ now_month|month }}{% endif %}</th><th>Budget</th><th></th></tr></thead>
   <tbody>
   {% for r in rows %}{% set t = r.t %}{% set us = r.usage %}
   <tr><td><a class="link" href="/settings/teams/{{ t.id }}"><b>{{ t.name }}</b></a><div class="xs mut mono">{{ t.slug }}</div></td>
@@ -19,9 +19,9 @@
       {% set pv = (us.cost / t.monthly_cost_limit) if t.monthly_cost_limit else (us.tokens / t.monthly_token_limit) %}
       <div class="num">{% if t.monthly_cost_limit %}{{ us.cost|usd }} / {{ t.monthly_cost_limit|usd }}{% else %}{{ us.tokens|tok }} / {{ t.monthly_token_limit|tok }}{% endif %}</div>
       <div style="height:5px;background:var(--line);border-radius:99px;margin-top:4px;overflow:hidden;width:120px"><div style="height:100%;width:{{ [100, pv * 100]|min }}%;background:{{ '#dc2626' if pv >= 1 else ('#f59e0b' if pv > 0.8 else 'var(--acc)') }}"></div></div>
-      {% else %}<span class="mut">kein Budget</span>{% endif %}</td>
-    <td class="r"><a class="btn sm" href="/settings/teams/{{ t.id }}">Öffnen</a></td></tr>
-  {% else %}<tr><td colspan="6" class="empty"><b class="fg2">Du bist noch in keinem Team.</b> Erstell eins über <b>Team erstellen</b> – oder lass dich von einem Team-Owner per E-Mail hinzufügen.</td></tr>{% endfor %}
+      {% else %}<span class="mut">{{ tr('kein Budget', 'no budget') }}</span>{% endif %}</td>
+    <td class="r"><a class="btn sm" href="/settings/teams/{{ t.id }}">{{ tr('Öffnen', 'Open') }}</a></td></tr>
+  {% else %}<tr><td colspan="6" class="empty">{% if is_en %}<b class="fg2">You're not in a team yet.</b> Create one via <b>Create team</b> – or ask a team owner to add you by email.{% else %}<b class="fg2">Du bist noch in keinem Team.</b> Erstell eins über <b>Team erstellen</b> – oder lass dich von einem Team-Owner per E-Mail hinzufügen.{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-<p class="small mut" style="margin-top:8px">Owner und Admins eines Teams verwalten Mitglieder, Budget und Keys. Mitglieder erstellen eigene Team-Keys und sehen die Auswertung. Ist das Team-Budget erreicht, antworten alle Team-Keys mit <code>429</code>. <a class="link" href="/docs#teams">Mehr dazu</a></p>
+<p class="small mut" style="margin-top:8px">{% if is_en %}Team owners and admins manage members, budget, and keys. Members create their own team keys and see the usage breakdown. Once the team budget is reached, all team keys respond with <code>429</code>. <a class="link" href="/docs#teams">Learn more</a>{% else %}Owner und Admins eines Teams verwalten Mitglieder, Budget und Keys. Mitglieder erstellen eigene Team-Keys und sehen die Auswertung. Ist das Team-Budget erreicht, antworten alle Team-Keys mit <code>429</code>. <a class="link" href="/docs#teams">Mehr dazu</a>{% endif %}</p>
 {% endblock %}

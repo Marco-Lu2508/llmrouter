@@ -38,7 +38,7 @@ pub async fn page(req: ReqInfo) -> Response {
     let keys = [
         "site_name", "org_mode", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
         "public_url", "route_cache_rate", "vat_pct", "vat_from", "max_parallel", "response_cache", "rcache_embed_model",
-        "default_required_geo", "keys_self_service", "max_keys_per_user", "geo_hosts",
+        "default_required_geo", "keys_self_service", "max_keys_per_user", "geo_hosts", "default_lang",
     ];
     let mut cfg = serde_json::Map::new();
     for k in keys {
@@ -178,8 +178,13 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
             Err(e) => return err_go("/admin/settings", &e),
         },
     };
+    // Standardsprache (Feld fehlt → unverändert; nur de/en)
+    let lang_v: Option<&str> = fget(&f, "default_lang").map(|v| if v.trim().eq_ignore_ascii_case("en") { "en" } else { "de" });
     // --- Schreiben (alle Prüfungen bestanden) -------------------------------------------------------
     db::set_setting("site_name", &site_v);
+    if let Some(v) = lang_v {
+        db::set_setting("default_lang", v);
+    }
     if org_present {
         db::set_setting("org_mode", if org_on { "1" } else { "0" });
     }

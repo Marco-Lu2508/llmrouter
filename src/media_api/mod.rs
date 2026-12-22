@@ -136,7 +136,7 @@ pub async fn read_json(headers: &HeaderMap, body: Body) -> Result<Value, Respons
 }
 
 fn label_of_kind(kind: &str) -> String {
-    media::LABEL.iter().find(|(k, _)| *k == kind).map(|(_, v)| v.to_string()).unwrap_or_else(|| kind.to_string())
+    media::LABEL.iter().find(|(k, _)| *k == kind).map(|(_, v)| crate::ui::msgs::msg(v).into_owned()).unwrap_or_else(|| kind.to_string())
 }
 
 /// → (Modell, Routen). Nur Routen dieser Medien-Art, Freigaben/RPM wie bei Chat.
