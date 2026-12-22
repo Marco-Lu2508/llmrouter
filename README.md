@@ -4,10 +4,10 @@
 [![Release](https://img.shields.io/github/v/release/Marco-Lu2508/llmrouter.svg)](https://github.com/Marco-Lu2508/llmrouter/releases)
 [![Docker](https://img.shields.io/badge/Docker-ghcr.io%2Fmarco-lu2508%2Fllmrouter-2496ED?logo=docker&logoColor=white)](https://github.com/Marco-Lu2508/llmrouter)
 
-> **Single-endpoint personal mode is the default.** Out of the box, LLM Router runs at a
-> single URL with a single SQLite file — no multi-host or EU/global setup is required for
-> personal or small-team use. Multi-host EU/global data residency (`eu.` / `global.` hosts)
-> and Enterprise SSO/departments are completely **optional**.
+> **Lean by default, everything is a setting.** Out of the box, LLM Router runs at a single URL
+> with a single SQLite file. Teams, departments & cost centers, SSO, billing style, redemption
+> codes, cost privacy and custom endpoints are separate switches under *Admin → Settings* —
+> turn on exactly what you need, nothing else changes.
 
 A self-hosted LLM gateway: clients speak the OpenAI, Responses, or Anthropic APIs, the router
 picks the matching provider (cheapest, cache-aware, with fallbacks), bills the real cost, and
@@ -21,14 +21,19 @@ file. One API key for every provider, real cost accounting, budgets, a modern bi
 web console, and optional enterprise identity (OIDC SSO, LDAP/Active Directory, SCIM, departments
 with scoped cost views).
 
-| Area | Personal mode (default, `org_mode = 0`) | Organization mode (`org_mode = 1`, toggleable) |
+| Switch (*Admin → Settings*) | Default | What it does |
 |---|---|---|
-| Deployment | Single endpoint, single SQLite file, one binary | Same binary, plus optional multi-host EU/global setup |
-| APIs | OpenAI (Chat, Responses HTTP + WebSocket), Anthropic | Same APIs, plus OIDC/LDAP/SCIM identity |
-| Providers | OpenAI, Anthropic, **Google AI Studio**, **Google Vertex AI**, Bedrock, Azure/Foundry, OpenRouter, multi-key pooling, weighted LB, 1-click test | Same providers, plus per-department model & geo rules |
-| Cost privacy | Users see own spend; admin sees full overview | **Strict isolation:** users see own spend; department heads see **only their department total**; admins see **only per-department & total spend** (never individual user spend) |
-| Security | TOTP 2FA + backup codes, active sessions, key IP allowlists | Group/OU role mapping, audit log, anonymized logs/CSV |
-| Web console | Full-bleed L-frame shell, true server-side `EN`/`DE`, light & dark, `⌘K` | Adds Organization & SSO views when toggled on |
+| **Teams** (`mod_teams`) | on | Shared budgets and keys for small groups |
+| **Departments & cost centers** (`mod_departments`) | off | Hierarchical departments, budgets, model rules, department heads, `/org` cost views |
+| **Sign-in & SSO** (`mod_sso`) | off | OIDC (Entra ID, Keycloak, Authentik, Google, Okta), LDAP/AD, SCIM provisioning |
+| **Billing** (`billing_mode`) | after month end | Invoice after month end, prepaid, or internal cost-center billing (no personal invoices) |
+| **Redemption codes** (`codes_enabled`) | on | Vouchers for credit or monthly access |
+| **Cost privacy** (`privacy_hide_user_costs`) | off | Nobody sees other people's spend — only own, per-department and total |
+| **Custom endpoints** (*Admin → Endpoints*) | none | Extra base URLs such as `/eu/api/v1` or `eu.llm.example.org` with fixed rules |
+
+A module with data in it (departments, identity providers, teams) stays on until the data is gone,
+so budgets, rules and SSO sign-ins never stop applying silently. Turning a module off only hides
+menus and pages; nothing is deleted.
 
 ### Connecting Hermes Agent
 
@@ -93,7 +98,7 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
 
 ## Features
 
-### Personal features (default)
+### Core features
 
 - **One key for everything:** your own API keys (`sk-lr-v1-...`) per tool, with a monthly
   limit (costs or tokens), expiry date, allowed models, rate limits (RPM/TPM), and optional
@@ -134,9 +139,25 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   (input/cache/output separately), cache hit rate, and routing reason; monthly consumption in
   € (API prices net in $).
 
-### Optional Enterprise features
+### Custom endpoints
 
-Completely optional — nothing in this section is required for personal or small-team use.
+Under *Admin → Endpoints* you create extra base URLs that the router serves next to the default
+one — every existing API key works on all of them:
+
+- **Path or own host:** each endpoint is reachable at `<public-url>/<slug>/api/v1` (OpenAI) and
+  `<public-url>/<slug>` (Anthropic), optionally also under its own hostname such as
+  `eu.llm.example.org` (DNS and reverse proxy are up to you).
+- **Fixed rules per endpoint:** data residency (e.g. EU only, local only), allowed and blocked
+  models (`anthropic/*`), providers (only / all except), routing order (cheapest, fastest,
+  lowest latency, priority) and zero data retention.
+- **Only ever stricter:** an endpoint never relaxes a requirement of the key, user or department.
+  Turned off, its path answers `404` and its own host `403` — nothing runs without its rules.
+- **Visible where it matters:** public endpoints are listed in the docs and on the keys page;
+  usage is recorded per endpoint (requests and spend in the admin list).
+
+### Optional enterprise features
+
+Completely optional — each block below is its own switch under *Admin → Settings → Modules*.
 
 - **SSO via OIDC** with any number of providers: Microsoft Entra ID, Keycloak, Authentik,
   Google Workspace, Okta, generic (code flow with PKCE, strict token verification, Entra
@@ -161,14 +182,15 @@ Completely optional — nothing in this section is required for personal or smal
   or a prefix with `*` (`anthropic/*`). Rules inherit down the department chain, allow lists
   are intersected, **blocks beat allows** (result `403`).
 - **EU-only data residency:** mandatory per key, user, or department (inherited) plus a global
-  setting — unknown geo never satisfies a mandate (fail-closed). **Geo hosts**
-  (`eu.… = eu`): requests via the EU host run only over EU providers; a global host relaxes no
-  mandate. Client-side: `provider.data_residency`/`provider.region` or suffix `:eu`.
+  setting — unknown geo never satisfies a mandate (fail-closed). A **custom endpoint** with a
+  residency rule (`/eu/api/v1` or `eu.llm.example.org`) runs only over matching providers; no
+  endpoint relaxes a mandate. Client-side: `provider.data_residency`/`provider.region` or suffix `:eu`.
 - **Key rule:** who may create keys themselves and how many (`keys_self_service`,
   `max_keys_per_user` — globally adjustable, overridable per department; admins unlimited).
-- **Privacy mode:** per-person individual reporting can be disabled centrally; departments
-  below the minimum size (default 3 people) show no numbers, so totals do not reveal
-  individuals.
+- **Cost privacy:** one switch hides every person's spend from everyone but themselves (admins see
+  only per-department and total spend); individual reporting for department heads can be
+  disabled separately, and departments below the minimum size (default 3 people) show no
+  numbers, so totals do not reveal individuals (*Admin → Settings → Privacy*).
 
 Step by step for admins: the **`/docs/admin`** page in the running app (visible to admins
 only; non-admins receive `404`).
@@ -254,7 +276,7 @@ a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.
 | `LR_PORT` | `8000` | HTTP port. |
 | `LR_BIND` | `0.0.0.0` | Listen address. Without a container, behind a local reverse proxy: `127.0.0.1`. |
 | `LR_SECURE_COOKIES` | `1` | Cookies only over HTTPS (`1/true/yes/on` = on, `0/false/no/off` = off, otherwise startup error). For a pure HTTP test locally: `0`. |
-| `LR_PROXY_SECRET` | empty | Shared secret with the reverse proxy (header `X-LR-Proxy`). Only then does `X-Real-IP` count as the client IP (throttling, logs) and `X-Forwarded-Host` count for geo hosts. |
+| `LR_PROXY_SECRET` | empty | Shared secret with the reverse proxy (header `X-LR-Proxy`). Only then does `X-Real-IP` count as the client IP (throttling, logs) and `X-Forwarded-Host` count for endpoint hosts. |
 | `LR_MAX_PARALLEL` | `32` | Parallel upstream requests per account (upper limit; overridden by the admin setting, see below). |
 | `LR_NO_BACKGROUND` | empty | Set (non-empty) = no background jobs (sync, reconciliation, icon loading) - for tests/staging. |
 | `LR_EGRESS_RELAYS` | empty | `host=ip:port,...` - outbound TLS connections to `host` (lowercased) via a fixed address (only destinations on port 443). |
@@ -285,6 +307,8 @@ The admin sets the name, public URL, registration, billing mode, and everything 
 
 In detail: **`/docs/admin`** in the app (admins only). In short:
 
+0. *Admin → Settings → Modules*: turn on **Sign-in & SSO** and **Departments & cost centers**
+   (and, if wanted, *Billing → Internal (cost centers)* and *Privacy → Cost privacy*).
 1. *Admin → Sign-in & SSO → New provider*: pick a template (Microsoft Entra ID, Keycloak,
    Authentik, Google, Okta, generic; Active Directory, OpenLDAP, Authentik LDAP). The page
    shows the redirect URI for the app registration (`<public-url>/auth/oidc/<slug>/callback`).
@@ -309,9 +333,9 @@ In detail: **`/docs/admin`** in the app (admins only). In short:
 6. Optional SCIM: generate a SCIM token in the provider (plaintext is shown once) and enter
    the tenant URL (`/scim/v2/<slug>`) + token in the IdP.
 7. **Data residency:** set a mandate per key/user/department or globally
-   (`default_required_geo`); enter geo hosts under *Admin → Settings*
-   (`eu.llm.example.org = eu`). Also configure the reverse proxy to pass `Host` or
-   `X-Forwarded-Host` plus `X-LR-Proxy` (`LR_PROXY_SECRET`).
+   (`default_required_geo`); for an EU address create an endpoint under *Admin → Endpoints*
+   (path `/eu`, optionally host `eu.llm.example.org`, rule *EU only*). For own hosts configure the
+   reverse proxy to pass `Host` or `X-Forwarded-Host` plus `X-LR-Proxy` (`LR_PROXY_SECRET`).
 8. Turn off password login for non-admins once SSO is running.
 
 ## Security

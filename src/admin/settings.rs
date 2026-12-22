@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::helpers::{admin, arr, ctx, err_go, fget, fstr, ok_go};
 use crate::aa;
+use crate::core::features::{self, Module};
 use crate::db::{self, RowExt};
 use crate::state::AppState;
 use crate::ui::req::{ReqInfo, parse_urlencoded};
@@ -36,19 +37,28 @@ pub async fn page(req: ReqInfo) -> Response {
         Err(e) => return e,
     };
     let keys = [
-        "site_name", "org_mode", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
+        "site_name", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
         "public_url", "route_cache_rate", "vat_pct", "vat_from", "max_parallel", "response_cache", "rcache_embed_model",
-        "default_required_geo", "keys_self_service", "max_keys_per_user", "geo_hosts", "default_lang",
+        "default_required_geo", "keys_self_service", "max_keys_per_user", "default_lang", "codes_enabled", "privacy_hide_user_costs",
+        "org_user_detail", "org_min_group",
     ];
     let mut cfg = serde_json::Map::new();
     for k in keys {
-        let v = if k == "org_mode" {
-            if crate::ext::org::org_mode_enabled() { "1".to_string() } else { "0".to_string() }
-        } else {
-            db::get_setting(k)
-        };
-        cfg.insert(k.to_string(), json!(v));
+        cfg.insert(k.to_string(), json!(db::get_setting(k)));
     }
+    let modules: Vec<Value> = Module::ALL
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id(),
+                "key": m.key(),
+                "set": db::get_setting(m.key()).trim() == "1",
+                "in_use": m.in_use(),
+                "on": features::module_on(*m),
+                "url": m.admin_url(),
+            })
+        })
+        .collect();
     let last = db::get_setting("aa_last_fetch").parse::<f64>().ok().filter(|v| *v != 0.0);
     let result: Value = serde_json::from_str(&db::get_setting("aa_last_result")).unwrap_or_else(|_| json!({}));
     let aa_info = json!({
@@ -59,6 +69,8 @@ pub async fn page(req: ReqInfo) -> Response {
     });
     let c = ctx(vec![
         ("cfg", Value::Object(cfg)),
+        ("modules", Value::Array(modules)),
+        ("endpoints", json!(crate::core::endpoints::all_json(&crate::ui::public_base(&req)))),
         ("geos", json!(crate::core::geo::GEOS.iter().map(|g| json!({"v": g, "l": g.to_uppercase()})).collect::<Vec<_>>())),
         ("aa", aa_info),
         ("audit", arr(db::q("SELECT a.*, u.email FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50", &[]))),
@@ -80,8 +92,28 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     let site = fstr(&f, "site_name");
     let site = if site.is_empty() { crate::brand::DEFAULT_NAME.to_string() } else { site };
     let site_v: String = site.trim().chars().take(40).collect();
-    let org_present = fget(&f, "org_mode_present").is_some() || fget(&f, "org_mode").is_some();
-    let org_on = fget(&f, "org_mode").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"));
+    // Neues Formular (`form_v=2`): fehlende Schalter heißen „aus“. Ältere/teilweise Formulare (Skripte, Tests)
+    // ändern nur die Schalter, die sie mitschicken.
+    let full_form = fget(&f, "form_v").is_some_and(|v| v.trim() == "2");
+    let switch = |k: &str| -> Option<&'static str> {
+        match fget(&f, k) {
+            Some(v) => Some(if v.is_empty() || v == "0" { "0" } else { "1" }),
+            None if full_form => Some("0"),
+            None => None,
+        }
+    };
+    let codes_v = switch("codes_enabled");
+    let privacy_v = switch("privacy_hide_user_costs");
+    let detail_v = switch("org_user_detail");
+    let mods_v: Vec<(&'static str, Option<&'static str>)> = Module::ALL.iter().map(|m| (m.key(), switch(m.key()))).collect();
+    let min_group_v: Option<String> = match fget(&f, "org_min_group").map(str::trim) {
+        None => None,
+        Some("") => Some("3".to_string()),
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) if (0..=1000).contains(&n) => Some(n.to_string()),
+            _ => return err_go("/admin/settings", "Mindestgröße: ganze Zahl von 0 bis 1000"),
+        },
+    };
     let reg_open = fget(&f, "registration_open").is_some_and(|v| !v.is_empty());
     let login_req = fget(&f, "login_required").is_some_and(|v| !v.is_empty());
     // grace_days: nur Ziffern, auf 0..28 begrenzt; sonst unverändert (Python: `pass` bei ValueError)
@@ -153,8 +185,12 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
             }
         }
     };
-    let keys_ss_v: Option<String> =
-        fget(&f, "keys_self_service").map(|v| if v.trim().is_empty() || v.trim() == "1" { "1".to_string() } else { "0".to_string() });
+    // Altes Auswahlfeld: "1"/"" = ja, "0" = nein. Neuer Schalter: fehlt im vollen Formular = aus.
+    let keys_ss_v: Option<String> = match fget(&f, "keys_self_service") {
+        Some(v) => Some(if v.trim() == "0" { "0" } else { "1" }.to_string()),
+        None if full_form => Some("0".to_string()),
+        None => None,
+    };
     let max_keys_v: Option<String> = match fget(&f, "max_keys_per_user") {
         None => None,
         Some(v) => {
@@ -171,13 +207,7 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
             }
         }
     };
-    let geo_hosts_v: Option<String> = match fget(&f, "geo_hosts") {
-        None => None,
-        Some(v) => match crate::core::geo::parse_geo_hosts(v) {
-            Ok(norm) => Some(norm),
-            Err(e) => return err_go("/admin/settings", &e),
-        },
-    };
+
     // Standardsprache (Feld fehlt → unverändert; nur de/en)
     let lang_v: Option<&str> = fget(&f, "default_lang").map(|v| if v.trim().eq_ignore_ascii_case("en") { "en" } else { "de" });
     // --- Schreiben (alle Prüfungen bestanden) -------------------------------------------------------
@@ -185,8 +215,17 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     if let Some(v) = lang_v {
         db::set_setting("default_lang", v);
     }
-    if org_present {
-        db::set_setting("org_mode", if org_on { "1" } else { "0" });
+    let mut changed_flags = serde_json::Map::new();
+    for (k, v) in mods_v.iter().copied().chain([("codes_enabled", codes_v), ("privacy_hide_user_costs", privacy_v), ("org_user_detail", detail_v)]) {
+        if let Some(v) = v {
+            if db::get_setting(k) != v {
+                changed_flags.insert(k.to_string(), json!(v));
+            }
+            db::set_setting(k, v);
+        }
+    }
+    if let Some(v) = &min_group_v {
+        db::set_setting("org_min_group", v);
     }
     db::set_setting("registration_open", if reg_open { "1" } else { "0" });
     db::set_setting("login_required", if login_req { "1" } else { "0" });
@@ -226,13 +265,11 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     if let Some(v) = &max_keys_v {
         db::set_setting("max_keys_per_user", v);
     }
-    if let Some(v) = &geo_hosts_v {
-        db::set_setting("geo_hosts", v);
-    }
+
     crate::proxy::models::invalidate();
     crate::pages::cache::invalidate();
     crate::core::models::invalidate_rule_cache();
-    db::audit("settings_save", json!({}), Some(u.i64("id")));
+    db::audit("settings_save", json!({"flags": changed_flags}), Some(u.i64("id")));
     crate::web::pagecache::clear();
     ok_go("/admin/settings", "Gespeichert")
 }

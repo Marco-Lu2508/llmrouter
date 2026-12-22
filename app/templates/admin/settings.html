@@ -1,87 +1,202 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}{{ tr('Einstellungen', 'Settings') }}{% endblock %}
 {% block admincontent %}
-<form method="post" action="/admin/settings" class="card pad">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="org_mode_present" value="1">
-  <div class="org-mode-box">
-    <label class="chk" style="margin:0;font-weight:600;font-size:14.5px">
-      <input type="checkbox" name="org_mode" value="1" {{ 'checked' if cfg.org_mode == '1' }}>
-      {{ tr('Organisationsmodus aktivieren (Abteilungen, SSO & strikter Kosten-Datenschutz)', 'Enable Organization Mode (departments, SSO & strict cost privacy)') }}
-    </label>
-    <p class="small mut" style="margin:8px 0 0 26px;line-height:1.5">
-      {{ tr('Aus (Standard): Schlanker Privat- oder Team-Betrieb ohne Enterprise-Menüs. An: Aktiviert Abteilungen, SSO/LDAP/SCIM und strikte Kosten-Trennung — jeder Nutzer sieht nur seine eigenen Kosten, Abteilungsleiter nur die Gesamtkosten ihrer Abteilung, Admins nur die Kosten pro Abteilung und die Gesamtkosten (keine Einzelpersonen-Kosten).',
-            'Off (default): Clean personal or small-team mode without enterprise menus. On: Enables departments, SSO/LDAP/SCIM, and strict cost isolation — users only see their own spend, department managers only see their department total, and admins only see per-department and total spend (never individual user spend).') }}
-    </p>
-  </div>
-  <div class="fields">
-    <div><label for="sn">Name</label><input id="sn" name="site_name" value="{{ cfg.site_name }}"></div>
-    <div><label for="pu">{{ tr('Öffentliche URL', 'Public URL') }}</label><input id="pu" name="public_url" value="{{ cfg.public_url }}" placeholder="https://llm.example.org"></div>
-    <div><label for="dl">{{ tr('Standardsprache', 'Default language') }}</label><select id="dl" name="default_lang"><option value="de" {{ 'selected' if cfg.default_lang != 'en' }}>Deutsch</option><option value="en" {{ 'selected' if cfg.default_lang == 'en' }}>English</option></select><div class="small mut">{{ tr('Gilt ohne Sprach-Cookie und ohne Browsersprache – vor allem für API-Fehlermeldungen.', 'Used when there is no language cookie and no browser language – mainly for API error messages.') }}</div></div>
-    {% if cfg.org_mode == '1' %}
-    <div><label>{{ tr('Abrechnung', 'Billing') }}</label><input value="{{ tr('Kostenstellen – keine Rechnungen (automatisch im Organisationsmodus)', 'Cost centers — no invoices (automatic in Organization Mode)') }}" disabled><input type="hidden" name="billing_mode" value="internal"></div>
-    {% else %}
-    <div><label for="bm">{{ tr('Abrechnung', 'Billing') }}</label><select id="bm" name="billing_mode">
-      <option value="postpaid" {{ 'selected' if cfg.billing_mode == 'postpaid' or (cfg.billing_mode != 'prepaid' and cfg.billing_mode != 'internal') }}>{{ tr('Nach Monatsende (Verbrauch bezahlen)', 'Postpaid (monthly invoice)') }}</option>
-      <option value="prepaid" {{ 'selected' if cfg.billing_mode == 'prepaid' }}>{{ tr('Vorkasse (Monat vorher freigeben)', 'Prepaid (approve month upfront)') }}</option>
-      <option value="internal" {{ 'selected' if cfg.billing_mode == 'internal' }}>{{ tr('Kostenstellen – keine Rechnungen (intern)', 'Cost centers — no invoices (internal)') }}</option></select></div>
-    <div><label for="g">{{ tr('Zahlungsfrist (Tage nach Monatsende)', 'Grace period (days after month end)') }}</label><input id="g" name="grace_days" type="number" min="0" max="28" value="{{ cfg.grace_days }}"></div>
-    {% endif %}
-    <div><label for="ds">{{ tr('Standard-Routing', 'Default routing') }}</label><select id="ds" name="default_sort">
-      {% for k, l in [('price',tr('Günstigster zuerst','Cheapest first')),('throughput',tr('Schnellster (tok/s) zuerst','Fastest (tok/s) first')),('latency',tr('Niedrigste Latenz zuerst','Lowest latency first')),('priority',tr('Nur nach Prio','Priority only'))] %}<option value="{{ k }}" {{ 'selected' if cfg.default_sort == k }}>{{ l }}</option>{% endfor %}</select></div>
-    <div><label for="crr">{{ tr('Cache-Quote ohne Messwerte (%)', 'Cache rate when unmeasured (%)') }}</label><input id="crr" name="route_cache_rate" type="number" min="0" max="100" step="1" value="{{ cfg.route_cache_rate or 95 }}"></div>
-    <div><label for="mp">{{ tr('Gleichzeitige Requests pro Nutzer', 'Concurrent requests per user') }}</label><input id="mp" name="max_parallel" type="number" min="1" max="1000" step="1" value="{{ cfg.max_parallel or 32 }}"><div class="xs mut" style="margin-top:3px">{{ tr('Darüber wartet ein Request bis zu 30 s auf einen freien Platz statt sofort 429. Admins: unbegrenzt.', 'Above this a request waits up to 30 s for a free slot instead of an instant 429. Admins: unlimited.') }}</div></div>
-    <div><label for="rcm">{{ tr('Antwort-Cache', 'Response cache') }}</label><select id="rcm" name="response_cache">{% for v, l in [('optin',tr('auf Wunsch (Header/Feld cache)','on request (header/field cache)')),('on',tr('immer an (abschaltbar per cache:false)','always on (disable via cache:false)')),('off',tr('aus','off'))] %}<option value="{{ v }}" {{ 'selected' if (cfg.response_cache or 'optin') == v }}>{{ l }}</option>{% endfor %}</select>
-      <div class="xs mut" style="margin-top:3px">{{ tr('Treffer kosten 0 $. Pro Nutzer getrennt.', 'Hits cost $0. Isolated per user.') }}</div></div>
-    <div><label for="rce">{{ tr('Embedding-Modell (semantischer Cache)', 'Embedding model (semantic cache)') }}</label><input id="rce" name="rcache_embed_model" value="{{ cfg.rcache_embed_model or 'openai/text-embedding-3-small' }}"></div>
-    {% if not org_mode and cfg.billing_mode != 'internal' %}
-    <div><label for="fc">{{ tr('Währung Beiträge', 'Invoice currency') }}</label><input id="fc" name="fee_currency" value="{{ cfg.fee_currency }}"></div>
-    {% endif %}
-    <div><label for="pc">{{ tr('Währung API-Preise', 'API price currency') }}</label><input id="pc" name="price_currency" value="{{ cfg.price_currency }}"></div>
-    {% if personal_billing %}
-    <div><label for="vat">{{ tr('MwSt auf Verbrauch (%)', 'VAT on usage (%)') }}</label><input id="vat" name="vat_pct" type="number" min="0" max="99" step="0.1" value="{{ cfg.vat_pct or 0 }}"></div>
-    <div><label for="vatf">{{ tr('MwSt gilt ab Monat', 'VAT effective from month') }}</label><input id="vatf" name="vat_from" type="month" value="{{ cfg.vat_from }}"></div>
-    {% endif %}
-    <div><label for="drg">{{ tr('Datenresidenz-Pflicht (global)', 'Data residency requirement (global)') }}</label><select id="drg" name="default_required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if cfg.default_required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">{{ tr('Gilt für alle Nutzer, die keine strengere Pflicht haben (Key/Nutzer/Abteilung schlagen sie; Widersprüche → kein Anbieter).', 'Applies to all users who don\'t have a stricter requirement (key/user/department requirements take precedence; conflicts → no provider).') }}</div></div>
-    <div><label for="kss">{{ tr('Nutzer dürfen selbst Keys anlegen', 'Users may create their own keys') }}</label><select id="kss" name="keys_self_service"><option value="1" {{ 'selected' if cfg.keys_self_service != '0' }}>{{ tr('Ja (Standard)', 'Yes (default)') }}</option><option value="0" {{ 'selected' if cfg.keys_self_service == '0' }}>{{ tr('Nein – nur Admins', 'No – admins only') }}</option></select><div class="xs mut" style="margin-top:3px">{{ tr('Abteilungen können das für ihre Mitglieder überschreiben.', 'Departments can override this for their members.') }}</div></div>
-    <div><label for="mk">{{ tr('Max. Keys pro Nutzer (leer = unbegrenzt)', 'Max. keys per user (empty = unlimited)') }}</label><input id="mk" name="max_keys_per_user" type="number" min="1" max="10000" step="1" value="{{ cfg.max_keys_per_user or '' }}"><div class="xs mut" style="margin-top:3px">{{ tr('Zählt alle Keys des Nutzers. Admins: unbegrenzt.', 'Counts all of the user\'s keys. Admins: unlimited.') }}</div></div>
-  </div>
-  <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="registration_open" value="1" {{ 'checked' if cfg.registration_open == '1' }}> {{ tr('Registrierung offen (neue Nutzer können sich selbst anmelden – Zugang erst nach deiner Freigabe)', 'Registration open (new users can sign up themselves – access only after your approval)') }}</label>
-  <label class="chk" style="margin-bottom:14px"><input type="checkbox" name="login_required" value="1" {{ 'checked' if cfg.login_required == '1' }}> {{ tr('Nur für angemeldete Nutzer (Modellkatalog, Rankings, Statistiken und Doku erst nach dem Login – empfohlen im Firmennetz)', 'Signed-in users only (model catalog, rankings, statistics and docs only after sign-in – recommended on the company network)') }}</label>
-  <p class="mut small">{% if is_en %}“Cheapest first” calculates for each request the expected cost at each provider: actual prompt length (incl. long-context tier), expected output (median of the model's recent requests, max. <code>max_tokens</code>) and the reusable part of the prompt at the <b>measured</b> cache rate from the cache (user+model, last 7 days, from 20 requests; otherwise the model's rate; otherwise this value) – at the provider's cache price (no cache price = full input). Follow-up requests in a conversation stay with the provider with the warm cache, as long as no other is ≥ 25 % cheaper.{% else %}„Günstigster zuerst“ rechnet pro Request die erwarteten Kosten bei jedem Provider: echte Prompt-Länge (inkl. Langkontext-Stufe), erwarteter Output (Median der letzten Requests des Modells, max. <code>max_tokens</code>) und der wiederverwendbare Prompt-Teil zur <b>gemessenen</b> Cache-Quote aus dem Cache (Nutzer+Modell, letzte 7 Tage, ab 20 Requests; sonst die des Modells; sonst dieser Wert) – zum Cache-Preis des Providers (ohne Cache-Preis = voller Input). Folge-Requests eines Gesprächs bleiben beim Provider mit warmem Cache, solange kein anderer ≥ 25 % günstiger ist.{% endif %}</p>
-  {% if personal_billing %}
-  <p class="mut small">{{ tr('MwSt: Die API-Preise sind netto (wie bei den Anbietern). Auf der Monatsrechnung kommt der Satz auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet) – der Monatsbeitrag bleibt, wie er ist. Monate vor „gilt ab“ bleiben unverändert. 0 = keine MwSt.', 'VAT: API prices are ex-VAT (as at providers). On the monthly invoice the rate applies to usage (converted to €, rounded up to the cent) — the monthly fee is unchanged. Months before “effective from” are unaffected. 0 = no VAT.') }}</p>
-  {% endif %}
-  <div style="margin-top:16px"><label for="gh">{% if is_en %}Geo hosts <span class="xs mut">(one line per entry: <span class="mono">hostname = eu</span>; EU host tightens, global host never loosens)</span>{% else %}Geo-Hosts <span class="xs mut">(eine Zeile je Eintrag: <span class="mono">hostname = eu</span>; EU-Host verschärft, global-Host lockert nie)</span>{% endif %}</label>
-  <div class="flash ok" style="margin:8px 0 10px">
-    {% if is_en %}<b>Default: single endpoint (Private &amp; Teams).</b> Leave the fields empty to run everything as usual via a single URL.
-    Separate <code>eu.</code>/<code>global.</code> hosts are purely <b>optional</b> – they only tighten or loosen data residency per host,
-    but do not change normal operation without them.{% else %}<b>Standard: Einzel-Endpoint (Privat &amp; Teams).</b> Lass die Felder leer, um alles wie gewohnt über eine einzige URL zu betreiben.
-    Separate <code>eu.</code>/<code>global.</code>-Hosts sind rein <b>optional</b> – sie verschärfen oder lockern nur die Datenresidenz je Host,
-    ändern aber nichts am normalen Betrieb ohne sie.{% endif %}
-  </div>
-  <textarea id="gh" name="geo_hosts" rows="3" style="width:100%" placeholder="eu.llm.example.org = eu&#10;global.llm.example.org = global">{{ cfg.geo_hosts or '' }}</textarea></div>
-  {% if personal_billing %}
-  <p class="mut small">{{ tr('Nach Monatsende: Der abgelaufene Monat muss bis zum Tag N des Folgemonats bezahlt sein, sonst sind die Keys gesperrt, bis du ihn als bezahlt markierst. 0 = gesperrt ab dem 1.', 'After month end: the expired month must be paid by day N of the following month, otherwise keys are locked until you mark it paid. 0 = locked from the 1st.') }}</p>
-  {% endif %}
-  <button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button>
-</form>
-<h2 id="aa">Artificial Analysis (Benchmarks)</h2>
-<form method="post" action="/admin/settings/aa" class="card pad">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="small mut" style="margin-top:0">{% if is_en %}Shows the independent <b>Intelligence Index</b> (plus Coding and Agentic Index) from <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a> for each model. Free API key: sign in there → API key management. The list is fetched every 12 h (free limit 100/day), the key stays encrypted on the server.{% else %}Zeigt bei jedem Modell den unabhängigen <b>Intelligence Index</b> (plus Coding- und Agentic-Index) von <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a>. Kostenloser API-Key: dort einloggen → API key management. Die Liste wird alle 12 h geholt (Free-Limit 100/Tag), der Key bleibt verschlüsselt auf dem Server.{% endif %}</p>
-  <div class="row" style="gap:8px;align-items:flex-end">
-    <div><label for="aak">{{ tr('API-Key', 'API key') }} {% if aa.has_key %}<span class="pill ok">{{ tr('hinterlegt', 'stored') }}</span>{% endif %}</label><input id="aak" type="password" name="aa_key" autocomplete="off" placeholder="{{ tr('leer lassen = behalten, nur aktualisieren', 'leave empty = keep, update only') if aa.has_key else 'aa_…' }}"></div>
-    <button class="btn pri" type="submit">{{ tr('Jetzt aktualisieren', 'Update now') if aa.has_key else tr('Speichern & laden', 'Save & load') }}</button>
-    {% if aa.has_key %}<button class="btn danger" type="submit" name="remove" value="1">{{ tr('Entfernen', 'Remove') }}</button>{% endif %}
-  </div>
-  {% if aa.last %}<p class="small" style="margin:10px 0 0">{% if is_en %}Last: {{ aa.last|ts }} · {{ aa.result.matched or 0 }} models matched (of {{ aa.result.total or 0 }} at AA).{% else %}Zuletzt: {{ aa.last|ts }} · {{ aa.result.matched or 0 }} Modelle zugeordnet (von {{ aa.result.total or 0 }} bei AA).{% endif %}</p>
-  {% if aa.unmatched %}<details style="margin-top:6px"><summary class="small">{% if is_en %}{{ aa.unmatched|length }} models without a score{% else %}{{ aa.unmatched|length }} Modelle ohne Score{% endif %}</summary><div class="small mut mono" style="margin-top:6px">{% for m in aa.unmatched %}{{ m.slug }}{{ ', ' if not loop.last }}{% endfor %}</div>
-    <div class="xs mut" style="margin-top:6px">{{ tr('Entweder misst AA sie (noch) nicht, oder der Name weicht ab – dann beim Modell unter Admin → Modelle den AA-Slug von Hand eintragen.', 'Either AA doesn\'t measure them (yet), or the name differs – in that case, enter the AA slug manually for the model under Admin → Models.') }}</div></details>{% endif %}{% endif %}
-</form>
+{% set bm = cfg.billing_mode if cfg.billing_mode in ['prepaid', 'internal'] else 'postpaid' %}
+{% set dep_on = modules|selectattr('id', 'equalto', 'departments')|selectattr('on')|list|length > 0 %}
+<div class="set-wrap">
+  <nav class="set-nav" aria-label="{{ tr('Abschnitte', 'Sections') }}">
+    <a href="#general">{{ icon('settings') }}<span>{{ tr('Allgemein', 'General') }}</span></a>
+    <a href="#access">{{ icon('lock') }}<span>{{ tr('Zugang & Keys', 'Access & keys') }}</span></a>
+    <a href="#billing">{{ icon('credit') }}<span>{{ tr('Abrechnung', 'Billing') }}</span></a>
+    <a href="#routing">{{ icon('route') }}<span>{{ tr('Routing & Cache', 'Routing & cache') }}</span></a>
+    <a href="#residency">{{ icon('shield') }}<span>{{ tr('Datenresidenz', 'Data residency') }}</span></a>
+    <a href="#modules">{{ icon('blocks') }}<span>{{ tr('Module', 'Modules') }}</span></a>
+    <a href="#privacy">{{ icon('user') }}<span>{{ tr('Datenschutz', 'Privacy') }}</span></a>
+    <a href="#endpoints">{{ icon('server') }}<span>Endpoints</span></a>
+    <a href="#benchmarks">{{ icon('trophy') }}<span>Benchmarks</span></a>
+    <a href="#audit">{{ icon('list') }}<span>{{ tr('Audit-Log', 'Audit log') }}</span></a>
+  </nav>
 
-<h2>{{ tr('Audit-Log', 'Audit log') }}</h2>
-<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Wer', 'Who') }}</th><th>{{ tr('Aktion', 'Action') }}</th><th>Details</th></tr></thead><tbody>
-{% for a in audit %}<tr><td class="small">{{ a.ts|ts }}</td><td class="small">{{ a.email or '–' }}</td><td class="mono small">{{ a.action }}</td><td class="mono small mut">{{ a.detail }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}
-</tbody></table></div>
+  <div class="set-main">
+    <form method="post" action="/admin/settings" id="setform" class="set-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="form_v" value="2">
+
+      <section class="set-sec card" id="general" aria-labelledby="h-general">
+        <header class="set-head">
+          <h2 id="h-general">{{ tr('Allgemein', 'General') }}</h2>
+          <p>{{ tr('Name, Adresse und Sprache deiner Instanz.', 'Name, address and language of your instance.') }}</p>
+        </header>
+        <div class="set-grid">
+          <div class="set-f"><label for="sn">Name</label><input id="sn" name="site_name" value="{{ cfg.site_name }}" maxlength="80"></div>
+          <div class="set-f"><label for="pu">{{ tr('Öffentliche URL', 'Public URL') }}</label><input id="pu" name="public_url" value="{{ cfg.public_url }}" placeholder="https://llm.example.org" inputmode="url">
+            <p class="set-hint">{{ tr('Basis für Links, Doku-Beispiele und Endpoint-Adressen. Leer = aus dem Request.', 'Base for links, docs examples and endpoint addresses. Empty = taken from the request.') }}</p></div>
+          <div class="set-f"><label for="dl">{{ tr('Standardsprache', 'Default language') }}</label><select id="dl" name="default_lang"><option value="de" {{ 'selected' if cfg.default_lang != 'en' }}>Deutsch</option><option value="en" {{ 'selected' if cfg.default_lang == 'en' }}>English</option></select>
+            <p class="set-hint">{{ tr('Gilt ohne Sprach-Cookie und ohne Browsersprache – vor allem für API-Fehlermeldungen.', 'Used when there is no language cookie and no browser language – mainly for API error messages.') }}</p></div>
+        </div>
+      </section>
+
+      <section class="set-sec card" id="access" aria-labelledby="h-access">
+        <header class="set-head">
+          <h2 id="h-access">{{ tr('Zugang & Keys', 'Access & keys') }}</h2>
+          <p>{{ tr('Wer sich registrieren darf, was ohne Login sichtbar ist und wer API-Keys anlegt.', 'Who may sign up, what is visible without signing in, and who creates API keys.') }}</p>
+        </header>
+        <div class="sw-list">
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Registrierung offen', 'Open registration') }}</b><span>{{ tr('Neue Nutzer können sich selbst anmelden – Zugang erst nach deiner Freigabe.', 'New users can sign up themselves – access only after your approval.') }}</span></span><input class="sw" type="checkbox" name="registration_open" value="1" {{ 'checked' if cfg.registration_open == '1' }}></label>
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Nur für angemeldete Nutzer', 'Signed-in users only') }}</b><span>{{ tr('Modellkatalog, Rankings, Statistiken und Doku erst nach dem Login – empfohlen im Firmennetz.', 'Model catalog, rankings, statistics and docs only after sign-in – recommended on a company network.') }}</span></span><input class="sw" type="checkbox" name="login_required" value="1" {{ 'checked' if cfg.login_required == '1' }}></label>
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Nutzer legen ihre Keys selbst an', 'Users create their own keys') }}</b><span>{{ tr('Aus: nur Admins legen Keys an. Abteilungen können das für ihre Mitglieder überschreiben.', 'Off: only admins create keys. Departments can override this for their members.') }}</span></span><input class="sw" type="checkbox" name="keys_self_service" value="1" {{ 'checked' if cfg.keys_self_service != '0' }}></label>
+        </div>
+        <div class="set-grid">
+          <div class="set-f"><label for="mk">{{ tr('Max. Keys pro Nutzer', 'Max. keys per user') }}</label><input id="mk" name="max_keys_per_user" type="number" min="1" max="10000" step="1" value="{{ cfg.max_keys_per_user or '' }}" placeholder="{{ tr('unbegrenzt', 'unlimited') }}">
+            <p class="set-hint">{{ tr('Zählt alle Keys des Nutzers. Admins: unbegrenzt.', 'Counts all of the user\'s keys. Admins: unlimited.') }}</p></div>
+        </div>
+      </section>
+
+      <section class="set-sec card" id="billing" aria-labelledby="h-billing">
+        <header class="set-head">
+          <h2 id="h-billing">{{ tr('Abrechnung', 'Billing') }}</h2>
+          <p>{{ tr('Wie Verbrauch abgerechnet wird. Die API-Preise sind netto, wie bei den Anbietern.', 'How usage is billed. API prices are ex-VAT, as at the providers.') }}</p>
+        </header>
+        <div class="opt-cards" role="radiogroup" aria-label="{{ tr('Abrechnungsmodus', 'Billing mode') }}">
+          <label class="opt-card"><input type="radio" name="billing_mode" value="postpaid" {{ 'checked' if bm == 'postpaid' }}><span class="opt-body"><b>{{ tr('Nach Monatsende', 'Postpaid') }}</b><span>{{ tr('Verbrauch wird nach Monatsende abgerechnet. Ist der Monat nach der Frist nicht bezahlt, sind die Keys gesperrt.', 'Usage is invoiced after the month ends. If the month is not paid within the grace period, keys are locked.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="billing_mode" value="prepaid" {{ 'checked' if bm == 'prepaid' }}><span class="opt-body"><b>{{ tr('Vorkasse', 'Prepaid') }}</b><span>{{ tr('Ein Monat muss vorher freigegeben sein (bezahlt oder per Code), sonst sind die Keys gesperrt.', 'A month must be approved in advance (paid or via code), otherwise keys are locked.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="billing_mode" value="internal" {{ 'checked' if bm == 'internal' }}><span class="opt-body"><b>{{ tr('Kostenstellen', 'Cost centers') }}</b><span>{{ tr('Keine Rechnungen und keine Zahlungssperren. Es gelten nur Limits und Budgets.', 'No invoices and no payment locks. Only limits and budgets apply.') }}</span></span></label>
+        </div>
+        <div class="set-grid">
+          <div class="set-f" data-bm="postpaid"><label for="g">{{ tr('Zahlungsfrist (Tage nach Monatsende)', 'Grace period (days after month end)') }}</label><input id="g" name="grace_days" type="number" min="0" max="28" value="{{ cfg.grace_days }}">
+            <p class="set-hint">{{ tr('Bis zum Tag N des Folgemonats muss der Monat bezahlt sein. 0 = gesperrt ab dem 1.', 'The month must be paid by day N of the following month. 0 = locked from the 1st.') }}</p></div>
+          <div class="set-f" data-bm="postpaid prepaid"><label for="fc">{{ tr('Währung Beiträge', 'Invoice currency') }}</label><input id="fc" name="fee_currency" value="{{ cfg.fee_currency }}" maxlength="4"></div>
+          <div class="set-f"><label for="pc">{{ tr('Währung API-Preise', 'API price currency') }}</label><input id="pc" name="price_currency" value="{{ cfg.price_currency }}" maxlength="4"></div>
+          <div class="set-f" data-bm="postpaid prepaid"><label for="vat">{{ tr('MwSt auf Verbrauch (%)', 'VAT on usage (%)') }}</label><input id="vat" name="vat_pct" type="number" min="0" max="99" step="0.1" value="{{ cfg.vat_pct or 0 }}">
+            <p class="set-hint">{{ tr('Kommt auf der Monatsrechnung auf den Verbrauch (in € umgerechnet, auf den Cent aufgerundet), der Monatsbeitrag bleibt. 0 = keine MwSt.', 'Applied to usage on the monthly invoice (converted to €, rounded up to the cent); the monthly fee is unchanged. 0 = no VAT.') }}</p></div>
+          <div class="set-f" data-bm="postpaid prepaid"><label for="vatf">{{ tr('MwSt gilt ab Monat', 'VAT effective from month') }}</label><input id="vatf" name="vat_from" type="month" value="{{ cfg.vat_from }}">
+            <p class="set-hint">{{ tr('Frühere Monate bleiben unverändert.', 'Earlier months stay unchanged.') }}</p></div>
+        </div>
+        <div class="sw-list" data-bm="postpaid prepaid">
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Einlösecodes', 'Redemption codes') }}</b><span>{{ tr('Codes für Guthaben oder Monatsfreigaben (Admin → Zahlungen). Nutzer lösen sie unter Einstellungen → Guthaben ein.', 'Codes for credit or month approvals (Admin → Payments). Users redeem them under Settings → Credits.') }}</span></span><input class="sw" type="checkbox" name="codes_enabled" value="1" {{ 'checked' if cfg.codes_enabled != '0' }}></label>
+        </div>
+        <p class="set-note" data-bm="internal">{{ tr('Bei Kostenstellen gibt es keine Rechnungen, Beiträge, MwSt und Einlösecodes. Kosten laufen auf Nutzer und – mit dem Modul Abteilungen – auf Kostenstellen.', 'With cost centers there are no invoices, fees, VAT or redemption codes. Costs are booked to users and – with the Departments module – to cost centers.') }}</p>
+      </section>
+
+      <section class="set-sec card" id="routing" aria-labelledby="h-routing">
+        <header class="set-head">
+          <h2 id="h-routing">{{ tr('Routing & Cache', 'Routing & cache') }}</h2>
+          <p>{{ tr('Welcher Anbieter einen Request bekommt und was zwischengespeichert wird.', 'Which provider gets a request and what is cached.') }}</p>
+        </header>
+        <div class="set-grid">
+          <div class="set-f"><label for="ds">{{ tr('Standard-Routing', 'Default routing') }}</label><select id="ds" name="default_sort">
+            {% for k, l in [('price', tr('Günstigster zuerst', 'Cheapest first')), ('throughput', tr('Schnellster (tok/s) zuerst', 'Fastest (tok/s) first')), ('latency', tr('Niedrigste Latenz zuerst', 'Lowest latency first')), ('priority', tr('Nur nach Prio', 'Priority only'))] %}<option value="{{ k }}" {{ 'selected' if cfg.default_sort == k }}>{{ l }}</option>{% endfor %}</select>
+            <p class="set-hint">{{ tr('Clients können das pro Request überschreiben (provider.sort), Endpoints haben ein eigenes.', 'Clients can override this per request (provider.sort); endpoints have their own.') }}</p></div>
+          <div class="set-f"><label for="crr">{{ tr('Cache-Quote ohne Messwerte (%)', 'Cache rate when unmeasured (%)') }}</label><input id="crr" name="route_cache_rate" type="number" min="0" max="100" step="1" value="{{ cfg.route_cache_rate or 95 }}"></div>
+          <div class="set-f"><label for="mp">{{ tr('Gleichzeitige Requests pro Nutzer', 'Concurrent requests per user') }}</label><input id="mp" name="max_parallel" type="number" min="1" max="1000" step="1" value="{{ cfg.max_parallel or 32 }}">
+            <p class="set-hint">{{ tr('Darüber wartet ein Request bis zu 30 s auf einen freien Platz statt sofort 429. Admins: unbegrenzt.', 'Above this a request waits up to 30 s for a free slot instead of an instant 429. Admins: unlimited.') }}</p></div>
+          <div class="set-f"><label for="rcm">{{ tr('Antwort-Cache', 'Response cache') }}</label><select id="rcm" name="response_cache">{% for v, l in [('optin', tr('auf Wunsch (Header/Feld cache)', 'on request (header/field cache)')), ('on', tr('immer an (abschaltbar per cache:false)', 'always on (disable via cache:false)')), ('off', tr('aus', 'off'))] %}<option value="{{ v }}" {{ 'selected' if (cfg.response_cache or 'optin') == v }}>{{ l }}</option>{% endfor %}</select>
+            <p class="set-hint">{{ tr('Treffer kosten 0 $. Pro Nutzer getrennt.', 'Hits cost $0. Isolated per user.') }}</p></div>
+          <div class="set-f"><label for="rce">{{ tr('Embedding-Modell (semantischer Cache)', 'Embedding model (semantic cache)') }}</label><input id="rce" name="rcache_embed_model" value="{{ cfg.rcache_embed_model or 'openai/text-embedding-3-small' }}"></div>
+        </div>
+        <details class="set-more">
+          <summary>{{ tr('So rechnet „Günstigster zuerst“', 'How “Cheapest first” works') }}</summary>
+          <p>{% if is_en %}For each request the router calculates the expected cost at each provider: actual prompt length (incl. long-context tier), expected output (median of the model's recent requests, max. <code>max_tokens</code>) and the reusable part of the prompt at the <b>measured</b> cache rate (user+model, last 7 days, from 20 requests; otherwise the model's rate; otherwise the value above) – at the provider's cache price (no cache price = full input). Follow-up requests in a conversation stay with the provider with the warm cache, as long as no other is ≥ 25 % cheaper.{% else %}Pro Request rechnet der Router die erwarteten Kosten bei jedem Anbieter: echte Prompt-Länge (inkl. Langkontext-Stufe), erwarteter Output (Median der letzten Requests des Modells, max. <code>max_tokens</code>) und der wiederverwendbare Prompt-Teil zur <b>gemessenen</b> Cache-Quote (Nutzer+Modell, letzte 7 Tage, ab 20 Requests; sonst die des Modells; sonst der Wert oben) – zum Cache-Preis des Anbieters (ohne Cache-Preis = voller Input). Folge-Requests eines Gesprächs bleiben beim Anbieter mit warmem Cache, solange kein anderer ≥ 25 % günstiger ist.{% endif %}</p>
+        </details>
+      </section>
+
+      <section class="set-sec card" id="residency" aria-labelledby="h-residency">
+        <header class="set-head">
+          <h2 id="h-residency">{{ tr('Datenresidenz', 'Data residency') }}</h2>
+          <p>{{ tr('Wo Anbieter Daten verarbeiten dürfen.', 'Where providers may process data.') }}</p>
+        </header>
+        <div class="set-grid">
+          <div class="set-f"><label for="drg">{{ tr('Pflicht für alle', 'Requirement for everyone') }}</label><select id="drg" name="default_required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if cfg.default_required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select>
+            <p class="set-hint">{{ tr('Gilt für alle, die keine strengere Pflicht haben. Key, Nutzer, Abteilung und Endpoint können sie verschärfen; Widersprüche → kein Anbieter.', 'Applies to everyone without a stricter requirement. Key, user, department and endpoint can tighten it; conflicts → no provider.') }}</p></div>
+        </div>
+      </section>
+
+      <section class="set-sec card" id="modules" aria-labelledby="h-modules">
+        <header class="set-head">
+          <h2 id="h-modules">{{ tr('Module', 'Modules') }}</h2>
+          <p>{{ tr('Schalte nur ein, was du brauchst. Ausgeschaltete Module verschwinden aus Menüs und Doku, gelöscht wird nichts. Ein Modul mit Einträgen bleibt an.', 'Turn on only what you need. Disabled modules disappear from menus and docs; nothing is deleted. A module that has entries stays on.') }}</p>
+        </header>
+        <div class="mod-list">
+          {% for m in modules %}
+          <div class="mod-row{{ ' on' if m.on }}">
+            <span class="mod-ic">{{ icon({'teams': 'users', 'departments': 'building', 'sso': 'key'}[m.id]) }}</span>
+            <div class="mod-text">
+              <div class="mod-title">
+                <b>{% if m.id == 'teams' %}Teams{% elif m.id == 'departments' %}{{ tr('Abteilungen & Kostenstellen', 'Departments & cost centers') }}{% else %}{{ tr('Anmeldung & SSO', 'Sign-in & SSO') }}{% endif %}</b>
+                {% if m.in_use %}<span class="pill acc">{% if m.id == 'teams' %}{{ m.in_use }} {{ tr('Team', 'team') if m.in_use == 1 else tr('Teams', 'teams') }}{% elif m.id == 'departments' %}{{ m.in_use }} {{ tr('Abteilung', 'department') if m.in_use == 1 else tr('Abteilungen', 'departments') }}{% else %}{{ m.in_use }} {{ tr('Anbieter', 'provider') if m.in_use == 1 else tr('Anbieter', 'providers') }}{% endif %}</span>{% endif %}
+              </div>
+              <p>{% if m.id == 'teams' %}{{ tr('Gemeinsame Keys, Budgets und Mitglieder für Gruppen. Nutzer legen Teams unter Einstellungen → Teams an.', 'Shared keys, budgets and members for groups. Users create teams under Settings → Teams.') }}{% elif m.id == 'departments' %}{{ tr('Abteilungen mit Kostenstelle, Budget, Modell-Regeln und Datenresidenz. Abteilungsleitungen sehen ihre Auswertung unter /org.', 'Departments with cost center, budget, model rules and data residency. Department managers see their reports under /org.') }}{% else %}{{ tr('Anmeldung über OIDC (z. B. Entra ID, Google, Keycloak) und LDAP, Nutzerabgleich per SCIM.', 'Sign-in via OIDC (e.g. Entra ID, Google, Keycloak) and LDAP, user provisioning via SCIM.') }}{% endif %}{% if m.in_use %} <span class="mod-lock">{{ tr('Bleibt an, solange es Einträge gibt.', 'Stays on while it has entries.') }}</span>{% endif %}</p>
+            </div>
+            <div class="mod-act">
+              {% if m.on %}<a class="btn sm" href="{{ m.url }}">{{ tr('Verwalten', 'Manage') }}</a>{% endif %}
+              {% if m.in_use %}<input type="hidden" name="{{ m.key }}" value="1"><input class="sw" type="checkbox" checked disabled aria-label="{{ tr('in Verwendung', 'in use') }}" title="{{ tr('In Verwendung – erst die Einträge löschen, dann ausschalten.', 'In use – delete its entries first, then turn it off.') }}">
+              {% else %}<input class="sw" type="checkbox" name="{{ m.key }}" value="1" {{ 'checked' if m.set }} aria-label="{{ tr('Modul an', 'Module on') }}">{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="set-sec card" id="privacy" aria-labelledby="h-privacy">
+        <header class="set-head">
+          <h2 id="h-privacy">{{ tr('Datenschutz', 'Privacy') }}</h2>
+          <p>{{ tr('Wer Kosten und Nutzung einzelner Personen sieht. Jeder sieht immer seine eigenen.', 'Who sees the spend and usage of individual people. Everyone always sees their own.') }}</p>
+        </header>
+        <div class="sw-list">
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Kosten-Datenschutz', 'Cost privacy') }}</b><span>{{ tr('Admins und Finanzen sehen keine Einzelkosten von Personen, nur Abteilungen und Gesamtsummen. Protokolle und Exporte nennen die Abteilung statt der Person.', 'Admins and finance see no individual spend, only departments and totals. Logs and exports show the department instead of the person.') }}</span></span><input class="sw" type="checkbox" name="privacy_hide_user_costs" value="1" id="phc" {{ 'checked' if cfg.privacy_hide_user_costs == '1' }}></label>
+          <label class="sw-row{{ ' dim' if not dep_on }}"><span class="sw-text"><b>{{ tr('Abteilungsleitungen sehen Einzelpersonen', 'Department managers see individuals') }}</b><span>{% if dep_on %}{{ tr('Kosten und Nutzung einzelner Mitglieder unter /org. Aus: nur die Summen der Abteilung. Mit Kosten-Datenschutz immer aus.', 'Spend and usage of individual members under /org. Off: department totals only. Always off with cost privacy.') }}{% else %}{{ tr('Wirkt nur mit dem Modul Abteilungen & Kostenstellen.', 'Only takes effect with the Departments & cost centers module.') }}{% endif %}</span></span><input class="sw" type="checkbox" name="org_user_detail" value="1" {{ 'checked' if cfg.org_user_detail != '0' }}></label>
+        </div>
+        <div class="set-grid">
+          <div class="set-f"><label for="omg">{{ tr('Mindestgröße für Summen', 'Minimum group size for totals') }}</label><input id="omg" name="org_min_group" type="number" min="0" max="1000" step="1" value="{{ cfg.org_min_group or 3 }}">
+            <p class="set-hint">{{ tr('Abteilungs-Summen erst ab so vielen Personen, damit niemand auf Einzelne schließen kann. 0 = immer zeigen.', 'Department totals only from this many people, so nobody can infer individuals. 0 = always show.') }}</p></div>
+        </div>
+      </section>
+
+      <div class="savebar">
+        <span class="savebar-note" id="set-dirty" hidden>{{ tr('Ungespeicherte Änderungen', 'Unsaved changes') }}</span>
+        <button class="btn pri" type="submit">{{ tr('Einstellungen speichern', 'Save settings') }}</button>
+      </div>
+    </form>
+
+    <section class="set-sec card" id="endpoints" aria-labelledby="h-endpoints">
+      <header class="set-head set-head-row">
+        <div><h2 id="h-endpoints">Endpoints</h2>
+        <p>{{ tr('Eigene API-Adressen mit festen Regeln – z. B. nur EU-Anbieter, nur bestimmte Modelle oder schnellstes Routing.', 'Your own API addresses with fixed rules – e.g. EU providers only, certain models only or fastest routing.') }}</p></div>
+        <a class="btn" href="/admin/endpoints">{{ tr('Endpoints verwalten', 'Manage endpoints') }}</a>
+      </header>
+      {% if endpoints %}
+      <ul class="ep-mini">
+        {% for e in endpoints %}<li><b>{{ e.name }}</b><code>{{ e.base }}</code>{% if not e.enabled %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="set-note">{{ tr('Noch keine eigenen Endpoints – alles läuft über die Standard-Adresse', 'No custom endpoints yet – everything runs via the default address') }} <code>{{ base_url }}/v1</code>.</p>
+      {% endif %}
+    </section>
+
+    <section class="set-sec card" id="benchmarks" aria-labelledby="h-aa">
+      <header class="set-head">
+        <h2 id="h-aa">Artificial Analysis <span class="mut">(Benchmarks)</span></h2>
+        <p>{% if is_en %}Shows the independent <b>Intelligence Index</b> (plus Coding and Agentic Index) from <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a> for each model. Free API key: sign in there → API key management. The list is fetched every 12 h (free limit 100/day), the key stays encrypted on the server.{% else %}Zeigt bei jedem Modell den unabhängigen <b>Intelligence Index</b> (plus Coding- und Agentic-Index) von <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">artificialanalysis.ai</a>. Kostenloser API-Key: dort anmelden → API key management. Die Liste wird alle 12 h geholt (Free-Limit 100/Tag), der Key bleibt verschlüsselt auf dem Server.{% endif %}</p>
+      </header>
+      <form method="post" action="/admin/settings/aa" class="aa-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="set-f aa-key"><label for="aak">{{ tr('API-Key', 'API key') }} {% if aa.has_key %}<span class="pill ok">{{ tr('hinterlegt', 'stored') }}</span>{% endif %}</label><input id="aak" type="password" name="aa_key" autocomplete="off" placeholder="{{ tr('leer lassen = behalten, nur aktualisieren', 'leave empty = keep, update only') if aa.has_key else 'aa_…' }}"></div>
+        <div class="aa-btns">
+          <button class="btn pri" type="submit">{{ tr('Jetzt aktualisieren', 'Update now') if aa.has_key else tr('Speichern & laden', 'Save & load') }}</button>
+          {% if aa.has_key %}<button class="btn danger" type="submit" name="remove" value="1">{{ tr('Entfernen', 'Remove') }}</button>{% endif %}
+        </div>
+      </form>
+      {% if aa.last %}<p class="set-note">{% if is_en %}Last: {{ aa.last|ts }} · {{ aa.result.matched or 0 }} models matched (of {{ aa.result.total or 0 }} at AA).{% else %}Zuletzt: {{ aa.last|ts }} · {{ aa.result.matched or 0 }} Modelle zugeordnet (von {{ aa.result.total or 0 }} bei AA).{% endif %}</p>
+      {% if aa.unmatched %}<details class="set-more"><summary>{% if is_en %}{{ aa.unmatched|length }} models without a score{% else %}{{ aa.unmatched|length }} Modelle ohne Score{% endif %}</summary><p class="mono">{% for m in aa.unmatched %}{{ m.slug }}{{ ', ' if not loop.last }}{% endfor %}</p>
+        <p>{{ tr('Entweder misst AA sie (noch) nicht, oder der Name weicht ab – dann beim Modell unter Admin → Modelle den AA-Slug von Hand eintragen.', 'Either AA doesn\'t measure them (yet), or the name differs – in that case, enter the AA slug manually for the model under Admin → Models.') }}</p></details>{% endif %}{% endif %}
+    </section>
+
+    <section class="set-sec" id="audit" aria-labelledby="h-audit">
+      <header class="set-head"><h2 id="h-audit">{{ tr('Audit-Log', 'Audit log') }}</h2><p>{{ tr('Die letzten 50 Änderungen an Einstellungen, Nutzern und Keys.', 'The last 50 changes to settings, users and keys.') }}</p></header>
+      <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Wer', 'Who') }}</th><th>{{ tr('Aktion', 'Action') }}</th><th>Details</th></tr></thead><tbody>
+      {% for a in audit %}<tr><td class="small">{{ a.ts|ts }}</td><td class="small">{{ a.email or '–' }}</td><td class="mono small">{{ a.action }}</td><td class="mono small mut">{{ a.detail }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+  </div>
+</div>
 {% endblock %}

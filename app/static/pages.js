@@ -609,3 +609,129 @@
   D.addEventListener("visibilitychange", () => { if (!D.hidden && !timer) poll(); });
   poll();
 })();
+
+
+/* Admin → Einstellungen: Abschnitts-Navigation, Abrechnungs-abhängige Felder, ungespeicherte Änderungen */
+(function () {
+  var form = document.getElementById('setform');
+  if (!form) return;
+  var nav = document.querySelector('.set-nav');
+  // Felder je Abrechnungsmodus (data-bm="postpaid prepaid"); ohne JS bleibt alles sichtbar
+  function syncBilling() {
+    var cur = (form.querySelector('input[name=billing_mode]:checked') || {}).value || 'postpaid';
+    document.querySelectorAll('[data-bm]').forEach(function (el) {
+      el.hidden = el.getAttribute('data-bm').split(' ').indexOf(cur) < 0;
+    });
+  }
+  form.querySelectorAll('input[name=billing_mode]').forEach(function (r) { r.addEventListener('change', syncBilling); });
+  syncBilling();
+  // Ungespeicherte Änderungen markieren
+  var dirty = document.getElementById('set-dirty');
+  var start = new URLSearchParams(new FormData(form)).toString();
+  function check() { if (dirty) dirty.hidden = new URLSearchParams(new FormData(form)).toString() === start; }
+  form.addEventListener('input', check);
+  form.addEventListener('change', check);
+  form.addEventListener('submit', function () { start = new URLSearchParams(new FormData(form)).toString(); });
+  window.addEventListener('beforeunload', function (e) {
+    if (dirty && !dirty.hidden) { e.preventDefault(); e.returnValue = ''; }
+  });
+  // Aktiven Abschnitt in der Navigation hervorheben
+  if (nav && 'IntersectionObserver' in window) {
+    var links = {};
+    nav.querySelectorAll('a[href^="#"]').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+    var vis = {};
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { vis[e.target.id] = e.isIntersecting ? e.intersectionRatio : 0; });
+      var best = null, bestTop = Infinity;
+      Object.keys(links).forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el || !vis[id]) return;
+        var t = Math.abs(el.getBoundingClientRect().top);
+        if (t < bestTop) { bestTop = t; best = id; }
+      });
+      if (!best) return;
+      Object.keys(links).forEach(function (id) { links[id].classList.toggle('on', id === best); });
+      var a = links[best];
+      if (a && nav.scrollWidth > nav.clientWidth) {
+        var l = a.offsetLeft - 8;
+        if (l < nav.scrollLeft || l + a.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: l, behavior: 'smooth' });
+      }
+    }, { rootMargin: '-80px 0px -55% 0px', threshold: [0, 0.01, 0.5, 1] });
+    Object.keys(links).forEach(function (id) { var el = document.getElementById(id); if (el) io.observe(el); });
+  }
+})();
+
+
+/* Admin → Endpoint bearbeiten: Pfad aus dem Namen, Adress-Vorschau, Anbieter-Auswahl, Modelle hinzufügen */
+(function () {
+  var form = document.getElementById('epform');
+  if (!form) return;
+  var pb = form.getAttribute('data-pb') || '';
+  var name = document.getElementById('ep-name'), slug = document.getElementById('ep-slug'), host = document.getElementById('ep-host');
+  function slugify(s) {
+    return s.toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 's')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
+  }
+  function preview() {
+    var s = (slug.value || slugify(name.value) || 'eu').trim();
+    var base = pb.replace(/\/+$/, '') + '/' + s;
+    var oa = document.getElementById('pv-openai'), an = document.getElementById('pv-anthropic'), cu = document.getElementById('pv-curl');
+    if (oa) oa.textContent = base + '/api/v1';
+    if (an) an.textContent = base;
+    if (cu) cu.textContent = cu.textContent.replace(/^curl \S+/, 'curl ' + base + '/api/v1/chat/completions');
+    var h = (host.value || '').trim().toLowerCase(), row = document.getElementById('pv-host-row');
+    if (row) { row.hidden = !h; var ph = document.getElementById('pv-host'); if (ph) ph.textContent = 'https://' + h + '/api/v1'; }
+  }
+  if (slug.hasAttribute('data-auto')) {
+    name.addEventListener('input', function () { if (slug.hasAttribute('data-auto')) slug.value = slugify(name.value); preview(); });
+  }
+  slug.addEventListener('input', function () { slug.removeAttribute('data-auto'); slug.value = slug.value.toLowerCase(); preview(); });
+  name.addEventListener('input', preview);
+  host.addEventListener('input', preview);
+  preview();
+  // Anbieter-Liste nur bei „nur …“ / „alle außer …“
+  var grid = document.getElementById('ep-provs');
+  function syncProv() {
+    var m = (form.querySelector('input[name=providers_mode]:checked') || {}).value || 'all';
+    if (grid) { grid.classList.toggle('off', m === 'all'); grid.querySelectorAll('input').forEach(function (c) { c.disabled = m === 'all'; }); }
+  }
+  form.querySelectorAll('input[name=providers_mode]').forEach(function (r) { r.addEventListener('change', syncProv); });
+  syncProv();
+  // Modell aus der Liste in Freigabe/Sperre übernehmen
+  var pick = document.getElementById('ep-mpick');
+  form.querySelectorAll('[data-ep-add]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = (pick.value || '').trim().toLowerCase();
+      if (!v) { pick.focus(); return; }
+      var ta = document.getElementById(b.getAttribute('data-ep-add'));
+      var lines = ta.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (lines.indexOf(v) < 0) lines.push(v);
+      ta.value = lines.join('\n');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      pick.value = '';
+      pick.focus();
+    });
+  });
+  // Ungespeicherte Änderungen nicht still verlieren
+  var start = new URLSearchParams(new FormData(form)).toString(), sent = false;
+  form.addEventListener('submit', function () { sent = true; });
+  window.addEventListener('beforeunload', function (e) {
+    if (!sent && new URLSearchParams(new FormData(form)).toString() !== start) { e.preventDefault(); e.returnValue = ''; }
+  });
+})();
+
+/* Admin → Endpoint: Anbieter filtern und Auswahl zählen */
+(function () {
+  var grid = document.getElementById('ep-provs'), q = document.getElementById('ep-pfilter'), cnt = document.getElementById('ep-pcount');
+  if (!grid || !q) return;
+  function count() {
+    var n = grid.querySelectorAll('input:checked').length;
+    if (cnt) cnt.textContent = n ? n + ' ' + (cnt.getAttribute('data-label') || '') : '';
+  }
+  q.addEventListener('input', function () {
+    var s = q.value.trim().toLowerCase();
+    grid.querySelectorAll('.ep-prov').forEach(function (l) { l.hidden = !!s && l.textContent.toLowerCase().indexOf(s) < 0; });
+  });
+  grid.addEventListener('change', count);
+  count();
+})();

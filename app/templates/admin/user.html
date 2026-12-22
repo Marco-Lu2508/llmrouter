@@ -10,16 +10,18 @@
 
 {% if hide_costs %}
 <div class="flash ok" style="margin-top:16px">
-  {{ tr('Organisationsmodus aktiv: Individuelle Verbrauchs- und Kostendaten dieses Nutzers sind ausgeblendet. Jeder Nutzer sieht nur seine eigenen Kosten; Abteilungs- und Gesamtkosten stehen unter Organisation.',
-        'Organization mode active: Individual spend and usage data for this user are hidden. Users only see their own spend; department and total spend are available under Organization.') }}
+  {{ tr('Kosten-Datenschutz ist an: Verbrauch und Kosten dieses Nutzers sind ausgeblendet. Jeder sieht nur seine eigenen Kosten.',
+        'Cost privacy is on: spend and usage of this user are hidden. Everyone only sees their own spend.') }}
+  {% if mods.departments %}{{ tr('Abteilungs- und Gesamtkosten stehen unter Organisation.', 'Department and total spend are available under Organization.') }}{% else %}{{ tr('Gesamtkosten stehen unter Analysen.', 'Total spend is available under Analytics.') }}{% endif %}
 </div>
+
 {% else %}
 <div class="grid g4" style="margin-top:16px">
   <div class="card stat"><div class="k">Requests {{ now_month|month }}</div><div class="v">{{ usage.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ usage.tokens|short }}</div><div class="small mut">{{ usage.input_plain|short }} in · {{ usage.cache_read|short }} Cache-Read · {{ usage.cache_write|short }} Cache-Write · {{ usage.completion|short }} out</div></div>
   <div class="card stat"><div class="k">{{ tr('Verbrauch', 'Usage') }}</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
   <div class="card stat"><div class="k">{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}</div><div class="v">{{ usage.cache_hit|pct if usage.cache_hit is not none else '--' }}</div></div>
-  {% if not org_mode and not internal %}
+  {% if personal_billing %}
   <div class="card stat"><div class="k">{{ tr('Rechnung', 'Invoice') }} {{ now_month|month }} {{ tr('bisher', 'so far') }}</div><div class="v">{{ bills[now_month].total|fee }}</div><div class="small mut">{{ bills[now_month].usd|usd }} = {{ bills[now_month].net|fee }} {{ tr('netto', 'net') }}{% if bills[now_month].vat %} + {{ bills[now_month].vat|fee }} {{ tr('MwSt', 'VAT') }}{% endif %}{% if x.monthly_fee %} + {{ x.monthly_fee|fee }} {{ tr('Beitrag', 'fee') }}{% endif %}</div></div>
   {% endif %}
 </div>

@@ -421,6 +421,24 @@ pub fn models_payload_for_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, de
     json!({"object": "list", "data": out})
 }
 
+/// Anzahl der Text-/Chatmodelle, die öffentlich (ohne Nutzer-Regeln) erreichbar sind – im
+/// Endpoint-Scope des Aufrufers (`endpoints::sync_scope`). Für die Endpoint-Übersicht im Admin.
+pub fn reachable_count() -> usize {
+    let permitted = core::models::permitted_filter(None);
+    // Datenresidenz des Endpoints hängt am (synthetischen) Host wie bei echten Requests über ihn
+    let host = crate::core::endpoints::current().map(|e| e.synthetic_host()).unwrap_or_default();
+    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(None, None, None, &host);
+    db::q("SELECT id, slug, COALESCE(output_modalities, '') om FROM models WHERE enabled=1", &[])
+        .iter()
+        .filter(|m| matches!(m.str("om"), "" | "text"))
+        .filter(|m| permitted(m.str("slug")))
+        .filter(|m| {
+            let rs = core::routing::routes_for(m.i64("id"), None, None);
+            !rs.is_empty() && !super::prepare::geo_filter(rs, eff_geo, eff_conflict, None).0.is_empty()
+        })
+        .count()
+}
+
 /// Ein Anthropic-Model-Objekt (Models-API): type/id/display_name/created_at + capabilities
 /// + max_input_tokens/max_tokens aus den (gefilterten) Routen. Unbekannt = Feld weglassen.
 fn anthropic_entry(m: &Row, rs: &[Route], oa: &Value) -> Value {

@@ -263,7 +263,7 @@ impl Drop for Guard {
         let job = move || run_bill(bill, meter, status, Some("Client hat die Verbindung getrennt".into()));
         match tokio::runtime::Handle::try_current() {
             Ok(h) => {
-                h.spawn_blocking(job);
+                h.spawn_blocking(crate::core::endpoints::bind(job));
             }
             Err(_) => job(),
         }

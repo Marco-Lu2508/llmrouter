@@ -53,6 +53,8 @@ pub fn init_db_conn(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(LR_INDEXES)?; // nur Geschwindigkeit: additive lr_-Indizes (Python kennt sie nicht, ignoriert sie)
     add_missing_columns(c, EXTRA_MIGRATIONS)?;
     add_missing_columns(c, super::schema::GEO_MIGRATIONS)?;
+    // Nutzung je Endpoint (Admin → Endpoints); nur Zeilen mit Endpoint, damit normale Requests nichts kosten
+    c.execute_batch("CREATE INDEX IF NOT EXISTS lr_usage_endpoint_ts ON usage(endpoint, ts) WHERE endpoint IS NOT NULL")?;
     add_missing_columns(c, super::schema::FEES_MIGRATIONS)?;
     c.execute_batch(
         "UPDATE providers SET data_collection='deny' WHERE data_collection IS NULL AND type!='openrouter' AND (\
@@ -63,6 +65,8 @@ pub fn init_db_conn(c: &Connection) -> rusqlite::Result<()> {
     for (k, v) in DEFAULT_SETTINGS {
         c.execute("INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)", [k, v])?;
     }
+    crate::core::features::migrate(c)?; // altes `org_mode` einmalig in die Einzel-Schalter übernehmen
+    crate::core::endpoints::migrate_geo_hosts(c)?; // alte Geo-Hosts → eigene Endpoints
     // MwSt erst ab dem Monat, in dem sie eingeführt wurde – schon gestellte Rechnungen bleiben unverändert
     let ym = chrono::Local::now().format("%Y-%m").to_string();
     c.execute("INSERT OR IGNORE INTO settings(k, v) VALUES('vat_from', ?)", [ym])?;

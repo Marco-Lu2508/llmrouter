@@ -759,13 +759,17 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
         }
     };
     let bad_key = sess.stop.is_some();
-    ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| async move {
-        if bad_key {
-            let (tx, _rx) = sock.split();
-            let tx: ClTx = tokio::sync::Mutex::new(tx);
-            reject(&tx, "Ungültiger API-Key", "invalid_api_key", 1008).await;
-            return;
-        }
-        session(st, sock, sess).await;
+    // Endpoint-Regeln auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+    let ep = crate::core::endpoints::current();
+    ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| {
+        crate::core::endpoints::scope(ep, async move {
+            if bad_key {
+                let (tx, _rx) = sock.split();
+                let tx: ClTx = tokio::sync::Mutex::new(tx);
+                reject(&tx, "Ungültiger API-Key", "invalid_api_key", 1008).await;
+                return;
+            }
+            session(st, sock, sess).await;
+        })
     })
 }

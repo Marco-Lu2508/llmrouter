@@ -123,71 +123,20 @@ pub fn on_usage(kw: &Value) {
     budget::on_usage(kw);
 }
 
-/// Organisationsmodus an oder aus?
-/// - Explizit gesetzt: `"1"` → an, `"0"` → aus.
-/// - Noch nicht gesetzt (`""`): Standard ist AUS (schlanker Privatbetrieb), außer die DB hat bereits
-///   Abteilungen oder Identitätsanbieter (Abwärtskompatibilität für bestehende Enterprise-Instanzen/Tests).
-pub fn org_mode_enabled() -> bool {
-    match db::get_setting("org_mode").trim() {
-        "1" => true,
-        "0" => false,
-        _ => db::q1("SELECT 1 x FROM departments LIMIT 1", &[]).is_some()
-            || db::q1("SELECT 1 x FROM idps LIMIT 1", &[]).is_some(),
-    }
+/// Modul „Abteilungen & Kostenstellen“ an? (Einstellung `mod_departments` oder Abteilungen vorhanden.)
+pub fn departments_on() -> bool {
+    crate::core::features::module_on(crate::core::features::Module::Departments)
 }
 
-/// Wie wurde der Organisationsmodus aktiviert? Für ehrliche Admin-Anzeigen (kein falsches
-/// „streng abgeschottet“, wenn nur Abteilungen existieren, aber `org_mode` nie explizit an war).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OrgModeSource {
-    /// `org_mode=1` explizit gesetzt (Admin-Entscheidung).
-    ExplicitOn,
-    /// `org_mode=0` explizit gesetzt (bewusst aus, auch bei vorhandenen Abteilungen/IdPs).
-    ExplicitOff,
-    /// Nicht gesetzt, aber Abteilungen/IdPs vorhanden → faktisch an (Altbestand).
-    AutoFromData,
-    /// Nicht gesetzt und keine Abteilungen/IdPs → aus.
-    UnsetOff,
-}
-
-/// Herkunft des Organisationsmodus (siehe `OrgModeSource`).
-pub fn org_mode_source() -> OrgModeSource {
-    match db::get_setting("org_mode").trim() {
-        "1" => OrgModeSource::ExplicitOn,
-        "0" => OrgModeSource::ExplicitOff,
-        _ => {
-            if db::q1("SELECT 1 x FROM departments LIMIT 1", &[]).is_some()
-                || db::q1("SELECT 1 x FROM idps LIMIT 1", &[])
-                    .is_some()
-            {
-                OrgModeSource::AutoFromData
-            } else {
-                OrgModeSource::UnsetOff
-            }
-        }
-    }
-}
-
-/// Ist `strict_cost_privacy` WIRKLICH aktiv, wenn `org_mode` nur automatisch (AutoFromData)
-/// eingeschaltet ist? Nein – die strikte Kosten-Isolation greift nur bei explizitem `"1"`.
-/// Admin-Anzeigen müssen diesen Unterschied benennen statt „strikt“ zu suggerieren, wenn nur
-/// der Auto-Modus läuft. → (aktiv, Quelle) für ehrliche Beschriftung.
-pub fn strict_privacy_status() -> (bool, OrgModeSource) {
-    (strict_cost_privacy(), org_mode_source())
-}
-
-/// Strikte Kosten-Isolation im Organisationsmodus (Betriebsrat/DSGVO):
-/// - Aktiv, sobald `org_mode == "1"` explizit eingeschaltet ist.
-/// - Jeder Nutzer sieht nur seine eigenen Kosten (/settings/credits, /settings/activity).
-/// - Abteilungsleiter sehen nur Gesamtkosten ihrer Abteilung (keine Einzelpersonen).
-/// - Admins & Finanzen sehen nur Kosten je Abteilung und Gesamtkosten (keine Einzelpersonen).
+/// Kosten-Datenschutz (Einstellung `privacy_hide_user_costs`): jeder sieht nur seine eigenen Kosten,
+/// Abteilungsleitungen nur die Summen ihrer Abteilung, Admins und Finanzen nur Abteilungen und Gesamtkosten.
 pub fn strict_cost_privacy() -> bool {
-    db::get_setting("org_mode").trim() == "1"
+    crate::core::features::hide_user_costs()
 }
 
-/// Darf der Nutzer /org sehen? (Nur im Organisationsmodus; Admin, Finanzen oder Abteilungsrolle.)
+/// Darf der Nutzer /org sehen? (Nur mit Abteilungs-Modul; Admin, Finanzen oder Abteilungsrolle.)
 pub fn has_scope(user: &Row) -> bool {
-    if !org_mode_enabled() {
+    if !departments_on() {
         return false;
     }
     if matches!(user.str("role"), "admin" | "finance") {

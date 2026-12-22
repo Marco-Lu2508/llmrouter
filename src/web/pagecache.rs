@@ -79,8 +79,10 @@ fn key_of(req: &Request) -> String {
     let h = req.headers();
     let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("");
     let lang = crate::ui::i18n::detect_lang(h);
+    // Eigener Endpoint des Requests (Pfad `/<slug>/v1/models` → `/v1/models` oder eigener Host, auch hinter Proxy)
+    let ep = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
     let raw = format!(
-        "{pq}\0{lang}\0{}\0{}\0{}\0{}\0{}\0{}",
+        "{pq}\0{lang}\0{}\0{}\0{}\0{}\0{}\0{}\0{ep}",
         hv(h, "host"), hv(h, "x-forwarded-proto"), hv(h, "cookie"), hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
     );
     crate::security::hash_key(&raw)

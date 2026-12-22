@@ -69,8 +69,13 @@ fn limit_of(r: &Route) -> Option<i64> {
     [r.context_length, r.max_prompt].into_iter().flatten().filter(|x| *x != 0).min()
 }
 
-/// Host eines Requests aus HeaderMap (für Medien/Realtime/Batch/Autorouter/Models).
+/// Host eines Requests aus HeaderMap (für Medien/Realtime/Batch/Autorouter/Models). Kam der Request über einen
+/// eigenen Endpoint (interner Header von `web::pathfix`), ist es dessen synthetischer Host `<slug>.ep.invalid` –
+/// damit Pflichten des Endpoints überall greifen, wo der Host ankommt (auch gespeichert in Hintergrund-Jobs).
 pub fn request_host_of(headers: &axum::http::HeaderMap) -> String {
+    if let Some(slug) = headers.get(crate::core::endpoints::HEADER).and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty()) {
+        return format!("{}{}", slug.to_ascii_lowercase(), crate::core::endpoints::SYNTH);
+    }
     let secret = crate::config::get().proxy_secret.clone();
     let via_proxy = !secret.is_empty()
         && headers.get("x-lr-proxy").and_then(|v| v.to_str().ok()).is_some_and(|v| crate::security::compare_digest(v.as_bytes(), secret.as_bytes()));
@@ -181,7 +186,15 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
     let mut why: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
     let label = format!("Datenresidenz {}", duties.label());
     let mut out: Vec<Route> = Vec::new();
+    // Eigener Endpoint: Anbieter-Auswahl und ZDR gelten an jedem Eingang, der Routen nach Pflichten filtert.
+    let ep = crate::core::endpoints::current();
     for r in routes {
+        if let Some(e) = &ep
+            && let Err(reason) = e.route_ok(&r)
+        {
+            why.insert(r.route_id, reason);
+            continue;
+        }
         let rg = core::geo::route_geo(&r);
         let ok_geo = if conflict {
             false
@@ -214,8 +227,27 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
 }
 
 /// Modell, Freigaben, Routen, Service-Tier, Budget. Err = fertige Fehlerantwort.
-pub fn prepare(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Value) -> Result<Prepared, Rsp> {
+/// Ohne Request-Kontext (Hintergrund-Jobs) gelten die Regeln des Endpoints, dessen Host im Body steht.
+pub fn prepare(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value) -> Result<Prepared, Rsp> {
+    if crate::core::endpoints::current().is_none()
+        && let Some(ep) = body.get("_lr_host").and_then(Value::as_str).and_then(crate::core::endpoints::by_host)
+    {
+        return crate::core::endpoints::sync_scope(Some(ep), || prepare_in(in_fmt, endpoint, key, user, body));
+    }
+    prepare_in(in_fmt, endpoint, key, user, body)
+}
+
+fn prepare_in(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Value) -> Result<Prepared, Rsp> {
     let uid = user.i64("id");
+    // Endpoint mit Zero Data Retention: wie `provider.zdr: true` vom Client (geht auch an OpenRouter mit)
+    if crate::core::endpoints::current().is_some_and(|e| e.zdr)
+        && let Some(o) = body.as_object_mut()
+    {
+        let p = o.entry("provider").or_insert_with(|| serde_json::json!({}));
+        if let Some(po) = p.as_object_mut() {
+            po.insert("zdr".into(), Value::Bool(true));
+        }
+    }
     let model_name = body.get("model").map(pystr).unwrap_or_default();
     let mut chk = if endpoint == "responses" { chk_for_responses(&body) } else { Value::Null };
     if model_name.ends_with(":batch") {
@@ -356,6 +388,12 @@ pub fn prepare(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Va
         } else {
             format!("Kein Anbieter erfüllt die Datenresidenz {geo_label} für '{slug}'")
         };
+        return Err(err(in_fmt, 404, &msg, Some("no_endpoints")));
+    }
+    if geo_routes.is_empty()
+        && let Some(e) = crate::core::endpoints::current().filter(|e| e.restricts_providers())
+    {
+        let msg = format!("Kein Anbieter für '{slug}' über den Endpoint {} freigegeben", e.name);
         return Err(err(in_fmt, 404, &msg, Some("no_endpoints")));
     }
     let _ = eff_geo;

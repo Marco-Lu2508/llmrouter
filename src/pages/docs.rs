@@ -9,21 +9,16 @@ use crate::db::RowExt;
 use crate::ui::{self, ReqInfo, current, json_value, public_base};
 use crate::{core, harnesses};
 
-fn geo_hosts_ctx() -> Vec<J> {
-    // Basis-URL je Geo-Host: Scheme aus public_url (sonst https), Host aus der Einstellung.
-    let pu = crate::db::get_setting("public_url");
-    let scheme = if pu.trim().starts_with("http://") { "http" } else { "https" };
-    core::geo::geo_hosts()
-        .iter()
-        .map(|(h, g)| json!({"host": h, "geo": g, "label": g.to_uppercase(), "url": format!("{scheme}://{h}")}))
-        .collect()
+/// Eingeschaltete, öffentliche eigene Endpoints mit ihren Adressen.
+fn endpoints_ctx(req: &ReqInfo) -> Vec<J> {
+    core::endpoints::public_json(&public_base(req))
 }
 
 /// GET /docs
 pub async fn docs(req: ReqInfo) -> Response {
     let cur = current(&req);
     let (u, s) = (cur.as_ref().map(|c| &c.0), cur.as_ref().map(|c| &c.1));
-    ui::render(&req, "docs.html", u, s, 200, super::ctx_of(vec![("max_parallel", json!(core::max_parallel())), ("geo_hosts", json!(geo_hosts_ctx()))]))
+    ui::render(&req, "docs.html", u, s, 200, super::ctx_of(vec![("max_parallel", json!(core::max_parallel())), ("endpoints", json!(endpoints_ctx(&req)))]))
 }
 
 /// GET /docs/admin – Admin-Anleitung. Nur Admins; alle anderen erhalten 404
@@ -38,7 +33,7 @@ pub async fn docs_admin(req: ReqInfo) -> Response {
         }
     }
     let (u, s) = cur.as_ref().map(|c| (&c.0, &c.1)).unwrap();
-    ui::render(&req, "docs_admin.html", Some(u), Some(s), 200, super::ctx_of(vec![("geo_hosts", json!(geo_hosts_ctx()))]))
+    ui::render(&req, "docs_admin.html", Some(u), Some(s), 200, super::ctx_of(vec![("endpoints", json!(endpoints_ctx(&req)))]))
 }
 
 /// GET /docs/clients
@@ -53,6 +48,6 @@ pub async fn docs_clients(req: ReqInfo) -> Response {
     c.insert("cats".into(), json_value(J::Array(cats)));
     c.insert("api_label".into(), json_value(J::Object(harnesses::api_label())));
     c.insert("status_label".into(), json_value(J::Object(harnesses::status_label())));
-    c.insert("geo_hosts".into(), json_value(J::Array(geo_hosts_ctx())));
+    c.insert("endpoints".into(), json_value(J::Array(endpoints_ctx(&req))));
     ui::render_v(&req, "docs_clients.html", u, s, 200, c)
 }

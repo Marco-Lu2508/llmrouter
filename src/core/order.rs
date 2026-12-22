@@ -98,6 +98,7 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| o.sort.filter(|s| !s.is_empty()).map(str::to_string))
+        .or_else(|| crate::core::endpoints::current().map(|e| e.sort.clone()).filter(|s| !s.is_empty()))
         .or_else(|| {
             let d = db::get_setting("default_sort");
             (!d.is_empty()).then_some(d)

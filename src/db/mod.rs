@@ -169,7 +169,8 @@ where
 
 /// Blockierende DB-Arbeit aus async-Code auslagern (für längere Abfragen/Bulk).
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    match tokio::task::spawn_blocking(f).await {
+    // Task-Local des eigenen Endpoints mitnehmen (spawn_blocking läuft in einem anderen Thread)
+    match tokio::task::spawn_blocking(crate::core::endpoints::bind(f)).await {
         Ok(v) => v,
         Err(e) => std::panic::resume_unwind(e.into_panic()),
     }

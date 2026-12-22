@@ -305,5 +305,9 @@ async fn upgrade(ws: WebSocketUpgrade, req: ReqInfo, path_translate: bool) -> Re
     let beta = req.header("openai-beta").is_some_and(|h| h.to_lowercase().contains("realtime")) || subs.iter().any(|s| s.starts_with("openai-beta.realtime"));
     let res = check(&req, &subs, path_translate);
     // R5-3: Client-Frames hart auf die Upstream-Grenze (32 MB) deckeln statt axum-Defaults
-    ws.max_message_size(32 << 20).max_frame_size(32 << 20).protocols(["realtime"]).on_upgrade(move |sock| session::run(sock, res, beta))
+    ws.max_message_size(32 << 20).max_frame_size(32 << 20).protocols(["realtime"]).on_upgrade({
+        // Endpoint-Regeln auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+        let ep = crate::core::endpoints::current();
+        move |sock| crate::core::endpoints::scope(ep, session::run(sock, res, beta))
+    })
 }

@@ -120,7 +120,7 @@ impl Drop for Guard {
         let job = move || run_bill(bill, acc);
         match tokio::runtime::Handle::try_current() {
             Ok(h) => {
-                h.spawn_blocking(job);
+                h.spawn_blocking(crate::core::endpoints::bind(job));
             }
             Err(_) => job(),
         }
@@ -413,8 +413,12 @@ fn maybe_bg_job_on_created(
     existed_before || db::q1("SELECT 1 FROM bg_jobs WHERE response_id=?", &[&rid]).is_some()
 }
 
-fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, log: Row, local_id: String, t0: f64) -> Response {
+fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, mut log: Row, local_id: String, t0: f64) -> Response {
     let (route, slug) = (c.route, c.slug.to_string());
+    // Endpoint jetzt festhalten: die Buchung am Stream-Ende läuft außerhalb des Request-Kontexts
+    if let Some(e) = crate::core::endpoints::current() {
+        log.insert("endpoint".into(), json!(e.slug));
+    }
     let acc = Arc::new(Mutex::new(Acc { meter: Meter::new(t0), rid: local_id.clone(), usage: None, rtier: None, status: 200, finish: None, ntools: 0,
         stream_fees: Default::default(), final_output: None, fee_params: crate::core::fees::oai_fee_params(c.body) }));
     let is_bg = background::wants_background(c.body);

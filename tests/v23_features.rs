@@ -46,19 +46,26 @@ fn mkuser(email: &str, role: &str, dept_id: Option<i64>) -> i64 {
 }
 
 #[tokio::test]
-async fn test_org_mode_toggle_and_strict_cost_isolation() {
-    let _g = serial();
+async fn test_company_setup_from_individual_settings_and_strict_cost_isolation() {
+    let _g = serial().await;
     let app = TestApp::spawn().await;
     let admin_id = mkuser("admin@v23.test", "admin", None);
     let c_admin = login(&app, "admin@v23.test").await;
 
-    // 1) Privatmodus (org_mode = 0): /org ist 404, keine Org-Navigation
-    db::set_setting("org_mode", "0");
+    // 1) Ab Werk (alle Module aus): /org ist 404, keine Abteilungs- und SSO-Navigation
+    for k in ["mod_teams", "mod_departments", "mod_sso"] {
+        db::set_setting(k, "0");
+    }
+    db::set_setting("billing_mode", "postpaid");
+    db::set_setting("codes_enabled", "1");
+    db::set_setting("privacy_hide_user_costs", "0");
+    llmrouter::web::pagecache::clear();
     let r = c_admin.get(app.url("/org")).send().await.expect("org off");
-    assert_eq!(st(&r), 404, "Im Privatmodus muss /org 404 liefern");
+    assert_eq!(st(&r), 404, "Ohne Abteilungs-Modul muss /org 404 liefern");
     let admin_html = c_admin.get(app.url("/admin")).send().await.expect("admin off").text().await.unwrap();
-    assert!(!admin_html.contains("href=\"/org\""), "Im Privatmodus kein /org-Link in Sidebar");
-    assert!(!admin_html.contains("href=\"/admin/idp\""), "Im Privatmodus kein SSO-Link in Sidebar");
+    assert!(!admin_html.contains("href=\"/org\""), "Ohne Abteilungs-Modul kein /org-Link in Sidebar");
+    assert!(!admin_html.contains("href=\"/admin/idp\""), "Ohne SSO-Modul kein SSO-Link in Sidebar");
+    assert!(!admin_html.contains("href=\"/admin/org\""), "Ohne Abteilungs-Modul kein Organisations-Link");
 
     // 2) Abteilungen + Nutzer + Nutzung anlegen
     let eng_id = db::ex(
@@ -89,21 +96,32 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
     );
     let _ = admin_id;
 
-    // 3) Organisationsmodus einschalten über Admin-Settings-Formular
+    // 3) Firmen-Zusammenstellung über das Einstellungsformular: Module, Kostenstellen, Kosten-Datenschutz,
+    //    Einlösecodes aus (fehlender Schalter im vollen Formular = aus)
     let tok = csrf(&c_admin, &app, "/admin/settings").await;
     let r = c_admin
         .post(app.url("/admin/settings"))
         .form(&[
             ("csrf", tok.as_str()),
+            ("form_v", "2"),
             ("site_name", "EnterpriseRouter"),
-            ("org_mode_present", "1"),
-            ("org_mode", "1"),
+            ("keys_self_service", "1"),
+            ("billing_mode", "internal"),
+            ("mod_teams", "1"),
+            ("mod_departments", "1"),
+            ("mod_sso", "1"),
+            ("privacy_hide_user_costs", "1"),
+            ("org_min_group", "1"),
         ])
         .send()
         .await
         .expect("save settings");
     assert_eq!(st(&r), 303);
-    assert_eq!(db::get_setting("org_mode"), "1");
+    assert_eq!(db::get_setting("billing_mode"), "internal");
+    assert_eq!(db::get_setting("privacy_hide_user_costs"), "1");
+    assert_eq!(db::get_setting("codes_enabled"), "0", "fehlender Schalter im vollen Formular = aus");
+    assert_eq!(db::get_setting("mod_sso"), "1");
+    assert_eq!(db::get_setting("org_mode"), "", "org_mode gibt es nicht mehr");
 
     // 3a) Normaler Nutzer (Alice): sieht nur eigene Kosten unter /settings/credits, KEINE Einlösecodes im Firmenmodus, /org ist 404
     let c_alice = login(&app, "alice-secret@v23.test").await;
@@ -159,7 +177,7 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
     assert!(pay_r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").contains("err="), "POST /admin/payments/toggle im Firmenmodus abgewiesen");
 
     let admin_user_alice = c_admin.get(app.url(&format!("/admin/users/{alice_id}"))).send().await.unwrap().text().await.unwrap();
-    assert!(admin_user_alice.contains("Organisationsmodus aktiv"), "Admin-User-Detail blendet Einzelkosten im Org-Modus aus");
+    assert!(admin_user_alice.contains("Kosten-Datenschutz ist an"), "Admin-User-Detail blendet Einzelkosten mit Kosten-Datenschutz aus");
     assert!(!admin_user_alice.contains("12.34"), "Keine Einzelkosten von Alice auf /admin/users/{alice_id}");
 
     let admin_logs = c_admin.get(app.url("/admin/logs")).send().await.unwrap().text().await.unwrap();
@@ -172,7 +190,7 @@ async fn test_org_mode_toggle_and_strict_cost_isolation() {
 
 #[tokio::test]
 async fn test_server_side_i18n_de_en() {
-    let _g = serial();
+    let _g = serial().await;
     let app = TestApp::spawn().await;
     mkuser("admin@i18n.test", "admin", None);
     let c = login(&app, "admin@i18n.test").await;
@@ -200,7 +218,7 @@ async fn test_server_side_i18n_de_en() {
 
 #[tokio::test]
 async fn test_google_aistudio_and_vertex_are_distinct_providers() {
-    let _g = serial();
+    let _g = serial().await;
     let app = TestApp::spawn().await;
     mkuser("admin@goog.test", "admin", None);
     let c = login(&app, "admin@goog.test").await;
@@ -259,7 +277,7 @@ async fn test_google_aistudio_and_vertex_are_distinct_providers() {
 
 #[tokio::test]
 async fn test_enterprise_docs_and_hermes_guide() {
-    let _g = serial();
+    let _g = serial().await;
     let app = TestApp::spawn().await;
     mkuser("admin@docs.test", "admin", None);
     let c = login(&app, "admin@docs.test").await;
@@ -270,7 +288,113 @@ async fn test_enterprise_docs_and_hermes_guide() {
     assert!(docs.contains("id=\"endpoints\"") && docs.contains("GET /v1/responses (WebSocket)"), "Vollständige Endpunkt-Referenz in /docs");
 
     let admin_docs = c.get(app.url("/docs/admin")).send().await.unwrap().text().await.unwrap();
-    assert!(admin_docs.contains("id=\"betriebsmodi\"") && admin_docs.contains("Kosten-Sichtbarkeits-Matrix"), "Admin-Doku erklärt Betriebsmodi & Kosten-Isolation");
+    assert!(admin_docs.contains("id=\"betriebsmodi\"") && admin_docs.contains("Wer sieht welche Kosten"), "Admin-Doku erklärt Funktionen & Kosten-Isolation");
+    assert!(admin_docs.contains("mod_departments") && admin_docs.contains("privacy_hide_user_costs"), "Admin-Doku nennt die Einzel-Schalter");
     assert!(admin_docs.contains("id=\"google-providers\"") && admin_docs.contains("Google AI Studio") && admin_docs.contains("Google Vertex AI"));
     assert!(admin_docs.contains("id=\"enterprise-ops\"") && admin_docs.contains("WAL-sicheres Backup"));
+}
+
+/// Jede frühere Organisationsmodus-Funktion ist einzeln schaltbar: Kosten-Datenschutz ohne Kostenstellen,
+/// Einlösecodes aus bei Rechnung nach Monatsende, Abteilungs-Modul ohne Kosten-Datenschutz, Modul-Sperre bei Daten.
+#[tokio::test]
+async fn test_each_former_org_feature_switches_alone() {
+    let _g = serial().await;
+    // Schalter wie im Formular: Einstellung setzen und Seiten-Cache leeren
+    let set = |k: &str, v: &str| {
+        db::set_setting(k, v);
+        llmrouter::web::pagecache::clear();
+    };
+    let app = TestApp::spawn().await;
+    let _admin = mkuser("admin2@v23.test", "admin", None);
+    let c_admin = login(&app, "admin2@v23.test").await;
+    let carol = mkuser("carol-solo@v23.test", "user", None);
+    let m = llmrouter::core::month_of(None);
+    db::ex(
+        "INSERT INTO usage(ts,month,user_id,model,provider,prompt_tokens,completion_tokens,cost,status) VALUES(?,?,?,?,?,?,?,?,200)",
+        &[&fix::now(), &m, &carol, &"openai/gpt-5", &"openai", &100i64, &50i64, &3.21f64],
+    );
+    for k in ["mod_teams", "mod_departments", "mod_sso"] {
+        set(k, "0");
+    }
+    db::ex("DELETE FROM departments", &[]);
+    set("billing_mode", "postpaid");
+    set("codes_enabled", "1");
+
+    // a) Nur Kosten-Datenschutz: Abrechnung bleibt privat (Zahlungen + Codes da), Admin sieht keine Personen-Kosten
+    set("privacy_hide_user_costs", "1");
+    let ov = c_admin.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
+    assert!(!ov.contains("carol-solo@v23.test"), "Kosten-Datenschutz: keine Personen im Dashboard");
+    assert!(ov.contains("href=\"/admin/payments\""), "private Abrechnung bleibt");
+    let pay = c_admin.get(app.url("/admin/payments")).send().await.unwrap().text().await.unwrap();
+    assert!(pay.contains("action=\"/admin/codes\""), "Codes bleiben an");
+    assert_eq!(st(&c_admin.get(app.url("/org")).send().await.unwrap()), 404, "ohne Abteilungs-Modul kein /org");
+    set("privacy_hide_user_costs", "0");
+    let ov = c_admin.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
+    db::ex("DELETE FROM usage WHERE user_id=?", &[&carol]);
+    assert!(ov.contains("carol-solo@v23.test"), "ohne Kosten-Datenschutz sieht der Admin Personen");
+
+    // b) Nur Einlösecodes aus: Zahlungen bleiben, Codes weg – auch serverseitig
+    set("codes_enabled", "0");
+    let pay = c_admin.get(app.url("/admin/payments")).send().await.unwrap().text().await.unwrap();
+    assert!(!pay.contains("action=\"/admin/codes\""), "Codes aus: kein Erzeugen-Formular");
+    assert!(pay.contains("/admin/settings#billing"), "Hinweis zum Einschalten");
+    let tok = csrf(&c_admin, &app, "/admin/settings").await;
+    let r = c_admin.post(app.url("/admin/codes")).form(&[("csrf", tok.as_str()), ("label", "x"), ("amount_usd", "5"), ("count", "1")]).send().await.unwrap();
+    assert!(r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").contains("err="), "Codes-POST abgewiesen");
+    let c_carol = login(&app, "carol-solo@v23.test").await;
+    let ctok = csrf(&c_carol, &app, "/settings/account").await;
+    let r = c_carol.post(app.url("/settings/credits/redeem")).form(&[("csrf", ctok.as_str()), ("code", "LR-AAAA-BBBB-CCCC")]).send().await.unwrap();
+    assert!(r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").contains("err="), "Einlösen abgewiesen");
+    set("codes_enabled", "1");
+
+    // c) Nur das Abteilungs-Modul: /org und Admin-Seite da, Abrechnung bleibt privat, kein Kosten-Datenschutz
+    set("mod_departments", "1");
+    assert_eq!(st(&c_admin.get(app.url("/org")).send().await.unwrap()), 200, "Admin sieht /org");
+    let ov = c_admin.get(app.url("/admin")).send().await.unwrap().text().await.unwrap();
+    assert!(ov.contains("href=\"/admin/org\"") && ov.contains("href=\"/admin/payments\""), "Organisation + private Abrechnung zugleich");
+    assert!(!ov.contains("href=\"/admin/idp\""), "SSO bleibt aus");
+    // ausgeschaltet → Admin landet bei den Einstellungen
+    set("mod_departments", "0");
+    let resp = c_admin.get(app.url("/admin/org")).send().await.unwrap();
+    let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    assert_eq!(st(&resp), 303, "ausgeschaltetes Modul → Weiterleitung");
+    assert!(loc.starts_with("/admin/settings?msg=") && loc.ends_with("#modules"), "zu den Modul-Schaltern: {loc}");
+    assert_eq!(st(&c_admin.get(app.url("/org")).send().await.unwrap()), 404, "/org ohne Modul: 404");
+
+    // d) Modul mit Einträgen bleibt an, auch wenn das Formular es ausschaltet
+    let d = db::ex("INSERT INTO departments(name,slug,created_at) VALUES('Labor','labor',?)", &[&fix::now()]);
+    let tok = csrf(&c_admin, &app, "/admin/settings").await;
+    let r = c_admin.post(app.url("/admin/settings")).form(&[("csrf", tok.as_str()), ("form_v", "2"), ("site_name", "X"), ("keys_self_service", "1"), ("billing_mode", "postpaid"), ("codes_enabled", "1")]).send().await.unwrap();
+    assert_eq!(st(&r), 303);
+    assert!(llmrouter::core::features::module_on(llmrouter::core::features::Module::Departments), "Abteilungen vorhanden → Modul bleibt an");
+    let set = c_admin.get(app.url("/admin/settings")).send().await.unwrap().text().await.unwrap();
+    assert!(set.contains("Bleibt an, solange es Einträge gibt"), "Hinweis bei gesperrtem Schalter");
+    db::ex("DELETE FROM departments WHERE id=?", &[&d]);
+    assert!(!llmrouter::core::features::module_on(llmrouter::core::features::Module::Departments));
+}
+
+/// Migration: das alte `org_mode` wird einmalig in die Einzel-Schalter übersetzt (Verhalten bleibt gleich).
+#[test]
+fn test_org_mode_migrates_to_individual_settings() {
+    let mk = |org: Option<&str>, depts: bool| {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT); CREATE TABLE departments(id INTEGER PRIMARY KEY); CREATE TABLE idps(id INTEGER PRIMARY KEY);").unwrap();
+        for (k, v) in [("mod_teams", "1"), ("mod_departments", "0"), ("mod_sso", "0"), ("codes_enabled", "1"), ("privacy_hide_user_costs", "0"), ("billing_mode", "postpaid")] {
+            c.execute("INSERT INTO settings VALUES(?,?)", [k, v]).unwrap();
+        }
+        if let Some(o) = org {
+            c.execute("INSERT INTO settings VALUES('org_mode', ?)", [o]).unwrap();
+        }
+        if depts {
+            c.execute("INSERT INTO departments(id) VALUES(1)", []).unwrap();
+        }
+        llmrouter::core::features::migrate(&c).unwrap();
+        let g = |k: &str| c.query_row("SELECT v FROM settings WHERE k=?", [k], |r| r.get::<_, String>(0)).unwrap();
+        (g("mod_departments"), g("mod_sso"), g("mod_teams"), g("billing_mode"), g("codes_enabled"), g("privacy_hide_user_costs"), g("features_v1"))
+    };
+    let s = |a: &str| a.to_string();
+    assert_eq!(mk(Some("1"), false), (s("1"), s("1"), s("1"), s("internal"), s("0"), s("1"), s("1")), "explizit an");
+    assert_eq!(mk(None, true), (s("1"), s("1"), s("1"), s("internal"), s("0"), s("0"), s("1")), "automatisch an (Daten)");
+    assert_eq!(mk(Some("0"), true), (s("0"), s("0"), s("1"), s("postpaid"), s("1"), s("0"), s("1")), "explizit aus (Teams bleibt Standard an)");
+    assert_eq!(mk(None, false), (s("0"), s("0"), s("1"), s("postpaid"), s("1"), s("0"), s("1")), "privat");
 }

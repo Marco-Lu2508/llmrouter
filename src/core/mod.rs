@@ -7,6 +7,8 @@
 
 pub mod conv;
 pub mod cost;
+pub mod endpoints;
+pub mod features;
 pub mod fees;
 pub mod gate;
 pub mod geo;
@@ -130,16 +132,8 @@ pub use prices::{batch_only, cache_rate, effective_prices, parse_time_pricing, p
 
 /// postpaid (Standard): Monat wird NACH seinem Ende bezahlt. prepaid: Monat muss vorher freigegeben sein.
 /// internal: Kostenstellen – keine Rechnungen/Zahlungssperren, nur Limits und Abteilungsbudgets.
-/// Im Organisationsmodus (`org_mode = 1`) gilt immer `internal` (Firmen haben Kostenstellen, keine Privatrechnungen/Gutscheincodes).
 pub fn billing_mode() -> &'static str {
-    if crate::ext::org::org_mode_enabled() {
-        return "internal";
-    }
-    match db::get_setting("billing_mode").as_str() {
-        "prepaid" => "prepaid",
-        "internal" => "internal",
-        _ => "postpaid",
-    }
+    features::billing_mode()
 }
 
 /// USD pro 1 EUR (EZB-Referenzkurs). Fallback 1.0989, wenn nie geladen oder unplausibel.

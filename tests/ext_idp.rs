@@ -32,6 +32,8 @@ pub struct Env {
 impl Env {
     pub async fn new() -> Env {
         let app = TestApp::spawn().await;
+        // Modul Anmeldung & SSO an (ohne Identitätsanbieter wären die Admin-Seiten sonst aus)
+        db::set_setting("mod_sso", "1");
         let fake = FakeUpstream::spawn(oidc::router()).await;
         let c = C::new(&app.base_url);
         // Basis-Nutzer: Admin + Mitglied + lokaler Nutzer (werden in Stufe 0 angelegt, falls fehlend)

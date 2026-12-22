@@ -87,6 +87,7 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
     c.insert("eff_geo".into(), eff_geo.map(Value::from).unwrap_or(Value::from(())));
     c.insert("eff_conflict".into(), Value::from(eff_conflict));
     c.insert("geos".into(), json_value(J::Array(geos())));
+    c.insert("endpoints".into(), json_value(J::Array(crate::core::endpoints::public_json(&ui::public_base(req)))));
     let r = ui::render_v(req, "settings/keys.html", Some(u), Some(s), 200, c);
     if new_key.is_some() { no_store(r) } else { r }
 }

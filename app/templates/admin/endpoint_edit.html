@@ -1,0 +1,100 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ (ep.name if ep else f.name) if ep_id else tr('Neuer Endpoint', 'New endpoint') }}{% endblock %}
+{% block admincontent %}
+{% set sort_names = {'price': tr('Günstigster zuerst', 'Cheapest first'), 'throughput': tr('Schnellster (tok/s) zuerst', 'Fastest (tok/s) first'), 'latency': tr('Niedrigste Latenz zuerst', 'Lowest latency first'), 'priority': tr('Nur nach Prio', 'Priority only')} %}
+<p class="ep-back"><a class="link" href="/admin/endpoints">← {{ tr('Alle Endpoints', 'All endpoints') }}</a></p>
+{% if form_err %}<div class="flash bad" role="alert">{{ form_err|tmsg }}</div>{% endif %}
+<form id="epform" method="post" action="/admin/endpoints{{ '/' ~ ep_id if ep_id }}" data-pb="{{ pb }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="ep-form-grid">
+    <div class="ep-form-main">
+
+      <section class="set-sec card" aria-labelledby="h-addr">
+        <header class="set-head"><h2 id="h-addr">{{ tr('Adresse', 'Address') }}</h2>
+          <p>{{ tr('Unter dieser Adresse erreichen Clients den Endpoint – zusätzlich zur Standard-Adresse.', 'Clients reach the endpoint at this address – in addition to the default address.') }}</p></header>
+        <div class="set-grid">
+          <div class="set-f"><label for="ep-name">Name</label><input id="ep-name" name="name" value="{{ f.name }}" maxlength="60" required placeholder="{{ tr('z. B. EU oder Coding', 'e.g. EU or Coding') }}"></div>
+          <div class="set-f"><label for="ep-slug">{{ tr('Pfad', 'Path') }}</label>
+            <div class="ep-prefix"><span class="ep-prefix-base mono">{{ pb }}/</span><input id="ep-slug" name="slug" value="{{ f.slug }}" maxlength="32" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="eu" spellcheck="false" autocapitalize="off" {{ 'data-auto' if not f.slug }}></div>
+            <p class="set-hint">{{ tr('Klein, a–z, 0–9 und Bindestrich. Leer = aus dem Namen.', 'Lowercase, a–z, 0–9 and hyphen. Empty = from the name.') }}</p></div>
+          <div class="set-f"><label for="ep-host">{{ tr('Eigener Host', 'Own host') }} <span class="mut">({{ tr('optional', 'optional') }})</span></label><input id="ep-host" name="host" value="{{ f.host }}" maxlength="253" placeholder="eu.llm.example.org" spellcheck="false" autocapitalize="off">
+            <p class="set-hint">{{ tr('Requests an diesen Hostnamen laufen komplett über den Endpoint. DNS und Reverse Proxy musst du selbst einrichten.', 'Requests to this hostname go entirely through the endpoint. You set up DNS and the reverse proxy yourself.') }}</p></div>
+        </div>
+        <div class="set-f ep-desc-f"><label for="ep-desc">{{ tr('Beschreibung', 'Description') }} <span class="mut">({{ tr('erscheint in der Doku', 'shown in the docs') }})</span></label><textarea id="ep-desc" name="description" rows="2" maxlength="300">{{ f.description }}</textarea></div>
+      </section>
+
+      <section class="set-sec card" aria-labelledby="h-rules">
+        <header class="set-head"><h2 id="h-rules">{{ tr('Regeln', 'Rules') }}</h2>
+          <p>{{ tr('Gelten für jeden Request über diesen Endpoint, auch für Nutzer ohne eigene Pflichten.', 'Apply to every request via this endpoint, including users without requirements of their own.') }}</p></header>
+        <div class="set-grid">
+          <div class="set-f"><label for="ep-geo">{{ tr('Datenresidenz', 'Data residency') }}</label><select id="ep-geo" name="geo"><option value="">{{ tr('– keine Pflicht –', '– no requirement –') }}</option>{% for g in geos %}<option value="{{ g }}" {{ 'selected' if f.geo == g }}>{{ tr('nur', 'only') }} {{ g|upper }}</option>{% endfor %}</select>
+            <p class="set-hint">{{ tr('Nur Anbieter, die diese Zusage erfüllen. Unbekannte Geo erfüllt nie eine Pflicht.', 'Only providers that meet this commitment. Unknown geo never meets a requirement.') }}</p></div>
+          <div class="set-f"><label for="ep-sort">Routing</label><select id="ep-sort" name="sort"><option value="">{{ tr('Wie eingestellt', 'As configured') }} ({{ sort_names[default_sort] if default_sort in sort_names else sort_names['price'] }})</option>{% for k, l in sort_names|items %}<option value="{{ k }}" {{ 'selected' if f.sort == k }}>{{ l }}</option>{% endfor %}</select>
+            <p class="set-hint">{{ tr('Clients können pro Request weiter provider.sort setzen.', 'Clients can still set provider.sort per request.') }}</p></div>
+        </div>
+        <div class="sw-list">
+          <label class="sw-row"><span class="sw-text"><b>Zero Data Retention</b><span>{{ tr('Nur Anbieter mit ZDR-Zusage (am Anbieter eingetragen), keine Gratis-Endpoints.', 'Only providers with a ZDR commitment (set on the provider), no free endpoints.') }}</span></span><input class="sw" type="checkbox" name="zdr" value="1" {{ 'checked' if f.zdr }}></label>
+        </div>
+      </section>
+
+      <section class="set-sec card" aria-labelledby="h-models">
+        <header class="set-head"><h2 id="h-models">{{ tr('Modelle', 'Models') }}</h2>
+          <p>{{ tr('Ein Muster je Zeile: genauer Slug oder Präfix mit * am Ende, z. B. anthropic/* oder openai/gpt-5*. Gesperrt geht vor freigegeben.', 'One pattern per line: exact slug or prefix ending in *, e.g. anthropic/* or openai/gpt-5*. Blocked wins over allowed.') }}</p></header>
+        <div class="set-grid ep-two">
+          <div class="set-f"><label for="ep-ma">{{ tr('Freigegeben', 'Allowed') }} <span class="mut">({{ tr('leer = alle', 'empty = all') }})</span></label><textarea id="ep-ma" name="models_allow" rows="5" class="mono" spellcheck="false" placeholder="anthropic/*&#10;openai/gpt-5*">{{ f.models_allow }}</textarea></div>
+          <div class="set-f"><label for="ep-mb">{{ tr('Gesperrt', 'Blocked') }}</label><textarea id="ep-mb" name="models_block" rows="5" class="mono" spellcheck="false" placeholder="openai/gpt-5-pro">{{ f.models_block }}</textarea></div>
+        </div>
+        <div class="set-f ep-addmodel"><label for="ep-mpick">{{ tr('Modell hinzufügen', 'Add model') }}</label>
+          <div class="ep-pick"><input id="ep-mpick" list="ep-models" placeholder="{{ tr('Slug suchen …', 'Search slug …') }}" spellcheck="false" autocapitalize="off"><button class="btn sm" type="button" data-ep-add="ep-ma">{{ tr('Freigeben', 'Allow') }}</button><button class="btn sm" type="button" data-ep-add="ep-mb">{{ tr('Sperren', 'Block') }}</button></div>
+          <datalist id="ep-models">{% for m in model_slugs %}<option value="{{ m }}">{% endfor %}</datalist></div>
+      </section>
+
+      <section class="set-sec card" aria-labelledby="h-provs">
+        <header class="set-head"><h2 id="h-provs">{{ tr('Anbieter', 'Providers') }}</h2>
+          <p>{{ tr('Welche Anbieter dieser Endpoint benutzen darf.', 'Which providers this endpoint may use.') }}</p></header>
+        <div class="opt-cards" role="radiogroup" aria-label="{{ tr('Anbieter-Auswahl', 'Provider selection') }}">
+          <label class="opt-card"><input type="radio" name="providers_mode" value="all" {{ 'checked' if f.providers_mode not in ['only', 'ignore'] }}><span class="opt-body"><b>{{ tr('Alle', 'All') }}</b><span>{{ tr('Wie die Standard-Adresse.', 'Like the default address.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="providers_mode" value="only" {{ 'checked' if f.providers_mode == 'only' }}><span class="opt-body"><b>{{ tr('Nur ausgewählte', 'Only selected') }}</b><span>{{ tr('Alles andere ist gesperrt.', 'Everything else is blocked.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="providers_mode" value="ignore" {{ 'checked' if f.providers_mode == 'ignore' }}><span class="opt-body"><b>{{ tr('Alle außer ausgewählte', 'All except selected') }}</b><span>{{ tr('Die ausgewählten fallen weg.', 'The selected ones are left out.') }}</span></span></label>
+        </div>
+        <div class="ep-prov-tools"><input type="search" id="ep-pfilter" placeholder="{{ tr('Anbieter filtern …', 'Filter providers …') }}" aria-label="{{ tr('Anbieter filtern', 'Filter providers') }}" autocomplete="off"><span class="mut small" id="ep-pcount" data-label="{{ tr('ausgewählt', 'selected') }}"></span></div>
+        <div class="ep-provs" id="ep-provs">
+          {% for p in providers %}
+          <label class="ep-prov{{ ' dim' if not p.enabled }}"><input type="checkbox" name="providers" value="{{ p.id }}" {{ 'checked' if p.id in f.providers }}><span class="ep-prov-name">{{ p.label }}</span>{% if p.geo %}<span class="pill">{{ p.geo|upper }}</span>{% endif %}{% if p.zdr %}<span class="pill">ZDR</span>{% endif %}{% if not p.enabled %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</label>
+          {% else %}<p class="set-note">{{ tr('Noch keine Anbieter angelegt.', 'No providers yet.') }}</p>{% endfor %}
+        </div>
+      </section>
+
+      <section class="set-sec card" aria-labelledby="h-vis">
+        <header class="set-head"><h2 id="h-vis">{{ tr('Status', 'Status') }}</h2></header>
+        <div class="sw-list">
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('Aktiv', 'Active') }}</b><span>{{ tr('Aus: Der Pfad antwortet mit 404, der eigene Host mit 403 – nichts läuft ohne die Regeln weiter.', 'Off: the path answers 404, the own host 403 – nothing continues without the rules.') }}</span></span><input class="sw" type="checkbox" name="enabled" value="1" {{ 'checked' if f.enabled }}></label>
+          <label class="sw-row"><span class="sw-text"><b>{{ tr('In Doku und auf der Key-Seite zeigen', 'Show in docs and on the keys page') }}</b><span>{{ tr('Aus: funktioniert trotzdem, wird aber nicht angezeigt.', 'Off: still works but is not listed.') }}</span></span><input class="sw" type="checkbox" name="public" value="1" {{ 'checked' if f.public }}></label>
+        </div>
+      </section>
+    </div>
+
+    <aside class="ep-form-side">
+      <div class="card ep-preview">
+        <h3>{{ tr('So rufen Clients ihn auf', 'How clients call it') }}</h3>
+        <div class="ep-pv-row"><span class="ep-k">OpenAI</span><code id="pv-openai">{{ pb }}/{{ f.slug or 'eu' }}/api/v1</code></div>
+        <div class="ep-pv-row"><span class="ep-k">Anthropic</span><code id="pv-anthropic">{{ pb }}/{{ f.slug or 'eu' }}</code></div>
+        <div class="ep-pv-row" id="pv-host-row" {{ 'hidden' if not f.host }}><span class="ep-k">Host</span><code id="pv-host">https://{{ f.host }}/api/v1</code></div>
+        <div class="codebox ep-curl"><button class="cp" type="button" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code id="pv-curl">curl {{ pb }}/{{ f.slug or 'eu' }}/api/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "…", "messages": [{"role": "user", "content": "Hi"}]}'</code></pre></div>
+        <p class="set-hint">{{ tr('Jeder vorhandene API-Key funktioniert auch hier.', 'Every existing API key works here too.') }}</p>
+      </div>
+    </aside>
+  </div>
+
+  <div class="savebar">
+    {% if ep_id %}<button class="btn danger" type="submit" form="epdel">{{ tr('Löschen', 'Delete') }}</button>{% endif %}
+    <span class="savebar-gap"></span>
+    <a class="btn" href="/admin/endpoints">{{ tr('Abbrechen', 'Cancel') }}</a>
+    <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') if ep_id else tr('Endpoint anlegen', 'Create endpoint') }}</button>
+  </div>
+</form>
+{% if ep_id %}<form id="epdel" method="post" action="/admin/endpoints/{{ ep_id }}/delete" hidden data-confirm="{{ tr('Endpoint wirklich löschen? Clients mit dieser Adresse bekommen danach 404.', 'Really delete this endpoint? Clients using this address will get 404 afterwards.') }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>{% endif %}
+{% endblock %}

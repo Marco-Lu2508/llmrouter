@@ -115,6 +115,8 @@ pub fn app(state: AppState) -> Router {
     // innen → außen; PathFix zuletzt = äußerste Schicht
     let inner = r
         .layer(middleware::from_fn(ext::security_ext::client_ip_layer))
+        // Seiten ausgeschalteter Module (Teams, Abteilungen, SSO) → 404 bzw. Admin zu den Einstellungen
+        .layer(middleware::from_fn(core::features::module_gate))
         .layer(middleware::from_fn(web::normalize_errors))
         .layer(middleware::from_fn(web::login_wall))
         .layer(middleware::from_fn(web::security_headers))

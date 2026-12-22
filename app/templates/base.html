@@ -29,7 +29,6 @@
       <a class="logo" href="/" aria-label="{{ site }} {{ tr('Startseite', 'Home') }}">
         {% include "_logo.html" %}
         <span class="wm">{{ site }}</span>
-        {% if org_mode %}<span class="mode-badge">Org</span>{% endif %}
       </a>
       {% if not show_shell %}
       <nav class="pub-nav" aria-label="{{ tr('Hauptnavigation', 'Primary navigation') }}">
@@ -134,15 +133,14 @@
         <a href="/admin" class="{{ 'on' if path == '/admin' }}" title="{{ tr('Analysen', 'Analytics') }}">{{ icon('trend','s16') }}<span>{{ tr('Analysen', 'Analytics') }}</span></a>
         <a href="/admin/providers" class="{{ 'on' if path.startswith('/admin/providers') }}" title="{{ tr('Provider', 'Providers') }}">{{ icon('server','s16') }}<span>{{ tr('Provider', 'Providers') }}</span></a>
         <a href="/admin/models" class="{{ 'on' if path.startswith('/admin/models') }}" title="{{ tr('Modelle & Routen', 'Models & Routes') }}">{{ icon('layers','s16') }}<span>{{ tr('Modelle & Routen', 'Models & Routes') }}</span></a>
+        <a href="/admin/endpoints" class="{{ 'on' if path.startswith('/admin/endpoints') }}" title="Endpoints">{{ icon('route','s16') }}<span>Endpoints</span></a>
         <a href="/admin/logs" class="{{ 'on' if path.startswith('/admin/logs') }}" title="{{ tr('Request-Logs', 'Usage Logs') }}">{{ icon('list','s16') }}<span>{{ tr('Request-Logs', 'Usage Logs') }}</span></a>
         <a href="/admin/users" class="{{ 'on' if path.startswith('/admin/users') }}" title="{{ tr('Nutzer', 'Users') }}">{{ icon('users','s16') }}<span>{{ tr('Nutzer', 'Users') }}</span></a>
         {% if personal_billing %}
-        <a href="/admin/payments" class="{{ 'on' if path.startswith('/admin/payments') }}" title="{{ tr('Abrechnung & Codes', 'Billing & Codes') }}">{{ icon('credit','s16') }}<span>{{ tr('Abrechnung & Codes', 'Billing & Codes') }}</span></a>
+        {% set pay_lbl = tr('Abrechnung & Codes', 'Billing & Codes') if codes_on else tr('Abrechnung', 'Billing') %}<a href="/admin/payments" class="{{ 'on' if path.startswith('/admin/payments') }}" title="{{ pay_lbl }}">{{ icon('credit','s16') }}<span>{{ pay_lbl }}</span></a>
         {% endif %}
         {% for lbl, url, ic in ext_links('admin') %}
-        {% if org_mode or url not in ('/admin/teams', '/admin/idp', '/admin/org') %}
         <a href="{{ url }}" class="{{ 'on' if path.startswith(url) }}" title="{{ lbl }}">{{ icon(ic or 'blocks','s16') }}<span>{{ tr('Anmeldung & SSO', 'Sign-in & SSO') if lbl == 'Anmeldung & SSO' else (tr('Organisation', 'Organization') if lbl == 'Organisation' else lbl) }}</span></a>
-        {% endif %}
         {% endfor %}
         <a href="/admin/settings" class="{{ 'on' if path.startswith('/admin/settings') }}" title="{{ tr('Einstellungen', 'Settings') }}">{{ icon('settings','s16') }}<span>{{ tr('Einstellungen', 'Settings') }}</span></a>
         <a href="/docs/admin" class="{{ 'on' if path.startswith('/docs/admin') }}" title="{{ tr('Admin-Doku', 'Admin Docs') }}">{{ icon('book','s16') }}<span>{{ tr('Admin-Doku', 'Admin Docs') }}</span></a>

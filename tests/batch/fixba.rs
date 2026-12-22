@@ -422,8 +422,11 @@ async fn test_fixba_eu_host_batch_local_never_us_route() {
     let app = TestApp::spawn().await;
     let _up = ba_scenario().await;
     crate::fake2::clear();
-    // geo_hosts: EU-Host -> eu. Zwei Provider fuer dasselbe Modell (eu teuer, global billig).
-    db::set_setting("geo_hosts", "eu.llm.firma.de = eu\nglobal.llm.firma.de = global");
+    // Endpoint mit eigenem Host: EU-Host -> eu. Zwei Provider fuer dasselbe Modell (eu teuer, global billig).
+    db::ex("DELETE FROM endpoints", &[]);
+    db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES('eu','EU','eu.llm.firma.de','eu',1,1,0,0,0)", &[]);
+    db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES('global','Global','global.llm.firma.de','',1,1,1,0,0)", &[]);
+    llmrouter::core::endpoints::invalidate();
     db::set_setting("default_required_geo", "");
     llmrouter::proxy::models::invalidate();
     let up_base = db::q1("SELECT base_url FROM providers WHERE name='openai'", &[]).map(|r| r.str("base_url").to_string()).unwrap_or_default();
@@ -458,6 +461,7 @@ async fn test_fixba_eu_host_batch_local_never_us_route() {
     let rows = usage_rows(&bid);
     assert_eq!(rows.len(), 1, "lokale Buchung: {rows:?}");
     assert_eq!(rows[0].str("provider"), "fixba-eu", "EU-Host-Batch nur ueber EU-Route (M3)");
-    db::set_setting("geo_hosts", "");
+    db::ex("DELETE FROM endpoints", &[]);
+    llmrouter::core::endpoints::invalidate();
     llmrouter::proxy::models::invalidate();
 }

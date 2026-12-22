@@ -510,7 +510,9 @@ async fn test_chat_page_eu_host_filtered() {
     let app = TestApp::spawn().await;
     let _sc = scenario().await;
     geo_fixture();
-    db::set_setting("geo_hosts", "eu.rtm.example.org = eu");
+    db::ex("DELETE FROM endpoints", &[]);
+    db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES('eu','EU','eu.rtm.example.org','eu',1,1,0,0,0)", &[]);
+    llmrouter::core::endpoints::invalidate();
     let c = app.new_client(false);
     // Nutzer direkt anlegen (erster Signup waere Admin) + Login.
     rtm_user("host", "");
@@ -521,7 +523,8 @@ async fn test_chat_page_eu_host_filtered() {
     assert_eq!(st, 200, "Chat-Seite laedt: {}", &html[..html.len().min(300)]);
     assert!(html.contains("rtm/catmod"), "EU-Host zeigt catmod");
     assert!(!html.contains("rtm/globonly"), "EU-Host ohne globales Modell");
-    db::set_setting("geo_hosts", "");
+    db::ex("DELETE FROM endpoints", &[]);
+    llmrouter::core::endpoints::invalidate();
     llmrouter::pages::cache::invalidate();
 }
 

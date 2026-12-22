@@ -18,13 +18,12 @@ use crate::ui::{ReqInfo, need_user, render};
 mod actions;
 mod maps;
 
-pub use actions::{dept_create, dept_delete, dept_update, member_add, member_remove, role_add, role_delete, settings_save};
+pub use actions::{dept_create, dept_delete, dept_update, member_add, member_remove, role_add, role_delete};
 pub use maps::{map_create, map_delete};
 
 pub fn router() -> Router<crate::state::AppState> {
     Router::new()
         .route("/admin/org", get(page))
-        .route("/admin/org/settings", post(settings_save))
         .route("/admin/org/depts", post(dept_create))
         .route("/admin/org/depts/{id}", post(dept_update))
         .route("/admin/org/depts/{id}/delete", post(dept_delete))

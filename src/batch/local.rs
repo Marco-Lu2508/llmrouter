@@ -63,7 +63,9 @@ pub async fn run_local(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
     if n == 0 {
         return;
     }
-    run_local_inner(app, b, it, u, k).await;
+    // Über einen eigenen Endpoint angelegt (gespeicherter Host)? Dann gelten seine Regeln auch im Worker.
+    let ep = crate::core::endpoints::by_host(&batch_host(b));
+    crate::core::endpoints::scope(ep, run_local_inner(app, b, it, u, k)).await;
 }
 
 /// Routen in Preisreihenfolge probieren; erste erfolgreiche Antwort gewinnt, Fehler mit Fallback.

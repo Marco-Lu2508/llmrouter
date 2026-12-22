@@ -4,6 +4,7 @@
 //! Teildateien: `helpers` (Formwerte, Admin-Guard, Rendern), `overview`, `users`, `payments`, `providers`
 //! (Provider, OpenRouter-Seite, Import, Reprice), `models` (Modelle & Routen), `logs`, `settings` (Einstellungen, AA).
 
+mod endpoints;
 mod helpers;
 mod import;
 mod logs;
@@ -60,6 +61,11 @@ pub fn router() -> Router<AppState> {
         .route("/admin/logs", get(logs::page))
         .route("/admin/settings", get(settings::page).post(settings::save))
         .route("/admin/settings/aa", post(settings::aa_save))
+        .route("/admin/endpoints", get(endpoints::list).post(endpoints::create))
+        .route("/admin/endpoints/new", get(endpoints::new_form))
+        .route("/admin/endpoints/{id}", get(endpoints::edit_form).post(endpoints::update))
+        .route("/admin/endpoints/{id}/delete", post(endpoints::delete))
+        .route("/admin/endpoints/{id}/move", post(endpoints::move_))
 }
 
 /// Holt /models (kostenlos) und schreibt die Thinking-Fähigkeiten an alle Routen dieses Providers.

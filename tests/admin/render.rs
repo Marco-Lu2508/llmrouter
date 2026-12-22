@@ -125,7 +125,7 @@ async fn test_admin_pages_render() {
 }
 
 /// Keine toten Links im Admin: jede interne Ziel-URL der Admin-Seiten antwortet (kein 404/500). Deaktivierte
-/// Modelle haben keine öffentliche Seite, und `/org` gibt es erst mit Organisationsmodus.
+/// Modelle haben keine öffentliche Seite, und `/org` gibt es erst mit dem Modul Abteilungen.
 #[tokio::test]
 async fn test_admin_links_never_point_to_404() {
     let _g = fix::serial().await;
@@ -135,14 +135,14 @@ async fn test_admin_links_never_point_to_404() {
     ensure_users(&app).await;
     let (kumpel, _bonus, gx) = fill(&up.base);
     db::ex("UPDATE models SET enabled=0 WHERE slug='anthropic/claude-sonnet-4.5'", &[]);
-    db::set_setting("org_mode", "0");
+    db::set_setting("mod_departments", "0");
     let c = login(&app, ADMIN).await;
 
     let models = text(&c, &app, "/admin/models").await;
     assert!(models.contains("href=\"/openai/gpt-x\""), "aktives Modell verlinkt seine öffentliche Seite");
     assert!(!models.contains("href=\"/anthropic/claude-sonnet-4.5\""), "deaktiviertes Modell: kein Link auf eine 404-Seite");
     let org = text(&c, &app, "/admin/org").await;
-    assert!(!org.contains("href=\"/org\""), "ohne Organisationsmodus kein Link auf /org");
+    assert!(!org.contains("href=\"/org\""), "ohne Abteilungs-Modul kein Link auf /org");
 
     let pages = [
         "/admin".to_string(), "/admin/users".to_string(), format!("/admin/users/{kumpel}"), "/admin/payments".to_string(),
@@ -171,11 +171,11 @@ async fn test_admin_links_never_point_to_404() {
     }
     assert!(dead.is_empty(), "tote Links: {dead:?}");
 
-    // mit Organisationsmodus erscheint der Link – und die Seite existiert
-    db::set_setting("org_mode", "1");
-    assert!(text(&c, &app, "/admin/org").await.contains("href=\"/org\""), "Organisationsmodus: Link auf /org");
+    // mit dem Abteilungs-Modul erscheint der Link – und die Seite existiert
+    db::set_setting("mod_departments", "1");
+    assert!(text(&c, &app, "/admin/org").await.contains("href=\"/org\""), "Abteilungs-Modul: Link auf /org");
     assert_eq!(st(&c.get(app.url("/org")).send().await.unwrap()), 200);
-    db::set_setting("org_mode", "");
+    db::set_setting("mod_departments", "0");
 }
 
 #[tokio::test]
@@ -231,6 +231,17 @@ async fn test_english_ui_has_no_german_leftovers() {
     let c = login(&app, ADMIN).await;
     let r = c.get(app.url("/lang/en")).send().await.expect("GET /lang/en");
     assert!(st(&r) < 400, "Sprachwahl");
+    // Alle Module an und ein Endpoint mit Regeln, damit auch deren Seiten und Texte geprüft werden
+    for k in ["mod_teams", "mod_departments", "mod_sso"] {
+        db::set_setting(k, "1");
+    }
+    db::ex("DELETE FROM endpoints", &[]);
+    let ep = db::ex(
+        "INSERT INTO endpoints(slug,name,description,geo,models_allow,providers_ignore,sort,zdr,enabled,public,position,created_at,updated_at) \
+         VALUES('eu','EU','Only EU providers','eu','[\"openai/*\"]','[1]','throughput',1,1,1,0,0,0)",
+        &[],
+    );
+    llmrouter::core::endpoints::invalidate();
     let pages = [
         "/".to_string(), "/models".to_string(), "/openai/gpt-x".to_string(), "/rankings".to_string(), "/docs".to_string(),
         "/docs/clients".to_string(), "/docs/admin".to_string(), "/chat".to_string(), "/playground".to_string(),
@@ -238,6 +249,8 @@ async fn test_english_ui_has_no_german_leftovers() {
         "/admin".to_string(), "/admin/users".to_string(), format!("/admin/users/{kumpel}"), "/admin/payments".to_string(),
         "/admin/providers".to_string(), "/admin/models".to_string(), format!("/admin/models/{gx}"), "/admin/logs".to_string(),
         "/admin/settings".to_string(), "/admin/org".to_string(), "/admin/guardrails".to_string(), "/admin/idp".to_string(),
+        "/admin/teams".to_string(), "/settings/teams".to_string(), "/admin/endpoints".to_string(), "/admin/endpoints/new".to_string(),
+        format!("/admin/endpoints/{ep}"), "/admin/endpoints/new?preset=eu".to_string(), "/org".to_string(),
     ];
     // deutsche Funktionswörter und typische UI-Begriffe; Umlaute zählen ebenfalls
     let de = regex::Regex::new(r"[äöüÄÖÜß]|\b(und|nicht|oder|für|mit|über|ist|sind|wird|werden|der|das|dem|den|des|ein|eine|einen|keine|kein|auch|noch|nur|alle|wenn|dann|bitte|dein|deine|hier|jetzt|zurück|weiter|Anbieter|Modell|Modelle|Kosten|Nutzer|Speichern|Abbrechen|Einstellungen|Abrechnung|Guthaben|Verbrauch|Zeitraum|gespeichert|ungültig|aktiv|Ansehen|Preise|Fehler|Gesamt|Anfragen|Abteilung|Rolle|Passwort)\b").unwrap();
@@ -246,7 +259,7 @@ async fn test_english_ui_has_no_german_leftovers() {
     let mut found: Vec<String> = Vec::new();
     for p in &pages {
         let r = c.get(app.url(p)).send().await.expect("GET");
-        assert_eq!(st(&r), 200, "{p}");
+        assert_eq!(st(&r), 200, "{p} → {:?}", r.headers().get("location"));
         let html = r.text().await.unwrap_or_default();
         assert!(html.contains("<html lang=\"en\""), "{p}: html lang=en");
         for line in visible_text(&html).split('\n') {
@@ -259,6 +272,10 @@ async fn test_english_ui_has_no_german_leftovers() {
             }
         }
     }
+    db::set_setting("mod_departments", "0");
+    db::set_setting("mod_sso", "0");
+    db::ex("DELETE FROM endpoints", &[]);
+    llmrouter::core::endpoints::invalidate();
     assert!(found.is_empty(), "deutsche Reste im EN-Modus ({}):\n{}", found.len(), found.join("\n"));
 }
 

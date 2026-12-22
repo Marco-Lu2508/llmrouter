@@ -3,17 +3,8 @@
 {% block admincontent %}
 <script src="{{ asset('ext/org.js') }}" defer></script>
 <p class="mut" style="margin-top:-8px">{{ tr('Abteilungen, Rollen und Gruppen-Zuordnungen.', 'Departments, roles and group mappings.') }}
-{% if org_nav %}{{ tr('Kostenansichten mit Geltungsbereich stehen unter', 'Scoped spend views live under') }} <a class="link" href="/org">{{ tr('Organisation', 'Organization') }}</a>.{% else %}{{ tr('Die Kostenansicht unter „Organisation“ erscheint, sobald der Organisationsmodus aktiv ist (erste Abteilung oder erster Identity-Provider angelegt).', 'The spend view under “Organization” appears once organization mode is active (first department or identity provider created).') }}{% endif %}</p>
-
-<h2 style="margin-top:32px">{{ tr('Einstellungen', 'Settings') }}</h2>
-<form method="post" action="/admin/org/settings" class="card pad">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label class="chk"><input type="checkbox" name="org_user_detail" value="1" {{ 'checked' if org_user_detail }}> {{ tr('Einzelauswertung für Abteilungsleitungen erlauben (Personen-Kosten sehen)', 'Allow department heads to see individual breakdowns (see per-person costs)') }}</label>
-  <p class="small mut" style="margin:8px 0 0">{{ tr('Aus = Abteilungs-Admins und Zuschauer sehen nur Summen je Abteilung, keine Kosten einzelner Personen (Datenschutz/Betriebsrat). Admins und Finanzen sehen weiterhin alles.', 'Off = department admins and viewers only see totals per department, not individual costs (privacy/works council). Admins and Finance still see everything.') }}</p>
-  <div style="margin-top:12px;max-width:320px"><label for="org-min">{{ tr('Mindestgröße für Auswertungen (nur wenn Einzelauswertung aus)', 'Minimum size for reports (only when individual breakdowns are off)') }}</label><input id="org-min" name="org_min_group" type="number" min="0" max="1000" value="{{ org_min_group }}"></div>
-  <p class="small mut" style="margin:6px 0 0">{{ tr('Abteilungen mit weniger Personen zeigen keine Zahlen – sonst wäre die Abteilungssumme die Kosten einer einzelnen Person. 0 oder 1 = keine Schwelle.', 'Departments with fewer people show no figures – otherwise the department total would be one person\'s costs. 0 or 1 = no threshold.') }}</p>
-  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Speichern', 'Save') }}</button>
-</form>
+{{ tr('Kostenansichten mit Geltungsbereich stehen unter', 'Scoped spend views live under') }} <a class="link" href="/org">{{ tr('Organisation', 'Organization') }}</a>.
+{{ tr('Wer Kosten einzelner Personen sieht:', 'Who sees individual spend:') }} <a class="link" href="/admin/settings#privacy">{{ tr('Einstellungen → Datenschutz', 'Settings → Privacy') }}</a>.</p>
 
 <h2 style="margin-top:32px">{{ tr('Abteilungen', 'Departments') }}</h2>
 <form method="post" action="/admin/org/depts" class="card pad">

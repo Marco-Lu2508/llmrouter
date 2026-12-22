@@ -59,33 +59,58 @@ pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
     ]
 }
 
-/// ext.admin_links() → (Label, URL, Icon)
+/// ext.admin_links() → (Label, URL, Icon); Links ausgeschalteter Module (Teams, SSO, Abteilungen) fehlen.
 pub fn admin_links() -> Vec<(&'static str, &'static str, &'static str)> {
+    use crate::core::features::{Module, module_on};
     let mut out = Vec::new();
     out.extend_from_slice(api_extra::ADMIN_LINKS);
     out.extend_from_slice(observe::ADMIN_LINKS);
-    out.extend_from_slice(teams::ADMIN_LINKS);
-    out.extend_from_slice(idp::ADMIN_LINKS);
-    out.extend_from_slice(org::ADMIN_LINKS);
+    if module_on(Module::Teams) {
+        out.extend_from_slice(teams::ADMIN_LINKS);
+    }
+    if module_on(Module::Sso) {
+        out.extend_from_slice(idp::ADMIN_LINKS);
+    }
+    if module_on(Module::Departments) {
+        out.extend_from_slice(org::ADMIN_LINKS);
+    }
     out.extend_from_slice(gateway_extra::ADMIN_LINKS);
     out
 }
 
-/// ext.settings_links()
+/// ext.settings_links() (ohne ausgeschaltete Module)
 pub fn settings_links() -> Vec<(&'static str, &'static str, &'static str)> {
+    use crate::core::features::{Module, module_on};
     let mut out = Vec::new();
     out.extend_from_slice(api_extra::SETTINGS_LINKS);
     out.extend_from_slice(observe::SETTINGS_LINKS);
-    out.extend_from_slice(teams::SETTINGS_LINKS);
-    out.extend_from_slice(idp::SETTINGS_LINKS);
-    out.extend_from_slice(org::SETTINGS_LINKS);
+    if module_on(Module::Teams) {
+        out.extend_from_slice(teams::SETTINGS_LINKS);
+    }
+    if module_on(Module::Sso) {
+        out.extend_from_slice(idp::SETTINGS_LINKS);
+    }
+    if module_on(Module::Departments) {
+        out.extend_from_slice(org::SETTINGS_LINKS);
+    }
     out.extend_from_slice(gateway_extra::SETTINGS_LINKS);
     out
 }
 
-/// ext.docs() → (Template, Anker-ID, Titel, Icon)
+/// ext.docs() → (Template, Anker-ID, Titel, Icon); Doku ausgeschalteter Module fehlt.
 pub fn docs() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let l: [Docs; 6] = [api_extra::DOCS, observe::DOCS, teams::DOCS, idp::DOCS, org::DOCS, gateway_extra::DOCS];
+    use crate::core::features::{Module, module_on};
+    let mut l: Vec<Docs> = vec![api_extra::DOCS, observe::DOCS];
+    if module_on(Module::Teams) {
+        l.push(teams::DOCS);
+    }
+    if module_on(Module::Sso) {
+        l.push(idp::DOCS);
+    }
+    if module_on(Module::Departments) {
+        l.push(org::DOCS);
+    }
+    l.push(gateway_extra::DOCS);
     l.iter().flat_map(|x| x.iter().copied()).collect()
 }
 

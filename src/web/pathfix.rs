@@ -85,30 +85,82 @@ pub fn wrap(inner: axum::Router) -> axum::Router {
     axum::Router::new().fallback_service(axum::middleware::from_fn(path_fix).layer(inner))
 }
 
-/// Äußerste Schicht: Pfad-Korrektur vor allem anderen.
+/// Äußerste Schicht: eigene Endpoints erkennen (Präfix `/<slug>/…` oder eigener Host), dann Pfad-Korrektur.
 pub async fn path_fix(mut req: Request, next: Next) -> Response {
+    use crate::core::endpoints;
+    // Den internen Endpoint-Header setzt nur diese Schicht – nie vom Client übernehmen.
+    req.headers_mut().remove(endpoints::HEADER);
     let path = req.uri().path().to_string();
-    let new = fix_path(&path, Some(req.method().as_str()));
-    if new == path {
-        return next.run(req).await;
+    let method = req.method().as_str().to_string();
+    let mut ep = None;
+    let mut base = path.clone();
+    if let Some((e, rest)) = endpoints::split_path(&path, &method) {
+        ep = Some(e);
+        base = rest;
+    } else if endpoints::split_path_disabled(&path, &method).is_some() {
+        return disabled(true, req.headers(), axum::http::StatusCode::NOT_FOUND);
+    } else {
+        let host = crate::proxy::prepare::request_host_of(req.headers());
+        if let Some(e) = endpoints::by_own_host(&host) {
+            if !e.enabled {
+                return disabled(is_api(&fix_path(&path, Some(&method))), req.headers(), axum::http::StatusCode::FORBIDDEN);
+            }
+            ep = Some(e);
+        }
     }
-    let pq = match req.uri().query() {
-        Some(q) => format!("{new}?{q}"),
-        None => new.clone(),
-    };
-    let mut parts = req.uri().clone().into_parts();
-    parts.path_and_query = pq.parse().ok();
-    if let Ok(u) = Uri::from_parts(parts) {
-        *req.uri_mut() = u;
+    // Pfad-Endpoints laufen über einen synthetischen Host durch die Host-Kette (`request_host_of`); eigene Hosts
+    // identifizieren den Endpoint schon selbst.
+    if base != path
+        && let Some(e) = &ep
+        && let Ok(v) = HeaderValue::from_str(&e.slug)
+    {
+        req.headers_mut().insert(endpoints::HEADER, v);
     }
-    req.extensions_mut().insert(OrigPath(path));
+    let new = fix_path(&base, Some(&method));
+    let changed = new != path;
+    if changed {
+        let pq = match req.uri().query() {
+            Some(q) => format!("{new}?{q}"),
+            None => new.clone(),
+        };
+        let mut parts = req.uri().clone().into_parts();
+        parts.path_and_query = pq.parse().ok();
+        if let Ok(u) = Uri::from_parts(parts) {
+            *req.uri_mut() = u;
+        }
+        req.extensions_mut().insert(OrigPath(path));
+    }
     let is_ws = req.method() == Method::GET && req.headers().contains_key("sec-websocket-key");
-    let mut resp = next.run(req).await;
-    if !is_ws
-        && let Ok(v) = HeaderValue::from_str(&new) {
+    let slug = ep.as_ref().map(|e| e.slug.clone());
+    let mut resp = endpoints::scope(ep, next.run(req)).await;
+    if !is_ws {
+        if changed && let Ok(v) = HeaderValue::from_str(&new) {
             resp.headers_mut().append("x-llmrouter-path", v);
         }
+        if let Some(s) = slug
+            && let Ok(v) = HeaderValue::from_str(&s)
+        {
+            resp.headers_mut().append("x-llmrouter-endpoint", v);
+        }
+    }
     resp
+}
+
+/// Antwort für Requests an einen ausgeschalteten Endpoint (fail-closed: ohne seine Regeln kein Zugang).
+/// Pfad → 404 (die Adresse gibt es gerade nicht), eigener Host → 403 (der ganze Host ist gesperrt).
+fn disabled(api: bool, headers: &axum::http::HeaderMap, status: axum::http::StatusCode) -> Response {
+    use axum::response::IntoResponse;
+    let en = headers
+        .get("accept-language")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("en"));
+    let msg = if en { "This endpoint is disabled" } else { "Dieser Endpoint ist ausgeschaltet" };
+    if api {
+        let body = serde_json::json!({"error": {"message": msg, "type": "permission_error", "code": "endpoint_disabled"}});
+        (status, axum::Json(body)).into_response()
+    } else {
+        (status, [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg).into_response()
+    }
 }
 
 #[cfg(test)]

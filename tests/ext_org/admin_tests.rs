@@ -144,7 +144,7 @@ async fn org_admin_pages_and_user_admin() {
     assert_eq!(st, 303);
     assert_eq!(db::get_setting("billing_mode"), "internal");
     let (_, html) = get(&admin, &app, "/admin/settings").await;
-    assert!(html.contains("Kostenstellen – keine Rechnungen"));
+    assert!(html.contains("value=\"internal\" checked"), "Kostenstellen-Abrechnung ausgewählt");
     db::set_setting("billing_mode", "postpaid");
     let _ = model::get(c.dept_a);
 }

@@ -149,8 +149,8 @@ pub async fn toggle(req: ReqInfo, body: Bytes) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
-    if crate::ext::org::org_mode_enabled() || core::billing_mode() == "internal" {
-        return super::helpers::err_go("/admin/payments", "Private Zahlungen sind im Organisations-/Kostenstellen-Modus deaktiviert.");
+    if !crate::core::features::personal_billing() {
+        return super::helpers::err_go("/admin/payments", "Private Zahlungen sind bei Kostenstellen-Abrechnung deaktiviert.");
     }
     // Fehlende/ungültige Pflichtfelder → 422 (wie FastAPI). Bewusst kein Redirect: API-artige
     // Aufrufer (Tests/Skripte) erwarten den Status, Browser-Formulare liefern immer beide Felder.

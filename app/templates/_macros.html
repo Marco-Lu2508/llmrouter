@@ -169,3 +169,30 @@ curl {{ base_url }}/v1/messages \
   </div>
 </div>
 {%- endmacro %}
+
+
+{# Regeln eines eigenen Endpoints als kurze Pillen (Doku, Key-Seite, Admin) #}
+{% macro endpoint_rules(e) -%}
+<span class="ep-rules">
+{%- if e.required_geo %}<span class="pill acc">{{ tr('nur', 'only') }} {{ e.required_geo|upper }}</span>{% endif -%}
+{%- if e.zdr %}<span class="pill acc">Zero Data Retention</span>{% endif -%}
+{%- if e.models_allow %}<span class="pill" title="{{ e.models_allow|join(', ') }}">{{ tr('Modelle', 'Models') }}: {{ e.models_allow[:3]|join(', ') }}{% if e.models_allow|length > 3 %} +{{ e.models_allow|length - 3 }}{% endif %}</span>{% endif -%}
+{%- if e.models_block %}<span class="pill" title="{{ e.models_block|join(', ') }}">{{ tr('ohne', 'without') }} {{ e.models_block[:2]|join(', ') }}{% if e.models_block|length > 2 %} +{{ e.models_block|length - 2 }}{% endif %}</span>{% endif -%}
+{%- if e.providers_only_l %}<span class="pill" title="{{ e.providers_only_l|join(', ') }}">{{ tr('nur', 'only') }} {{ e.providers_only_l[:3]|join(', ') }}{% if e.providers_only_l|length > 3 %} +{{ e.providers_only_l|length - 3 }}{% endif %}</span>{% endif -%}
+{%- if e.providers_ignore_l %}<span class="pill" title="{{ e.providers_ignore_l|join(', ') }}">{{ tr('ohne', 'without') }} {{ e.providers_ignore_l[:3]|join(', ') }}{% if e.providers_ignore_l|length > 3 %} +{{ e.providers_ignore_l|length - 3 }}{% endif %}</span>{% endif -%}
+{%- if e.sort == 'price' %}<span class="pill">{{ tr('günstigster zuerst', 'cheapest first') }}</span>{% elif e.sort == 'throughput' %}<span class="pill">{{ tr('schnellster zuerst', 'fastest first') }}</span>{% elif e.sort == 'latency' %}<span class="pill">{{ tr('niedrigste Latenz zuerst', 'lowest latency first') }}</span>{% elif e.sort == 'priority' %}<span class="pill">{{ tr('nach Prio', 'by priority') }}</span>{% endif -%}
+{%- if not e.has_rules %}<span class="pill">{{ tr('keine eigenen Regeln', 'no extra rules') }}</span>{% endif -%}
+</span>
+{%- endmacro %}
+
+{# Tabelle der öffentlichen eigenen Endpoints mit Adressen #}
+{% macro endpoint_table(endpoints) -%}
+<div class="tbl-card tbl ep-table"><table><thead><tr><th>Endpoint</th><th>{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</th><th>{{ tr('Anthropic-kompatibel', 'Anthropic-compatible') }}</th><th>{{ tr('Regeln', 'Rules') }}</th></tr></thead><tbody>
+{% for e in endpoints %}<tr>
+  <td><b>{{ e.name }}</b>{% if e.description %}<div class="small mut">{{ e.description }}</div>{% endif %}</td>
+  <td><code class="ep-url">{{ e.openai }}</code></td>
+  <td><code class="ep-url">{{ e.anthropic }}</code></td>
+  <td>{{ endpoint_rules(e) }}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+{%- endmacro %}

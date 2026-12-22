@@ -1,0 +1,69 @@
+{% extends "admin/_layout.html" %}
+{% from "_macros.html" import endpoint_rules %}
+{% block atitle %}Endpoints{% endblock %}
+{% block admincontent %}
+<div class="ep-intro">
+  <p>{{ tr('Eigene API-Adressen mit festen Regeln. Jeder Endpoint ist unter seinem Pfad erreichbar und optional unter einem eigenen Hostnamen; Clients tragen einfach die andere Basis-URL ein. Endpoints verschärfen nur – Pflichten von Key, Nutzer und Abteilung gelten weiter.', 'Your own API addresses with fixed rules. Every endpoint is reachable under its path and optionally under its own hostname; clients simply use the other base URL. Endpoints only tighten – requirements of key, user and department still apply.') }}</p>
+  <a class="btn pri" href="/admin/endpoints/new">{{ icon('plus') }} {{ tr('Neuer Endpoint', 'New endpoint') }}</a>
+</div>
+
+<div class="ep-list">
+  <div class="ep-card ep-default">
+    <div class="ep-main">
+      <div class="ep-title"><b>{{ tr('Standard', 'Default') }}</b><span class="pill ok">{{ tr('immer aktiv', 'always on') }}</span></div>
+      <p class="ep-desc">{{ tr('Die normale Adresse. Regeln dafür stehen unter Einstellungen (Routing, Datenresidenz) und an Keys, Nutzern und Abteilungen.', 'The normal address. Its rules live under Settings (routing, data residency) and on keys, users and departments.') }}</p>
+      <div class="ep-urls">
+        <div class="ep-url-row"><span class="ep-k">OpenAI</span><code>{{ pb }}/api/v1</code><button class="btn ghost icon sm" type="button" data-copy data-copy-text="{{ pb }}/api/v1" title="{{ tr('Kopieren', 'Copy') }}" aria-label="{{ tr('Kopieren', 'Copy') }}">{{ icon('copy') }}</button></div>
+        <div class="ep-url-row"><span class="ep-k">Anthropic</span><code>{{ pb }}</code><button class="btn ghost icon sm" type="button" data-copy data-copy-text="{{ pb }}" title="{{ tr('Kopieren', 'Copy') }}" aria-label="{{ tr('Kopieren', 'Copy') }}">{{ icon('copy') }}</button></div>
+      </div>
+    </div>
+    <div class="ep-side">
+      <div class="ep-stat"><b class="num">{{ default_models_n }}</b><span>{{ tr('Modelle', 'models') }}</span></div>
+      <a class="btn sm" href="/admin/settings#routing">{{ tr('Einstellungen', 'Settings') }}</a>
+    </div>
+  </div>
+
+  {% for e in endpoints %}
+  <div class="ep-card{{ ' off' if not e.enabled }}">
+    <div class="ep-main">
+      <div class="ep-title">
+        <a class="ep-name" href="/admin/endpoints/{{ e.id }}">{{ e.name }}</a>
+        {% if e.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}
+        {% if not e.public %}<span class="pill" title="{{ tr('Nicht in Doku und auf der Key-Seite', 'Not in docs or on the keys page') }}">{{ tr('versteckt', 'hidden') }}</span>{% endif %}
+      </div>
+      {% if e.description %}<p class="ep-desc">{{ e.description }}</p>{% endif %}
+      <div class="ep-urls">
+        <div class="ep-url-row"><span class="ep-k">OpenAI</span><code>{{ e.openai }}</code><button class="btn ghost icon sm" type="button" data-copy data-copy-text="{{ e.openai }}" title="{{ tr('Kopieren', 'Copy') }}" aria-label="{{ tr('Kopieren', 'Copy') }}">{{ icon('copy') }}</button></div>
+        <div class="ep-url-row"><span class="ep-k">Anthropic</span><code>{{ e.anthropic }}</code><button class="btn ghost icon sm" type="button" data-copy data-copy-text="{{ e.anthropic }}" title="{{ tr('Kopieren', 'Copy') }}" aria-label="{{ tr('Kopieren', 'Copy') }}">{{ icon('copy') }}</button></div>
+        {% if e.host %}<div class="ep-url-row"><span class="ep-k">{{ tr('auch', 'also') }}</span><code>{{ e.prefix_base }}/api/v1</code></div>{% endif %}
+      </div>
+      {{ endpoint_rules(e) }}
+      {% if e.enabled and e.models_n == 0 %}<p class="ep-warn">{{ icon('alert') }} {{ tr('Über diesen Endpoint ist kein Modell erreichbar. Prüfe die Regeln – für eine Datenresidenz-Regel brauchen Anbieter eine passende Region (Admin → Anbieter).', 'No model is reachable through this endpoint. Check its rules – a data residency rule needs providers with a matching region (Admin → Providers).') }}</p>{% endif %}
+    </div>
+    <div class="ep-side">
+      <div class="ep-stat{{ ' warn' if e.models_n == 0 }}"><b class="num">{{ e.models_n }}</b><span>{{ tr('Modelle', 'models') }}</span></div>
+      <div class="ep-stat"><b class="num">{{ e.req_30d|int }}</b><span>{{ tr('Requests · 30 T', 'requests · 30 d') }}</span></div>
+      <div class="ep-stat"><b class="num">{{ e.cost_30d|cost if e.cost_30d else '–' }}</b><span>{{ tr('Kosten · 30 T', 'spend · 30 d') }}</span></div>
+      <div class="ep-act">
+        <a class="btn sm" href="/admin/endpoints/{{ e.id }}">{{ icon('edit') }} {{ tr('Bearbeiten', 'Edit') }}</a>
+        <form method="post" action="/admin/endpoints/{{ e.id }}/move"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up"><button class="btn ghost icon sm" type="submit" title="{{ tr('Nach oben', 'Move up') }}" aria-label="{{ tr('Nach oben', 'Move up') }}" {{ 'disabled' if loop.first }}><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button></form>
+        <form method="post" action="/admin/endpoints/{{ e.id }}/move"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="down"><button class="btn ghost icon sm" type="submit" title="{{ tr('Nach unten', 'Move down') }}" aria-label="{{ tr('Nach unten', 'Move down') }}" {{ 'disabled' if loop.last }}>{{ icon('chev') }}</button></form>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% if not endpoints %}
+<div class="ep-empty card">
+  <h2>{{ tr('Noch keine eigenen Endpoints', 'No custom endpoints yet') }}</h2>
+  <p>{{ tr('Starte mit einer Vorlage und passe sie an:', 'Start from a template and adjust it:') }}</p>
+  <div class="ep-presets">
+    <a class="ep-preset" href="/admin/endpoints/new?preset=eu"><b>{{ tr('EU-Endpoint', 'EU endpoint') }}</b><span>{{ tr('Nur Anbieter mit Datenverarbeitung in der EU.', 'Only providers that process data in the EU.') }}</span></a>
+    <a class="ep-preset" href="/admin/endpoints/new?preset=local"><b>{{ tr('Nur lokal', 'Local only') }}</b><span>{{ tr('Nur eigene Server (llama.cpp, Ollama, vLLM …), nichts verlässt das Haus.', 'Only your own servers (llama.cpp, Ollama, vLLM …); nothing leaves the building.') }}</span></a>
+    <a class="ep-preset" href="/admin/endpoints/new?preset=fast"><b>{{ tr('Schnell', 'Fast') }}</b><span>{{ tr('Immer der schnellste Anbieter zuerst (tok/s) statt des günstigsten.', 'Always the fastest provider first (tok/s) instead of the cheapest.') }}</span></a>
+    <a class="ep-preset" href="/admin/endpoints/new?preset=private"><b>{{ tr('Datensparsam', 'Privacy first') }}</b><span>{{ tr('Nur Anbieter mit Zero Data Retention, keine Gratis-Endpoints.', 'Only providers with zero data retention, no free endpoints.') }}</span></a>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

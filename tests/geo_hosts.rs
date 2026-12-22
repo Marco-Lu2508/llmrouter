@@ -1,7 +1,5 @@
-//! Geo-Hosts (Zusatz zu ent-pol, eigener Commit): Setting `geo_hosts` (Admin), Host-Pflicht über
-//! Host-Header bzw. `X-Forwarded-Host` nur bei nachgewiesenem Proxy (LR_PROXY_SECRET), Doku zeigt beide URLs.
-//! Rot gegen Stufe-1-Stand (f0763b2): Doku ohne geo_hosts-Kontext; Host-Verdrahtung in prepare/models
-//! war dort schon angelegt, diese Tests beweisen sie über echte Host-Header.
+//! Endpoints mit eigenem Host (früher Einstellung `geo_hosts`): Host-Pflicht über den Host-Header bzw.
+//! `X-Forwarded-Host` nur bei nachgewiesenem Proxy (LR_PROXY_SECRET), Doku zeigt beide URLs, Admin-Formular prüft.
 mod common;
 #[path = "proxy/fix.rs"]
 mod fix;
@@ -60,8 +58,16 @@ async fn geo_setup() -> (i64, i64, i64) {
     (eu, gl, mid)
 }
 
+/// Zwei Endpoints mit eigenem Host: EU (Pflicht eu) und Global (ohne Pflicht).
 fn set_hosts() {
-    db::set_setting("geo_hosts", "eu.llm.firma.de = eu\nglobal.llm.firma.de = global");
+    db::ex("DELETE FROM endpoints", &[]);
+    for (slug, name, host, geo) in [("eu", "EU", "eu.llm.firma.de", "eu"), ("global", "Global", "global.llm.firma.de", "")] {
+        db::ex(
+            "INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES(?,?,?,?,1,1,0,?,?)",
+            &[&slug, &name, &host, &geo, &db::now(), &db::now()],
+        );
+    }
+    llmrouter::core::endpoints::invalidate();
     db::set_setting("default_required_geo", "");
     db::set_setting("keys_self_service", "1");
     db::set_setting("max_keys_per_user", "");
@@ -70,7 +76,8 @@ fn set_hosts() {
 }
 
 fn clear_hosts() {
-    db::set_setting("geo_hosts", "");
+    db::ex("DELETE FROM endpoints", &[]);
+    llmrouter::core::endpoints::invalidate();
     llmrouter::proxy::models::invalidate();
     llmrouter::pages::cache::invalidate();
 }
@@ -199,53 +206,56 @@ async fn test_models_per_host() {
 }
 
 #[tokio::test]
-async fn test_geo_hosts_setting_validation() {
+async fn test_endpoint_admin_form_validation() {
     let _g = serial().await;
-    set_hosts();
+    clear_hosts();
     let app = TestApp::spawn().await;
     let _sc = scenario().await;
     let (_auid, _araw) = user("adm", "admin", None);
     let c = app.new_client(false);
     c.post(app.url("/login")).form(&[("email", email("adm")), ("password", common::PW.to_string())]).send().await.unwrap();
-    let html = c.get(app.url("/admin/settings")).send().await.unwrap().text().await.unwrap();
-    let t = TestApp::csrf_of(&html).unwrap();
-    // gültig
-    let r = c
-        .post(app.url("/admin/settings"))
-        .form(&[("csrf", t.as_str()), ("site_name", "LLM Router"), ("geo_hosts", "eu.llm.firma.de = EU\nglobal.llm.firma.de = global")])
-        .send()
-        .await
-        .unwrap();
-    assert!(r.status() == 302 || r.status() == 303);
-    assert_eq!(db::get_setting("geo_hosts"), "eu.llm.firma.de = eu\nglobal.llm.firma.de = global");
-    // ungültige Geo → Fehler-Redirect, Einstellung unverändert
-    let html = c.get(app.url("/admin/settings")).send().await.unwrap().text().await.unwrap();
-    let t = TestApp::csrf_of(&html).unwrap();
-    let r = c
-        .post(app.url("/admin/settings"))
-        .form(&[("csrf", t.as_str()), ("site_name", "LLM Router"), ("geo_hosts", "x.example.org = mond")])
-        .send()
-        .await
-        .unwrap();
-    let loc = r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    assert!(loc.contains("err=") || r.status() == 303, "{loc}");
-    assert_eq!(db::get_setting("geo_hosts"), "eu.llm.firma.de = eu\nglobal.llm.firma.de = global", "unverändert nach Fehler");
-    // ungültiger Hostname
-    let html = c.get(app.url("/admin/settings")).send().await.unwrap().text().await.unwrap();
-    let t = TestApp::csrf_of(&html).unwrap();
-    c.post(app.url("/admin/settings"))
-        .form(&[("csrf", t.as_str()), ("site_name", "LLM Router"), ("geo_hosts", "-bad-.example.org = eu")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(db::get_setting("geo_hosts"), "eu.llm.firma.de = eu\nglobal.llm.firma.de = global");
+    let post = |form: Vec<(&'static str, String)>| {
+        let c = c.clone();
+        let url = app.url("/admin/endpoints");
+        let new_url = app.url("/admin/endpoints/new");
+        async move {
+            let html = c.get(new_url).send().await.unwrap().text().await.unwrap();
+            let t = TestApp::csrf_of(&html).unwrap();
+            let mut f = vec![("csrf", t)];
+            f.extend(form);
+            c.post(url).form(&f).send().await.unwrap()
+        }
+    };
+    let count = || db::q1("SELECT COUNT(*) n FROM endpoints", &[]).map(|r| r.i64("n")).unwrap_or(-1);
+    // gültig: Pfad aus dem Namen, Host klein, Geo normalisiert
+    let r = post(vec![("name", "EU".into()), ("slug", "".into()), ("host", "EU.LLM.firma.de".into()), ("geo", "EU".into()), ("providers_mode", "all".into()), ("enabled", "1".into()), ("public", "1".into())]).await;
+    assert!(r.status() == 302 || r.status() == 303 || r.url().path() == "/admin/endpoints", "{}", r.status());
+    let e = db::q1("SELECT * FROM endpoints WHERE slug='eu'", &[]).expect("angelegt");
+    assert_eq!(e.str("host"), "eu.llm.firma.de");
+    assert_eq!(e.str("geo"), "eu");
+    assert_eq!(count(), 1);
+    // ungültige Geo, ungültiger Host, reservierter Pfad, doppelter Pfad/Host, leere Anbieterauswahl → 400, nichts angelegt
+    for (form, needle) in [
+        (vec![("name", "Mond".to_string()), ("geo", "mond".to_string())], "Unbekannte Datenresidenz"),
+        (vec![("name", "Bad".to_string()), ("host", "-bad-.example.org".to_string())], "Ungültiger Hostname"),
+        (vec![("name", "Admin".to_string()), ("slug", "admin".to_string())], "schon belegt"),
+        (vec![("name", "EU 2".to_string()), ("slug", "eu".to_string())], "hat schon ein anderer Endpoint"),
+        (vec![("name", "EU 3".to_string()), ("host", "eu.llm.firma.de".to_string())], "hat schon ein anderer Endpoint"),
+        (vec![("name", "Leer".to_string()), ("providers_mode", "only".to_string())], "mindestens einen Anbieter"),
+        (vec![("name", "Muster".to_string()), ("models_allow", "an*thropic".to_string())], "Modell-Muster"),
+    ] {
+        let r = post(form).await;
+        assert_eq!(r.status(), 400, "{needle}");
+        let t = r.text().await.unwrap();
+        assert!(t.contains(needle), "Meldung „{needle}“ fehlt");
+    }
+    assert_eq!(count(), 1, "nach Fehlern nichts angelegt");
     // Nicht-Admin: kein Zugriff
-    let (tuid, _traw) = user("tgt", "user", None);
-    let _ = tuid;
+    let (_tuid, _traw) = user("tgt", "user", None);
     let c2 = app.new_client(false);
     c2.post(app.url("/login")).form(&[("email", email("tgt")), ("password", common::PW.to_string())]).send().await.unwrap();
-    let r = c2.get(app.url("/admin/settings")).send().await.unwrap();
-    assert!(r.status() == 403 || r.status() == 404 || r.status() == 302 || r.status() == 303);
+    let r = c2.get(app.url("/admin/endpoints")).send().await.unwrap();
+    assert!(r.status() == 403 || r.status() == 404 || r.url().path() != "/admin/endpoints", "{}", r.status());
     clear_hosts();
 }
 

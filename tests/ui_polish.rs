@@ -136,8 +136,9 @@ async fn settings_single_endpoint_hint_and_shell_chrome() {
     let c = client_for(&app, "ui-admin@example.org").await;
 
     let h = text(&c, &app, "/admin/settings").await;
-    assert!(h.contains("Einzel-Endpoint"), "Single-Endpoint-Hinweis fehlt");
-    assert!(h.contains("optional"), "Hinweis zur Optionalität fehlt");
+    // Ohne eigene Endpoints: Hinweis auf die eine Standard-Adresse, Link zur Verwaltung
+    assert!(h.contains("id=\"endpoints\"") && h.contains("Standard-Adresse"), "Endpoint-Hinweis fehlt");
+    assert!(h.contains("href=\"/admin/endpoints\""), "Link zu den Endpoints fehlt");
 
     // Shell: i18n.js, Sprachumschalter, Command Palette
     let h = text(&c, &app, "/").await;

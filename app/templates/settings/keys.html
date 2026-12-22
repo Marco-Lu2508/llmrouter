@@ -1,4 +1,5 @@
 {% extends "settings/_layout.html" %}
+{% from "_macros.html" import endpoint_table, endpoint_rules %}
 {% block stitle %}{{ tr('API-Keys', 'API Keys') }}{% endblock %}
 {% macro keyform(k=None, kmods=[]) %}
   <label>{{ tr('Name', 'Name') }}</label><input name="name" placeholder="{{ tr('z. B. Cursor, Laptop, LibreChat', 'e.g. Cursor, Laptop, LibreChat') }}" maxlength="60" value="{{ k.name if k else '' }}" {{ 'autofocus' if not k }}>
@@ -101,5 +102,10 @@
   <tr><td><b>Claude Code</b></td><td><code>ANTHROPIC_BASE_URL={{ base_url }} ANTHROPIC_AUTH_TOKEN=&lt;key&gt; claude</code></td></tr>
   <tr><td><b>{{ tr('Batch (bis 50 % billiger)', 'Batch (up to 50% cheaper)') }}</b></td><td>{% if is_en %}OpenAI SDK: base URL as above, then <code>client.batches</code> · Anthropic SDK: <code>client.messages.batches</code> – <a class="link" href="/settings/batches">Guide</a>{% else %}OpenAI-SDK: Base-URL wie oben, dann <code>client.batches</code> · Anthropic-SDK: <code>client.messages.batches</code> – <a class="link" href="/settings/batches">Anleitung</a>{% endif %}</td></tr>
 </tbody></table></div>
+{% if endpoints %}
+<h3 style="margin-top:22px">{{ tr('Weitere Endpoints', 'More endpoints') }}</h3>
+<p class="small mut" style="margin:4px 0 10px">{{ tr('Gleiche Keys, andere Adresse mit festen Regeln.', 'Same keys, a different address with fixed rules.') }}</p>
+{{ endpoint_table(endpoints) }}
+{% endif %}
 <p class="small mut"><a class="link" href="/docs">{{ tr('Ausführliche Doku →', 'Detailed docs →') }}</a></p>
 {% endblock %}

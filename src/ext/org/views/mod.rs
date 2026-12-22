@@ -111,7 +111,7 @@ pub async fn overview(req: ReqInfo) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
-    if !crate::ext::org::org_mode_enabled() {
+    if !crate::ext::org::departments_on() {
         return helpers::not_found(&req, &u, &s);
     }
     let sc = scope(&u);

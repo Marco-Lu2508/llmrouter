@@ -475,42 +475,10 @@ pub fn host_only(h: &str) -> String {
     h.split(':').next().unwrap_or("").trim().to_string()
 }
 
-/// Geo-Hosts aus der Einstellung `geo_hosts` (Zeilen `hostname = geo`); ungültige Zeilen werden übersprungen.
-pub fn geo_hosts() -> Vec<(String, &'static str)> {
-    let raw = crate::db::get_setting("geo_hosts");
-    let mut out: Vec<(String, &'static str)> = Vec::new();
-    for line in raw.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((h, g)) = line.split_once('=') else {
-            tracing::warn!("geo_hosts: Zeile ohne '=' übersprungen: {line:?}");
-            continue;
-        };
-        let host = host_only(h);
-        let Some(geo) = norm(g.trim()) else {
-            tracing::warn!("geo_hosts: unbekannte Geo {:?} für Host {host:?} – Zeile übersprungen", g.trim());
-            continue;
-        };
-        if host.is_empty() || host.len() > 253 || !valid_hostname(&host) {
-            tracing::warn!("geo_hosts: ungültiger Hostname {host:?} – Zeile übersprungen");
-            continue;
-        }
-        if !out.iter().any(|(x, _)| x == &host) {
-            out.push((host, geo));
-        }
-    }
-    out
-}
-
-/// Pflicht-Geo eines Hosts (Hostname ohne Port, klein) bzw. None, wenn der Host nicht eingetragen ist.
+/// Pflicht-Geo eines Hosts der Host-Kette: eigener Endpoint (synthetischer Host `<slug>.ep.invalid` oder eigener
+/// Hostname) mit Datenresidenz; sonst None.
 pub fn host_required_geo(host: &str) -> Option<&'static str> {
-    let h = host_only(host);
-    if h.is_empty() {
-        return None;
-    }
-    geo_hosts().into_iter().find(|(x, _)| x == &h).map(|(_, g)| g).filter(|g| *g != "global")
+    crate::core::endpoints::by_host(host).and_then(|e| e.required_geo())
 }
 
 /// Hostname validieren: `a–z 0–9 - .`, Labels nicht mit `-` beginnend/endlich, keine `..`.
@@ -521,37 +489,6 @@ pub fn valid_hostname(h: &str) -> bool {
     }
     h.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
         && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-}
-
-/// Zeilen `hostname = geo` parsen + validieren (Admin-Formular `geo_hosts`). Fehler = Meldung für den Nutzer.
-pub fn parse_geo_hosts(raw: &str) -> Result<String, String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for (i, line) in raw.lines().enumerate() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        if out.len() >= 50 {
-            return Err("Höchstens 50 Geo-Hosts".into());
-        }
-        let Some((h, g)) = t.split_once('=') else {
-            return Err(format!("Zeile {}: erwartet „hostname = geo“ (z. B. eu.example.org = eu)", i + 1));
-        };
-        let host = host_only(h);
-        if !valid_hostname(&host) {
-            return Err(format!("Zeile {}: ungültiger Hostname „{}“", i + 1, h.trim()));
-        }
-        if seen.contains(&host) {
-            return Err(format!("Zeile {}: Host „{host}“ doppelt", i + 1));
-        }
-        seen.push(host.clone());
-        let Some(geo) = norm(g.trim()) else {
-            return Err(format!("Zeile {}: unbekannte Geo „{}“ (erlaubt: {})", i + 1, g.trim(), GEOS.join(", ")));
-        };
-        out.push(format!("{host} = {geo}"));
-    }
-    Ok(out.join("\n"))
 }
 
 /// Key darf für `user` angelegt werden? (Admin immer; sonst Setting + Abteilungserbe + globale/Abteilungs-Maxima.)

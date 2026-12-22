@@ -133,8 +133,9 @@ pub fn redeem(user_id: i64, raw_code: &str) -> Result<RedeemOutcome, rusqlite::E
     })
 }
 
+/// Einlösecodes aus (Einstellung `codes_enabled`) oder Kostenstellen-Abrechnung.
 fn redeem_disabled() -> bool {
-    crate::ext::org::org_mode_enabled() || crate::core::billing_mode() == "internal"
+    !crate::core::features::codes_enabled()
 }
 
 /// POST /settings/credits/redeem – Nutzer löst einen Code ein (mit Drossel gegen Brute-Force).
@@ -145,7 +146,7 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
     };
     if redeem_disabled() {
-        return go("/settings/credits", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert – Budgets laufen über Abteilungen."));
+        return go("/settings/credits", None, Some("Einlösecodes sind ausgeschaltet."));
     }
     let uid = u.i64("id");
     let ip = client_ip(&req);
@@ -212,7 +213,7 @@ pub async fn codes_create(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
     };
     if redeem_disabled() {
-        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind ausgeschaltet (Admin → Einstellungen → Abrechnung)."));
     }
     let count_raw = f.s("count").trim().to_string();
     let count: i64 = if count_raw.is_empty() { 1 } else { count_raw.parse().unwrap_or(-1) };
@@ -278,7 +279,7 @@ pub async fn code_toggle(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Resp
         Err(e) => return e,
     };
     if redeem_disabled() {
-        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind ausgeschaltet (Admin → Einstellungen → Abrechnung)."));
     }
     let n = db::ex_count("UPDATE redemption_codes SET active=1-active WHERE id=?", &[&id]);
     if n == 0 {
@@ -296,7 +297,7 @@ pub async fn code_delete(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Resp
         Err(e) => return e,
     };
     if redeem_disabled() {
-        return ui::go("/admin/payments", None, Some("Einlösecodes sind im Organisations-/Kostenstellen-Modus deaktiviert."));
+        return ui::go("/admin/payments", None, Some("Einlösecodes sind ausgeschaltet (Admin → Einstellungen → Abrechnung)."));
     }
     let n = db::ex_count("DELETE FROM redemption_codes WHERE id=?", &[&id]);
     if n == 0 {

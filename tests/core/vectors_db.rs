@@ -296,8 +296,8 @@ fn record_usage_rows_match_python() {
             }
         }
         // nach dem Python-Stand dazugekommen: department_id (Kostenstelle), required_geo (Datenresidenz),
-        // blocked_models (Modell-Sperren)
-        const RUST_ONLY: &[&str] = &["id", "department_id", "required_geo", "blocked_models", "fee_cost", "cost_fees", "web_search_calls", "container_sessions", "image_calls", "advisor_calls", "compaction_calls", "image_out_tokens", "file_search_calls"];
+        // blocked_models (Modell-Sperren), endpoint (eigener Endpoint des Requests)
+        const RUST_ONLY: &[&str] = &["id", "endpoint", "department_id", "required_geo", "blocked_models", "fee_cost", "cost_fees", "web_search_calls", "container_sessions", "image_calls", "advisor_calls", "compaction_calls", "image_out_tokens", "file_search_calls"];
         for k in row.keys().filter(|k| !RUST_ONLY.contains(&k.as_str()) && !want.contains_key(*k)) {
             fails.push(format!("{name}: Spalte {k} nur in Rust"));
         }

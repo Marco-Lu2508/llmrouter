@@ -23,7 +23,7 @@ pub async fn user_page(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
-    if !crate::ext::org::org_mode_enabled() {
+    if !crate::ext::org::departments_on() {
         return helpers::not_found(&req, &u, &s);
     }
     let sc = scope(&u);

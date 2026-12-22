@@ -309,24 +309,3 @@ pub async fn role_delete(req: ReqInfo, body: Bytes) -> Response {
     db::audit("org_role_delete", json!({"user": uid, "dept": did, "role": role}), Some(u.i64("id")));
     ok("Abteilungsrolle entfernt")
 }
-
-/// POST /admin/org/settings – Einzelauswertung (`org_user_detail`) an/aus.
-pub async fn settings_save(req: ReqInfo, body: Bytes) -> Response {
-    let f = crate::ui::req::parse_urlencoded(&body);
-    let u = match guard(&req, &f) {
-        Ok(x) => x,
-        Err(e) => return e,
-    };
-    let on = fget(&f, "org_user_detail").is_some_and(|v| !v.is_empty());
-    let min = match fget(&f, "org_min_group").map(str::trim) {
-        None | Some("") => 3,
-        Some(v) => match v.parse::<i64>() {
-            Ok(n) if (0..=1000).contains(&n) => n,
-            _ => return err("Mindestgröße: ganze Zahl von 0 bis 1000"),
-        },
-    };
-    db::set_setting("org_user_detail", if on { "1" } else { "0" });
-    db::set_setting("org_min_group", &min.to_string());
-    db::audit("org_settings", json!({"org_user_detail": on, "org_min_group": min}), Some(u.i64("id")));
-    ok("Einstellungen gespeichert")
-}

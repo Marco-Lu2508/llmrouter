@@ -165,6 +165,12 @@ pub fn prepare_usage_row(kw: &mut Row) {
     {
         kw.insert("department_id".into(), Value::from(d));
     }
+    // Eigener Endpoint des Requests (Streams setzen ihn schon beim Anlegen des Log-Eintrags)
+    if !kw.contains_key("endpoint")
+        && let Some(e) = crate::core::endpoints::current()
+    {
+        kw.insert("endpoint".into(), Value::from(e.slug.clone()));
+    }
 }
 
 fn to_sql(v: &Value) -> rusqlite::types::Value {

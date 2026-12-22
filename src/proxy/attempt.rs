@@ -219,6 +219,10 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             ("app_url", app_url.clone().map(Value::from).unwrap_or(Value::Null)),
             ("prompt_est", body.get("_lr_pt").cloned().unwrap_or(Value::Null)),
         ]);
+        // Endpoint jetzt festhalten: Stream-Buchungen laufen später außerhalb des Request-Kontexts
+        if let Some(e) = crate::core::endpoints::current() {
+            log.insert("endpoint".into(), json!(e.slug));
+        }
         log.extend(route_log(Some(dec), route, iu, if iu > 0 { Some(&routes[iu - 1].0) } else { None }, last_err.0));
         // Tatsächlich dienende Geo läuft über den Header `x-llmrouter-geo` (nicht als usage-Spalte).
         log.extend(conv_log(ck, cctx, route));

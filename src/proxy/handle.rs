@@ -238,6 +238,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             } else {
                 core::geo::satisfies_all(&eff_duties, hit_geo.as_deref(), hit_also.as_deref())
             };
+            // Eigener Endpoint mit Anbieter-Regeln (nur/ohne/ZDR): ein gecachter Treffer kann nicht belegen,
+            // welcher Anbieter ihn erzeugt hat → kein Treffer (fail-closed), normaler Weg mit Filter.
+            let geo_ok = geo_ok && core::endpoints::current().is_none_or(|e| !e.restricts_providers());
             if geo_ok {
             // R4-3: Cache-Treffer darf keine Freigabe umgehen – Modell + Tier vor dem Ausspielen prüfen.
             // (Key-ID im Hash würde den Cache pro Key zerschneiden; die Prüfung hier ist der kleinere Umbau

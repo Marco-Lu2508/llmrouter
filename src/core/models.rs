@@ -352,6 +352,12 @@ impl Deny {
 /// gibt es Freigabelisten (Nutzer, Abteilung, Ober-Abteilungen), muss das Modell JEDE nicht-leere
 /// Liste erfüllen (Schnittmenge). Öffentlich (user=None) → immer erlaubt.
 pub fn model_rule(user: Option<&Row>, slug: &str) -> Result<(), Deny> {
+    // Eigener Endpoint: Modell-Freigabe gilt für jeden Request über ihn (auch ohne Nutzer-Regeln).
+    if let Some(ep) = crate::core::endpoints::current()
+        && let Some(message) = ep.model_denied(slug)
+    {
+        return Err(Deny { message });
+    }
     let Some(u) = user else { return Ok(()) };
     let rules = user_rules(Some(u)).ok_or_else(|| Deny::not_allowed(slug, None))?;
     let s = clean_slug(Some(slug)).unwrap_or_default();
@@ -378,7 +384,13 @@ pub fn model_rule(user: Option<&Row>, slug: &str) -> Result<(), Deny> {
 /// Filter für Listen: true = Modell für den Nutzer sichtbar/erlaubt.
 pub fn permitted_filter(user: Option<&Row>) -> impl Fn(&str) -> bool + use<> {
     let rules = user_rules(user);
+    let ep = crate::core::endpoints::current();
     move |slug: &str| {
+        if let Some(e) = &ep
+            && !e.allows_model(slug)
+        {
+            return false;
+        }
         let Some(r) = &rules else { return true };
         let s = clean_slug(Some(slug));
         let s = s.as_deref().unwrap_or(slug);

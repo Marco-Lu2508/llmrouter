@@ -48,6 +48,9 @@ pub async fn test_admin_teams_page_and_delete(env: &Env) {
 pub async fn test_pages_csp_links_and_docs(env: &Env) {
     let c = &env.c;
     login(c, "teamsite@t.org").await;
+    // Module Teams + Anmeldung & SSO einschalten (ohne Einträge wären ihre Seiten aus)
+    llmrouter::db::set_setting("mod_teams", "1");
+    llmrouter::db::set_setting("mod_sso", "1");
     let tid = t_get("tid");
     for p in ["/settings/teams".to_string(), format!("/settings/teams/{tid}"), format!("/settings/teams/{tid}?m=prev"),
               "/admin/teams".into(), "/admin/idp".into()] {
@@ -63,12 +66,16 @@ pub async fn test_pages_csp_links_and_docs(env: &Env) {
     if keys.status == 200 {
         assert!(keys.text.contains("href=\"/settings/teams\""));
     }
-    llmrouter::db::set_setting("org_mode", "1");
     let adm = c.get("/admin").await;
     if adm.status == 200 {
         assert!(adm.text.contains("href=\"/admin/teams\"") && adm.text.contains("href=\"/admin/idp\""));
     }
-    llmrouter::db::set_setting("org_mode", "");
+    llmrouter::db::set_setting("mod_sso", "0");
+    let adm = c.get("/admin").await;
+    if adm.status == 200 {
+        assert!(!adm.text.contains("href=\"/admin/idp\""), "SSO-Modul aus: kein Menüpunkt");
+    }
+    llmrouter::db::set_setting("mod_teams", "1");
 }
 
 pub async fn test_docs_section(env: &Env) {

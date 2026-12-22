@@ -6,7 +6,7 @@
   <div class="na-subtabs" role="tablist">
     <a class="na-tab on" href="/admin?range={{ range }}">{{ tr('Übersicht', 'Overview') }}</a>
     <a class="na-tab" href="/admin/logs">{{ tr('Request-Logs', 'Usage Logs') }}</a>
-    {% if org_mode %}<a class="na-tab" href="/org">{{ tr('Abteilungen', 'Departments') }}</a>{% endif %}
+    {% if mods.departments %}<a class="na-tab" href="/org">{{ tr('Abteilungen', 'Departments') }}</a>{% endif %}
   </div>
   <nav class="seg seg-range" aria-label="{{ tr('Zeitraum', 'Time range') }}">
     <a href="/admin?range=24h" class="{{ 'on' if range == '24h' }}">24h</a><a href="/admin?range=7d" class="{{ 'on' if range == '7d' }}">7d</a><a href="/admin?range=30d" class="{{ 'on' if range == '30d' }}">30d</a>
@@ -119,7 +119,7 @@
 <div class="grid {{ 'g2' if not personal_billing else 'g4' }}" style="margin-top:14px">
   {% if not personal_billing %}
   <div class="card pad na-card"><div class="row between"><b>{{ tr('Kosten nach Abteilung', 'Spend by department') }}</b><a class="link small" href="/org">{{ tr('alle', 'all') }} {{ icon('chevr','s14') }}</a></div>
-    <p class="xs mut" style="margin:4px 0 8px">{{ tr('Organisationsmodus aktiv: nur Abteilungs- und Gesamtkosten (keine Einzelpersonen).', 'Organization mode active: per-department and total spend only (no individual user costs).') }}</p>
+    <p class="xs mut" style="margin:4px 0 8px">{{ tr('Kosten-Datenschutz ist an: nur Abteilungs- und Gesamtkosten, keine Einzelpersonen.', 'Cost privacy is on: per-department and total spend only, no individuals.') }}</p>
     <table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
     {% for r in dept_costs %}<tr><td>{% if r.id %}<a class="link" href="/org/d/{{ r.id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.cc %}<div class="xs mut mono">{{ r.cc }}</div>{% endif %}</td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
   {% else %}

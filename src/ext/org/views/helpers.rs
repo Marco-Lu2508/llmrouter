@@ -48,8 +48,8 @@ pub fn min_group(scope: &Scope) -> i64 {
     if detail_allowed(scope) {
         return 0;
     }
-    // Im strikten Organisationsmodus (org_mode=1) dürfen Admins/Abteilungsleiter ihre Abteilungs-Summen sehen,
-    // es sei denn `org_min_group` wurde explizit auf >= 2 gesetzt.
+    // Mit Kosten-Datenschutz (`privacy_hide_user_costs`) dürfen Admins/Abteilungsleitungen ihre Abteilungs-Summen
+    // sehen, es sei denn `org_min_group` wurde explizit auf >= 2 gesetzt.
     let raw = db::get_setting("org_min_group");
     let v = if raw.trim().is_empty() && crate::ext::org::strict_cost_privacy() {
         0
@@ -67,8 +67,8 @@ pub fn members_in(sub: &[i64]) -> i64 {
 }
 
 /// Darf dieser Bereich Einzelpersonen-Kosten sehen?
-/// Im expliziten Organisationsmodus (`org_mode=1`) NIEMALS — weder Abteilungsleiter noch Finanzen noch Admins
-/// (jeder sieht nur seine eigenen Kosten; Abteilungsleiter sehen ihre Abteilung; Admins sehen alle Abteilungen + Gesamt).
+/// Mit Kosten-Datenschutz (`privacy_hide_user_costs`) NIEMALS — weder Abteilungsleitung noch Finanzen noch Admins
+/// (jeder sieht nur seine eigenen Kosten; Abteilungsleitungen ihre Abteilung; Admins alle Abteilungen + Gesamt).
 pub fn detail_allowed(scope: &Scope) -> bool {
     if crate::ext::org::strict_cost_privacy() {
         return false;

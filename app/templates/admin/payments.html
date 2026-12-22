@@ -3,8 +3,8 @@
 {% block admincontent %}
 {% if not personal_billing %}
 <div class="flash ok" role="status" style="margin-bottom:16px">
-  {{ tr('Organisations- / Kostenstellen-Modus aktiv: Private Nutzerrechnungen, Zahlungssperren und Einlösecodes sind deaktiviert. Abteilungsbudgets, Kostenstellen und aggregierte Kosten stehen unter', 'Organization / cost-center mode active: Personal user invoices, payment locks, and voucher codes are disabled. Manage department budgets and cost centers under') }}
-  <a class="link" href="/org"><b>{{ tr('Organisation', 'Organization') }}</b></a>.
+  {{ tr('Abrechnung über Kostenstellen: Private Rechnungen, Zahlungssperren und Einlösecodes gibt es dabei nicht.', 'Cost-center billing: there are no personal invoices, payment locks or redemption codes.') }}
+  {% if mods.departments %}{{ tr('Budgets und Kostenstellen stehen unter', 'Budgets and cost centers live under') }} <a class="link" href="/org"><b>{{ tr('Organisation', 'Organization') }}</b></a>.{% else %}<a class="link" href="/admin/settings#billing">{{ tr('Abrechnung ändern', 'Change billing') }}</a>{% endif %}
 </div>
 {% else %}
 {% if post %}
@@ -53,6 +53,7 @@
 {% for p in log %}<tr><td>{{ p.created_at|ts }}</td><td>{{ p.name or p.email }}</td><td>{{ p.month|month }}</td><td class="num">{{ p.amount|fee }}</td><td>{{ p.note or '' }}</td></tr>{% else %}<tr><td colspan="5" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
 
 <h2 style="margin-top:28px">{{ tr('Einlöse-Codes', 'Redemption codes') }}</h2>
+{% if codes_on %}
 {% if new_codes %}
 <div class="keybox" role="status" style="margin-bottom:12px">
   <b>{{ tr('Neue Codes – nur jetzt sichtbar, bitte sofort kopieren!', 'New codes – visible only now, please copy them immediately!') }}</b>
@@ -78,6 +79,9 @@
 <form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="{% if is_en %}Delete code {{ c.prefix }}-…?{% else %}Code {{ c.prefix }}-… löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
 {% else %}<tr><td colspan="8" class="mut">{{ tr('Noch keine Codes.', 'No codes yet.') }}</td></tr>{% endfor %}</tbody></table></div>
 <p class="small mut" style="margin-top:8px">{{ tr('Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.', 'Codes are only shown once when generated – only the hash and prefix are stored.') }}</p>
+{% else %}
+<p class="mut">{{ tr('Einlösecodes sind ausgeschaltet.', 'Redemption codes are turned off.') }} <a class="link" href="/admin/settings#billing">{{ tr('Einschalten', 'Turn on') }}</a></p>
+{% endif %}
 {% endif %}
 
 <h2 style="margin-top:28px">{{ tr('Anbieter-Abgleich', 'Upstream Billing Reconciliation') }}</h2>

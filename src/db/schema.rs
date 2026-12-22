@@ -138,6 +138,13 @@ CREATE TABLE IF NOT EXISTS batch_items(
   updated_at REAL, usage_id INTEGER, claimed_at REAL);
 CREATE INDEX IF NOT EXISTS idx_bitems_batch ON batch_items(batch_id, status);
 CREATE INDEX IF NOT EXISTS idx_usage_key_ts ON usage(key_id, ts);
+CREATE TABLE IF NOT EXISTS endpoints(       -- eigene API-Adressen mit festen Regeln (core::endpoints)
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '', geo TEXT NOT NULL DEFAULT '', models_allow TEXT NOT NULL DEFAULT '[]',
+  models_block TEXT NOT NULL DEFAULT '[]', providers_only TEXT NOT NULL DEFAULT '[]', providers_ignore TEXT NOT NULL DEFAULT '[]',
+  sort TEXT NOT NULL DEFAULT '', zdr INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, public INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0, created_at REAL, updated_at REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_host ON endpoints(host) WHERE host != '';
 CREATE TABLE IF NOT EXISTS sticky(          -- Cache-Treue: Gespräch → Route mit warmem Prompt-Cache (überlebt Neustarts)
   ck TEXT PRIMARY KEY,
   route_id INTEGER NOT NULL,
@@ -384,6 +391,8 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("providers", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("api_keys", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
+    // Eigene Endpoints: über welchen Endpoint (Slug) ein Request kam – NULL = Standard-Adresse.
+    ("usage", "endpoint", "TEXT"),
 ];
 
 /// Anbieter (ent-conv): OpenAI-Conversations/Batches + Anthropic-Files.
@@ -403,4 +412,10 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("vat_pct", "19"),
     ("default_required_geo", ""),
     ("default_lang", "de"),
+    // Einzeln schaltbare Funktionen (früher alle zusammen im Organisationsmodus), siehe core::features
+    ("mod_teams", "1"), // Teams war für Nutzer schon immer sichtbar
+    ("mod_departments", "0"),
+    ("mod_sso", "0"),
+    ("codes_enabled", "1"),
+    ("privacy_hide_user_costs", "0"),
 ];
