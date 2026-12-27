@@ -554,10 +554,7 @@ async fn finish(cl_tx: &ClTx, up_tx: &mut UpTx, up_rx: &mut UpRx, reason: &'stat
         // Mindestens: geoeffnete Dauer (s) als Prompt-Sekunden +1 s je Antwort; sonst
         // Reservierungs-Schaetzung aus der Sitzungsdauer. Nie still 0 $ schreiben.
         for rid in &open_ids {
-            let opened_at = {
-                let Ok(i) = sh.inner.lock() else { continue };
-                i.open.get(rid).copied()
-            };
+            let opened_at = sh.inner.lock().unwrap_or_else(|e| e.into_inner()).open.get(rid).copied();
             let secs = opened_at.map(|t| t.elapsed().as_secs_f64()).unwrap_or(1.0).max(1.0);
             let usage_est = json!({"input_tokens": (secs * 50.0) as i64 + 100, "output_tokens": 50});
             let c = cost_of(&usage_est, &sh.prices, sh.fee);

@@ -125,7 +125,8 @@ pub async fn transcriptions_body(st: &AppState, rq: &Rq, (key, user): Auth, body
     }
     let mut secs = audio_seconds(&raw, Some(&fmt));
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let (model, routes) = match model_routes_host(&key, &user, bget(&body, "model"), "transcription", Some(&host)) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let (model, routes) = match model_routes_host_wish(&key, &user, bget(&body, "model"), "transcription", Some(&host), wish.as_deref()) {
         Ok(m) => m,
         Err(e) => return e,
     };

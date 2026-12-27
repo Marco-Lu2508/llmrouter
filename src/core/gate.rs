@@ -48,6 +48,9 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
         }
         return Ok(());
     }
+    if key.bool("admin_disabled") {
+        return Err(deny(403, "Key wurde von einem Admin gesperrt".into(), "key_disabled"));
+    }
     let (ok, st, why) = key_state(key, model, track_rpm);
     if !ok {
         let kind = if st == 401 {

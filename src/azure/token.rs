@@ -82,7 +82,20 @@ async fn token_inner(c: &Creds, scope: &str, map: UrlMap<'_>, force: bool) -> Re
         urlenc(client_secret),
         urlenc(scope)
     );
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let client = {
+        static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        if let Some(cl) = CLIENT.get() {
+            cl.clone()
+        } else {
+            let cl = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| e.to_string())?;
+            let _ = CLIENT.set(cl.clone());
+            cl
+        }
+    };
     let r = client
         .post(map(&token_url(tenant_id)))
         .header("content-type", "application/x-www-form-urlencoded")

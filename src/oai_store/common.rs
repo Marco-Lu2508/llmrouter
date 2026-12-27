@@ -54,10 +54,14 @@ pub fn is_oai_direct(r: &Route) -> bool {
 }
 
 /// Alle nativen OpenAI-Routen des Nutzers (über beliebige Modelle), nach
-/// Datenresidenz-Pflicht gefiltert. Leere Liste = kein Zugang.
+/// Datenresidenz-Pflicht (`duties`, inkl. `geo_also` und optional `X-LR-Geo`) gefiltert. Leere Liste = kein Zugang.
 pub fn oai_routes(user: &Row, key: &Row, host: &str) -> Vec<Route> {
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(user), Some(key), None, host);
-    if eff_conflict {
+    oai_routes_wish(user, key, host, None)
+}
+
+pub fn oai_routes_wish(user: &Row, key: &Row, host: &str, wish: Option<&str>) -> Vec<Route> {
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
+    if duties.conflict || duties.unknown {
         return Vec::new();
     }
     let mut all: Vec<Route> = Vec::new();
@@ -70,7 +74,7 @@ pub fn oai_routes(user: &Row, key: &Row, host: &str) -> Vec<Route> {
         }
     }
     let direct: Vec<Route> = all.into_iter().filter(is_oai_direct).collect();
-    let (filtered, _) = crate::proxy::prepare::geo_filter(direct, eff_geo, eff_conflict, None);
+    let (filtered, _) = crate::proxy::prepare::geo_filter_duties(direct, &duties, None);
     filtered
 }
 

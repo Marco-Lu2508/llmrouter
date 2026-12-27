@@ -90,11 +90,28 @@ fn key_models(key: &Row) -> Option<std::collections::HashSet<String>> {
 }
 
 async fn models_resp(rq: Rq, default: &'static [&'static str]) -> Response {
-    let (key, user) = match optional_key_user(&rq) {
+    let (key, mut user) = match optional_key_user(&rq) {
         Ok(Some((k, u))) => (Some(k), Some(u)),
         Ok(None) => (None, None),
         Err(e) => return e,
     };
+    if user.is_none() && db::get_setting("login_required") == "1" {
+        let info = crate::ui::ReqInfo {
+            headers: rq.headers.clone(),
+            method: axum::http::Method::GET,
+            path: rq.path.clone(),
+            raw_query: String::new(),
+            query: rq.query.clone(),
+            netloc: String::new(),
+            scheme: String::new(),
+            peer: None,
+        };
+        if let Some((u, _)) = crate::ui::current(&info) {
+            user = Some(u);
+        } else {
+            return err("openai", 401, "Anmeldung oder API-Key erforderlich", Some("invalid_api_key")).into_response();
+        }
+    }
     // P2-9: Key-Pflicht filtert die Liste (Cache-Schlüssel enthält die Key-ID).
     let mut body = models_bytes_key(&rq, user.as_ref(), key.as_ref(), default).await;
     // Key mit Modell-Freigabe: nur diese Modelle listen (Nutzer-Liste ist gecacht, Key-Filter danach)

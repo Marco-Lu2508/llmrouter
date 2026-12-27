@@ -61,16 +61,33 @@ pub fn model_info(m: &Row, rs: &[Row], kind: &str) -> Value {
            "supported_parameters": params, "endpoints": rs.iter().map(endpoint_info).collect::<Vec<_>>()})
 }
 
-/// Optionaler Key: kein Key → anonym; ungültig → 401 (P2-9: Key-Pflicht in der Discovery).
+/// Optionaler Key: kein Key → anonym (bei `login_required=1` nur mit Session, sonst 401); ungültig → 401.
 fn opt_key_user(req: &Request) -> Result<Option<(Row, Row)>, Response> {
-    let raw = raw_key(&rq_of(req));
-    if raw.is_empty() {
-        return Ok(None);
+    let rq = rq_of(req);
+    let raw = raw_key(&rq);
+    if !raw.is_empty() {
+        return match core::key::lookup_key(&raw) {
+            Some(ku) => Ok(Some(ku)),
+            None => Err(err(401, "Ungültiger API-Key")),
+        };
     }
-    match core::key::lookup_key(&raw) {
-        Some(ku) => Ok(Some(ku)),
-        None => Err(err(401, "Ungültiger API-Key")),
+    if crate::db::get_setting("login_required") == "1" {
+        let info = crate::ui::ReqInfo {
+            headers: rq.headers,
+            method: axum::http::Method::GET,
+            path: rq.path,
+            raw_query: String::new(),
+            query: rq.query,
+            netloc: String::new(),
+            scheme: String::new(),
+            peer: None,
+        };
+        if let Some((u, _)) = crate::ui::current(&info) {
+            return Ok(Some((Row::new(), u)));
+        }
+        return Err(err(401, "Anmeldung oder API-Key erforderlich"));
     }
+    Ok(None)
 }
 
 async fn list(req: Request, kind: &str) -> Response {

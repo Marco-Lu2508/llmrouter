@@ -78,13 +78,17 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     // Budget/Limit vorab (gesperrter Nutzer: Gate oben hat schon abgewiesen;
     // zusätzlich Reserve-Check über die Gebühr, damit ein knappes Limit nicht überrollt wird)
     let price = core::fees::oai_container_price(gb);
-    let _reserve = {
-        let inflight = core::limits::media_inflight_cost(user.i64("id"));
-        if let Some(w) = crate::oai_store::billing::budget_note(&user, &key, price + inflight) {
-            return err(402, &w);
+    let mut reject_msg: Option<String> = None;
+    let _reserve = core::limits::try_media_reserve(user.i64("id"), price, |media_in, chat_in| {
+        if let Some(w) = crate::oai_store::billing::budget_note(&user, &key, price + media_in + chat_in) {
+            reject_msg = Some(w);
+            return false;
         }
-        core::limits::media_reserve(user.i64("id"), price)
-    };
+        true
+    });
+    if let Some(w) = reject_msg {
+        return err(402, &w);
+    }
     let route = match pick_route(&user, &key, &host_of(&parts), "Containers") {
         Ok(r) => r,
         Err(w) => return err(400, &w),
@@ -255,7 +259,8 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
         Ok(b) => b,
         Err(_) => return err(413, "Request zu groß"),
     };
-    if ct_low.contains("application/json") {
+    let media_type = ct_low.split(';').next().unwrap_or("").trim();
+    if media_type == "application/json" {
         // Ownership-Prüfung + Datei-Brücke der JSON-Form {file_id}: eigene
         // Router-Datei einmalig hochladen (user_data), Upstream-ID senden.
         let mut send_raw = raw.clone();
@@ -276,17 +281,22 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
             }
         }
         rb = rb.header("content-type", &ct).body(send_raw);
-    } else if ct_low.starts_with("multipart/form-data") {
-        // Multipart auf file_id-Referenzen prüfen (ohne zusätzliche Crate-Abhängigkeit).
-        let raw_low = String::from_utf8_lossy(&raw).to_ascii_lowercase();
-        let has_file_id = raw_low.contains("content-disposition:")
-            && (raw_low.contains("name=\"file_id\"") || raw_low.contains("name='file_id'") || raw_low.contains("name=file_id"));
-        if has_file_id {
-            return err(400, "file_id per Multipart wird nicht unterstützt – bitte JSON {file_id} verwenden");
+    } else if media_type == "multipart/form-data" {
+        // Sauberes Multipart-Parsing über Axums Extractor (erfasst Leerzeichen & RFC-5987-Varianten).
+        use axum::extract::FromRequest;
+        let mp_req = Request::from_parts(parts, axum::body::Body::from(raw.clone()));
+        let mut mp = match axum::extract::Multipart::from_request(mp_req, &()).await {
+            Ok(m) => m,
+            Err(_) => return err(400, "Ungültiger multipart/form-data-Request"),
+        };
+        while let Ok(Some(field)) = mp.next_field().await {
+            if field.name().is_some_and(|n| n.trim().eq_ignore_ascii_case("file_id")) {
+                return err(400, "file_id per Multipart wird nicht unterstützt – bitte JSON {file_id} verwenden");
+            }
         }
         rb = rb.header("content-type", &ct).body(raw);
     } else {
-        rb = rb.header("content-type", &ct).body(raw);
+        return err(415, "Nur application/json und multipart/form-data werden unterstützt");
     }
     match rb.send().await {
         Ok(resp) => {

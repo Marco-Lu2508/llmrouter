@@ -191,7 +191,7 @@ async fn anonymous_views_and_login_wall() {
     assert!(loc(&r).starts_with("/login?next="), "{}", loc(&r));
     assert_eq!(anon.get(app.url("/api/live")).send().await.expect("GET").status(), 401);
     assert_eq!(anon.get(app.url("/login")).send().await.expect("GET").status(), 200);
-    assert_eq!(anon.get(app.url("/v1/models")).send().await.expect("GET").status(), 200, "API bleibt offen");
+    assert_eq!(anon.get(app.url("/v1/models")).send().await.expect("GET").status(), 401, "bei login_required=1 sind auch Katalog-Endpunkte geschützt");
     let me = app.new_client(false);
     let r = me.post(app.url("/login")).form(&[("email", "pt-wall@example.org"), ("password", PW)]).send().await.expect("login");
     assert_eq!(r.status(), 303);

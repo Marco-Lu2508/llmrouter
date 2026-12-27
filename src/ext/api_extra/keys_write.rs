@@ -224,6 +224,17 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         let Value::Bool(d) = d else {
             return err_typed(400, "disabled muss true oder false sein", None);
         };
+        if !*d && user.str("role") != "admin" {
+            if k.bool("admin_disabled") {
+                return err_typed(403, "Dieser Key wurde von einem Admin gesperrt", Some("forbidden"));
+            }
+            if k.bool("team_disabled") {
+                return err_typed(403, "Dieser Key wurde von einem Team-Admin gesperrt", Some("forbidden"));
+            }
+            if k.bool("org_disabled") {
+                return err_typed(403, "Dieser Key wurde von deiner Organisation gesperrt", Some("forbidden"));
+            }
+        }
         sets.push("active=?");
         args.push(Box::new(if *d { 0i64 } else { 1i64 }));
     }

@@ -241,18 +241,43 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     let mtl = user.opt_i64("monthly_token_limit").filter(|x| *x != 0);
     let mu = if mcl.is_some() || mtl.is_some() { Some(month_usage(uid, None)) } else { None };
     let cap = max_parallel();
+    let tid = key.map(|k| k.i64("team_id")).filter(|t| *t > 0);
+    let dept = if !is_admin { user.opt_i64("department_id").filter(|d| *d > 0) } else { None };
+    let team_lim = tid.and_then(crate::ext::teams::check::team_limits);
+    // Abteilungs-Limits und bisherige Monatsnutzung VOR dem Lock laden (kein SQL unter Mutex).
+    let dept_anc: Vec<i64> = dept.map(crate::ext::org::model::ancestors).unwrap_or_default();
+    type DeptLim = (i64, String, Option<f64>, Option<i64>, f64, i64);
+    let dept_lims: Vec<DeptLim> = if !dept_anc.is_empty() {
+        let month = crate::core::month_of(None);
+        dept_anc
+            .iter()
+            .filter_map(|&anc| {
+                let dr = crate::ext::org::model::get(anc)?;
+                let lc = dr.opt_f64("monthly_cost_limit").filter(|x| *x > 0.0);
+                let lt = dr.opt_i64("monthly_token_limit").filter(|x| *x > 0);
+                if lc.is_none() && lt.is_none() {
+                    return None;
+                }
+                let du = crate::ext::org::budget::subtree_usage(anc, &month);
+                Some((anc, dr.str("name").to_string(), lc, lt, du.cost, du.tokens))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut g = INFLIGHT.lock();
     let cur = g.get(&uid).cloned().unwrap_or_default();
     if !is_admin && cur.n >= cap {
         return (false, format!("Zu viele gleichzeitige Requests (max. {cap}, {SLOT_WAIT_S:.0} s gewartet)"), None);
     }
+    let media_in = media_inflight_cost(uid);
     // Schätzungs-Prüfung nur, wenn schon Requests laufen: der erste Request darf (wie bisher) starten, solange das
     // Limit noch nicht erreicht ist (`limit_state`) – die Schätzung nimmt sonst die volle Max-Ausgabe des Modells an
     // und sperrte kleine Limits komplett. Parallele Requests prüfen atomar unter demselben Lock (R5-1).
-    let concurrent = cur.n > 0;
+    let concurrent = cur.n > 0 || media_in > 0.0;
     if concurrent && let (Some(key), Some(ku)) = (key, ku.as_ref()) {
         if let Some(lc) = key.opt_f64("limit_cost").filter(|x| *x != 0.0)
-            && ku.f64("cost") + cur.cost + cost > lc {
+            && ku.f64("cost") + cur.cost + media_in + cost > lc {
                 return (false, "Key-Limit wäre mit laufenden Requests überschritten".into(), None);
             }
         if let Some(lt) = key.opt_i64("limit_tokens").filter(|x| *x != 0)
@@ -264,7 +289,7 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
         && concurrent
         && let Some(u) = mu.as_ref() {
             if let Some(c) = mcl
-                && u.f64("cost") + cur.cost + cost > c {
+                && u.f64("cost") + cur.cost + media_in + cost > c {
                     return (false, "Kosten-Limit wäre mit laufenden Requests überschritten".into(), None);
                 }
             if let Some(t) = mtl
@@ -272,13 +297,68 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
                     return (false, "Token-Limit wäre mit laufenden Requests überschritten".into(), None);
                 }
         }
+    // Atomare Team-Budget-Prüfung unter Lock (Lock-Reihenfolge: INFLIGHT -> TEAM_INFLIGHT -> DEPT_INFLIGHT).
+    if let (Some(tid), Some((tlc, tlt, t_used_c, t_used_t))) = (tid, team_lim) {
+        let mut tg = TEAM_INFLIGHT.lock();
+        let (tin_c, tin_t) = tg.get(&tid).copied().unwrap_or((0.0, 0));
+        if (tin_c > 0.0 || tin_t > 0) && !is_admin {
+            if let Some(lc) = tlc
+                && t_used_c + tin_c + cost > lc
+            {
+                return (false, format!("Team-Budget wäre mit laufenden Requests überschritten ({:.2} / {:.2} $)", t_used_c + tin_c, lc), None);
+            }
+            if let Some(lt) = tlt
+                && t_used_t + tin_t + toks > lt
+            {
+                return (false, "Team-Token-Budget wäre mit laufenden Requests überschritten".into(), None);
+            }
+        }
+        let te = tg.entry(tid).or_insert((0.0, 0));
+        te.0 += cost.max(0.0);
+        te.1 += toks.max(0);
+    }
+    // Atomare Abteilungsbudget-Prüfung & Reservierung (Vorfahren-Kette, ohne SQL unter Lock).
+    if !dept_anc.is_empty() {
+        let mut dg = DEPT_INFLIGHT.lock();
+        for (anc, dname, lc, lt, d_used_c, d_used_t) in &dept_lims {
+            let (din_c, din_t) = dg.get(anc).copied().unwrap_or((0.0, 0));
+            if din_c > 0.0 || din_t > 0 {
+                if let Some(lc) = lc
+                    && d_used_c + din_c + cost > *lc
+                {
+                    drop(dg);
+                    if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
+                        team_release(tid, cost, toks);
+                    }
+                    return (false, format!("Budget der Abteilung „{dname}“ wäre mit laufenden Requests überschritten ({:.2} / {:.2} $)", d_used_c + din_c, lc), None);
+                }
+                if let Some(lt) = lt
+                    && d_used_t + din_t + toks > *lt
+                {
+                    drop(dg);
+                    if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
+                        team_release(tid, cost, toks);
+                    }
+                    return (false, format!("Token-Budget der Abteilung „{dname}“ wäre mit laufenden Requests überschritten"), None);
+                }
+            }
+        }
+        for anc in &dept_anc {
+            let de = dg.entry(*anc).or_insert((0.0, 0));
+            de.0 += cost.max(0.0);
+            de.1 += toks.max(0);
+        }
+    }
     let e = g.entry(uid).or_default();
     e.n += 1;
     e.cost += cost;
     e.tok += toks;
     drop(g);
-    if let Some(tid) = key.map(|k| k.i64("team_id")).filter(|t| *t > 0) {
-        team_reserve_for_ticket(uid, cost, toks, tid);
+    if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
+        TEAM_TICKETS.lock().entry((uid, cost.to_bits(), toks)).or_default().push_back(tid);
+    }
+    if !dept_anc.is_empty() {
+        DEPT_TICKETS.lock().entry((uid, cost.to_bits(), toks)).or_default().push_back(dept_anc);
     }
     (true, String::new(), Some((uid, cost, toks)))
 }
@@ -311,6 +391,28 @@ static MEDIA_INFLIGHT: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mut
 /// Laufende Medien-Kosten eines Nutzers (geschätzt).
 pub fn media_inflight_cost(uid: i64) -> f64 {
     MEDIA_INFLIGHT.lock().get(&uid).copied().unwrap_or(0.0)
+}
+
+/// Laufende Chat-Kosten eines Nutzers (geschätzt, ohne Lock auf `MEDIA_INFLIGHT`).
+pub fn inflight_cost_of(uid: i64) -> f64 {
+    INFLIGHT.lock().get(&uid).map(|c| c.cost).unwrap_or(0.0)
+}
+
+/// Atomares Check-and-Reserve für Medien & Container unter einem einzigen `MEDIA_INFLIGHT`-Lock.
+/// `check` erhält `(media_inflight, chat_inflight)` und liefert `true`, wenn reserviert werden darf.
+pub fn try_media_reserve<F>(uid: i64, est_cost: f64, check: F) -> Option<MediaGuard>
+where
+    F: FnOnce(f64, f64) -> bool,
+{
+    let chat_in = inflight_cost_of(uid);
+    let mut g = MEDIA_INFLIGHT.lock();
+    let media_in = g.get(&uid).copied().unwrap_or(0.0);
+    if !check(media_in, chat_in) {
+        return None;
+    }
+    let add = est_cost.max(0.0);
+    *g.entry(uid).or_insert(0.0) += add;
+    Some(MediaGuard(uid, add))
 }
 
 /// Medien-Reservierung eintragen (nach erfolgreicher Limit-Prüfung in `media_api::bill::reserve`).
@@ -346,6 +448,27 @@ impl Drop for MediaGuard {
 static TEAM_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 type TeamTicketMap = HashMap<(i64, u64, i64), std::collections::VecDeque<i64>>;
 static TEAM_TICKETS: LazyLock<Mutex<TeamTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Laufende Abteilungs-Reservierungen (geschätzte Kosten + Tokens) je Abteilungs-ID.
+static DEPT_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type DeptTicketMap = HashMap<(i64, u64, i64), std::collections::VecDeque<Vec<i64>>>;
+static DEPT_TICKETS: LazyLock<Mutex<DeptTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn dept_inflight(did: i64) -> (f64, i64) {
+    DEPT_INFLIGHT.lock().get(&did).copied().unwrap_or((0.0, 0))
+}
+
+fn dept_release(ancs: &[i64], est_cost: f64, est_tok: i64) {
+    let mut g = DEPT_INFLIGHT.lock();
+    for did in ancs {
+        if let Some(e) = g.get_mut(did) {
+            e.0 = (e.0 - est_cost.max(0.0)).max(0.0);
+            e.1 = (e.1 - est_tok.max(0)).max(0);
+            if e.0 <= 0.0 && e.1 <= 0 {
+                g.remove(did);
+            }
+        }
+    }
+}
 
 pub fn team_inflight(tid: i64) -> (f64, i64) {
     TEAM_INFLIGHT.lock().get(&tid).copied().unwrap_or((0.0, 0))
@@ -356,11 +479,6 @@ pub fn team_reserve(tid: i64, est_cost: f64, est_tok: i64) {
     let e = g.entry(tid).or_insert((0.0, 0));
     e.0 += est_cost.max(0.0);
     e.1 += est_tok.max(0);
-}
-
-fn team_reserve_for_ticket(uid: i64, est_cost: f64, est_tok: i64, tid: i64) {
-    team_reserve(tid, est_cost, est_tok);
-    TEAM_TICKETS.lock().entry((uid, est_cost.to_bits(), est_tok)).or_default().push_back(tid);
 }
 
 pub fn team_release(tid: i64, est_cost: f64, est_tok: i64) {
@@ -391,6 +509,18 @@ pub fn release(ticket: Option<Ticket>) {
             }
             if q.is_empty() {
                 tt.remove(&k);
+            }
+        }
+    }
+    {
+        let mut dt = DEPT_TICKETS.lock();
+        let k = (uid, cost.to_bits(), toks);
+        if let Some(q) = dt.get_mut(&k) {
+            if let Some(ancs) = q.pop_front() {
+                dept_release(&ancs, cost, toks);
+            }
+            if q.is_empty() {
+                dt.remove(&k);
             }
         }
     }

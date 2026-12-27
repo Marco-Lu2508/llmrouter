@@ -59,13 +59,28 @@ fn int_err(name: &str) -> Response {
 pub async fn video_models(req: Request) -> Response {
     let rq = rq_of(&req);
     let raw = raw_key(&rq);
-    let user: Option<Row> = if raw.is_empty() {
-        None
-    } else {
+    let user: Option<Row> = if !raw.is_empty() {
         match crate::core::key::lookup_key(&raw) {
             Some((_, u)) => Some(u),
             None => return err(401, "Ungültiger API-Key"),
         }
+    } else if db::get_setting("login_required") == "1" {
+        let info = crate::ui::ReqInfo {
+            headers: rq.headers.clone(),
+            method: axum::http::Method::GET,
+            path: rq.path.clone(),
+            raw_query: String::new(),
+            query: rq.query.clone(),
+            netloc: String::new(),
+            scheme: String::new(),
+            peer: None,
+        };
+        match crate::ui::current(&info) {
+            Some((u, _)) => Some(u),
+            None => return err(401, "Anmeldung oder API-Key erforderlich"),
+        }
+    } else {
+        None
     };
     // M2: Discovery mit Host-Filter (Stufe 2) wie bei Bildern.
     let host = crate::proxy::prepare::request_host_of(&rq.headers);

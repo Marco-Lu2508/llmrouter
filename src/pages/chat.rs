@@ -192,13 +192,23 @@ pub async fn chat_generation(req: ReqInfo) -> Response {
         return proxy::err("openai", 400, "Ungültige Generation-ID", None).into_response();
     }
     let uid = u.i64("id");
-    let mut row = None;
-    for i in 0..20 {
-        row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);
-        if row.is_some() || i == 19 {
-            break;
+    let mut row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);
+    if row.is_none() {
+        static GEN_POLL_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(8));
+        if let Ok(_permit) = GEN_POLL_SEM.try_acquire() {
+            for i in 0..12 {
+                if i > 0 {
+                    row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);
+                    if row.is_some() {
+                        break;
+                    }
+                }
+                if i == 11 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
     let Some(r) = row else {
         return proxy::err("openai", 404, "Generation nicht gefunden", None).into_response();

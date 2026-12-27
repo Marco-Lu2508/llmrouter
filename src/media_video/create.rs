@@ -72,9 +72,14 @@ pub async fn create_video_body(st: &AppState, rq: &Rq, (key, user): Auth, body: 
             o.insert("previous_job_id".into(), pv.get("upstream_id").cloned().unwrap_or(Value::Null));
         }
     }
+    let (body, ge) = crate::proxy::hooks::check_input(st, &user, &key, body, "openai", "videos").await;
+    if let Some(ge) = ge {
+        return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
+    }
     // M2: Host-Pflicht serverseitig aus den Headern – nie ohne Filter anlegen.
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let (model, routes) = match model_routes_host(&key, &user, bget(&body, "model"), "video", Some(&host)) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let (model, routes) = match model_routes_host_wish(&key, &user, bget(&body, "model"), "video", Some(&host), wish.as_deref()) {
         Ok(m) => m,
         Err(e) => return e,
     };

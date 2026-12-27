@@ -493,10 +493,14 @@ async fn test_csrf_required_for_state_changing_with_session_cookie() {
     assert_ne!(r.status(), 403, "ohne Session-Cookie kein CSRF-Block");
 }
 
+static LOGIN_WALL_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// R5-11: Pagecache – Fake-Cookies/Authorization machen Einträge nicht cachebar und fluten den Cache nicht.
 #[tokio::test]
 async fn test_pagecache_fake_identities_not_cached() {
+    let _guard = LOGIN_WALL_LOCK.lock().await;
     let app = TestApp::spawn().await;
+    llmrouter::db::set_setting("login_required", "0");
     llmrouter::web::pagecache::clear();
     // 30 GETs mit verschiedenen Fake-Cookies auf einen gecachten Pfad
     for i in 0..30 {
@@ -533,11 +537,14 @@ async fn test_security_audit_v281_regressions() {
 
     // /metrics bleibt bei login_required=1 in der login_wall-Whitelist (404 ohne Token statt 303 auf /login)
     let app = TestApp::spawn().await;
-    llmrouter::db::set_setting("login_required", "1");
-    llmrouter::web::pagecache::clear();
-    let rm = app.client.get(app.url("/metrics")).send().await.expect("metrics");
-    assert_ne!(rm.status(), 303, "/metrics darf nicht auf /login umleiten");
-    llmrouter::db::set_setting("login_required", "0");
+    {
+        let _guard = LOGIN_WALL_LOCK.lock().await;
+        llmrouter::db::set_setting("login_required", "1");
+        llmrouter::web::pagecache::clear();
+        let rm = app.client.get(app.url("/metrics")).send().await.expect("metrics");
+        assert_ne!(rm.status(), 303, "/metrics darf nicht auf /login umleiten");
+        llmrouter::db::set_setting("login_required", "0");
+    }
 
     // Page-Cache speichert /settings/* und /admin* nicht mehr
     let pw = llmrouter::security::hash_password(common::PW);
@@ -640,4 +647,30 @@ async fn test_security_audit_v282_regressions() {
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("client");
     let r = client.get(format!("{}/admin/teams", up.base)).send().await.expect("get admin teams");
     assert_eq!(r.status(), 404, "Gast darf keinen 303-Leak bekommen: {}", r.status());
+}
+
+#[test]
+fn test_security_audit_v283_regressions() {
+    use llmrouter::core::endpoints::{Input, validate};
+    use llmrouter::core::limits::{media_inflight_cost, try_media_reserve};
+
+    // UTF-8-Multi-Byte-Zeichen in Endpoint-Modellmustern dürfen keinen Panic auslösen
+    let inp = Input {
+        name: "Test".into(),
+        slug: "test-utf8".into(),
+        models_allow: "mod€".into(),
+        ..Default::default()
+    };
+    let _ = validate(&inp, None);
+
+    // Atomare try_media_reserve hält den Lock zwischen Prüfung und Inkrement
+    let uid = 987_654_321i64;
+    let g1 = try_media_reserve(uid, 5.0, |m, _c| m + 5.0 <= 8.0);
+    assert!(g1.is_some());
+    assert_eq!(media_inflight_cost(uid), 5.0);
+    let g2 = try_media_reserve(uid, 5.0, |m, _c| m + 5.0 <= 8.0);
+    assert!(g2.is_none(), "zweite parallele Reservierung muss am atomaren Limit scheitern");
+    assert_eq!(media_inflight_cost(uid), 5.0);
+    drop(g1);
+    assert_eq!(media_inflight_cost(uid), 0.0);
 }

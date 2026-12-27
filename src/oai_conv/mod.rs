@@ -292,7 +292,7 @@ async fn delete_handler(State(st): State<AppState>, Path(cid): Path<String>, req
 async fn items_create_handler(State(st): State<AppState>, Path(cid): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (_key, user) = match auth(&rq) {
+    let (key, user) = match auth(&rq) {
         Ok(a) => a,
         Err(e) => return e,
     };
@@ -310,9 +310,22 @@ async fn items_create_handler(State(st): State<AppState>, Path(cid): Path<String
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
+    // Guardrails auf nachgereichte items anwenden (wie in create_handler).
+    let mut b_send = b;
+    if let Some(items) = b_send.get("items").cloned() {
+        let probe = json!({"input": items});
+        let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "conversations").await;
+        if let Some(ge) = ge {
+            let st_code = u16::try_from(ge.status).unwrap_or(400);
+            return err("openai", st_code, &ge.message, ge.kind.as_deref()).into_response();
+        }
+        if let Some(new_items) = checked.get("input") {
+            b_send["items"] = new_items.clone();
+        }
+    }
     let hdr = crate::proxy::provider_headers(&p);
     let url = format!("{}/conversations/{cid}/items", base_of(&p));
-    match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b)).await {
+    match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b_send)).await {
         Ok((status, v)) => {
             if status < 400 {
                 owner::touch(&cid, now());

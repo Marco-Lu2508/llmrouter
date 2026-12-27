@@ -296,7 +296,7 @@ pub async fn disable_handler(req: ReqInfo, body: Bytes) -> Response {
         return go("/settings/account", None, Some("Zu viele Fehlversuche – später nochmal"));
     }
     let pw = f.s("password").to_string();
-    if !security::verify_password(&pw, Some(u.str("pw_hash"))) {
+    if pw.chars().count() > 256 || !security::verify_password_async(pw, Some(u.str("pw_hash").to_string())).await {
         hit(&bucket);
         return go("/settings/account", None, Some("Passwort falsch"));
     }

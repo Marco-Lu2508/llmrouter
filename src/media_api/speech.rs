@@ -61,12 +61,18 @@ pub async fn speech_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
         Err(e) => return e,
     };
     let text = speech_text(&body);
-    let chars = text.chars().count();
     if text.trim().is_empty() && !truthy(bget(&body, "input_references")) {
         return err(400, "Feld 'input' fehlt");
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let (model, routes) = match model_routes_host(&key, &user, bget(&body, "model"), "speech", Some(&host)) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let (body, ge) = crate::proxy::hooks::check_input(st, &user, &key, body, "openai", "speech").await;
+    if let Some(ge) = ge {
+        return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
+    }
+    let text = speech_text(&body);
+    let chars = text.chars().count();
+    let (model, routes) = match model_routes_host_wish(&key, &user, bget(&body, "model"), "speech", Some(&host), wish.as_deref()) {
         Ok(m) => m,
         Err(e) => return e,
     };

@@ -229,12 +229,42 @@ pub fn jwt(sa: &Value, now: f64) -> Result<String, String> {
     Ok(format!("{msg}.{}", b64url(&sig)))
 }
 
+fn token_client() -> Result<reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let c = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = CLIENT.set(c.clone());
+    Ok(c)
+}
+
+fn valid_google_token_uri(uri: &str) -> bool {
+    let Ok(u) = url::Url::parse(uri) else { return false };
+    if u.username() != "" || u.password().is_some() {
+        return false;
+    }
+    let Some(host) = u.host_str().map(|h| h.to_ascii_lowercase()) else { return false };
+    if u.scheme() == "https" && (host == "oauth2.googleapis.com" || host.ends_with(".googleapis.com")) {
+        return true;
+    }
+    // In Debug-Builds/Tests darf ein lokaler Fake-Token-Server genutzt werden.
+    cfg!(debug_assertions) && u.scheme() == "http" && matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1")
+}
+
 /// JWT gegen ein Access-Token tauschen → (Token, Gültigkeit in s).
 async fn mint(sa: &Value) -> Result<(String, f64), String> {
     let uri = sa.get("token_uri").and_then(Value::as_str).unwrap_or("https://oauth2.googleapis.com/token").to_string();
+    if !valid_google_token_uri(&uri) {
+        return Err("Ungültige token_uri im Service-Account-JSON (erlaubt: https://*.googleapis.com)".into());
+    }
     let assertion = jwt(sa, crate::core::now_ts())?;
     let form = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion}");
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let client = token_client()?;
     let r = client.post(&uri).header("content-type", "application/x-www-form-urlencoded").body(form).send().await.map_err(|e| format!("Token-Abruf: {e}"))?;
     let st = r.status().as_u16();
     let v: Value = r.json().await.unwrap_or(Value::Null);

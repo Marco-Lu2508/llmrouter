@@ -148,6 +148,18 @@ pub fn model_routes(key: &Row, user: &Row, slug: &Value, kind: &str) -> Result<(
 
 /// Wie `model_routes`, mit explizitem Host (für Playground ohne Rq-Header).
 pub fn model_routes_host(key: &Row, user: &Row, slug: &Value, kind: &str, host: Option<&str>) -> Result<(Row, Vec<Row>), Response> {
+    model_routes_host_wish(key, user, slug, kind, host, None)
+}
+
+/// Wie `model_routes_host`, zusätzlich mit Client-Geo-Wunsch (`X-LR-Geo`).
+pub fn model_routes_host_wish(
+    key: &Row,
+    user: &Row,
+    slug: &Value,
+    kind: &str,
+    host: Option<&str>,
+    wish: Option<&str>,
+) -> Result<(Row, Vec<Row>), Response> {
     let slug = s_or_empty(slug).trim().to_string();
     if slug.is_empty() {
         return Err(err(400, "Feld 'model' fehlt"));
@@ -170,7 +182,7 @@ pub fn model_routes_host(key: &Row, user: &Row, slug: &Value, kind: &str, host: 
     }
     let all_routes = core::routing::routes_for(model.i64("id"), None, Some(user));
     let host = host.unwrap_or("");
-    let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host);
+    let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
     let eff_conflict = eff_duties.conflict || eff_duties.unknown;
     let eff_geo = eff_duties.single.or(if eff_duties.eu && !eff_duties.local { Some("eu") } else if eff_duties.local && !eff_duties.eu { Some("local") } else { None });
     let (filtered, _why) = crate::proxy::prepare::geo_filter_duties(all_routes, &eff_duties, None);

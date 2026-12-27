@@ -431,7 +431,7 @@ fn patterns(raw: &str) -> Result<Vec<String>, String> {
         if p.is_empty() {
             continue;
         }
-        if p.len() > 120 || p.chars().any(|c| c.is_whitespace()) || p[..p.len() - 1].contains('*') {
+        if p.len() > 120 || p.chars().any(|c| c.is_whitespace()) || p.strip_suffix('*').unwrap_or(&p).contains('*') {
             return Err(format!("Ungültiges Modell-Muster „{p}“ (z. B. anthropic/* oder openai/gpt-5*)"));
         }
         if !out.contains(&p) {

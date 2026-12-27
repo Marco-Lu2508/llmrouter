@@ -72,8 +72,13 @@ pub fn invalidate() {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Ist das Budget der Abteilung oder einer übergeordneten erschöpft? → Meldung.
+/// Ist das Budget der Abteilung oder einer übergeordneten erschöpft (inkl. laufender In-Flight-Reservierungen)? → Meldung.
 pub fn exceeded(dept: i64) -> Option<String> {
+    exceeded_with(dept, 0.0, 0)
+}
+
+/// Wie `exceeded`, prüft zusätzlich `add_cost`/`add_tok` für einen neuen Request.
+pub fn exceeded_with(dept: i64, add_cost: f64, add_tok: i64) -> Option<String> {
     let month = core::month_of(None);
     for d in model::ancestors(dept) {
         let Some(r) = model::get(d) else { continue };
@@ -83,13 +88,14 @@ pub fn exceeded(dept: i64) -> Option<String> {
             continue;
         }
         let u = subtree_usage(d, &month);
+        let (in_c, in_t) = core::limits::dept_inflight(d);
         if let Some(lc) = lc
-            && u.cost >= lc
+            && u.cost + in_c + add_cost >= lc
         {
-            return Some(format!("Budget der Abteilung „{}“ für diesen Monat erreicht ({:.2} / {:.2} $)", r.str("name"), u.cost, lc));
+            return Some(format!("Budget der Abteilung „{}“ für diesen Monat erreicht ({:.2} / {:.2} $)", r.str("name"), u.cost + in_c, lc));
         }
         if let Some(lt) = lt
-            && u.tokens >= lt
+            && u.tokens + in_t + add_tok >= lt
         {
             return Some(format!("Token-Budget der Abteilung „{}“ für diesen Monat erreicht", r.str("name")));
         }

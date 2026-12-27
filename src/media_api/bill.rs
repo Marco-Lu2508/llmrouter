@@ -119,22 +119,27 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<co
     )
     .map(|r| r.f64("c"))
     .unwrap_or(0.0);
-    let inflight = core::limits::media_inflight_cost(uid) + pend;
     let mcl = user.f64("monthly_cost_limit");
-    if mcl != 0.0 {
-        let u = core::month_usage(uid, None);
-        if u.f64("cost") + inflight + est_cost > mcl {
-            return (false, format!("Würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.4} $)"), None);
-        }
-    }
+    let mu_cost = if mcl != 0.0 { core::month_usage(uid, None).f64("cost") } else { 0.0 };
     let lc = key.f64("limit_cost");
-    if lc != 0.0 {
-        let ku = core::key_usage(key);
-        if ku.f64("cost") + inflight + est_cost > lc {
-            return (false, format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"), None);
+    let ku_cost = if lc != 0.0 { core::key_usage(key).f64("cost") } else { 0.0 };
+    let mut reject_msg: Option<String> = None;
+    let guard = core::limits::try_media_reserve(uid, est_cost, |media_in, chat_in| {
+        let inflight = media_in + chat_in + pend;
+        if mcl != 0.0 && mu_cost + inflight + est_cost > mcl {
+            reject_msg = Some(format!("Würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.4} $)"));
+            return false;
         }
+        if lc != 0.0 && ku_cost + inflight + est_cost > lc {
+            reject_msg = Some(format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"));
+            return false;
+        }
+        true
+    });
+    match guard {
+        Some(g) => (true, String::new(), Some(g)),
+        None => (false, reject_msg.unwrap_or_else(|| "Kosten-Limit erreicht".into()), None),
     }
-    (true, String::new(), Some(core::limits::media_reserve(uid, est_cost)))
 }
 
 /// `prefix + uuid4().hex[:24]`.

@@ -133,6 +133,22 @@ async fn model_endpoints(Path((author, slug)): Path<(String, String)>, req: Requ
         };
         key = Some(k);
         user = Some(u);
+    } else if db::get_setting("login_required") == "1" {
+        let info = crate::ui::ReqInfo {
+            headers: rq.headers.clone(),
+            method: axum::http::Method::GET,
+            path: rq.path.clone(),
+            raw_query: String::new(),
+            query: rq.query.clone(),
+            netloc: String::new(),
+            scheme: String::new(),
+            peer: None,
+        };
+        if let Some((u, _)) = crate::ui::current(&info) {
+            user = Some(u);
+        } else {
+            return err("openai", 401, "Anmeldung oder API-Key erforderlich", Some("invalid_api_key"));
+        }
     }
     let not_found = |msg: String| err("openai", 404, &msg, Some("not_found"));
     let Some(m) = find_model(&author, &slug) else {
@@ -164,11 +180,12 @@ async fn model_endpoints(Path((author, slug)): Path<(String, String)>, req: Requ
             return not_found(format!("Modell '{slug_full}' nicht gefunden"));
         }
     }
-    // N1: Datenresidenz wie in der Modellliste filtern (Key/Nutzer/Host) – keine fremden Endpunkte/Preise leaken.
+    // N1: Datenresidenz wie in der Modellliste filtern (Key/Nutzer/Host/Wish, inkl. geo_also) – keine fremden Endpunkte/Preise leaken.
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user.as_ref(), key.as_ref(), None, &host);
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user.as_ref(), key.as_ref(), wish.as_deref(), &host);
     let all = core::routing::routes_for(m.i64("id"), None, user.as_ref());
-    let (geo_routes, _why) = crate::proxy::prepare::geo_filter(all, eff_geo, eff_conflict, None);
+    let (geo_routes, _why) = crate::proxy::prepare::geo_filter_duties(all, &duties, None);
     let mut routes: Vec<Route> = geo_routes.into_iter().filter(|r| !r.batch_only()).collect();
     routes.sort_by(|a, b| {
         core::routing::route_price(a)

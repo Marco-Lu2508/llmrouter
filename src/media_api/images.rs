@@ -92,7 +92,8 @@ pub async fn images_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
         o.remove("_lr_host");
         o.insert("_lr_host".to_string(), json!(host));
     }
-    generate_images(st, app, &key, &user, body, &host).await
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    generate_images_wish(st, app, &key, &user, body, &host, wish.as_deref()).await
 }
 
 /// OpenAI-Format (multipart: image/image[] + prompt) → Referenzbilder.
@@ -150,17 +151,34 @@ pub async fn image_edits_body(st: &AppState, rq: &Rq, (key, user): Auth, body: B
     if empty {
         return err(400, "Mindestens ein Bild (image) mitschicken");
     }
-    generate_images(st, app, &key, &user, Value::Object(body), &host).await
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    generate_images_wish(st, app, &key, &user, Value::Object(body), &host, wish.as_deref()).await
 }
 
 /// Defense-in-Depth: Host kommt nur als Parameter (aus `request_host_of`), nie aus dem Body.
 /// `_lr_host` im Body wird ignoriert und vor dem Upstream-Versand ohnehin nicht mitgeschickt
 /// (Allowlist-Felder in `or_body`/`build`).
 pub async fn generate_images(st: &AppState, app: Option<String>, key: &Row, user: &Row, body: Value, host: &str) -> Response {
+    generate_images_wish(st, app, key, user, body, host, None).await
+}
+
+pub async fn generate_images_wish(
+    st: &AppState,
+    app: Option<String>,
+    key: &Row,
+    user: &Row,
+    body: Value,
+    host: &str,
+    wish: Option<&str>,
+) -> Response {
     if !truthy(bget(&body, "prompt")) && !truthy(bget(&body, "input_references")) {
         return err(400, "Feld 'prompt' fehlt");
     }
-    let (model, routes) = match model_routes_host(key, user, bget(&body, "model"), "image", Some(host)) {
+    let (body, ge) = crate::proxy::hooks::check_input(st, user, key, body, "openai", "images").await;
+    if let Some(ge) = ge {
+        return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
+    }
+    let (model, routes) = match model_routes_host_wish(key, user, bget(&body, "model"), "image", Some(host), wish) {
         Ok(m) => m,
         Err(e) => return e,
     };

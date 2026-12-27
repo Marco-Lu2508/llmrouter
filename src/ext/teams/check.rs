@@ -157,6 +157,15 @@ pub fn fmt_tok(v: i64) -> String {
     if v < 0 { format!("-{out}") } else { out }
 }
 
+/// Team-Budget-Daten für atomare Reservierungsprüfung: (cost_limit, token_limit, used_cost, used_tokens).
+pub fn team_limits(tid: i64) -> Option<(Option<f64>, Option<i64>, f64, i64)> {
+    let st = team_state(tid);
+    let team = st.team?;
+    let lc = team.opt_f64("monthly_cost_limit").filter(|x| *x != 0.0);
+    let lt = team.opt_i64("monthly_token_limit").filter(|x| *x != 0);
+    Some((lc, lt, st.cost, st.tokens))
+}
+
 /// → (ok, http_status, meldung). Für Keys mit team_id: Team existiert, Nutzer ist noch Mitglied, Key nicht vom Team
 /// gesperrt, Team-Monatsbudget (Kosten und/oder Tokens, laufender Monat) nicht erreicht. Andere Keys: (true, 200, "").
 pub fn check(key: &Row, user: &Row) -> (bool, u16, String) {

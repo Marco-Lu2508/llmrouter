@@ -24,11 +24,17 @@ pub const CSV_COLS: &[&str] = &[
 /// Spalten, deren Inhalt von außen kommt (Formel-Injection verhindern).
 const TEXT_COLS: &[&str] = &["modell", "provider", "app", "route_why", "route_note", "gen_id", "nutzer"];
 
-/// Excel/LibreOffice-Formeln unterbinden: Werte mit =, +, -, @, Tab oder CR bekommen ein führendes Hochkomma.
+/// Excel/LibreOffice-Formeln unterbinden: Werte mit =, +, -, @, Tab, CR oder | (auch nach Leerraum)
+/// bekommen ein führendes Hochkomma.
 fn safe_text(v: &str) -> String {
-    match v.chars().next() {
-        Some('=' | '+' | '-' | '@' | '\t' | '\r') => format!("'{v}"),
-        _ => v.to_string(),
+    if v.trim_start_matches([' ', '\u{a0}'])
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r' | '|'))
+    {
+        format!("'{v}")
+    } else {
+        v.to_string()
     }
 }
 

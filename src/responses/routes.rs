@@ -969,6 +969,11 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(e) => return e.into_response(),
     };
+    let (b, ge) = crate::proxy::hooks::check_input(&st, &user, &key, b, "openai", "input_tokens").await;
+    if let Some(ge) = ge {
+        let st_code = u16::try_from(ge.status).unwrap_or(400);
+        return err("openai", st_code, &ge.message, ge.kind.as_deref()).into_response();
+    }
     let model_name = b.get("model").map(pystr).unwrap_or_default();
     let prev = b.get("previous_response_id").filter(|v| truthy(Some(v))).map(pystr);
     if let Some(p) = &prev {

@@ -40,7 +40,22 @@ pub async fn rerank_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
         return err(400, "Felder 'query' und 'documents' (Liste) nötig");
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let (model, routes) = match model_routes_host(&key, &user, bget(&body, "model"), "rerank", Some(&host)) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let probe = serde_json::json!({"input": body.get("query").cloned().unwrap_or(Value::Null), "prompt": body.get("documents").cloned().unwrap_or(Value::Null)});
+    let (checked, ge) = crate::proxy::hooks::check_input(st, &user, &key, probe, "openai", "rerank").await;
+    if let Some(ge) = ge {
+        return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
+    }
+    let mut body = body;
+    if let Some(o) = body.as_object_mut() {
+        if let Some(q) = checked.get("input") {
+            o.insert("query".into(), q.clone());
+        }
+        if let Some(d) = checked.get("prompt") {
+            o.insert("documents".into(), d.clone());
+        }
+    }
+    let (model, routes) = match model_routes_host_wish(&key, &user, bget(&body, "model"), "rerank", Some(&host), wish.as_deref()) {
         Ok(m) => m,
         Err(e) => return e,
     };

@@ -107,6 +107,13 @@ pub fn to_mono_wav(raw: &[u8], fmt: &str, max_secs: f64) -> Result<MonoWav, Stri
     let mut rate = track.codec_params.sample_rate.unwrap_or(0);
     let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|_| unsupported())?;
     let mut mono: Vec<f32> = Vec::new();
+    // Harte Stichproben-Obergrenze unabhängig von `rate` (schützt vor RAM-Explosion bei rate==0 / komprimierter Stille)
+    const MAX_SAMPLES: usize = 48_000 * 60 * 30; // max. ~30 Min @ 48 kHz (~345 MB absolut; real zusätzlich durch max_secs begrenzt)
+    const MAX_RAW_SAMPLES: usize = 48_000 * 600 * 2; // 57,6 Mio Samples (~230 MB) als Fallback bevor rate bekannt ist
+    let sample_cap = MAX_SAMPLES.min(MAX_RAW_SAMPLES);
+    static DECODE_SEM: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)));
+    let _permit = DECODE_SEM.try_acquire().map_err(|_| "Zu viele gleichzeitige Audio-Umwandlungen – kurz später erneut versuchen".to_string())?;
     loop {
         let pkt = match format.next_packet() {
             Ok(p) => p,
@@ -124,6 +131,10 @@ pub fn to_mono_wav(raw: &[u8], fmt: &str, max_secs: f64) -> Result<MonoWav, Stri
                 let ch = spec.channels.count().max(1);
                 let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
                 sb.copy_interleaved_ref(buf);
+                let added = sb.samples().len() / ch;
+                if mono.len().saturating_add(added) > sample_cap {
+                    return Err(too_long(max_secs));
+                }
                 mono.extend(sb.samples().chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
                 if rate > 0 && mono.len() as f64 / rate as f64 > max_secs {
                     return Err(too_long(max_secs));
