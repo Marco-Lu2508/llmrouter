@@ -2,7 +2,7 @@
 {% block atitle %}{{ tr('Anmeldung & SSO', 'Sign-in & SSO') }}{% endblock %}
 {% block admincontent %}
 <script src="{{ asset('ext/idp-admin.js') }}" defer></script>
-<p class="lead" style="margin-top:-8px">{% if is_en %}Identity providers for sign-in: OpenID Connect (e.g. {{ site }}) and LDAP. Users are created via these providers and assigned to their departments.{% else %}Identitätsanbieter für die Anmeldung: OpenID Connect (z. B. {{ site }}) und LDAP. Nutzer werden über diese Anbieter angelegt und ihren Abteilungen zugeordnet.{% endif %}</p>
+<p class="lead">{% if is_en %}Identity providers for sign-in: OpenID Connect (e.g. {{ site }}) and LDAP. Users are created via these providers and assigned to their departments.{% else %}Identitätsanbieter für die Anmeldung: OpenID Connect (z. B. {{ site }}) und LDAP. Nutzer werden über diese Anbieter angelegt und ihren Abteilungen zugeordnet.{% endif %}</p>
 
 <form method="post" action="/admin/idp/password-login" class="card pad" style="margin-top:32px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -29,7 +29,7 @@
   <td class="small">{{ r.last_login|tsplain if r.last_login else '–' }}</td>
   <td class="r" style="white-space:nowrap">
     <a class="btn sm" href="/admin/idp/{{ r.id }}">{{ tr('Bearbeiten', 'Edit') }}</a>
-    <form class="inline" method="post" action="/admin/idp/{{ r.id }}/delete" data-confirm="{% if is_en %}Delete provider "{{ r.label }}"? Linked sign-ins will be removed, accounts will remain.{% else %}Anbieter „{{ r.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
+    <form class="inline" method="post" action="/admin/idp/{{ r.id }}/delete" data-confirm="{% if is_en %}Delete provider &quot;{{ r.label }}&quot;? Linked sign-ins will be removed, accounts will remain.{% else %}Anbieter „{{ r.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
   </td>
 </tr>
 {% else %}

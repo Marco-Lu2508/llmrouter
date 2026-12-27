@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Playground · {{ site }}{% endblock %}
 {% block body %}
-<main id="main" class="page">
+<main id="main" class="page {% if show_shell %}app-main{% endif %}">
+  {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   <div class="row between" style="flex-wrap:wrap;gap:10px">
     <div>
       <h1 style="margin:0 0 6px">Playground</h1>
@@ -11,7 +13,7 @@
   <nav class="tabs" style="margin-top:14px" aria-label="{{ tr('Medien-Art', 'Media type') }}">
     {% for k, l, ic in tabs %}<a href="/playground?kind={{ k }}" class="{{ 'on' if kind == k }}" data-kind="{{ k }}">{{ icon(ic, 's14') }} {{ l }} <span class="cnt">{{ pg.models[k]|length }}</span></a>{% endfor %}
   </nav>
-  {% if not ok %}<div class="flash bad small" style="margin-top:12px">Gesperrt: {{ why }}</div>{% endif %}
+  {% if not ok %}<div class="flash bad small" style="margin-top:12px">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
   <div class="mpg">
     <form class="card mpg-form" id="mform" autocomplete="off">
       <div>
@@ -37,6 +39,9 @@
     </section>
   </div>
 </main>
+{% if not show_shell %}
+<footer class="foot"><div class="in"><span>© {{ now_month[:4] }} {{ site }}</span><span><a href="/models">{{ tr('Alle Modelle', 'All models') }}</a></span></div></footer>
+{% endif %}
 <script type="application/json" id="media-data">{{ pg|tojson }}</script>
 <script type="application/json" id="media-icons">{{ {'image': icon('image')|string, 'video': icon('video')|string, 'speech': icon('audio')|string, 'transcription': icon('file')|string, 'rerank': icon('list')|string}|tojson }}</script>
 <script src="{{ asset('media.js') }}" defer></script>

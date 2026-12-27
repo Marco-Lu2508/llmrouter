@@ -94,26 +94,31 @@ pub fn via_proxy(req: &ReqInfo) -> bool {
     !secret.is_empty() && compare_digest(req.header("x-lr-proxy").unwrap_or("").as_bytes(), secret.as_bytes())
 }
 
-/// X-Real-IP nur vertrauen, wenn der Request vom eigenen nginx kommt.
+/// X-Real-IP nur vertrauen, wenn der Request vom eigenen nginx kommt; sonst Fallback auf req.peer.
 pub fn client_ip(req: &ReqInfo) -> String {
-    if via_proxy(req) {
-        return match req.header("x-real-ip") {
-            Some(v) if !v.is_empty() => v.to_string(),
-            _ => "?".into(),
-        };
+    if via_proxy(req)
+        && let Some(v) = req.header("x-real-ip")
+        && !v.is_empty()
+    {
+        return v.to_string();
     }
     req.peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "?".into())
 }
 
 /// Öffentliche Basis-URL für Doku/Client-Konfigs (Einstellung `public_url`, sonst Host + Schema des Reverse Proxys).
+/// `X-Forwarded-Proto` wird nur bei nachgewiesenem Reverse-Proxy (`via_proxy`) akzeptiert.
 pub fn public_base(req: &ReqInfo) -> String {
     let pu = db::get_setting("public_url");
     let pu = pu.trim().trim_end_matches('/');
     if !pu.is_empty() {
         return pu.to_string();
     }
-    let fwd = req.header("x-forwarded-proto").unwrap_or("").split(',').next().unwrap_or("").trim().to_lowercase();
-    let scheme = if fwd == "http" || fwd == "https" { fwd } else { req.scheme.clone() };
+    let scheme = if via_proxy(req) {
+        let fwd = req.header("x-forwarded-proto").unwrap_or("").split(',').next().unwrap_or("").trim().to_lowercase();
+        if fwd == "http" || fwd == "https" { fwd } else { req.scheme.clone() }
+    } else {
+        req.scheme.clone()
+    };
     format!("{scheme}://{}", req.netloc)
 }
 
@@ -206,6 +211,21 @@ pub fn current(req: &ReqInfo) -> Option<(Row, Session)> {
         return None;
     }
     Some((u, s))
+}
+
+/// Prüft ohne `touch`, ob ein roher Session-Cookie-Wert zu einer aktiven, nicht widerrufenen Session gehört.
+/// Genutzt vom Seiten-Cache, damit abgemeldete oder gesperrte Sessions nie noch aus dem Cache bedient werden.
+pub fn valid_session_token(tok: &str) -> bool {
+    let Some(s) = security::read_session(Some(tok)) else { return false };
+    if is_revoked(&s) {
+        return false;
+    }
+    let jti = crate::ext::security_ext::sessions::jti_of(&s);
+    if crate::ext::security_ext::sessions::is_revoked(&jti) {
+        return false;
+    }
+    let Some(u) = db::q1("SELECT active, pw_hash, session_epoch FROM users WHERE id=?", &[&s.uid]) else { return false };
+    u.bool("active") && compare_digest(security::pw_version(u.str("pw_hash"), u.i64("session_epoch")).as_bytes(), s.pwv.as_bytes())
 }
 
 /// Nur lokale Pfade – kein //host, /\host, Schema oder Steuerzeichen (auch nicht nach Prozent-Dekodierung, R1-2).

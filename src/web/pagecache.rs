@@ -39,8 +39,8 @@ fn enabled() -> bool {
 /// `/models`, `/compare`: anonym nur Katalog-Zähler; mit Anmeldung (Menü zeigt Monatsverbrauch)
 /// zählt jeder Schreibzugriff – aber mit TTL, damit ein Dauerstrom an Buchungen die Seiten nicht
 /// bei jedem Request neu rechnet.
-/// Admin-/Einstellungsseiten: NUR TTL (kein Schreib-Zähler) – `usage`-Schreibzugriffe entwerten
-/// sie sonst sekündlich und der Cache bleibt kalt, obwohl die Daten 10 s alt sein dürften.
+/// `/admin*` und `/settings*` werden bewusst NICHT gecacht: sie enthalten CSRF-Tokens, Flash-Meldungen
+/// und sicherheitskritische Zustände, die nach Logout/Sperrung sofort verworfen sein müssen.
 fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
     let secs = |s: u64, c: bool| Some(Rule { ttl: Duration::from_secs(s), catalog_only: c });
     let has_cookie = h.contains_key(header::COOKIE);
@@ -48,8 +48,6 @@ fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
         "/v1/models" | "/api/v1/models" | "/v1/embeddings/models" | "/api/v1/embeddings/models" => secs(20, true),
         "/models" | "/compare" => if has_cookie { secs(10, false) } else { secs(30, true) },
         "/rankings" => secs(10, true),
-        "/settings/activity" | "/settings/credits" | "/settings/keys" | "/settings/account" | "/admin" | "/admin/users"
-        | "/admin/payments" | "/admin/models" | "/admin/logs" => secs(10, true),
         _ => None,
     }
 }
@@ -99,9 +97,9 @@ fn known_identity(req: &Request) -> bool {
     if cookie.is_empty() && auth.is_empty() && xapi.is_empty() {
         return true;
     }
-    // Session-Cookie vorhanden: nur mit gültiger Session-Signatur bekannt; Fake-Werte nicht cachen.
+    // Session-Cookie vorhanden: nur mit gültiger, nicht widerrufener Session eines aktiven Nutzers bekannt.
     if let Some(tok) = session_cookie_val(cookie) {
-        return crate::security::read_session(Some(&tok)).is_some();
+        return crate::ui::session::valid_session_token(&tok);
     }
     if !auth.is_empty() || !xapi.is_empty() {
         // Authorization/X-API-Key ohne Session: nur cachen, wenn ein Key dazu existiert.
@@ -201,6 +199,14 @@ pub async fn layer(req: Request, next: Next) -> Response {
         return next.run(req).await;
     }
     let Some(rule) = rule(req.uri().path(), req.headers()) else { return next.run(req).await };
+    // Bei login_wall oder ungültigem/widerrufenem Cookie nicht aus dem Cache bedienen.
+    let path = req.uri().path();
+    let is_api_path = crate::web::API_PREFIXES.iter().any(|p| path.starts_with(p));
+    let is_known = known_identity(&req);
+    let wall_bypass_risk = !is_api_path && db::get_setting("login_required") == "1" && !session_cookie_val(hv(req.headers(), "cookie")).is_some_and(|t| crate::ui::session::valid_session_token(&t));
+    if !is_known || wall_bypass_risk {
+        return next.run(req).await;
+    }
     let ae = hv(req.headers(), "accept-encoding").to_string();
     let key = key_of(&req);
     let gen_ = if rule.catalog_only { db::gen_catalog() } else { db::gen_all() };
@@ -210,20 +216,48 @@ pub async fn layer(req: Request, next: Next) -> Response {
     {
         return respond(e, &ae).await;
     }
-    // Miss: Identität vor dem Handler-Lauf bestimmen (für die Cache-Frage, R5-11)
-    let is_known = known_identity(&req);
     // Miss: unkomprimiert rechnen lassen (der Cache hält die Varianten selbst)
     let mut req = req;
     req.headers_mut().remove(header::ACCEPT_ENCODING);
     let resp = next.run(req).await;
-    let (mut parts, body) = resp.into_parts();
-    // Body begrenzt lesen (R5-11): zu große Antworten werden nicht gecacht (nur durchgereicht).
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY).await else {
-        return Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).unwrap_or_default();
-    };
+    let (mut parts, mut body) = resp.into_parts();
+    // Body begrenzt lesen (R5-11): Antworten > MAX_BODY werden ungecached gestreamt durchgereicht (kein 500).
+    let mut buf: Vec<u8> = Vec::new();
+    let mut overflow = false;
+    let mut extra_frame: Option<axum::body::Bytes> = None;
+    loop {
+        use http_body_util::BodyExt;
+        match body.frame().await {
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    if buf.len().saturating_add(data.len()) > MAX_BODY {
+                        overflow = true;
+                        extra_frame = Some(data);
+                        break;
+                    }
+                    buf.extend_from_slice(&data);
+                }
+            }
+            Some(Err(_)) => return Response::builder().status(StatusCode::BAD_GATEWAY).body(Body::empty()).unwrap_or_default(),
+            None => break,
+        }
+    }
+    if overflow {
+        use futures::StreamExt;
+        let mut prefix = Vec::with_capacity(2);
+        if !buf.is_empty() {
+            prefix.push(Ok::<_, axum::Error>(Bytes::from(buf)));
+        }
+        if let Some(d) = extra_frame {
+            prefix.push(Ok::<_, axum::Error>(d));
+        }
+        let rest = body.into_data_stream();
+        return Response::from_parts(parts, Body::from_stream(futures::stream::iter(prefix).chain(rest)));
+    }
+    let bytes = Bytes::from(buf);
     let ct = hv(&parts.headers, "content-type");
     let compressible = !parts.headers.contains_key(header::CONTENT_ENCODING) && (ct.starts_with("text/html") || ct.starts_with("application/json"));
-    let cacheable = parts.status == StatusCode::OK && !parts.headers.contains_key(header::SET_COOKIE) && compressible && is_known && bytes.len() <= MAX_BODY;
+    let cacheable = parts.status == StatusCode::OK && !parts.headers.contains_key(header::SET_COOKIE) && compressible && bytes.len() <= MAX_BODY;
     parts.headers.remove(header::CONTENT_LENGTH);
     let e = Arc::new(Entry {
         gen_,

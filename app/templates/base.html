@@ -47,7 +47,7 @@
       <div class="hsugg" id="hsugg" role="listbox" aria-label="{{ tr('Suchvorschläge', 'Suggestions') }}"></div>
     </div>
 
-    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" aria-label="{{ tr('Suche und Schnellnavigation', 'Search and quick navigation') }}">
+    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" data-auth="{{ '1' if me else '0' }}" data-admin="{{ '1' if me and me.role == 'admin' else '0' }}" aria-label="{{ tr('Suche und Schnellnavigation', 'Search and quick navigation') }}">
       <div class="cmdk-box">
         <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="{{ tr('Modelle und Seiten suchen…', 'Search models and pages…') }}" autocomplete="off" aria-label="{{ tr('Suche', 'Search') }}"><kbd class="kbd-mini">esc</kbd></div>
         <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
@@ -79,7 +79,7 @@
           {% if me.role == 'admin' %}<a href="/admin">{{ icon('shield') }} Admin</a>{% endif %}
           <hr>
           <button type="button" data-theme-toggle aria-pressed="false">{{ icon('moon') }} {{ tr('Hell / Dunkel', 'Light / Dark') }}</button>
-          <form method="post" action="/logout"><button type="submit">{{ icon('logout') }} {{ tr('Abmelden', 'Sign out') }}</button></form>
+          <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ icon('logout') }} {{ tr('Abmelden', 'Sign out') }}</button></form>
         </div>
       </div>
       {% else %}

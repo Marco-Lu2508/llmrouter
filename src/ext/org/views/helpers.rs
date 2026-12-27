@@ -150,7 +150,7 @@ pub fn budget_view(dept: &Row, cost: f64, tokens: i64) -> Value {
 
 /// Veränderung zum Vormonat in % (None, wenn der Vormonat 0 war).
 pub fn delta_pct(cost: f64, prev: f64) -> Option<f64> {
-    (prev > 0.0).then(|| (cost - prev) / prev * 100.0)
+    (prev > 0.0).then_some((cost - prev) / prev * 100.0)
 }
 
 pub fn arr(rows: Vec<Row>) -> Value {

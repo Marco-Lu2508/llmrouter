@@ -20,7 +20,7 @@
           <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"</code></pre></div></div>
         {% if ca_name() %}<div class="card pad"><b>{{ tr('2 · Zertifikat', '2 · Certificate') }}</b><div class="small fg2">{% if is_en %}Trust your <a class="link" href="/docs#cert">own CA</a> once – otherwise “unable to verify certificate”. The right way is listed for each tool.{% else %}Einmal der <a class="link" href="/docs#cert">eigenen CA</a> vertrauen – sonst „unable to verify certificate“. Welcher Weg, steht bei jedem Tool.{% endif %}</div></div>{% endif %}
         <div class="card pad"><b>{{ 3 if ca_name() else 2 }} · Endpoint</b><div class="small fg2">{{ tr('Je nach Tool:', 'Depends on the tool:') }}</div>
-          <table class="hx-kv"><tr><td>OpenAI</td><td><code>{{ base_url }}/api/v1</code></td></tr><tr><td>Anthropic</td><td><code>{{ base_url }}</code></td></tr><tr><td>{{ tr('Modelle', 'Models') }}</td><td><code>autor/modell</code></td></tr></table>{% if endpoints %}<div class="small fg2" style="margin-top:8px">{{ tr('Weitere Endpoints', 'More endpoints') }}: {% for e in endpoints %}{% if not loop.first %} · {% endif %}<b>{{ e.name }}:</b> <code>{{ e.openai }}</code>{% endfor %} – <a class="link" href="/docs#custom-endpoints">{{ tr('Regeln', 'rules') }}</a></div>{% endif %}</div>
+          <div class="tbl"><table class="hx-kv"><tr><td>OpenAI</td><td><code>{{ base_url }}/api/v1</code></td></tr><tr><td>Anthropic</td><td><code>{{ base_url }}</code></td></tr><tr><td>{{ tr('Modelle', 'Models') }}</td><td><code>autor/modell</code></td></tr></table></div>{% if endpoints %}<div class="small fg2" style="margin-top:8px">{{ tr('Weitere Endpoints', 'More endpoints') }}: {% for e in endpoints %}{% if not loop.first %} · {% endif %}<b>{{ e.name }}:</b> <code>{{ e.openai }}</code>{% endfor %} – <a class="link" href="/docs#custom-endpoints">{{ tr('Regeln', 'rules') }}</a></div>{% endif %}</div>
       </div>
       <p class="fg2 small">{% if is_en %}Tools that send requests via their vendor's servers (e.g. Cursor) can only reach {{ site }} if the instance is publicly reachable – this is noted for each tool.{% else %}Tools, die Anfragen über die Server ihres Herstellers schicken (z. B. Cursor), erreichen {{ site }} nur, wenn die Instanz öffentlich erreichbar ist – das steht bei den Tools dabei.{% endif %}</p>
     </section>
@@ -65,19 +65,19 @@ curl -fsS {{ base_url }}/api/v1/models -H "Authorization: Bearer ${{ key_env() }
         <span class="pill {{ 'ok' if h.status == 'ok' else ('bad' if h.status == 'no' else '') }}">{{ status_label[h.status] }}</span>
         {% if h.docs %}<a class="link small" href="{{ h.docs }}" target="_blank" rel="noopener">{{ tr('Hersteller-Doku ↗', 'Vendor docs ↗') }}</a>{% endif %}</div>
       {% if h.intro %}<p class="fg2">{{ h.intro }}</p>{% endif %}
-      <table class="hx-kv">
+      <div class="tbl"><table class="hx-kv">
         {% if h.install %}<tr><td>{{ tr('Installieren', 'Install') }}</td><td><code>{{ h.install }}</code></td></tr>{% endif %}
         {% if h.where %}<tr><td>{{ tr('Einstellen in', 'Set in') }}</td><td>{{ h.where }}</td></tr>{% endif %}
-      </table>
+      </table></div>
       {% if h.snippet %}<div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{{ h.snippet }}</code></pre></div>{% endif %}
-      <table class="hx-kv">
+      <div class="tbl"><table class="hx-kv">
         {% if h.model %}<tr><td>{{ tr('Modell wählen', 'Select model') }}</td><td>{{ h.model }}</td></tr>{% endif %}
         {% if h.reasoning %}<tr><td>Reasoning</td><td>{{ h.reasoning }}</td></tr>{% endif %}
         {% if h.cert_text %}<tr><td>{{ tr('Zertifikat', 'Certificate') }}</td><td>{% if '\n' in h.cert_text or 'export' in h.cert_text %}<code style="white-space:pre-wrap">{{ h.cert_text }}</code>{% else %}{{ h.cert_text }}{% endif %}</td></tr>{% endif %}
         {% if h.test %}<tr><td>{{ tr('Testen', 'Test') }}</td><td><code style="white-space:pre-wrap">{{ h.test }}</code></td></tr>{% endif %}
         {% if h.limits %}<tr><td>{{ tr('Grenzen', 'Limits') }}</td><td>{{ h.limits }}</td></tr>{% endif %}
         {% if h.verified %}<tr><td>{{ tr('Geprüft', 'Verified') }}</td><td class="small mut">{{ h.verified }}</td></tr>{% endif %}
-      </table>
+      </table></div>
     </section>
     {% endfor %}{% endif %}{% endfor %}
   </article>

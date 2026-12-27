@@ -190,7 +190,7 @@ pub async fn login_wall(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let open = API_PREFIXES.iter().any(|p| path.starts_with(p))
         || ["/static/", "/auth/", "/scim/"].iter().any(|p| path.starts_with(p))
-        || matches!(path.as_str(), "/login" | "/signup" | "/logout" | "/ca.crt" | "/favicon.ico" | "/robots.txt");
+        || matches!(path.as_str(), "/login" | "/signup" | "/logout" | "/ca.crt" | "/metrics" | "/favicon.ico" | "/robots.txt");
     if open || !matches!(*req.method(), Method::GET | Method::HEAD) {
         return next.run(req).await; // POSTs prüfen die Handler selbst (need_user)
     }
@@ -238,7 +238,8 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
         }
         let origin = hv("origin");
         let host = hv("host");
-        if !origin.is_empty() && origin != format!("https://{host}") && origin != format!("http://{host}") {
+        let allow_http = !config::get().secure_cookies;
+        if !origin.is_empty() && origin != format!("https://{host}") && !(allow_http && origin == format!("http://{host}")) {
             return Err(json_err(StatusCode::FORBIDDEN, "Fremde Herkunft (Origin) – Request abgelehnt"));
         }
         if hv("sec-fetch-site") == "cross-site" {

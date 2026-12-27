@@ -126,19 +126,54 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
         return go("/login", None, Some("Zwei-Faktor ist nicht aktiv"));
     }
     let code = f.s("code").trim().to_string();
-    // Backup-Code zuerst (Format enthält Buchstaben/Bindestrich — TOTP ist rein numerisch)
-    let hashes: Vec<String> = serde_json::from_str(row.str("backup_hashes")).unwrap_or_default();
-    if let Some(rest) = totp::consume_backup(&code, &hashes) {
-        let rest_j = serde_json::to_string(&rest).unwrap_or_else(|_| "[]".into());
-        db::ex("UPDATE user_totp SET backup_hashes=? WHERE user_id=?", &[&rest_j, &uid]);
-        return finish_login(&req, uid, &nxt);
-    }
-    let secret = security::decrypt(Some(row.str("secret_enc")));
-    let secret_bytes = totp::base32_decode(&secret).unwrap_or_default();
-    let last = row.i64("last_step");
-    if let Some(step) = totp::verify_step(&secret_bytes, &code, db::now() as i64) && step > last {
-        db::ex("UPDATE user_totp SET last_step=? WHERE user_id=?", &[&step, &uid]);
-        return finish_login(&req, uid, &nxt);
+    // Backup-Code oder TOTP atomar in einer IMMEDIATE-Transaktion prüfen & verbrauchen (kein Replay-Race).
+    let outcome = (|| -> Result<bool, rusqlite::Error> {
+        let mut c = db::conn()?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(fresh) = db::q1_on(&tx, "SELECT secret_enc, enabled, backup_hashes, last_step FROM user_totp WHERE user_id=?", &[&uid])? else {
+            return Ok(false);
+        };
+        if !fresh.bool("enabled") {
+            return Ok(false);
+        }
+        let raw_hashes = fresh.str("backup_hashes").to_string();
+        let hashes: Vec<String> = serde_json::from_str(&raw_hashes).unwrap_or_default();
+        if let Some(rest) = totp::consume_backup(&code, &hashes) {
+            let rest_j = serde_json::to_string(&rest).unwrap_or_else(|_| "[]".into());
+            let changed = db::ex_count_on(
+                &tx,
+                "UPDATE user_totp SET backup_hashes=? WHERE user_id=? AND enabled=1 AND backup_hashes=?",
+                &[&rest_j, &uid, &raw_hashes],
+            )?;
+            if changed == 1 {
+                tx.commit()?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        let secret = security::decrypt(Some(fresh.str("secret_enc")));
+        let secret_bytes = totp::base32_decode(&secret).unwrap_or_default();
+        let last = fresh.i64("last_step");
+        if let Some(step) = totp::verify_step(&secret_bytes, &code, db::now() as i64) && step > last {
+            let changed = db::ex_count_on(
+                &tx,
+                "UPDATE user_totp SET last_step=? WHERE user_id=? AND enabled=1 AND last_step<?",
+                &[&step, &uid, &step],
+            )?;
+            if changed == 1 {
+                tx.commit()?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })();
+    match outcome {
+        Ok(true) => return finish_login(&req, uid, &nxt),
+        Ok(false) => {}
+        Err(e) => {
+            tracing::error!("2FA-Prüfung DB-Fehler: {e}");
+            return go("/login/2fa", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
     }
     challenge_hit(&req, uid);
     go("/login/2fa", None, Some("Code falsch – bitte erneut versuchen"))
@@ -172,14 +207,27 @@ pub async fn start_handler(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
      };
     let uid = u.i64("id");
+    // Aktives 2FA darf nicht ohne Passwort + Code zurückgesetzt werden (kein Bypass per /2fa/start).
+    if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|r| r.bool("enabled")) {
+        return go("/settings/account", None, Some("Zwei-Faktor ist bereits aktiv – zum Ändern erst deaktivieren"));
+    }
     let secret = totp::new_secret();
     let b32 = totp::base32_encode(&secret);
     let enc = security::encrypt(&b32);
-    db::ex(
+    let changed = db::try_ex_count(
         "INSERT INTO user_totp(user_id, secret_enc, enabled, backup_hashes, last_step, created_at) VALUES(?, ?, 0, '[]', 0, ?) \
-         ON CONFLICT(user_id) DO UPDATE SET secret_enc=excluded.secret_enc, enabled=0, backup_hashes='[]', last_step=0, created_at=excluded.created_at",
+         ON CONFLICT(user_id) DO UPDATE SET secret_enc=excluded.secret_enc, enabled=0, backup_hashes='[]', last_step=0, created_at=excluded.created_at \
+         WHERE user_totp.enabled=0",
         &[&uid, &enc, &db::now()],
     );
+    match changed {
+        Ok(0) => return go("/settings/account", None, Some("Zwei-Faktor ist bereits aktiv – zum Ändern erst deaktivieren")),
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!("2FA-Start DB-Fehler: {e}");
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    }
     let email = u.str("email").to_string();
     let otp = format!("otpauth://totp/LLMRouter:{}?secret={b32}&issuer=LLMRouter", email);
     let mut ctx = Row::new();
@@ -217,7 +265,14 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
     let plains: Vec<String> = (0..8).map(|_| totp::new_backup_code()).collect();
     let hashes: Vec<String> = plains.iter().map(|p| totp::hash_backup_new(p)).collect();
     let hashes_j = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".into());
-    db::ex("UPDATE user_totp SET enabled=1, backup_hashes=?, last_step=? WHERE user_id=?", &[&hashes_j, &step, &uid]);
+    match db::try_ex_count("UPDATE user_totp SET enabled=1, backup_hashes=?, last_step=? WHERE user_id=? AND enabled=0", &[&hashes_j, &step, &uid]) {
+        Ok(1) => {}
+        Ok(_) => return go("/settings/account", None, Some("Zwei-Faktor ist bereits aktiv")),
+        Err(e) => {
+            tracing::error!("2FA-Confirm DB-Fehler: {e}");
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    }
     db::audit("totp_enable", json!({}), Some(uid));
     let mut ctx = Row::new();
     ctx.insert("totp_backup_codes".into(), json!(plains.clone()));

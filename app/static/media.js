@@ -35,11 +35,21 @@
   const current = () => models().find((m) => m.slug === sel.value) || models()[0];
   const enumOf = (p) => (Array.isArray(p) ? (p.length ? p : null) : (p && p.type === 'enum' && Array.isArray(p.values) ? p.values : null));
 
+  let jobRunning = false;
+  const blobUrls = [];
+  const pollCtrls = new Set();
+  const MAX_VIDEO_POLL_MS = 10 * 60 * 1000;
+  window.addEventListener('pagehide', () => {
+    for (const c of pollCtrls) c.abort();
+    pollCtrls.clear();
+    while (blobUrls.length) URL.revokeObjectURL(blobUrls.pop());
+  });
+
   function renderModels() {
     sel.innerHTML = '';
     const ms = models();
     for (const m of ms) sel.append(el('option', { value: m.slug, text: m.name, selected: m.slug === D.pre }));
-    $('mgo').disabled = !ms.length;
+    $('mgo').disabled = jobRunning || !ms.length;
     if (!ms.length) price.textContent = TR('Für diese Art gibt es gerade kein Modell.', 'No model available for this type right now.');
     renderFields();
   }
@@ -118,6 +128,7 @@
     if (!m) return;
     const f = new FormData($('mform'));
     const go = $('mgo');
+    jobRunning = true;
     go.disabled = true;
     const { body, meta } = card(m.name);
     try {
@@ -140,7 +151,7 @@
           else { try { const u = new URL(src); if (u.protocol !== 'https:') src = null; } catch { src = null; } }
           if (!src) continue;
           const img = el('img', { src, alt: b.prompt, loading: 'lazy' });
-          g.append(el('a', { href: src, download: 'bild', title: TR('Herunterladen', 'Download') }, img));
+          g.append(el('a', { href: src, download: 'bild', target: '_blank', rel: 'noopener', title: TR('Herunterladen', 'Download') }, img));
         }
         body.append(g);
         meta.textContent = costText(j.usage && j.usage.cost, j.provider);
@@ -155,10 +166,22 @@
         const st = el('div', { cls: 'small mut', text: TR('eingereicht – warte auf den Anbieter…', 'submitted – waiting for provider…') });
         body.innerHTML = ''; body.append(st);
         const t0 = Date.now();
-        while (!['completed', 'failed', 'cancelled', 'expired'].includes(j.status)) {
-          await new Promise((r) => setTimeout(r, 5000));
-          j = await (await api('videos/' + encodeURIComponent(j.id))).json();
-          st.textContent = `${j.status}${j.progress != null ? ' · ' + Math.round(j.progress) + ' %' : ''} · ${Math.round((Date.now() - t0) / 1000)} s`;
+        const ac = new AbortController();
+        pollCtrls.add(ac);
+        try {
+          while (!['completed', 'failed', 'cancelled', 'expired'].includes(j.status)) {
+            if (Date.now() - t0 > MAX_VIDEO_POLL_MS) {
+              throw new Error(TR('Zeitüberschreitung beim Warten auf das Video (10 Min).', 'Timed out waiting for the video (10 min).'));
+            }
+            await new Promise((r, rej) => {
+              const tm = setTimeout(r, 5000);
+              ac.signal.addEventListener('abort', () => { clearTimeout(tm); rej(new Error(TR('Abgebrochen', 'Cancelled'))); }, { once: true });
+            });
+            j = await (await api('videos/' + encodeURIComponent(j.id), { signal: ac.signal })).json();
+            st.textContent = `${j.status}${j.progress != null ? ' · ' + Math.round(j.progress) + ' %' : ''} · ${Math.round((Date.now() - t0) / 1000)} s`;
+          }
+        } finally {
+          pollCtrls.delete(ac);
         }
         if (j.status !== 'completed') throw new Error((j.error && j.error.message) || j.status);
         body.innerHTML = '';
@@ -170,6 +193,7 @@
         if (f.get('speed')) b.speed = Number(f.get('speed'));
         const r = await jsonPost('speech', b);
         const url = URL.createObjectURL(await r.blob());
+        blobUrls.push(url);
         body.innerHTML = '';
         body.append(el('audio', { controls: true, src: url }), el('a', { cls: 'link small', href: url, download: 'sprache.' + b.response_format, text: TR('Herunterladen', 'Download') }));
         meta.textContent = costText(r.headers.get('x-llmrouter-cost'));
@@ -197,7 +221,8 @@
       body.innerHTML = '';
       body.append(el('div', { cls: 'flash bad small', text: String(e.message || e) }));
     } finally {
-      go.disabled = false;
+      jobRunning = false;
+      go.disabled = !models().length;
     }
   }
 

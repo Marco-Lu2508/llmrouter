@@ -50,13 +50,13 @@
   </div>
   <div class="card pad">
     <div class="k small fg2">{{ tr('Kosten-Aufteilung', 'Cost breakdown') }}</div>
-    <table class="kv" style="margin-top:6px;width:100%">
+    <div class="tbl"><table class="kv" style="margin-top:6px;width:100%">
       <tr><td class="fg2">{{ tr('Input (normal)', 'Input (regular)') }}</td><td class="num r mut">{{ agg.plain|tok }} Tok</td><td class="num r">{{ agg.ci|usd }}</td></tr>
       <tr><td class="fg2">{{ tr('Cache-Read', 'Cache read') }}</td><td class="num r mut">{{ agg.cr|tok }} Tok</td><td class="num r">{{ agg.ccr|usd }}</td></tr>
       <tr><td class="fg2">{{ tr('Cache-Write', 'Cache write') }}</td><td class="num r mut">{{ agg.cw|tok }} Tok</td><td class="num r">{{ agg.ccw|usd }}</td></tr>
       <tr><td class="fg2">Output</td><td class="num r mut">{{ agg.ct|tok }} Tok</td><td class="num r">{{ agg.co|usd }}</td></tr>
       <tr style="border-top:1px solid var(--line)"><td><b>{{ tr('Gesamt', 'Total') }}</b></td><td></td><td class="num r"><b>{{ agg.c|usd }}</b></td></tr>
-    </table>
+    </table></div>
   </div>
 </div>
 <div class="legend-row" style="margin-top:10px">{% for s in charts.cost %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% endfor %}</div>

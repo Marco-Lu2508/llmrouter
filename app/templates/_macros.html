@@ -1,13 +1,13 @@
 {%- macro modelcard(r) -%}
-<a class="mcard" href="/{{ r.slug }}">
+<article class="mcard mcard-wrap">
   <div class="mc-main">
     <div class="t">
       {{ alogo(r.author, 22) }}
-      <span class="name ell">{{ r.name }}</span>
+      <a class="mcard-link name ell" href="/{{ r.slug }}">{{ r.name }}</a>
       {% for mm in r.modalities|sortmods %}{{ modchip(mm) }}{% endfor %}
       {% if r.media_unit is defined %}<span class="pill">{{ kind_label(r.kind) }}</span>{% endif %}
       {% if r.pareto %}<span class="pill ok" title="{{ tr('Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger (Artificial Analysis)', 'Pareto-efficient: no other model is smarter and cheaper per task at the same time (Artificial Analysis)') }}">{{ tr('effizient', 'efficient') }}</span>{% endif %}
-      {% if me %}<button class="star {{ 'on' if r.fav }}" data-fav="{{ r.slug }}" title="{{ tr('Anpinnen', 'Pin') }}" aria-label="{{ r.name }} anpinnen">{{ icon('star','s14') }}</button>{% endif %}
+      {% if me %}<button class="star {{ 'on' if r.fav }}" type="button" data-fav="{{ r.slug }}" title="{{ tr('Anpinnen', 'Pin') }}" aria-label="{{ r.name }} {{ tr('anpinnen', 'pin') }}">{{ icon('star','s14') }}</button>{% endif %}
     </div>
     <p class="desc">{{ r.desc or (tr('Modell von ', 'Model by ') ~ r.author ~ tr(', verfügbar über ', ', available via ') ~ r.providers|join(', ') ~ '.') }}</p>
     <div class="meta">
@@ -32,7 +32,7 @@
     {% endif %}
     {% if r.aa is not none %}<div class="mc-p mc-aa" title="{% if is_en %}Artificial Analysis Intelligence Index{% if r.aa_coding is not none %}, Coding {{ '%.1f'|format(r.aa_coding) }}{% endif %}{% if r.aa_agentic is not none %}, Agentic {{ '%.1f'|format(r.aa_agentic) }}{% endif %}{% if r.aa_cost is not none %}, ${{ '%.2f'|format(r.aa_cost) }} per task{% endif %}. Source: artificialanalysis.ai{% else %}Artificial Analysis Intelligence Index{% if r.aa_coding is not none %}, Coding {{ '%.1f'|format(r.aa_coding) }}{% endif %}{% if r.aa_agentic is not none %}, Agentic {{ '%.1f'|format(r.aa_agentic) }}{% endif %}{% if r.aa_cost is not none %}, ${{ '%.2f'|format(r.aa_cost) }} pro Task{% endif %}. Quelle: artificialanalysis.ai{% endif %}"><b>{{ '%.1f'|format(r.aa) }}</b><span>AA-Index</span>{% if r.aa_cost %}<span>{% if is_en %}${{ '%.2f'|format(r.aa_cost) }} per task{% else %}${{ '%.2f'|format(r.aa_cost) }} pro Task{% endif %}</span>{% endif %}</div>{% endif %}
   </div>
-</a>
+</article>
 {%- endmacro %}
 
 {%- macro gridcard(r, me=none) -%}

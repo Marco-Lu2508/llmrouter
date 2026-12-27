@@ -102,6 +102,8 @@
   </aside>
 
   <main id="main" class="fmain">
+    {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
+    {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
     <header class="models-head">
       <div>
         <h1>{{ tr('Modelle', 'Models') }}</h1>
@@ -182,4 +184,7 @@
     {% endif %}
   </main>
 </div>
+{% if not show_shell %}
+<footer class="foot"><div class="in"><span>© {{ now_month[:4] }} {{ site }}</span><span><a href="/models">{{ tr('Alle Modelle', 'All models') }}</a></span></div></footer>
+{% endif %}
 {% endblock %}

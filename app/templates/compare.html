@@ -6,7 +6,7 @@
 <form method="get" class="row wrap" style="margin:18px 0">
   {% for i in range(4) %}{% set cur = picked[i].slug if picked|length > i else '' %}
   <label class="sr" for="cm{{ i }}">{% if is_en %}Model {{ i + 1 }}{% else %}Modell {{ i + 1 }}{% endif %}</label>
-  <select id="cm{{ i }}" name="m" style="width:260px" data-autosubmit><option value="">{% if is_en %}– Model {{ i + 1 }} –{% else %}– Modell {{ i + 1 }} –{% endif %}</option>{% for r in all %}<option value="{{ r.slug }}" {{ 'selected' if r.slug == cur }}>{{ r.name }}</option>{% endfor %}</select>
+  <select id="cm{{ i }}" name="m" style="width:min(260px,100%)" data-autosubmit><option value="">{% if is_en %}– Model {{ i + 1 }} –{% else %}– Modell {{ i + 1 }} –{% endif %}</option>{% for r in all %}<option value="{{ r.slug }}" {{ 'selected' if r.slug == cur }}>{{ r.name }}</option>{% endfor %}</select>
   {% endfor %}
 </form>
 {% if picked %}

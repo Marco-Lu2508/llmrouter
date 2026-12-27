@@ -273,7 +273,17 @@ pub async fn authenticate(cfg: &Cfg, service_pw: &str, username: &str, password:
         if !cfg.bind_template.contains("{u}") {
             return Err(AuthErr::Server("Keine Bind-Vorlage konfiguriert".into()));
         }
-        let user_dn = cfg.bind_template.replace("{u}", &dn_escape(username));
+        let tpl = cfg.bind_template.trim();
+        let is_upn = tpl.contains('@') && !tpl.contains('=');
+        let safe_user = if is_upn {
+            if username.chars().any(|c| c.is_control() || c == '@' || c == ' ') {
+                return Err(AuthErr::Denied("bad_password"));
+            }
+            std::borrow::Cow::Borrowed(username)
+        } else {
+            dn_escape(username)
+        };
+        let user_dn = tpl.replace("{u}", &safe_user);
         let mut ldap = connect(cfg).await.map_err(AuthErr::Server)?;
         if bind(&mut ldap, cfg, &user_dn, password).await.is_err() {
             let _ = ldap.unbind().await;
@@ -308,7 +318,7 @@ pub async fn find_by_subject(ldap: &mut Ldap, cfg: &Cfg, subject: &str) -> Resul
     let attrs = cfg.wanted_attrs();
     let subj = subject.trim();
     let attr = cfg.attr_subject.trim();
-    let looks_dn = subj.contains('=') && (subj.contains(',') || subj.split(',').count() == 1);
+    let looks_dn = subj.contains('=') && subj.contains(',');
     if attr.eq_ignore_ascii_case("objectGUID") {
         if let Some(bytes) = guid_bytes(subj) {
             let filter = format!("(objectGUID={})", guid_filter_value(&bytes));

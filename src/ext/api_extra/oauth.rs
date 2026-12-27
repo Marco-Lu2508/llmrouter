@@ -206,17 +206,28 @@ async fn oauth_approve(req: ReqInfo, body: Bytes) -> Response {
     let now = db::now();
     let prefix = format!("{}…{}", raw.chars().take(13).collect::<String>(), &raw[raw.len().saturating_sub(4)..]);
     let name: String = format!("App: {host}").chars().take(60).collect();
-    let kid = db::ex(
+    let kid = match db::try_ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset, is_mgmt) \
          VALUES(?,?,?,?,1,?,?,?,'never',0)",
         &[&uid, &name, &prefix, &hash_key(&raw), &now, &now, &lim],
-    );
+    ) {
+        Ok(id) if id > 0 => id,
+        Ok(_) => return consent(&req, Some(&u), Some(&s), 500, json!({"error": "Key konnte nicht angelegt werden."})),
+        Err(e) => {
+            tracing::error!("OAuth api_keys INSERT fehlgeschlagen: {e}");
+            return consent(&req, Some(&u), Some(&s), 500, json!({"error": "Key konnte nicht angelegt werden."}));
+        }
+    };
     let code = new_code();
     let enc = encrypt(&raw);
-    db::ex(
+    if let Err(e) = db::try_ex(
         "INSERT INTO oauth_codes(code, user_id, key_id, key_enc, challenge, method, callback, created_at) VALUES(?,?,?,?,?,?,?,?)",
         &[&code_id(&code), &uid, &kid, &enc, &ch, &method, &url, &now],
-    );
+    ) {
+        tracing::error!("OAuth oauth_codes INSERT fehlgeschlagen: {e}");
+        let _ = db::try_ex("DELETE FROM api_keys WHERE id=? AND user_id=?", &[&kid, &uid]);
+        return consent(&req, Some(&u), Some(&s), 500, json!({"error": "Autorisierungscode konnte nicht gespeichert werden."}));
+    }
     db::audit("oauth_key", json!({"host": host, "pkce": method}), Some(uid));
     let (base, query) = match url.split_once('?') {
         Some((b, q)) => (b, q),

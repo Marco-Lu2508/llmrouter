@@ -6,11 +6,12 @@
   const C = (c) => (/^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\)|rgba?\([0-9.,\s%]+\)|hsla?\([0-9.,\s%a-z]+\))$/i.test(String(c)) ? c : "#94a3b8");
   const N = (v) => (Number.isFinite(+v) ? +v : 0);
   window.lrE = E;
-  const saved = localStorage.getItem("lr-theme");
+  let saved = null;
+  try { saved = localStorage.getItem("lr-theme"); } catch {}
   if (saved === "dark") D.documentElement.classList.add("dark");
   window.lrTheme = () => {
     const dark = D.documentElement.classList.toggle("dark");
-    localStorage.setItem("lr-theme", dark ? "dark" : "light");
+    try { localStorage.setItem("lr-theme", dark ? "dark" : "light"); } catch {}
   };
   // Tastenkürzel-Hinweis passend zum System (⌘ nur auf Apple-Geräten)
   if (!/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)) D.addEventListener("DOMContentLoaded", () => {
@@ -20,8 +21,9 @@
   const CSRF = () => (D.querySelector('meta[name="csrf"]') || {}).content || "";
   window.lrCSRF = CSRF;
 
-  // ---- Formatierung (de) ---------------------------------------------------
-  const nf = (d) => new Intl.NumberFormat("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+  // ---- Formatierung (sprachabhängig) -----------------------------------------
+  const LOC = (D.documentElement.lang || "de").toLowerCase().startsWith("en") ? "en-US" : "de-DE";
+  const nf = (d) => new Intl.NumberFormat(LOC, { maximumFractionDigits: d, minimumFractionDigits: 0 });
   window.lrFmt = {
     tps: (v) => (v ? nf(v >= 100 ? 0 : 1).format(v) + " tok/s" : "--"),
     ms: (v) => (v == null ? "--" : nf(2).format(v / 1000) + "s"),
@@ -38,14 +40,32 @@
   // ---- Klicks: Menüs, Kopieren, Tabs, Favoriten, Popovers ---------------------
   D.addEventListener("click", async (e) => {
     const m = e.target.closest("[data-menu]");
-    D.querySelectorAll(".menu.open,.pop.open").forEach((x) => { if (!x.contains(e.target)) x.classList.remove("open"); });
-    if (m) { m.closest(".menu,.pop").classList.toggle("open"); e.preventDefault(); }
+    D.querySelectorAll(".menu.open,.pop.open").forEach((x) => {
+      if (!x.contains(e.target)) {
+        x.classList.remove("open");
+        const trig = x.querySelector("[data-menu]");
+        if (trig) trig.setAttribute("aria-expanded", "false");
+      }
+    });
+    if (m) {
+      const boxMenu = m.closest(".menu,.pop");
+      if (boxMenu) {
+        const isOpen = boxMenu.classList.toggle("open");
+        m.setAttribute("aria-expanded", String(isOpen));
+      }
+      e.preventDefault();
+    }
     const cp = e.target.closest("[data-copy]");
     if (cp) {
       e.preventDefault();
       const txt = cp.dataset.copyText || (() => { const sel = cp.getAttribute("data-copy"); const el = sel ? D.querySelector(sel) : cp.parentElement.querySelector("pre,code"); return el ? (el.value || el.innerText).trim() : cp.dataset.text; })();
       try { await navigator.clipboard.writeText(txt); } catch { const ta = D.createElement("textarea"); ta.value = txt; D.body.appendChild(ta); ta.select(); D.execCommand("copy"); ta.remove(); }
-      const o = cp.innerHTML; const copied = window.LR_TR ? LR_TR("Kopiert", "Copied") : "Kopiert"; cp.innerHTML = cp.classList.contains("icon") ? "✓" : copied; cp.classList.add("copied"); setTimeout(() => { cp.innerHTML = o; cp.classList.remove("copied"); }, 1300);
+      if (cp._copyOrig === undefined) cp._copyOrig = cp.innerHTML;
+      clearTimeout(cp._copyTimer);
+      const copied = window.LR_TR ? LR_TR("Kopiert", "Copied") : "Kopiert";
+      cp.innerHTML = cp.classList.contains("icon") ? "✓" : copied;
+      cp.classList.add("copied");
+      cp._copyTimer = setTimeout(() => { cp.innerHTML = cp._copyOrig; cp.classList.remove("copied"); }, 1300);
     }
     const ct = e.target.closest("[data-codetab]");
     if (ct) {
@@ -56,10 +76,13 @@
     const st = e.target.closest("[data-fav]");
     if (st) {
       e.preventDefault(); e.stopPropagation();
-      const r = await fetch("/api/favorite", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": CSRF() }, body: JSON.stringify({ slug: st.dataset.fav }) });
-      if (r.status === 401 || r.redirected) { location.href = "/login?next=" + encodeURIComponent(location.pathname); return; }
-      const j = await r.json();
-      D.querySelectorAll(`[data-fav="${CSS.escape(st.dataset.fav)}"]`).forEach((x) => x.classList.toggle("on", j.on));
+      try {
+        const r = await fetch("/api/favorite", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": CSRF() }, body: JSON.stringify({ slug: st.dataset.fav }) });
+        if (r.status === 401 || r.redirected) { location.href = "/login?next=" + encodeURIComponent(location.pathname); return; }
+        if (!r.ok) { if (r.status === 403) alert(window.LR_TR ? LR_TR("Sitzung abgelaufen – bitte Seite neu laden.", "Session expired – please reload the page.") : "Sitzung abgelaufen – bitte Seite neu laden."); return; }
+        const j = await r.json();
+        D.querySelectorAll(`[data-fav="${CSS.escape(st.dataset.fav)}"]`).forEach((x) => x.classList.toggle("on", j.on));
+      } catch {}
     }
     const sm = e.target.closest("[data-showmore]");
     if (sm) { const c = sm.closest(".clamp"); c.classList.toggle("open"); const lbl = sm.querySelector("span"); if (lbl) lbl.textContent = c.classList.contains("open") ? (window.LR_TR ? LR_TR("Weniger anzeigen", "Show less") : "Weniger anzeigen") : (window.LR_TR ? LR_TR("Mehr anzeigen", "Show more") : "Mehr anzeigen"); }
@@ -74,21 +97,30 @@
   fitClamp(); addEventListener("resize", fitClamp);
 
   // ---- Globale Suche (⌘K / Strg+K / "/") -------------------------------------
-  let MODELS = null;
-  const loadModels = async () => (MODELS ||= (await (await fetch("/api/frontend/models")).json()).data);
+  let MODELS_P = null;
+  const loadModels = () => {
+    if (!MODELS_P) {
+      MODELS_P = fetch("/api/frontend/models")
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+        .then((j) => j.data || [])
+        .catch((e) => { MODELS_P = null; throw e; });
+    }
+    return MODELS_P;
+  };
   const score = (m, q) => {
     const s = (m.slug + " " + m.name).toLowerCase(); let sc = 0;
     for (const t of q.split(/\s+/).filter(Boolean)) { const i = s.indexOf(t); if (i < 0) return -1; sc += i === 0 ? 3 : 1; }
     return sc + Math.min(3, (m.tokens7 || 0) / 1e6);
   };
   const box = D.getElementById("hsugg"), inp = D.getElementById("gsearch");
-  if (inp && box) {
+  const cmdk = D.getElementById("cmdk"), cmdkIn = D.getElementById("cmdk-input"), cmdkList = D.getElementById("cmdk-list");
+  if (inp && box && !cmdk) {
     let idx = 0, items = [];
     const draw = async () => {
       const q = inp.value.trim().toLowerCase();
       // Embeddings nur zeigen, wenn gezielt danach gesucht wird (embed, e5, bge …)
       const wantEmb = /embed|e5|bge|minilm|mpnet|gte|clip/.test(q);
-      const ms = (await loadModels()).filter((m) => wantEmb || m.kind !== "embed");
+      const ms = (await loadModels().catch(() => [])).filter((m) => wantEmb || m.kind !== "embed");
       items = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 8);
       idx = 0;
       box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
@@ -98,32 +130,42 @@
     inp.addEventListener("focus", draw); inp.addEventListener("input", draw);
     inp.addEventListener("keydown", (e) => {
       const as = [...box.querySelectorAll("a")];
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + as.length) % as.length; as.forEach((a, i) => a.classList.toggle("on", i === idx)); }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + as.length) % Math.max(1, as.length); as.forEach((a, i) => a.classList.toggle("on", i === idx)); }
       if (e.key === "Enter") { e.preventDefault(); const a = as[idx]; if (a) location.href = a.href; else location.href = "/models?q=" + encodeURIComponent(inp.value); }
-      if (e.key === "Escape") { inp.blur(); box.classList.remove("open"); }
+      if (e.key === "Escape") { e.preventDefault(); inp.blur(); box.classList.remove("open"); }
     });
     D.addEventListener("click", (e) => { if (!e.target.closest(".hsearch")) box.classList.remove("open"); });
   }
   D.addEventListener("keydown", (e) => {
-    const typing = /INPUT|TEXTAREA|SELECT/.test(D.activeElement.tagName);
+    const ae = D.activeElement;
+    const typing = !!ae && (/INPUT|TEXTAREA|SELECT/.test(ae.tagName || "") || ae.isContentEditable);
     // ⌘K/Strg+K öffnet die Command-Palette (eigener Handler unten); hier nur den "/"-Shortcut ohne Tippen.
-    if (e.key === "/" && !typing) { if (inp) { e.preventDefault(); inp.focus(); inp.select(); } }
+    if (e.key === "/" && !typing) {
+      if (cmdk && window.lrCmdk) { e.preventDefault(); window.lrCmdk.open(); }
+      else if (inp) { e.preventDefault(); inp.focus(); inp.select(); }
+    }
   });
 
   // ---- Command Palette (⌘K / Ctrl+K): Modal mit Live-Modell-Suche + Schnellnavigation ----
-  const cmdk = D.getElementById("cmdk"), cmdkIn = D.getElementById("cmdk-input"), cmdkList = D.getElementById("cmdk-list");
   if (cmdk && cmdkIn && cmdkList) {
+    const isAuth = cmdk.dataset.auth === "1";
+    const isAdmin = cmdk.dataset.admin === "1";
     const NAV = [
-      [window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle", "/models"], ["Chat", "/chat"], ["Playground", "/playground"], ["Rankings", "/rankings"],
-      ["Keys", "/settings/keys"], [window.LR_TR ? LR_TR("Aktivität", "Activity") : "Aktivität", "/settings/activity"], [window.LR_TR ? LR_TR("Doku", "Docs") : "Doku", "/docs"], ["Admin", "/admin"],
+      [window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle", "/models"],
+      ["Chat", "/chat"],
+      ["Playground", "/playground"],
+      ["Rankings", "/rankings"],
+      ...(isAuth ? [["Keys", "/settings/keys"], [window.LR_TR ? LR_TR("Aktivität", "Activity") : "Aktivität", "/settings/activity"]] : []),
+      [window.LR_TR ? LR_TR("Doku", "Docs") : "Doku", "/docs"],
+      ...(isAdmin ? [["Admin", "/admin"]] : []),
     ];
     let cIdx = 0, cItems = [];
     const navMatches = (q) => NAV.filter(([label]) => label.toLowerCase().includes(q));
     const drawCmdk = async () => {
       const q = cmdkIn.value.trim().toLowerCase();
-      const ms = await loadModels().catch(() => []);
       const wantEmb = /embed|e5|bge|minilm|mpnet|gte|clip/.test(q);
-      const models = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0)).filter((m) => wantEmb || m.kind !== "embed")).slice(0, 7);
+      const ms = (await loadModels().catch(() => [])).filter((m) => wantEmb || m.kind !== "embed");
+      const models = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 7);
       const pages = navMatches(q);
       cItems = [
         ...models.map((m) => ({ href: "/" + m.slug, title: m.name, sub: m.slug, logo: m.logo || "" })),
@@ -142,7 +184,7 @@
       });
     };
     const goCmdk = (href) => { if (href) location.href = href; };
-    const openCmdk = () => { cmdk.hidden = false; cmdkIn.value = ""; drawCmdk(); requestAnimationFrame(() => cmdkIn.focus()); };
+    const openCmdk = () => { if (!cmdk.hidden) return; if (box) box.classList.remove("open"); cmdk.hidden = false; cmdkIn.value = ""; drawCmdk(); requestAnimationFrame(() => cmdkIn.focus()); };
     const closeCmdk = () => { cmdk.hidden = true; };
     window.lrCmdk = { open: openCmdk, close: closeCmdk };
     cmdkIn.addEventListener("input", drawCmdk);
@@ -162,11 +204,12 @@
     cmdk.addEventListener("click", (e) => { if (e.target === cmdk) closeCmdk(); });
     D.addEventListener("keydown", (e) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cmdk.hidden ? openCmdk() : closeCmdk(); }
-      if (e.key === "Escape" && !cmdk.hidden) closeCmdk();
+      if (e.key === "Escape" && !cmdk.hidden) { e.preventDefault(); closeCmdk(); }
     });
-    // Klick auf die globale Suche öffnet die Palette; das Feld selbst bleibt (Kompatibilität)
+    // Klick/Fokus auf die globale Suche öffnet die Palette; #hsugg bleibt geschlossen.
     const hs = D.querySelector(".hsearch");
-    if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) openCmdk(); });
+    if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) { e.preventDefault(); if (inp) inp.blur(); openCmdk(); } });
+    if (inp) inp.addEventListener("focus", () => { inp.blur(); openCmdk(); });
   }
 
   // ---- L-Frame Sidebar Toggle (Desktop einklappen + Mobile Drawer) -----------
@@ -186,7 +229,7 @@
       try { localStorage.setItem("lr-sb", col ? "1" : "0"); } catch {}
     });
     if (sbDrop) sbDrop.addEventListener("click", () => setOpen(false));
-    D.addEventListener("keydown", (e) => { if (e.key === "Escape" && shell.classList.contains("sb-open")) setOpen(false); });
+    D.addEventListener("keydown", (e) => { if (e.key === "Escape" && shell.classList.contains("sb-open")) { e.preventDefault(); setOpen(false); } });
   }
 
   // ---- Scroll-Spy für .sidenav + sticky Sub-Header + "nach oben" ---------------

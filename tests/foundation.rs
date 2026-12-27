@@ -513,3 +513,71 @@ async fn test_pagecache_fake_identities_not_cached() {
     let r2 = app.client.get(app.url("/v1/models")).send().await.expect("get");
     assert_eq!(r2.status(), 200);
 }
+
+#[tokio::test]
+async fn test_security_audit_v281_regressions() {
+    use llmrouter::ext::idp::oidc::disc;
+    // OIDC url_ok_with(false) blockt Loopback, HTTP, private IPs und Link-Local
+    for bad in [
+        "http://localhost/.well-known/openid-configuration",
+        "http://127.0.0.1:8080/token",
+        "http://[::1]:8080/jwks",
+        "https://127.0.0.1/token",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.1/jwks",
+    ] {
+        assert!(!disc::url_ok_with(bad, false), "muss blockiert werden: {bad}");
+    }
+    assert!(disc::url_ok_with("https://login.example.org/common", false));
+    assert!(disc::url_ok_with("http://127.0.0.1:18080/issuer", true));
+
+    // /metrics bleibt bei login_required=1 in der login_wall-Whitelist (404 ohne Token statt 303 auf /login)
+    let app = TestApp::spawn().await;
+    llmrouter::db::set_setting("login_required", "1");
+    llmrouter::web::pagecache::clear();
+    let rm = app.client.get(app.url("/metrics")).send().await.expect("metrics");
+    assert_ne!(rm.status(), 303, "/metrics darf nicht auf /login umleiten");
+    llmrouter::db::set_setting("login_required", "0");
+
+    // Page-Cache speichert /settings/* und /admin* nicht mehr
+    let pw = llmrouter::security::hash_password(common::PW);
+    let now = llmrouter::db::now();
+    llmrouter::db::ex(
+        "INSERT OR IGNORE INTO users(email, name, pw_hash, role, active, created_at) VALUES(?,?,?,?,1,?)",
+        &[&"pc-rev@test.org", &"PC Rev", &pw, &"user", &now],
+    );
+    let c = reqwest::Client::builder().cookie_store(true).no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("client");
+    let _ = c.post(app.url("/login")).form(&[("email", "pc-rev@test.org"), ("password", common::PW)]).send().await.expect("login");
+    llmrouter::web::pagecache::clear();
+    let r = c.get(app.url("/settings/account")).send().await.expect("settings");
+    assert_eq!(r.status(), 200);
+    assert_eq!(llmrouter::web::pagecache::stats_for_test().0, 0, "/settings/account darf nicht im Page-Cache landen");
+
+    // POST /api/favorite liefert bei eingelogger Session + fehlendem/falschem CSRF 403 statt 401
+    let rf = c.post(app.url("/api/favorite"))
+        .header("content-type", "application/json")
+        .header("x-csrf-token", "falsch")
+        .body(r#"{"slug":"openai/gpt-x"}"#)
+        .send().await.expect("fav");
+    assert_eq!(rf.status(), 403, "ungültiges CSRF bei /api/favorite muss 403 liefern, nicht 401");
+}
+
+#[tokio::test]
+async fn test_pagecache_large_response_passthrough() {
+    use axum::{Router, routing::get, middleware};
+    let big = "x".repeat(6 * 1024 * 1024);
+    let big_clone = big.clone();
+    let r = Router::new()
+        .route("/v1/models", get(move || {
+            let b = big_clone.clone();
+            async move { ([(axum::http::header::CONTENT_TYPE, "application/json")], b) }
+        }))
+        .layer(middleware::from_fn(llmrouter::web::pagecache::layer));
+    let up = common::FakeUpstream::spawn(r).await;
+    llmrouter::web::pagecache::clear();
+    let resp = reqwest::Client::new().get(format!("{}/v1/models", up.base)).send().await.expect("get big");
+    assert_eq!(resp.status(), 200, ">5 MB Antwort darf kein 500 werden");
+    let body = resp.text().await.expect("body");
+    assert_eq!(body.len(), big.len());
+    assert_eq!(llmrouter::web::pagecache::stats_for_test().0, 0, ">5 MB Antwort darf nicht gecacht werden");
+}

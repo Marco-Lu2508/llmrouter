@@ -38,8 +38,14 @@ pub async fn fe_models(req: ReqInfo) -> Response {
 
 /// POST /api/favorite
 pub async fn favorite(req: ReqInfo, body: Bytes) -> Response {
-    let Ok((u, _)) = need_user(&req, false, None) else {
-        return json_resp(401, &json!({"error": "login"}));
+    let (u, _) = match need_user(&req, false, None) {
+        Ok(x) => x,
+        Err(_) => {
+            if crate::ui::current(&req).is_none() {
+                return json_resp(401, &json!({"error": "login"}));
+            }
+            return json_resp(403, &json!({"error": "csrf"}));
+        }
     };
     let b: J = serde_json::from_slice(&body).unwrap_or(J::Null);
     let slug = match b.get("slug") {

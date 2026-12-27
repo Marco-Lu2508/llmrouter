@@ -3,8 +3,8 @@
    Liegt als LETZTES Stylesheet über app.css. app.css bleibt darunter (umkehrbar); hier stehen Tokens + Feinschliff.
 
    Idee: Der Router ist das Stellwerk, das jeden Request auf das richtige Gleis (Anbieter) legt. Daraus:
-   - Akzent Petrol (#0b7a84): ruhig, technisch, Farbe von Leitungen/Signaltafeln – bewusst NICHT das OpenRouter-Lila
-     und nicht das übliche Schwarz+Neongrün. Bernstein (#d99100) nur für „läuft gerade“ (Signal), sonst nirgends.
+   - Akzent Blau (#2563eb): klar, ruhig, technisch – bewusst ohne grelles Lila oder Neongrün.
+     Bernstein (#f59e0b) nur für „läuft gerade“ (Signal), sonst nirgends.
    - Typografie IBM Plex Sans/Mono (lokal, OFL): Ingenieurs-Schrift mit klaren Ziffern; Zahlen immer tabellarisch.
    - Struktur über Haarlinien und Flächen, Schatten nur für schwebende Elemente (Menü, Dialog, Tooltip).
    - Ein mutiger Moment pro Seite (Startseite: die Live-Tafel), alles andere zurückhaltend.
@@ -26,7 +26,7 @@
   --sig:#f59e0b;--sig-bg:color-mix(in srgb,#f59e0b 14%,transparent);
   --ok:#059669;--ok-pill:#047857;--ok-bg:#ecfdf5;--bad:#dc2626;--bad-bg:#fef2f2;--warn:#b45309;--warn-bg:#fffbeb;
   --code:#0f172a;--code-fg:#e2e8f0;
-  --radius:12px;--r-sm:8px;--r-lg:16px;
+  --radius:12px;--r-sm:8px;--r-lg:16px;--hdr-h:54px;
   --sh-pop:0 2px 6px rgba(15,23,42,.06),0 16px 36px -8px rgba(15,23,42,.14);
   --font:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;
@@ -84,7 +84,7 @@ hr.sep{border-top-color:var(--line)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 
 /* ---- Kopfzeile ----------------------------------------------------------------------------------------------- */
-header.top{height:60px;background:color-mix(in srgb,var(--bg) 94%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(12px);backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line)}
+header.top{height:var(--hdr-h);background:color-mix(in srgb,var(--bg) 94%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(12px);backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line)}
 header.top .in{max-width:1320px;padding:0 28px;gap:18px}
 .logo{gap:10px;font-weight:600;font-size:16.5px;letter-spacing:-.01em}
 .logo svg{width:28px;height:28px}
@@ -252,10 +252,10 @@ pre code{font-size:inherit;background:none;border:0;padding:0}
 /* ---- Modellseite --------------------------------------------------------------------------------------------- */
 .mhead h1{font-size:28px;line-height:1.2;letter-spacing:-.015em}
 .clamp{font-size:15.5px;line-height:1.7;max-width:78ch}
-.sticky-sub{top:60px}
+.sticky-sub{top:var(--hdr-h)}
 
 /* ---- Chat ---------------------------------------------------------------------------------------------------- */
-.chatwrap{height:calc(100vh - 60px)}
+.chatwrap{height:calc(100vh - var(--hdr-h))}
 .chatside{background:color-mix(in srgb,var(--muted) 60%,var(--bg))}
 .composer{border-radius:16px;box-shadow:0 1px 2px rgba(17,26,43,.04)}
 .composer:focus-within{border-color:color-mix(in srgb,var(--fg) 35%,var(--line))}
@@ -703,7 +703,7 @@ section.hcard{display:block}
 /* ==========================================================================================================
    Console-Grade Full-Bleed L-Frame App-Shell (54px Topbar + einklappbare 232px Sidebar + Fluid Stage)
    ========================================================================================================== */
-header.top{height:54px;background:var(--card);border-bottom:1px solid var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}
+header.top{height:var(--hdr-h);background:var(--card);border-bottom:1px solid var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}
 body.has-shell header.top .in{max-width:none;padding:0 16px;gap:14px}
 body.pub-shell header.top .in{max-width:1380px;padding:0 24px;gap:16px}
 .top-left{display:flex;align-items:center;gap:10px;min-width:0}
@@ -758,12 +758,22 @@ body.pub-shell header.top .in{max-width:1380px;padding:0 24px;gap:16px}
 
 /* Model Square & Chat innerhalb der L-Frame-Shell */
 body.has-shell .mlayout{max-width:none;width:100%;grid-template-columns:218px minmax(0,1fr)}
-body.has-shell .fside{top:54px;height:calc(100vh - 54px);background:var(--card);padding:14px 14px 40px 16px}
+body.has-shell .fside{top:var(--hdr-h);height:calc(100vh - var(--hdr-h));background:var(--card);padding:14px 14px 40px 16px}
 .fside,.sb-scroll{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .auth input{border-color:color-mix(in srgb,var(--fg) 18%,var(--line))}
 body.has-shell .fmain{padding:24px 28px 64px}
-body.has-shell .chatwrap{height:calc(100vh - 54px)}
-body.has-shell .sticky-sub{top:54px}
+body.has-shell .chatwrap{height:calc(100vh - var(--hdr-h))}
+body.has-shell .sticky-sub{top:var(--hdr-h);left:232px;z-index:35}
+body.has-shell:has(.app-shell.sb-collapsed) .sticky-sub{left:62px}
+@media(max-width:960px){body.has-shell .sticky-sub,body.has-shell:has(.app-shell.sb-collapsed) .sticky-sub{left:0}}
+/* Chat-Drawer muss über header.top (40), .sb-backdrop (45) und .app-sb (50) liegen */
+.chatwrap.side-open .chatside{top:var(--hdr-h);z-index:60}
+.chatwrap.side-open::after{inset:var(--hdr-h) 0 0 0;z-index:55}
+/* Gültiges HTML5: gestreckter Link in .mcard statt <button> in <a> */
+.mcard-wrap{position:relative}
+.mcard-wrap .mcard-link::after{content:"";position:absolute;inset:0;z-index:0}
+.mcard-wrap .star{position:relative;z-index:1}
+.mcard-wrap a:not(.mcard-link),.mcard-wrap button{position:relative;z-index:1}
 
 /* =================================================================================
    CONSOLE DESIGN SYSTEM — FLAT HAIRLINES, CHARTS, MODEL SQUARE & USAGE LOGS
@@ -1026,7 +1036,7 @@ input.sw:disabled{cursor:not-allowed;opacity:.55}
 .aa-form+.set-note,.aa-form+.set-more{margin-top:14px}
 @media (max-width:980px){
   .set-wrap{grid-template-columns:minmax(0,1fr);gap:14px}
-  .set-nav{position:sticky;top:56px;z-index:6;flex-direction:row;overflow-x:auto;gap:4px;padding:8px 0;margin:0 -2px;background:var(--bg);scrollbar-width:none}
+  .set-nav{position:sticky;top:var(--hdr-h);z-index:6;flex-direction:row;overflow-x:auto;gap:4px;padding:8px 0;margin:0 -2px;background:var(--bg);scrollbar-width:none}
   .set-nav::-webkit-scrollbar{display:none}
   .set-nav a{flex-shrink:0;height:32px;border:1px solid var(--line);background:var(--card)}
   .set-sec{scroll-margin-top:118px}

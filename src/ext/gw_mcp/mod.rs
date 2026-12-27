@@ -89,20 +89,43 @@ fn set_header(h: &mut Vec<(String, String)>, k: &str, v: &str) {
     h.push((k.to_owned(), v.to_owned()));
 }
 
-/// Upstream-Session → (Nutzer-ID, Server-ID): eine Session gehört genau dem Nutzer, der sie eröffnet hat (R4-9).
-static SESSIONS: LazyLock<std::sync::Mutex<std::collections::HashMap<String, (i64, i64)>>> =
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+const MAX_SESSIONS: usize = 20_000;
+
+type SessionMap = std::collections::HashMap<String, (i64, i64, Instant)>;
+
+/// Upstream-Session → (Nutzer-ID, Server-ID, letzter Zugriff): eine Session gehört genau dem Nutzer, der sie eröffnet hat (R4-9).
+static SESSIONS: LazyLock<std::sync::Mutex<SessionMap>> =
     LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn session_owner(sid: &str) -> Option<(i64, i64)> {
-    SESSIONS.lock().ok().and_then(|m| m.get(sid).copied())
+    let mut m = SESSIONS.lock().ok()?;
+    let &(uid, srv_id, at) = m.get(sid)?;
+    if at.elapsed() > SESSION_TTL {
+        m.remove(sid);
+        return None;
+    }
+    m.insert(sid.to_string(), (uid, srv_id, Instant::now()));
+    Some((uid, srv_id))
 }
 
 fn bind_session(sid: &str, uid: i64, srv_id: i64) {
     if let Ok(mut m) = SESSIONS.lock() {
-        if m.len() > 20000 {
-            m.clear();
+        let now = Instant::now();
+        if m.len() >= MAX_SESSIONS {
+            // Zuerst abgelaufene Sessions entfernen statt alle aktiven Nutzer rauszuwerfen.
+            m.retain(|_, v| now.duration_since(v.2) <= SESSION_TTL);
+            if m.len() >= MAX_SESSIONS {
+                // Noch voll: ältestes Viertel verdrängen (LRU-ähnlich nach letztem Zugriff).
+                let mut by_age: Vec<(String, Instant)> = m.iter().map(|(k, v)| (k.clone(), v.2)).collect();
+                by_age.sort_by_key(|(_, t)| *t);
+                let drop_n = (MAX_SESSIONS / 4).max(1);
+                for (k, _) in by_age.into_iter().take(drop_n) {
+                    m.remove(&k);
+                }
+            }
         }
-        m.insert(sid.to_string(), (uid, srv_id));
+        m.insert(sid.to_string(), (uid, srv_id, now));
     }
 }
 

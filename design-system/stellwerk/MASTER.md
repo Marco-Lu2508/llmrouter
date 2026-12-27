@@ -13,17 +13,17 @@ Der Router ist das Stellwerk, das jeden Request auf das richtige Gleis (Anbieter
 ## Farben (Tokens, alte Namen bleiben)
 | Token | Hell | Dunkel | Wofür |
 |---|---|---|---|
-| `--bg` | `#f7f8fa` | `#0c111a` | Seite |
-| `--card` | `#ffffff` | `#121925` | Flächen |
-| `--fg` / `--fg2` / `--mut` | `#111a2b` / `#3d475a` / `#5f6a7f` | `#e8edf4` / `#bac4d1` / `#97a2b3` | Text 1/2/3 |
-| `--line` / `--line2` | `#e8ebf0` / `#eef0f4` | `#232c3a` / `#1b2330` | Linien (feine Haarlinien `#e8ebf0`, Card-Rahmen etwas stärker) |
-| `--acc` | `#0b7a84` (Petrol) | `#3cb5be` | Aktionen, aktive Zustände, Links |
-| `--acc-fg` | `#fff` | `#06262a` | Text auf Akzent |
-| `--sig` | `#d99100` | `#f0b542` | **nur** „läuft gerade“ (Live-Punkte, Live-Leiste) |
+| `--bg` | `#f8fafc` | `#0b0e14` | Seite |
+| `--card` | `#ffffff` | `#111622` | Flächen |
+| `--fg` / `--fg2` / `--mut` | `#0f172a` / `#334155` / `#64748b` | `#f1f5f9` / `#cbd5e1` / `#8b98ad` | Text 1/2/3 |
+| `--line` / `--line2` | `#e5e7eb` / `#f1f5f9` | `rgba(255,255,255,.09)` / `rgba(255,255,255,.05)` | Linien (feine Haarlinien, Card-Rahmen etwas stärker) |
+| `--acc` | `#2563eb` (Blau) | `#2563eb` | Aktionen, aktive Zustände, Links |
+| `--acc-fg` | `#ffffff` | `#ffffff` | Text auf Akzent |
+| `--sig` | `#f59e0b` | `#f59e0b` | **nur** „läuft gerade“ (Live-Punkte, Live-Leiste) |
 | `--ok` / `--warn` / `--bad` (+`-bg`) | | | Status |
 
-Regeln: Akzent nie als Fläche für ganze Bereiche. Bernstein nirgends sonst. Kein OpenRouter-Lila mehr.
-Diagramm-Palette: `stats.PALETTE` (Petrol zuerst, dann Bernstein, Indigo, Rose, Grün, Blau …).
+Regeln: Akzent nie als Fläche für ganze Bereiche. Bernstein nirgends sonst.
+Diagramm-Palette: `stats.PALETTE`.
 
 ## Schrift
 - **IBM Plex Sans** (variabel 100–700) für alles, **IBM Plex Mono** für Slugs/Code. Lokal unter
@@ -32,7 +32,7 @@ Diagramm-Palette: `stats.PALETTE` (Petrol zuerst, dann Bernstein, Indigo, Rose, 
 - Zahlen immer `tabular-nums`.
 
 ## Radien & Abstände
-Controls 7 px, Flächen 10 px, große Panels 14 px, Pills 6 px. Kopfzeile 60 px, Seitenbreite 1320 px, Seitenrand 28 px (mobil 16 px).
+Controls 7 px, Flächen 10 px, große Panels 14 px, Pills 6 px. Kopfzeile 54 px (`--hdr-h`), Seitenbreite 1320 px (App-Shell 1480 px), Seitenrand 28 px (mobil 16 px).
 
 ## Komponenten (Auszug)
 - **Buttons:** `.btn` (Rahmen), `.btn.pri` (Akzent), `.btn.ghost`, Größen `.sm` / `.lg`.

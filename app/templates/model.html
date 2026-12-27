@@ -9,8 +9,9 @@
   <a class="btn" href="#api" tabindex="-1">{{ icon('terminal') }} API</a>
   <a class="btn pri" href="/chat?models={{ m.slug }}" tabindex="-1">{{ icon('flask') }} {{ tr('Modell testen', 'Try model') }}</a>
 </div></div>
-<main id="main" class="page">
+<main id="main" class="page {% if show_shell %}app-main{% endif %}">
   {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
+  {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   <div class="mhead" data-sticky-anchor>
     <div style="min-width:0">
       <div class="row" style="gap:10px">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
@@ -263,6 +264,8 @@
     </div>
   </div>
 </main>
+{% if not show_shell %}
 <footer class="foot"><div class="in"><span>© {{ now_month[:4] }} {{ site }}</span><span><a href="/models">{{ tr('Alle Modelle', 'All models') }}</a></span></div></footer>
+{% endif %}
 <script type="application/json" id="model-data">{{ {"slug": m.slug, "pct": pct, "act": act}|tojson }}</script>
 {% endblock %}

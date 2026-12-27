@@ -18,16 +18,18 @@
     if (typeof node === "string") td.textContent = node;
     else td.appendChild(node);
   };
+  let inFlight = false;
   async function tick() {
-    if (document.hidden) return;
+    if (document.hidden || inFlight) return;
+    inFlight = true;
     let j;
     try {
       const r = await fetch("/admin/observability/status", { headers: { accept: "application/json" }, credentials: "same-origin" });
       if (!r.ok || r.redirected) return;
       j = await r.json();
-    } catch (e) { return; }
+    } catch (e) { return; } finally { inFlight = false; }
     for (const [name, t] of Object.entries(j.targets || {})) {
-      const row = body.querySelector('[data-obs-target="' + name + '"]');
+      const row = body.querySelector('[data-obs-target="' + CSS.escape(name) + '"]');
       if (!row) continue;
       set(row, "on", pill(t.on));
       set(row, "sent", num(t.sent));

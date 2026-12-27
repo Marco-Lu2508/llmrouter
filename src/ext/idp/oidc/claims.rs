@@ -124,7 +124,8 @@ fn graph_base(idp: &Idp) -> Result<String, OidcError> {
     if !disc::url_ok(&base) { return Err("Graph-Basis-URL ungültig".into()); }
     const GRAPH_HOSTS: &[&str] = &["graph.microsoft.com", "graph.microsoft.us", "dod-graph.microsoft.us", "microsoftgraph.chinacloudapi.cn"];
     let host = url::Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
-    if !(GRAPH_HOSTS.contains(&host.as_str()) || host == "127.0.0.1" || host == "localhost") {
+    let test_loopback = cfg!(debug_assertions) && (host == "127.0.0.1" || host == "localhost" || host == "[::1]" || host == "::1");
+    if !(GRAPH_HOSTS.contains(&host.as_str()) || test_loopback) {
         return Err("Graph-Basis-URL ist kein Microsoft-Graph-Host".into());
     }
     Ok(base)

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Chat · {{ site }}{% endblock %}
 {% block body %}
-<div class="chatwrap" id="cw">
+<main id="main"><div class="chatwrap" id="cw">
   <aside class="chatside" id="chatside" aria-label="{{ tr('Chats', 'Chats') }}">
     <div class="row between" style="padding:2px 4px"><b style="font-size:15px">Chat</b><button type="button" class="btn ghost icon sm" id="hideside" aria-label="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}" title="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}">{{ icon('panel','s14') }}</button></div>
     <button type="button" class="btn" style="justify-content:flex-start" id="newroom">{{ icon('edit','s14') }} {{ tr('Neuer Chat', 'New chat') }} <span class="grow"></span><kbd class="k" data-mod>⌘</kbd><kbd class="k">/</kbd></button>
@@ -50,6 +50,7 @@
     </div>
   </section>
 </div>
+</main>
 
 <div class="modal" id="picker" role="dialog" aria-modal="true" aria-label="{{ tr('Modell wählen', 'Choose model') }}">
   <div class="box">

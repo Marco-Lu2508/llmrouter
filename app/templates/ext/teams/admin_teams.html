@@ -1,7 +1,7 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}Teams{% endblock %}
 {% block admincontent %}
-<p class="lead" style="margin-top:-8px">{% if is_en %}All teams with usage in {{ now_month|month }}. Team costs appear on the invoices of the respective key owners – the team is only for budget and reporting.{% else %}Alle Teams mit Verbrauch im {{ now_month|month }}. Team-Kosten stehen auf den Rechnungen der jeweiligen Key-Besitzer – das Team ist nur Budget und Auswertung.{% endif %}</p>
+<p class="lead">{% if is_en %}All teams with usage in {{ now_month|month }}. Team costs appear on the invoices of the respective key owners – the team is only for budget and reporting.{% else %}Alle Teams mit Verbrauch im {{ now_month|month }}. Team-Kosten stehen auf den Rechnungen der jeweiligen Key-Besitzer – das Team ist nur Budget und Auswertung.{% endif %}</p>
 <div class="tbl-card tbl" style="margin-top:14px"><table>
 <thead><tr><th>Team</th><th>Owner</th><th class="num">{{ tr('Mitglieder', 'Members') }}</th><th class="num">{{ tr('Aktive Keys', 'Active keys') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Verbrauch', 'Usage') }}</th><th>Budget</th><th><span class="sr">{{ tr('Aktionen', 'Actions') }}</span></th></tr></thead>
 <tbody>

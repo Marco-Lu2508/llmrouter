@@ -42,7 +42,7 @@
 {% block settings %}
 <div class="row between wrap"><div><h1>{{ tr('API-Keys', 'API Keys') }}</h1><p class="lead">{{ tr('Ein Key funktioniert für die OpenAI- <em>und</em> die Anthropic-API. Pro Key kannst du Ablauf, Ausgabenlimit, Rate-Limit und erlaubte Modelle festlegen.', 'One key works with both the OpenAI <em>and</em> Anthropic APIs. Set expiry, spend limits, rate limits, data residency, and no-failover rules per key.')|safe }}{% if eff_geo %} {{ tr('Wirksame Datenresidenz-Pflicht:', 'Active data residency requirement:') }} <b>{{ eff_geo|upper }}</b>.{% endif %}</p></div>
   {% if can_create_keys %}<div class="pop"><button class="btn pri" data-menu>{{ icon('plus','s14') }} {{ tr('Key erstellen', 'Create key') }}</button>
-    <div class="popbox" style="width:440px"><form method="post" action="/settings/keys" data-keyform><input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="popbox" style="width:min(440px,calc(100vw - 32px))"><form method="post" action="/settings/keys" data-keyform><input type="hidden" name="csrf" value="{{ csrf }}">
       {{ keyform() }}
       <button class="btn pri" type="submit" style="margin-top:12px;width:100%">{{ tr('Erstellen', 'Create') }}</button></form></div></div>{% endif %}
 </div>
@@ -90,7 +90,7 @@
           <button class="btn pri" type="submit" style="margin-top:12px">{{ tr('Speichern', 'Save') }}</button>
         </form></dialog>
       <form class="inline" method="post" action="/settings/keys/{{ k.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if k.active else tr('Aktivieren', 'Enable') }}</button></form>
-      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/delete" data-confirm="{% if is_en %}Delete key "{{ k.name }}"?{% else %}Key „{{ k.name }}“ löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>{% endif %}
+      <form class="inline" method="post" action="/settings/keys/{{ k.id }}/delete" data-confirm="{% if is_en %}Delete key &quot;{{ k.name }}&quot;?{% else %}Key „{{ k.name }}“ löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>{% endif %}
     </td></tr>
   {% else %}<tr><td colspan="8" class="empty">{% if is_en %}<b class="fg2">No keys yet.</b> A key applies to the OpenAI and Anthropic APIs, with its own limit and expiry date. Create one using <b>Create key</b> at the top right.{% else %}<b class="fg2">Noch keine Keys.</b> Ein Key gilt für die OpenAI- und die Anthropic-API, mit eigenem Limit und Ablaufdatum. Erstell ihn über <b>Key erstellen</b> oben rechts.{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>

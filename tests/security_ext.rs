@@ -196,6 +196,13 @@ async fn totp_setup_confirm_login_replay_und_backup() {
     let r2 = c4.get(app.url("/settings/account")).send().await.expect("nach backup-replay");
     assert!(loc(&r2).starts_with("/login"), "verbrauchter Backup-Code muss abgelehnt werden");
     let _ = r;
+    // 8b) Regressionstest: /settings/account/2fa/start darf aktives 2FA nicht ohne Passwort/Code zurücksetzen
+    let page_active = get_text(&c2, &app, "/settings/account").await;
+    let tk_active = csrf(&page_active);
+    let r_bypass = c2.post(app.url("/settings/account/2fa/start")).form(&[("csrf", &tk_active)]).send().await.expect("2fa start bypass");
+    assert_eq!(st(&r_bypass), 303, "2fa/start bei aktivem 2FA muss ablehnen/umleiten");
+    let enabled_after = db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).map(|r| r.i64("enabled"));
+    assert_eq!(enabled_after, Some(1), "2FA muss nach /2fa/start weiter aktiv bleiben");
     // 9) Disable braucht Passwort + Code (hier: TOTP; Schritt kann derselbe wie bei 6) sein → neuer Schritt nötig)
     // warte nicht 30 s: nutze einen Backup-Code (noch 7 übrig) + Passwort
     let page = get_text(&c2, &app, "/settings/account").await;

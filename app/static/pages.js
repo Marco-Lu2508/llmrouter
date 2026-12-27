@@ -22,7 +22,7 @@
     const t = e.target;
     if (t.matches("[data-autosubmit-debounce]")) { clearTimeout(t._t); t._t = setTimeout(() => t.form && t.form.submit(), 350); }
     if (t.matches("[data-ctx-slider]")) {
-      const lab = ["alle", "4K", "16K", "32K", "64K", "128K", "256K", "1M"]; const sp = t.nextElementSibling && t.nextElementSibling.children[0];
+      const lab = [tr("alle", "all"), "4K", "16K", "32K", "64K", "128K", "256K", "1M"]; const sp = t.nextElementSibling && t.nextElementSibling.children[0];
       if (sp) sp.textContent = lab[+t.value] || "";
     }
     if (t.matches("[data-filter-rows]")) {
@@ -50,27 +50,6 @@
   const stCell = (g) => g.active ? `<span class="pill ok"><span class="dot live"></span> ${tr("schreibt", "writing")}</span>`
     : (g.status && g.status < 400 ? `<span class="pill">${tr("fertig", "done")}</span>` : `<span class="pill bad">${esc(g.status || tr("Fehler", "Error"))}</span>`);
 
-  // ---- Startseite ------------------------------------------------------------------
-  const home = json("home-data");
-  if (home && $("#homebars")) {
-    const cols = ["#2f80ed", "#12c7a0", "#f5a623", "#f97316"], split = [0.38, 0.27, 0.2, 0.15];
-    lrStack($("#homebars"), home.daily.map((x) => x.day.slice(8, 10) + "." + x.day.slice(5, 7) + "."),
-      cols.map((c, i) => ({ name: i < 3 ? home.names[i] || "–" : "Andere", color: c, values: home.daily.map((x) => Math.round(x.tokens * split[i])) })));
-    const lanes = $$("#uplanes .cells");
-    lanes.forEach((l) => (l.innerHTML = "<i></i>".repeat(36)));
-    let t = 0;
-    const step = () => {
-      lanes.forEach((l) => {
-        const c = l.children, k = t % 36, f = +l.dataset.flaky;
-        if (k === 0) [...c].forEach((x) => (x.className = ""));
-        c[k].className = (f === 0 && k > 10 && k < 16) || (f === 1 && k > 22 && k < 27) || (f === 2 && k === 31) ? "bad" : "ok";
-      });
-      t++;
-    };
-    for (let i = 0; i < 30; i++) step();
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(step, 240);
-  }
-
   // ---- Rankings / Aktivität / Admin-Übersicht: Balken ------------------------------------
   const rk = json("rank-data"); if (rk && $("#wk")) lrStack($("#wk"), rk.labels, rk.series);
   const actCharts = () => {           // auch nach Live-Aktualisierung (frische Daten im ausgetauschten Block)
@@ -85,23 +64,31 @@
   const lrBody = $("#lr");
   if (lrBody) {
     const hideU = lrBody.dataset.hideUser === "1";
-    (async function poll() {
+    let lrTimer = null;
+    const schedLive = (ms) => { clearTimeout(lrTimer); if (!D.hidden) lrTimer = setTimeout(poll, ms); };
+    async function poll() {
+      lrTimer = null;
+      if (D.hidden) return;
       try {
-        const d = await (await fetch("/api/live")).json(); const all = [...d.active, ...d.recent].slice(0, 10);
+        const res = await fetch("/api/live");
+        if (!res.ok) { schedLive(5000); return; }
+        const d = await res.json(); const all = [...d.active, ...d.recent].slice(0, 10);
         if ($("#ld")) $("#ld").hidden = !d.active.length;
         const sm = d.summary, ls = $("#lsum");
         if (ls) {
           ls.hidden = !d.active.length;
-          ls.innerHTML = d.active.length && sm ? `<b>${lrFmt.tps(sm.tps)}</b> · ${sm.n} parallel · ${lrFmt.int(sm.tokens)} Tokens` +
+          ls.innerHTML = d.active.length && sm ? `<b>${lrFmt.tps(sm.tps)}</b> · ${sm.n} ${tr("parallel", "concurrent")} · ${lrFmt.int(sm.tokens)} Tokens` +
             (sm.waiting ? ` <span class="mut">· ${sm.waiting} ${tr("wartend", "waiting")}</span>` : "") +
             (hideU ? "" : (sm.users || []).map((u) => `<span class="pill">${esc(u.user)}: ${u.n}× · ${lrFmt.tps(u.tps)}</span>`).join("")) +
             (sm.models || []).slice(0, 6).map((m) => `<span class="pill mono">${m.n}× ${esc(m.model)} · ${lrFmt.tps(m.tps)}</span>`).join("") : "";
         }
         const cols = hideU ? 6 : 7;
         lrBody.innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td>${hideU ? "" : `<td class="small">${esc(g.user)}</td>`}<td class="mono small">${esc(g.model)}</td><td>${esc(g.provider)}</td><td class="num">${lrFmt.int(g.tokens)}</td><td class="num">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num">${lrFmt.ms(g.ttft_ms)}</td></tr>`).join("") : `<tr><td colspan="${cols}" class="mut">–</td></tr>`;
-        setTimeout(poll, d.active.length ? 1000 : 3000);
-      } catch (e) { setTimeout(poll, 5000); }
-    })();
+        schedLive(d.active.length ? 1000 : 3000);
+      } catch (e) { schedLive(5000); }
+    }
+    D.addEventListener("visibilitychange", () => { if (!D.hidden && !lrTimer) poll(); });
+    poll();
   }
 
   // ---- Admin-Analysen: Console-Charts (Stacked Bar / Gradient Area, Multi-Spline / Donut / Ranking) --------
@@ -346,11 +333,20 @@
     }));
     imp.addEventListener("change", (e) => { if (e.target.name === "mid") count(); });
     // Nur die ausgewählten Zeilen absenden – sonst werden es bei großen Katalogen >1000 Felder
+    const disabledBySubmit = [];
     imp.addEventListener("submit", () => {
+      disabledBySubmit.length = 0;
       rows.forEach((r) => {
         const c = r.querySelector("input[name=mid]");
-        if (!c || !c.checked) r.querySelectorAll("input,select,textarea").forEach((x) => { x.disabled = true; });
+        if (!c || !c.checked) r.querySelectorAll("input,select,textarea").forEach((x) => {
+          if (!x.disabled) { x.disabled = true; disabledBySubmit.push(x); }
+        });
       });
+    });
+    // BFCache: bei Browser-Zurück deaktivierte Felder wieder freigeben
+    window.addEventListener("pageshow", () => {
+      disabledBySubmit.forEach((x) => { x.disabled = false; });
+      disabledBySubmit.length = 0;
     });
   }
 
@@ -368,10 +364,21 @@
         $("#pl-" + k).innerHTML = ord.slice(0, 4).map((s) => `<div><span class="dot" style="background:${s.color}"></span><span class="ell grow">${esc(s.name)}</span><span class="mut xs">Ø</span><span class="num">${fmts[k](s.avg)}</span></div>`).join("");
       }
     };
+    let tickTimer = null, tickSeq = 0;
+    const schedTick = (ms) => { clearTimeout(tickTimer); if (!D.hidden) tickTimer = setTimeout(() => tick(false), ms); };
+    const locNum = (D.documentElement.lang || "de").toLowerCase().startsWith("en") ? "en-US" : "de-DE";
     $$("#perfDays button").forEach((b) => b.addEventListener("click", () => { days = +b.dataset.d; $$("#perfDays button").forEach((x) => x.classList.toggle("on", x === b)); tick(true); }));
     async function tick(force) {
+      if (D.hidden && !force) return;
+      clearTimeout(tickTimer);
+      tickTimer = null;
+      const mySeq = ++tickSeq;
       try {
-        const d = await (await fetch(`/api/live/model/${encodeURI(md.slug)}?pct=${encodeURIComponent(md.pct)}&days=${days}`)).json();
+        const res = await fetch(`/api/live/model/${encodeURI(md.slug)}?pct=${encodeURIComponent(md.pct)}&days=${days}`);
+        if (mySeq !== tickSeq) return;
+        if (!res.ok) { schedTick(6000); return; }
+        const d = await res.json();
+        if (mySeq !== tickSeq) return;
         if (first || force) { drawPerf(d.perf); first = false; }
         for (const p of d.providers) {
           const row = D.querySelector(`tr[data-route="${+p.route_id}"]`); if (!row) continue;
@@ -383,24 +390,27 @@
         const sm = d.summary || { n: d.active.length, tps: 0 };
         $("#liveNow").innerHTML = d.active.length ? `<span class="dot live"></span> ${sm.n} ${sm.n === 1 ? tr("schreibt", "writing") : tr("schreiben", "writing")} ${tr("gerade", "now")}${sm.tps ? (sm.n > 1 ? ` · ${tr("zusammen", "combined")} ${lrFmt.tps(sm.tps)} (Ø ${lrFmt.tps(sm.tps / sm.n)})` : " · " + lrFmt.tps(sm.tps)) : ""}` : "";
         const all = [...d.active, ...d.recent].slice(0, 10);
-        $("#liveRows").innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString("de-DE")}s</td></tr>`).join("") : `<tr><td colspan="6" class="mut">${tr("Gerade schreibt niemand mit diesem Modell.", "Nobody is writing with this model right now.")}</td></tr>`;
-        setTimeout(tick, d.active.length ? 1000 : 4000);
-      } catch (e) { setTimeout(tick, 6000); }
+        $("#liveRows").innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString(locNum)}s</td></tr>`).join("") : `<tr><td colspan="6" class="mut">${tr("Gerade schreibt niemand mit diesem Modell.", "Nobody is writing with this model right now.")}</td></tr>`;
+        schedTick(d.active.length ? 1000 : 4000);
+      } catch (e) { if (mySeq === tickSeq) schedTick(6000); }
     }
-    tick();
+    D.addEventListener("visibilitychange", () => { if (!D.hidden && !tickTimer) tick(false); });
+    tick(false);
   }
 })();
 
 // ---- Ortszeit des Nutzers: alle Zeitstempel mit data-localtime in der Browser-Zeitzone anzeigen ----------
 (() => {
   const D = document;
+  const isEn = (D.documentElement.lang || "de").toLowerCase().startsWith("en");
+  const loc = isEn ? "en-US" : "de-DE";
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const f = {
-    datetime: new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
-    date: new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric" }),
-    time: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" }),
-    wd: new Intl.DateTimeFormat("de-DE", { weekday: "short" }),
-    short: new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }),
+    datetime: new Intl.DateTimeFormat(loc, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+    date: new Intl.DateTimeFormat(loc, { day: "numeric", month: "long", year: "numeric" }),
+    time: new Intl.DateTimeFormat(loc, { hour: "2-digit", minute: "2-digit" }),
+    wd: new Intl.DateTimeFormat(loc, { weekday: "short" }),
+    short: new Intl.DateTimeFormat(loc, { day: "numeric", month: "short", year: "numeric" }),
   };
   const fmt = (ts, kind) => (f[kind] || f.datetime).format(new Date(ts * 1000));
   const localtimes = (root = D) => root.querySelectorAll("[data-localtime]").forEach((el) => {
@@ -419,27 +429,29 @@
     const dayKey = (t) => new Date(t * 1000).toDateString();
     const byDay = new Map();
     wins.filter((w) => w.end > now && w.start < now + 7 * 86400).forEach((w) => {
+      const dt = new Date(w.start * 1000);
       const k = dayKey(w.start);
-      if (!byDay.has(k)) byDay.set(k, { wd: f.wd.format(new Date(w.start * 1000)), t: [] });
-      const t = `${f.time.format(new Date(w.start * 1000))}–${f.time.format(new Date(w.end * 1000))}`;
+      if (!byDay.has(k)) byDay.set(k, { dow: dt.getDay(), wd: f.wd.format(dt), t: [] });
+      const t = `${f.time.format(dt)}–${f.time.format(new Date(w.end * 1000))}`;
       if (!byDay.get(k).t.includes(t)) byDay.get(k).t.push(t);
     });
     const st = el.querySelector("[data-tpstate]");
     if (st) {
       const tr2 = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
-      st.textContent = cur ? tr2("Gerade", "Now") + " " + lab + " \u2013 " + tr2("bis", "until") + " " + f.time.format(new Date(cur.end * 1000)) + " " + tr2("Uhr", "") : next ? tr2("N\u00e4chste", "Next") + " " + lab + "-" + tr2("Zeit", "window") + ": " + f.wd.format(new Date(next.start * 1000)) + " " + f.time.format(new Date(next.start * 1000)) + " " + tr2("Uhr", "") : "";
+      st.textContent = cur ? tr2("Gerade", "Now") + " " + lab + " \u2013 " + tr2("bis", "until") + " " + f.time.format(new Date(cur.end * 1000)) + (isEn ? "" : " Uhr") : next ? tr2("N\u00e4chste", "Next") + " " + lab + (isEn ? " window: " : "-Zeit: ") + f.wd.format(new Date(next.start * 1000)) + " " + f.time.format(new Date(next.start * 1000)) + (isEn ? "" : " Uhr") : "";
       st.classList.toggle("on", !!cur);
     }
     const tz0 = el.querySelector("[data-tptz]"); if (tz0) tz0.textContent = `(${window.LR_TR ? LR_TR("deine Zeitzone", "your timezone") : "deine Zeitzone"}: ${tz})`;
     const ls = el.querySelector("[data-tplist]");
     if (ls && byDay.size) {
-      // nach Wochentag Mo→So sortieren, Tage ohne Fenster als „frei“ nennen
-      const order = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+      // nach Wochentag Mo→So (getDay: 1..6, 0) sprachunabhängig sortieren
+      const order = [1, 2, 3, 4, 5, 6, 0];
+      const wdNames = new Map(order.map((dow) => [dow, f.wd.format(new Date(Date.UTC(2024, 0, dow === 0 ? 7 : dow, 12))).replace(".", "")]));
       const m = new Map();
-      byDay.forEach((v) => { const k = v.wd.replace(".", ""); if (!m.has(k)) m.set(k, v.t); });
+      byDay.forEach((v) => { if (!m.has(v.dow)) m.set(v.dow, v.t); });
       ls.innerHTML = "";
-      order.filter((d) => m.has(d)).forEach((d) => { const li = D.createElement("li"); const b = D.createElement("b"); b.textContent = d; li.append(b, " " + m.get(d).join(", ")); ls.appendChild(li); });
-      const free = order.filter((d) => !m.has(d));
+      order.filter((d) => m.has(d)).forEach((d) => { const li = D.createElement("li"); const b = D.createElement("b"); b.textContent = wdNames.get(d); li.append(b, " " + m.get(d).join(", ")); ls.appendChild(li); });
+      const free = order.filter((d) => !m.has(d)).map((d) => wdNames.get(d));
       if (free.length) { const li = D.createElement("li"); li.className = "free"; const b = D.createElement("b"); b.textContent = free.join(", "); li.append(b, " " + (window.LR_TR ? LR_TR("keine", "no") : "keine") + " " + lab + (window.LR_TR ? LR_TR("-Zeiten", " windows") : "-Zeiten")); ls.appendChild(li); }
     }
   });
@@ -452,7 +464,7 @@
     sel.addEventListener("change", () => { dt.hidden = sel.value !== "date"; if (!dt.hidden) dt.focus(); });
     fm.addEventListener("submit", (e) => {
       if (sel.value !== "date") return;
-      if (!dt.value) { e.preventDefault(); dt.focus(); dt.reportValidity && dt.setCustomValidity("Bitte Datum wählen"); dt.reportValidity(); return; }
+      if (!dt.value) { e.preventDefault(); dt.focus(); dt.reportValidity && dt.setCustomValidity(window.LR_TR ? LR_TR("Bitte Datum wählen", "Please pick a date") : "Bitte Datum wählen"); dt.reportValidity(); return; }
       const o = D.createElement("option"); o.value = dt.value; sel.appendChild(o); sel.value = dt.value;
     });
     dt.addEventListener("input", () => dt.setCustomValidity(""));
@@ -566,8 +578,10 @@
   let lab = {}; try { lab = Object.fromEntries(JSON.parse((D.getElementById("home-plabels") || {}).textContent || "[]")); } catch (e) { /* egal */ }
   const name = (slug) => { const r = D.querySelector(`.board-t tr[data-slug="${CSS.escape(slug || "")}"] .bd-m b`); return r ? r.textContent : String(slug || "").split("/").pop(); };
   const ago = (s) => {
-    const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
-    return s < 60 ? `${TR("vor", "ago")} ${Math.max(1, Math.round(s))} s` : s < 3600 ? `${TR("vor", "ago")} ${Math.round(s / 60)} min` : "";
+    const isEn = (D.documentElement.lang || "de").toLowerCase().startsWith("en");
+    if (s < 60) { const n = Math.max(1, Math.round(s)); return isEn ? `${n} s ago` : `vor ${n} s`; }
+    if (s < 3600) { const n = Math.round(s / 60); return isEn ? `${n} min ago` : `vor ${n} min`; }
+    return "";
   };
   let last = null, timer = null;
   async function poll() {

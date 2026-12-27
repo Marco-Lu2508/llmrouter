@@ -67,7 +67,7 @@
   <td class="num"><form id="rf{{ r.id }}" class="inline" method="post" action="/admin/routes/{{ r.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></form>
     <form class="inline" method="post" action="/admin/routes/{{ r.id }}/delete" data-confirm="{{ tr('Route entfernen?', 'Remove route?') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">×</button></form></td>
 </tr>
-{% else %}<tr><td colspan="11" class="mut">{{ tr('Kein Provider – das Modell taucht im Katalog nicht auf.', 'No provider – the model does not appear in the catalog.') }}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="13" class="mut">{{ tr('Kein Provider – das Modell taucht im Katalog nicht auf.', 'No provider – the model does not appear in the catalog.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 
 <h3 style="margin-top:20px">{{ tr('Provider hinzufügen', 'Add provider') }}</h3>
