@@ -1,6 +1,6 @@
 //! HTTP-Routen der Batch-API: OpenAI `/v1/batches` und Anthropic `/v1/messages/batches` (Python `oa_*`/`an_*`).
 use axum::body::Body;
-use axum::extract::{Path, Query, Request};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::header;
 use axum::response::Response;
 use serde::Deserialize;
@@ -37,7 +37,7 @@ pub fn finished(st: &str) -> bool {
 // ---------------------------------------------------------------- OpenAI
 
 /// POST /v1/batches – Datei (JSONL) aus `input_file_id` einlesen, Zeilen validieren, Batch anlegen.
-pub async fn oa_create(req: Request) -> Response {
+pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
     let (key, user) = match auth(&rq, "openai") {
@@ -99,10 +99,13 @@ pub async fn oa_create(req: Request) -> Response {
         items.push((o.get("custom_id").cloned().unwrap_or(Value::Null), o.get("body").cloned().unwrap_or(Value::Null)));
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let rows = match validate_host(&user, &key, "openai", &items, ep, &host) {
+    let mut rows = match validate_host(&user, &key, "openai", &items, ep, &host) {
         Ok(r) => r,
         Err(why) => return err_resp("openai", 400, &why),
     };
+    if let Err(why) = super::create::check_guardrails(&st, &user, &key, "openai", ep, &mut rows).await {
+        return err_resp("openai", 400, &why);
+    }
     let meta = body_v.get("metadata").cloned().unwrap_or(Value::Null);
     let bid = insert_host(&user, &key, "openai", &rows, ep, Some(&fid), &meta, &host);
     super::worker::kick();
@@ -181,7 +184,7 @@ pub async fn oa_cancel(Path(bid): Path<String>, req: Request) -> Response {
 // ---------------------------------------------------------------- Anthropic
 
 /// POST /v1/messages/batches – `requests`-Liste; Items nutzen `params` als Body.
-pub async fn an_create(req: Request) -> Response {
+pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
     let (key, user) = match auth(&rq, "anthropic") {
@@ -204,10 +207,13 @@ pub async fn an_create(req: Request) -> Response {
         .map(|r| (r.get("custom_id").cloned().unwrap_or(Value::Null), r.get("params").cloned().unwrap_or(Value::Null)))
         .collect();
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let rows = match validate_host(&user, &key, "anthropic", &items, "chat", &host) {
+    let mut rows = match validate_host(&user, &key, "anthropic", &items, "chat", &host) {
         Ok(r) => r,
         Err(why) => return err_resp("anthropic", 400, &why),
     };
+    if let Err(why) = super::create::check_guardrails(&st, &user, &key, "anthropic", "chat", &mut rows).await {
+        return err_resp("anthropic", 400, &why);
+    }
     let bid = insert_host(&user, &key, "anthropic", &rows, "chat", None, &Value::Null, &host);
     super::worker::kick();
     match db::q1("SELECT * FROM batches WHERE id=?", &[&bid]) {

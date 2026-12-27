@@ -276,6 +276,10 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     e.n += 1;
     e.cost += cost;
     e.tok += toks;
+    drop(g);
+    if let Some(tid) = key.map(|k| k.i64("team_id")).filter(|t| *t > 0) {
+        team_reserve_for_ticket(uid, cost, toks, tid);
+    }
     (true, String::new(), Some((uid, cost, toks)))
 }
 
@@ -338,6 +342,38 @@ impl Drop for MediaGuard {
     }
 }
 
+/// Laufende Team-Reservierungen (geschätzte Kosten + Tokens) je Team-ID.
+static TEAM_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type TeamTicketMap = HashMap<(i64, u64, i64), std::collections::VecDeque<i64>>;
+static TEAM_TICKETS: LazyLock<Mutex<TeamTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn team_inflight(tid: i64) -> (f64, i64) {
+    TEAM_INFLIGHT.lock().get(&tid).copied().unwrap_or((0.0, 0))
+}
+
+pub fn team_reserve(tid: i64, est_cost: f64, est_tok: i64) {
+    let mut g = TEAM_INFLIGHT.lock();
+    let e = g.entry(tid).or_insert((0.0, 0));
+    e.0 += est_cost.max(0.0);
+    e.1 += est_tok.max(0);
+}
+
+fn team_reserve_for_ticket(uid: i64, est_cost: f64, est_tok: i64, tid: i64) {
+    team_reserve(tid, est_cost, est_tok);
+    TEAM_TICKETS.lock().entry((uid, est_cost.to_bits(), est_tok)).or_default().push_back(tid);
+}
+
+pub fn team_release(tid: i64, est_cost: f64, est_tok: i64) {
+    let mut g = TEAM_INFLIGHT.lock();
+    if let Some(e) = g.get_mut(&tid) {
+        e.0 = (e.0 - est_cost.max(0.0)).max(0.0);
+        e.1 = (e.1 - est_tok.max(0)).max(0);
+        if e.0 <= 0.0 && e.1 <= 0 {
+            g.remove(&tid);
+        }
+    }
+}
+
 /// Laufende Requests eines Nutzers (für Tests/Anzeige).
 pub fn inflight_of(uid: i64) -> i64 {
     INFLIGHT.lock().get(&uid).map(|c| c.n).unwrap_or(0)
@@ -346,6 +382,18 @@ pub fn inflight_of(uid: i64) -> i64 {
 /// Ticket freigeben (Anzahl, Kosten und Tokens zurück).
 pub fn release(ticket: Option<Ticket>) {
     let Some((uid, cost, toks)) = ticket else { return };
+    {
+        let mut tt = TEAM_TICKETS.lock();
+        let k = (uid, cost.to_bits(), toks);
+        if let Some(q) = tt.get_mut(&k) {
+            if let Some(tid) = q.pop_front() {
+                team_release(tid, cost, toks);
+            }
+            if q.is_empty() {
+                tt.remove(&k);
+            }
+        }
+    }
     let mut g = INFLIGHT.lock();
     let Some(cur) = g.get_mut(&uid) else { return };
     cur.n -= 1;

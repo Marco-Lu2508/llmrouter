@@ -146,6 +146,20 @@ impl Endpoint {
         !self.providers_only.is_empty() || !self.providers_ignore.is_empty() || self.zdr
     }
 
+    /// Darf ein Provider-Datensatz (ohne komplette `Route`) über diesen Endpoint genutzt werden?
+    pub fn provider_ok(&self, provider_id: i64, zdr: i64) -> bool {
+        if !self.providers_only.is_empty() && !self.providers_only.contains(&provider_id) {
+            return false;
+        }
+        if self.providers_ignore.contains(&provider_id) {
+            return false;
+        }
+        if self.zdr && zdr == 0 {
+            return false;
+        }
+        true
+    }
+
     /// Hat der Endpoint überhaupt Regeln? (Sonst ist er nur eine weitere Adresse.)
     pub fn has_rules(&self) -> bool {
         self.required_geo().is_some()

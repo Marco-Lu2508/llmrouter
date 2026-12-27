@@ -96,6 +96,44 @@ fn owns(user: &Row, rid: &str) -> bool {
     !rid.is_empty() && db::q1("SELECT 1 FROM usage WHERE gen_id=? AND user_id=? LIMIT 1", &[&rid, &user.i64("id")]).is_some()
 }
 
+const MAX_SSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Löst den Provider einer gespeicherten Response über `usage.route_id` (+ Eigentümer-Prüfung) auf.
+/// Fallback auf einen eigenen/öffentlichen nativen OpenAI-Provider nur, wenn `route_id` in Altzeilen fehlt.
+fn provider_of_response(user: &Row, rid: &str) -> Option<Row> {
+    let uid = user.i64("id");
+    if let Some(u_row) = db::q1(
+        "SELECT route_id FROM usage WHERE gen_id=? AND user_id=? AND api_format='responses>responses' ORDER BY id DESC LIMIT 1",
+        &[&rid, &uid],
+    ) {
+        let route_id = u_row.i64("route_id");
+        if route_id > 0
+            && let Some(p) = db::q1(
+                "SELECT p.* FROM routes r JOIN providers p ON p.id=r.provider_id \
+                 WHERE r.id=? AND p.enabled=1 AND (p.owner_user_id IS NULL OR p.owner_user_id=?)",
+                &[&route_id, &uid],
+            )
+        {
+            return Some(p);
+        }
+    }
+    db::q1(
+        "SELECT * FROM providers WHERE name='openai' AND enabled=1 AND (owner_user_id IS NULL OR owner_user_id=?)",
+        &[&uid],
+    )
+}
+
+async fn read_sse_capped(mut r: reqwest::Response) -> Result<axum::body::Bytes, ()> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
+        if buf.len().saturating_add(chunk.len()) > MAX_SSE_BYTES {
+            return Err(());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf.into())
+}
+
 fn native_id(user: &Row, rid: &str) -> bool {
     // Background-jobs sind native IDs (Polled-Buchung), auch ohne usage-Zeile vor dem Abschluss.
     if db::q1("SELECT 1 FROM bg_jobs WHERE response_id=? AND user_id=? LIMIT 1", &[&rid, &user.i64("id")]).is_some() {
@@ -757,7 +795,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     if !native_id(&user, rid) {
         return bad(404, "Response nicht gespeichert – nur Antworten von OpenAI-Modellen mit store: true sind abrufbar").into_response();
     }
-    let Some(p) = db::q1("SELECT * FROM providers WHERE name='openai' AND enabled=1", &[]) else {
+    let Some(p) = provider_of_response(&user, rid) else {
         return bad(404, "Response nicht gefunden").into_response();
     };
     let mut url = format!("{}/responses/{rid}{suffix}", p.str("base_url").trim_end_matches('/'));
@@ -773,10 +811,10 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };
     let status = r.status().as_u16();
     if want_stream && status < 400 {
-        // SSE unverändert durchreichen (Resume), kein JSON-Parse.
-        let bytes = match r.bytes().await {
+        // SSE begrenzt durchreichen (Resume), kein unbegrenzter RAM-Puffer.
+        let bytes = match read_sse_capped(r).await {
             Ok(b) => b,
-            Err(_) => return err("openai", 502, "Upstream lieferte kein SSE", None).into_response(),
+            Err(_) => return err("openai", 502, "Upstream-SSE zu groß oder abgebrochen", None).into_response(),
         };
         let mut b = axum::response::Response::builder()
             .status(status)
@@ -813,7 +851,7 @@ async fn resume_sse(st: &AppState, user: &Row, rid: &str, rq: &Rq) -> Response {
     }
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein SSE", None).into_response() };
     let status = r.status().as_u16();
-    match r.bytes().await {
+    match read_sse_capped(r).await {
         Ok(bytes) => {
             // N2: Resume bucht bei completed-Event einmalig (Claim in book_terminal).
             let text = String::from_utf8_lossy(&bytes).to_string();
@@ -881,7 +919,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
     if !native_id(&user, &rid) {
         return bad(404, "Response nicht gespeichert – nur Antworten von OpenAI-Modellen mit store: true sind abrufbar").into_response();
     }
-    let Some(p) = db::q1("SELECT * FROM providers WHERE name='openai' AND enabled=1", &[]) else {
+    let Some(p) = provider_of_response(&user, &rid) else {
         return bad(404, "Response nicht gefunden").into_response();
     };
     let url = format!("{}/responses/{}/cancel", p.str("base_url").trim_end_matches('/'), rid);
@@ -951,12 +989,13 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
         if !ok {
             return err("openai", http_st, &crate::brand::msg(&why), Some(if why.contains("Minute") { "rate_limited" } else { "limit_exceeded" })).into_response();
         }
-        // ACCESS M1: Datenresidenz vor dem Weiterreichen (effective_with_host + geo_filter).
+        // ACCESS M1: Datenresidenz vor dem Weiterreichen (effective_with_host_duties + geo_filter_duties + geo_wish).
         // Ohne passende Route wird nur geschaetzt, nie gesendet.
         let host = crate::proxy::prepare::request_host_of(&rq.headers);
-        let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(&user), Some(&key), None, &host);
+        let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+        let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
         let all_routes = core::routing::routes_for(model.i64("id"), None, Some(&user));
-        let (geo_routes, _why) = crate::proxy::prepare::geo_filter(all_routes, eff_geo, eff_conflict, None);
+        let (geo_routes, _why) = crate::proxy::prepare::geo_filter_duties(all_routes, &duties, None);
         for r in geo_routes {
             if !is_native(&r) {
                 continue;

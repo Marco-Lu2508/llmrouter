@@ -14,11 +14,19 @@ use crate::security;
 use crate::ui::{self, ReqInfo};
 use crate::ui::req::parse_urlencoded;
 
-/// http:// oder https:// mit Host, keine Steuerzeichen/Leerzeichen (Python `_valid_url`).
+/// http:// oder https:// mit gültigem Host, ohne Zugangsdaten oder Steuerzeichen.
 pub fn valid_url(u: &str) -> bool {
-    let Some((scheme, rest)) = u.split_once("://") else { return false };
-    let netloc = rest.split(['/', '?', '#']).next().unwrap_or("");
-    matches!(scheme, "http" | "https") && !netloc.is_empty() && !u.chars().any(|c| (c as u32) < 33)
+    if u.chars().any(|c| (c as u32) < 33) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(u) else { return false };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    if parsed.username() != "" || parsed.password().is_some() {
+        return false;
+    }
+    parsed.host_str().is_some_and(|h| !h.is_empty())
 }
 
 /// Geheimes Feld: `clear_flag` → leeren; sonst nicht-leeres Feld verschlüsselt speichern; leer = behalten.

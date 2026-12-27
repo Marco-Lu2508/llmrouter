@@ -565,19 +565,79 @@ async fn test_security_audit_v281_regressions() {
 #[tokio::test]
 async fn test_pagecache_large_response_passthrough() {
     use axum::{Router, routing::get, middleware};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let hits = Arc::new(AtomicUsize::new(0));
     let big = "x".repeat(6 * 1024 * 1024);
     let big_clone = big.clone();
+    let hits_clone = hits.clone();
     let r = Router::new()
         .route("/v1/models", get(move || {
+            hits_clone.fetch_add(1, Ordering::SeqCst);
             let b = big_clone.clone();
             async move { ([(axum::http::header::CONTENT_TYPE, "application/json")], b) }
         }))
         .layer(middleware::from_fn(llmrouter::web::pagecache::layer));
     let up = common::FakeUpstream::spawn(r).await;
-    llmrouter::web::pagecache::clear();
-    let resp = reqwest::Client::new().get(format!("{}/v1/models", up.base)).send().await.expect("get big");
-    assert_eq!(resp.status(), 200, ">5 MB Antwort darf kein 500 werden");
-    let body = resp.text().await.expect("body");
-    assert_eq!(body.len(), big.len());
-    assert_eq!(llmrouter::web::pagecache::stats_for_test().0, 0, ">5 MB Antwort darf nicht gecacht werden");
+    let client = reqwest::Client::new();
+    for _ in 0..2 {
+        let resp = client.get(format!("{}/v1/models", up.base)).send().await.expect("get big");
+        assert_eq!(resp.status(), 200, ">5 MB Antwort darf kein 500 werden");
+        let body = resp.text().await.expect("body");
+        assert_eq!(body.len(), big.len());
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 2, ">5 MB Antwort darf nicht gecacht werden");
+}
+
+#[tokio::test]
+async fn test_security_audit_v282_regressions() {
+    use llmrouter::ext::gw_guard::walk;
+    use llmrouter::ext::observe::admin_target::valid_url;
+    use llmrouter::oai_store::common::valid_upstream_id;
+    use llmrouter::rcache;
+    use serde_json::json;
+
+    // Path-Traversal-Filter für sekundäre Upstream-IDs
+    assert!(valid_upstream_id("file_abc-123.tmp"));
+    for bad in ["", "..", "../secret", "a/b", "a\\b", "id?x=1", "id#frag", "id%2f1"] {
+        assert!(!valid_upstream_id(bad), "muss abgelehnt werden: {bad}");
+    }
+
+    // Observe valid_url blockt Zugangsdaten und ungültige URLs
+    assert!(valid_url("https://hooks.example.org/ingest"));
+    assert!(!valid_url("https://user:pw@hooks.example.org/ingest"));
+    assert!(!valid_url("ftp://hooks.example.org/ingest"));
+    assert!(!valid_url("https://hooks.example.org/bad\npath"));
+
+    // Guardrail-Walker erfasst prompt-Arrays, tool_calls[].function.arguments und tool_use.input
+    let b = json!({
+        "prompt": ["hello", "secret@example.org"],
+        "messages": [
+            {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "f", "arguments": "{\"mail\":\"bob@example.org\"}"}}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "name": "t", "input": {"val": "alice@example.org"}}]},
+        ]
+    });
+    let ts = walk::texts(&b);
+    assert!(ts.iter().any(|s| s.contains("secret@example.org")), "prompt array fehlt: {ts:?}");
+    assert!(ts.iter().any(|s| s.contains("bob@example.org")), "tool_calls arguments fehlt: {ts:?}");
+    assert!(ts.iter().any(|s| s.contains("alice@example.org")), "tool_use input fehlt: {ts:?}");
+
+    // Response-Cache: Policy-Fingerprint trennt Keys, provider/models/transforms trennen Keys, Multimodal deaktiviert semantischen Scope
+    let b1 = json!({"model": "openai/gpt-x", "provider": {"order": ["a"]}, "messages": [{"role": "user", "content": "hi"}]});
+    let b2 = json!({"model": "openai/gpt-x", "provider": {"order": ["b"]}, "messages": [{"role": "user", "content": "hi"}]});
+    assert_ne!(rcache::keys_with_policy(1, "openai", &b1, "k=1").0, rcache::keys_with_policy(1, "openai", &b1, "k=2").0);
+    assert_ne!(rcache::keys_with_policy(1, "openai", &b1, "k=1").0, rcache::keys_with_policy(1, "openai", &b2, "k=1").0);
+    let mm = json!({"model": "openai/gpt-x", "messages": [{"role": "user", "content": [{"type": "text", "text": "Was steht da?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}]});
+    let (_, scope, txt) = rcache::keys_with_policy(1, "openai", &mm, "k=1");
+    assert!(scope.is_empty() && txt.is_empty(), "Multimodal darf keinen semantischen Scope erzeugen");
+
+    // module_gate liefert für Nicht-Admins bei abgeschaltetem Modul 404 statt 303-Redirect (isoliert von login_wall).
+    let _app = TestApp::spawn().await;
+    llmrouter::db::set_setting("mod_teams", "0");
+    let mg_router = axum::Router::new()
+        .route("/admin/teams", axum::routing::get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn(llmrouter::core::features::module_gate));
+    let up = common::FakeUpstream::spawn(mg_router).await;
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("client");
+    let r = client.get(format!("{}/admin/teams", up.base)).send().await.expect("get admin teams");
+    assert_eq!(r.status(), 404, "Gast darf keinen 303-Leak bekommen: {}", r.status());
 }

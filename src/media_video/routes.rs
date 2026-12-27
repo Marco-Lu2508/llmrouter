@@ -180,7 +180,11 @@ pub async fn video_content(st: AppState, _rq: Rq, auth: Auth, vid: String, index
         };
         return stream_video(up, vid);
     }
-    let url = format!("{}/videos/{}/content?index={}", route.str("base_url").trim_end_matches('/'), v.str("upstream_id"), index.max(0));
+    let up_id = v.str("upstream_id");
+    if !crate::oai_store::common::valid_upstream_id(up_id) {
+        return err(502, "Ungültige Upstream-Video-ID");
+    }
+    let url = format!("{}/videos/{}/content?index={}", route.str("base_url").trim_end_matches('/'), up_id, index.max(0));
     let mut rb = st.client.get(url).timeout(std::time::Duration::from_secs(600));
     for (k2, val) in hdrs {
         rb = rb.header(k2, val);
@@ -196,7 +200,20 @@ fn stream_video(up: reqwest::Response, vid: &str) -> Response {
     if status >= 400 {
         return err(if status >= 500 { 502 } else { status }, "Video beim Provider nicht abrufbar");
     }
-    let ctype = up.headers().get("content-type").and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty()).unwrap_or("video/mp4").to_string();
+    let raw_ct = up.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    let media_ct = raw_ct.split(';').next().unwrap_or("").trim();
+    let (ctype, disp_kind) = if matches!(
+        media_ct,
+        "video/mp4" | "video/webm" | "video/quicktime" | "video/ogg" | "video/x-matroska" | "video/mpeg" | "video/3gpp"
+    ) {
+        (media_ct.to_string(), "inline")
+    } else if raw_ct.is_empty() {
+        ("video/mp4".to_string(), "inline")
+    } else {
+        ("application/octet-stream".to_string(), "attachment")
+    };
+    let safe_vid: String = vid.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    let fname = if safe_vid.is_empty() { "video" } else { &safe_vid };
     let clen = up.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_string);
     const VIDEO_LIMIT: usize = 2_000_000_000;
     let mut total = 0usize;
@@ -216,7 +233,8 @@ fn stream_video(up: reqwest::Response, vid: &str) -> Response {
     let mut b = Response::builder()
         .status(200)
         .header("content-type", ctype)
-        .header("content-disposition", format!("inline; filename=\"{vid}.mp4\""));
+        .header("x-content-type-options", "nosniff")
+        .header("content-disposition", format!("{disp_kind}; filename=\"{fname}.mp4\""));
     if let Some(l) = clen {
         b = b.header("content-length", l);
     }

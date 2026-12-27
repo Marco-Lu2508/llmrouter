@@ -26,6 +26,14 @@ pub fn err(status: u16, msg: &str) -> Response {
     crate::proxy::util::err("openai", status, msg, None).into_response()
 }
 
+/// Validiert sekundäre Upstream-Pfad-IDs (`fid`, `bid`, `iid`, `upstream_id`) gegen Path-Traversal.
+pub fn valid_upstream_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.contains("..")
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
 pub fn ok_json(status: u16, v: &Value) -> Response {
     crate::proxy::util::json_response(status, v, &[]).into_response()
 }

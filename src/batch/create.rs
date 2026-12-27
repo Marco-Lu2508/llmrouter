@@ -98,7 +98,26 @@ pub fn validate_host(user: &Row, key: &Row, api: &str, items: &[(Value, Value)],
     Ok(rows)
 }
 
-/// Budget: Obergrenze aller Items gegen den Rest von Account- und Key-Limit (kein Aufschlag).
+/// Guardrails (PII/Blocklist/Moderation/Max-Chars) auf alle Items eines Batches anwenden.
+pub async fn check_guardrails(
+    st: &crate::state::AppState,
+    user: &Row,
+    key: &Row,
+    api: &str,
+    endpoint: &str,
+    rows: &mut [Item],
+) -> Result<(), String> {
+    for it in rows.iter_mut() {
+        let (checked, ge) = crate::proxy::hooks::check_input(st, user, key, it.body.clone(), api, endpoint).await;
+        if let Some(ge) = ge {
+            return Err(format!("{}: {}", it.cid, ge.message));
+        }
+        it.body = checked;
+    }
+    Ok(())
+}
+
+/// Budget: Obergrenze aller Items (+ laufende In-Flight-/Batch-Reservierungen) gegen Account-, Key- und Team-Limit.
 fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
     let (mut est_cost, mut est_tok) = (0.0f64, 0.0f64);
     for it in rows {
@@ -110,31 +129,60 @@ fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
     if !ok {
         return Err(why);
     }
+    let uid = user.i64("id");
+    let media_in = crate::core::limits::media_inflight_cost(uid);
+    let user_in = crate::core::limits::INFLIGHT.lock().get(&uid).cloned().unwrap_or_default();
     if user.str("role") != "admin" {
-        let mu = month_usage(user.i64("id"), None);
+        let mu = month_usage(uid, None);
         let cl = user.f64("monthly_cost_limit");
-        if cl != 0.0 && mu.f64("cost") + est_cost > cl {
+        if cl != 0.0 && mu.f64("cost") + user_in.cost + media_in + est_cost > cl {
             return Err(format!(
                 "Batch würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.2} $, max_tokens senken hilft)"
             ));
         }
         let tl = user.f64("monthly_token_limit");
-        if tl != 0.0 && mu.f64("tokens") + est_tok > tl {
+        if tl != 0.0 && mu.f64("tokens") + (user_in.tok as f64) + est_tok > tl {
             return Err("Batch würde dein Token-Limit überschreiten".into());
         }
     }
     if key.f64("limit_cost") != 0.0 || key.f64("limit_tokens") != 0.0 {
         let ku = key_usage(key);
         let kc = key.f64("limit_cost");
-        if kc != 0.0 && ku.f64("cost") + est_cost > kc {
+        if kc != 0.0 && ku.f64("cost") + user_in.cost + media_in + est_cost > kc {
             return Err(format!(
                 "Batch würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.2} $)"
             ));
         }
         let kt = key.f64("limit_tokens");
-        if kt != 0.0 && ku.f64("tokens") + est_tok > kt {
+        if kt != 0.0 && ku.f64("tokens") + (user_in.tok as f64) + est_tok > kt {
             return Err("Batch würde das Token-Limit dieses Keys überschreiten".into());
         }
+    }
+    // Team-Budget ebenfalls vorab prüfen (inkl. laufender Team-Reservierungen).
+    let tid = key.i64("team_id");
+    if tid > 0
+        && let Some(team) = db::q1("SELECT monthly_cost_limit, monthly_token_limit FROM teams WHERE id=?", &[&tid])
+    {
+        let tu = crate::ext::teams::check::team_usage(tid, None);
+        let (tin_c, tin_t) = crate::core::limits::team_inflight(tid);
+        let tlc = team.f64("monthly_cost_limit");
+        if tlc != 0.0 && tu.cost + tin_c + est_cost > tlc {
+            return Err(format!("Batch würde das Team-Budget überschreiten (geschätzt bis {est_cost:.2} $)"));
+        }
+        let tlt = team.i64("monthly_token_limit");
+        if tlt != 0 && tu.tokens + tin_t + (est_tok as i64) > tlt {
+            return Err("Batch würde das Team-Token-Budget überschreiten".into());
+        }
+    }
+    // Laufende offene Batches des Nutzers mitzählen (gegen paralleles Anlegen mehrerer Batches).
+    let open_batches = db::q1(
+        "SELECT COUNT(*) n FROM batches WHERE user_id=? AND status IN ('validating','in_progress','finalizing','submitting')",
+        &[&uid],
+    )
+    .map(|r| r.i64("n"))
+    .unwrap_or(0);
+    if open_batches >= 20 {
+        return Err("Zu viele offene Batches gleichzeitig (max. 20)".into());
     }
     Ok(())
 }

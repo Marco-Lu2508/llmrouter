@@ -46,7 +46,13 @@ fn direct_provider_for(user: Option<&Row>, key: Option<&Row>, host: &str) -> Opt
         &[&uid],
     );
     let duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
+    let ep = crate::core::endpoints::current();
     rows.into_iter().find(|p| {
+        if let Some(e) = &ep
+            && !e.provider_ok(p.i64("id"), p.opt_i64("zdr").unwrap_or(0))
+        {
+            return false;
+        }
         if duties.conflict || duties.unknown {
             return false;
         }

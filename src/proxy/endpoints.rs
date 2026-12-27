@@ -141,17 +141,28 @@ async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
     }
     let name = body.get("model").map(super::util::pystr).filter(|s| s != "None").unwrap_or_default();
     let model = core::models::resolve_model(&name).map(|(m, _)| m);
-    if let Some(m) = &model
-        && let Err(d) = core::models::model_rule(Some(&user), m.str("slug"))
-    {
-        return err("anthropic", 403, &d.message, None).into_response();
+    if let Some(m) = &model {
+        let slug = m.str("slug");
+        if let Err(d) = core::models::model_rule(Some(&user), slug) {
+            return err("anthropic", 403, &d.message, None).into_response();
+        }
+        let (ok, http_st, why) = core::key_state(&req_key, Some(slug), false);
+        if !ok {
+            return err("anthropic", http_st, &crate::brand::msg(&why), None).into_response();
+        }
+    }
+    let (body, ge) = super::hooks::check_input(&st, &user, &req_key, body, "anthropic", "count_tokens").await;
+    if let Some(ge) = ge {
+        let st_code = u16::try_from(ge.status).unwrap_or(400);
+        return err("anthropic", st_code, &ge.message, ge.kind.as_deref()).into_response();
     }
     if let Some(m) = &model {
-        // M1: Datenresidenz hart filtern (Key/Nutzer/Abteilung/global/Geo-Host); ohne passende Route nur schätzen.
+        // M1: Datenresidenz hart filtern (Key/Nutzer/Abteilung/global/Geo-Host/Wish); ohne passende Route nur schätzen.
         let host = super::prepare::request_host_of(&rq.headers);
-        let (eff_geo, eff_conflict) = super::prepare::effective_with_host(Some(&user), Some(&req_key), None, &host);
+        let wish = super::prepare::geo_wish_of(&rq.headers);
+        let duties = super::prepare::effective_with_host_duties(Some(&user), Some(&req_key), wish.as_deref(), &host);
         let all = core::routing::routes_for(m.i64("id"), Some("anthropic"), Some(&user));
-        let (geo_routes, _why) = super::prepare::geo_filter(all, eff_geo, eff_conflict, None);
+        let (geo_routes, _why) = super::prepare::geo_filter_duties(all, &duties, None);
         for r in geo_routes {
             let mut p = serde_json::Map::new();
             for k in ["messages", "system", "tools", "tool_choice", "thinking"] {

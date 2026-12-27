@@ -127,9 +127,9 @@ pub async fn create_team_key(
     };
     let kid = db::ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, expires_at, limit_cost, limit_tokens, \
-         limit_reset, rpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?)",
+         limit_reset, rpm, tpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)",
         &[&uid, &kname, &prefix, &security::hash_key(&raw), &now(), &o.expires_at, &o.limit_cost, &o.limit_tokens,
-          &o.limit_reset, &o.rpm, &o.allowed_models, &tid, &key_geo],
+          &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &tid, &key_geo],
     );
     forget_key_team(kid);
     db::audit("team_key_create", json!({"team": tid, "key": kid, "name": kname}).to_string(), Some(uid));

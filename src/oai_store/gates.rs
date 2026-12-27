@@ -32,13 +32,16 @@ pub fn file_search_store_ids(b: &Value) -> Vec<String> {
 /// Prüft: file_search braucht mindestens eine Store-ID, und jede muss dem
 /// Nutzer gehören (Ownership-Tabelle). Fehlertext → 400.
 pub fn check_file_search_owned(user_id: i64, b: &Value) -> Option<String> {
+    fn has_file_search(tools: &[Value]) -> bool {
+        tools.iter().any(|t| {
+            t.get("type").and_then(Value::as_str) == Some("file_search")
+                || t.get("tools").and_then(Value::as_array).is_some_and(|n| has_file_search(n))
+        })
+    }
     let ids = file_search_store_ids(b);
     if ids.is_empty() {
         // Kein Tool vorhanden → nichts zu prüfen (validate() entscheidet, ob das Tool fehlt)
-        let has_tool = b
-            .get("tools")
-            .and_then(Value::as_array)
-            .is_some_and(|ts| ts.iter().any(|t| t.get("type").and_then(Value::as_str) == Some("file_search")));
+        let has_tool = b.get("tools").and_then(Value::as_array).is_some_and(|ts| has_file_search(ts));
         if has_tool {
             return Some("`file_search` braucht `vector_store_ids` (mindestens einen eigenen Vector Store)".into());
         }

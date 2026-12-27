@@ -13,6 +13,7 @@ use super::payload;
 use crate::db::Row;
 
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_RESP_BYTES: usize = 64 * 1024;
 
 /// Ergebnis eines Versuchs: ok, Wiederholen?, Fehlertext.
 #[derive(Debug, Clone)]
@@ -40,18 +41,69 @@ fn ua() -> String {
     format!("{}/{}", crate::brand::PRODUCT, crate::config::VERSION)
 }
 
-/// POST mit Timeout. Netzfehler → wiederholen. Antwort 2xx → Erfolg, sonst HTTP-Fehler mit gekürzter Antwort.
-/// Liefert zusätzlich den Antworttext (für Langfuse-207-Auswertung).
-pub async fn post(client: &reqwest::Client, url: &str, body: Vec<u8>, headers: &[(String, String)]) -> (Outcome, String) {
-    let mut req = client.post(url).timeout(SEND_TIMEOUT).body(body);
+#[derive(Debug, Default)]
+struct ObserveResolver;
+
+impl reqwest::dns::Resolve for ObserveResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map(|it| it.collect())
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+            if addrs.is_empty() {
+                return Err("keine Adresse".into());
+            }
+            if !crate::net::public::allow_private() && !crate::net::public::host_allowed(&host) {
+                for a in &addrs {
+                    let ip = a.ip();
+                    let ok_loopback = cfg!(debug_assertions) && ip.is_loopback();
+                    if !ok_loopback && crate::net::public::ip_blocked(ip) {
+                        return Err(format!("verbotene Ziel-IP {ip} für {host}").into());
+                    }
+                }
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn observe_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(SEND_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .dns_resolver(ObserveResolver)
+                .build()
+                .expect("Observability HTTP-Client bauen")
+        })
+        .clone()
+}
+
+/// POST mit Timeout, SSRF-Guard (ohne Redirects, `LR_FETCH_ALLOW_HOSTS` respektiert) und 64-KB-Body-Limit.
+/// Liefert zusätzlich den gekürzten Antworttext (für Langfuse-207-Auswertung).
+pub async fn post(_client: &reqwest::Client, url: &str, body: Vec<u8>, headers: &[(String, String)]) -> (Outcome, String) {
+    let mut req = observe_client().post(url).timeout(SEND_TIMEOUT).body(body);
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
     }
     match req.send().await {
         Err(ex) => (Outcome::fail(true, format!("{}: {}", kind_name(&ex), trunc(&ex.to_string(), 160))), String::new()),
-        Ok(r) => {
+        Ok(mut r) => {
             let code = r.status().as_u16();
-            let text = r.text().await.unwrap_or_default();
+            let mut buf: Vec<u8> = Vec::new();
+            while let Ok(Some(chunk)) = r.chunk().await {
+                let take = (MAX_RESP_BYTES.saturating_sub(buf.len())).min(chunk.len());
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.len() >= MAX_RESP_BYTES {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&buf).into_owned();
             if (200..300).contains(&code) {
                 (Outcome::success(), text)
             } else {

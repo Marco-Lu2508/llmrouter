@@ -554,6 +554,7 @@
     try {
       const r = await fetch("/api/live/me", { credentials: "same-origin", cache: "no-store" });
       if (r.status === 401) { busy = false; return; }          // abgemeldet → nicht weiter fragen
+      if (!r.ok) { busy = false; if (!D.hidden) timer = setTimeout(poll, 5000); return; }
       const d = await r.json();
       active = d.active || [];
       paint(active, d.summary);
@@ -563,7 +564,7 @@
       }
     } catch (e) { /* Netz weg – später erneut */ }
     busy = false;
-    timer = setTimeout(poll, active.length ? 1500 : 4000);
+    if (!D.hidden) timer = setTimeout(poll, active.length ? 1500 : 4000);
   }
   D.addEventListener("visibilitychange", () => { if (!D.hidden && !timer && !busy) poll(); });
   timer = setTimeout(poll, 1500);

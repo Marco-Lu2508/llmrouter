@@ -280,9 +280,13 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                 )
                 // feat-security: IP-Allowlist im Lock nicht lockern (entfernen/erweitern verboten,
                 // verschärfen erlaubt). Ein Eintrag mehr = Erweiterung.
-                || crate::ext::security_ext::ip::allowlist_relaxed(k.opt_str("ip_allowlist").unwrap_or(""), o.ip_allowlist.as_deref().unwrap_or(""));
+                || crate::ext::security_ext::ip::allowlist_relaxed(k.opt_str("ip_allowlist").unwrap_or(""), o.ip_allowlist.as_deref().unwrap_or(""))
+                // allowed_models im Lock nicht lockern (leeren = alle erlaubt oder neue Modelle hinzufügen verboten).
+                || models_relaxed(k.opt_str("allowed_models"), o.allowed_models.as_deref())
+                // no_fallback im Lock nicht abschalten.
+                || (k.opt_i64("no_fallback").unwrap_or(0) != 0 && !o.no_fallback);
             if better {
-                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf und IP-Allowlist kann nur ein Admin verbessern"));
+                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
             }
         }
     }
@@ -314,6 +318,28 @@ fn kid_of(kid: &str) -> Result<i64, Response> {
     })
 }
 
+/// True, wenn `want` die bestehende `allowed_models`-Einschränkung lockert (z. B. leert oder Einträge ergänzt).
+fn models_relaxed(cur_raw: Option<&str>, want_raw: Option<&str>) -> bool {
+    let parse = |raw: Option<&str>| -> Vec<String> {
+        raw.and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let cur = parse(cur_raw);
+    if cur.is_empty() {
+        return false; // bisher unbeschränkt → jedes neue Set verschärft höchstens
+    }
+    let want = parse(want_raw);
+    if want.is_empty() {
+        return true; // Einschränkung komplett entfernt
+    }
+    let cur_set: std::collections::HashSet<&str> = cur.iter().map(String::as_str).collect();
+    want.iter().any(|w| !cur_set.contains(w.as_str()))
+}
+
 /// POST /keys/{kid}/toggle, /settings/keys/{kid}/toggle
 pub async fn key_toggle(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Response {
     let kid = match kid_of(&kid) {
@@ -325,6 +351,24 @@ pub async fn key_toggle(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> R
         Ok(x) => x,
         Err(e) => return e,
     };
+    let Some(k) = db::q1("SELECT * FROM api_keys WHERE id=? AND user_id=? AND name!='Playground'", &[&kid, &u.i64("id")]) else {
+        return go("/settings/keys", None, Some("Key nicht gefunden"));
+    };
+    if !k.bool("active") {
+        if k.bool("admin_disabled") {
+            return go("/settings/keys", None, Some("Dieser Key wurde von einem Admin gesperrt"));
+        }
+        if k.bool("team_disabled") {
+            return go("/settings/keys", None, Some("Dieser Key wurde von einem Team-Admin gesperrt"));
+        }
+        if k.bool("org_disabled") {
+            return go("/settings/keys", None, Some("Dieser Key wurde von deiner Organisation gesperrt"));
+        }
+        let (allowed, _, _) = crate::core::geo::key_create_allowed(&u);
+        if !allowed {
+            return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Reaktivierung nur durch einen Admin"));
+        }
+    }
     db::ex("UPDATE api_keys SET active=1-active WHERE id=? AND user_id=? AND name!='Playground'", &[&kid, &u.i64("id")]);
     go("/settings/keys", Some("Key umgeschaltet"), None)
 }

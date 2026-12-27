@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::{Error as WsErr, Message as TMsg};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::price::{Prices, cost_of, minute_cost, sanitize_for, transcription_cost};
-use super::{CONN, Checked, DRAIN_S, MAX_SECONDS, RECHECK_S, Variant, err_event, limits_ok, ws_url_for};
+use super::{Checked, DRAIN_S, MAX_SECONDS, RECHECK_S, Variant, err_event, limits_ok, ws_url_for};
 use crate::core;
 use crate::db::{Row, RowExt};
 use crate::security::decrypt;
@@ -413,20 +413,13 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
 pub async fn run(sock: WebSocket, res: Result<Checked, (String, &'static str)>, beta: bool) {
     let (cl_tx, cl_rx) = sock.split();
     let cl_tx: ClTx = tokio::sync::Mutex::new(cl_tx);
-    let c = match res {
+    let mut c = match res {
         Ok(c) => c,
         Err((m, code)) => return reject(&cl_tx, &m, code, 1008).await,
     };
-    let uid = c.user.i64("id");
-    if let Ok(mut m) = CONN.lock() {
-        *m.entry(uid).or_insert(0) += 1;
-    }
+    let _conn_guard = c.conn_guard.take();
     let t_start = Instant::now();
     session(cl_tx, cl_rx, c, beta, t_start).await;
-    if let Ok(mut m) = CONN.lock() {
-        let e = m.entry(uid).or_insert(1);
-        *e = (*e - 1).max(0);
-    }
 }
 
 async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, beta: bool, t_start: Instant) {
@@ -554,10 +547,7 @@ async fn finish(cl_tx: &ClTx, up_tx: &mut UpTx, up_rx: &mut UpRx, reason: &'stat
     if sh.is_minute() {
         sh.book_minutes_final(reason);
     }
-    let open_ids: Vec<String> = match sh.inner.lock() {
-        Ok(i) => i.open.keys().cloned().collect(),
-        Err(_) => Vec::new(),
-    };
+    let open_ids: Vec<String> = sh.inner.lock().unwrap_or_else(|e| e.into_inner()).open.keys().cloned().collect();
     let n = open_ids.len();
     if n > 0 && !sh.is_minute() {
         // H6: Offene Antworten ohne response.done konservativ schätzen statt 0 $.

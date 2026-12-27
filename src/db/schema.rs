@@ -393,6 +393,8 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     // Eigene Endpoints: über welchen Endpoint (Slug) ein Request kam – NULL = Standard-Adresse.
     ("usage", "endpoint", "TEXT"),
+    // Vom Admin gesperrte Keys: Nutzer und Team-Admins dürfen sie nicht selbst reaktivieren.
+    ("api_keys", "admin_disabled", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Anbieter (ent-conv): OpenAI-Conversations/Batches + Anthropic-Files.

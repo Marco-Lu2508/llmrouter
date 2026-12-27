@@ -175,13 +175,14 @@ pub fn check(key: &Row, user: &Row) -> (bool, u16, String) {
     if uid != 0 && member_cached(tid, uid).is_none() {
         return (false, 403, "Kein Mitglied dieses Teams mehr".into());
     }
+    let (in_cost, in_tok) = core::limits::team_inflight(tid);
     if let Some(lc) = team.opt_f64("monthly_cost_limit").filter(|x| *x != 0.0)
-        && st.cost >= lc {
-            return (false, 429, format!("Team-Budget erreicht ({:.2} / {:.2} $)", st.cost, lc));
+        && st.cost + in_cost >= lc {
+            return (false, 429, format!("Team-Budget erreicht ({:.2} / {:.2} $)", st.cost + in_cost, lc));
         }
     if let Some(lt) = team.opt_i64("monthly_token_limit").filter(|x| *x != 0)
-        && st.tokens >= lt {
-            return (false, 429, format!("Team-Budget erreicht ({} / {} Tokens)", fmt_tok(st.tokens), fmt_tok(lt)));
+        && st.tokens + in_tok >= lt {
+            return (false, 429, format!("Team-Budget erreicht ({} / {} Tokens)", fmt_tok(st.tokens + in_tok), fmt_tok(lt)));
         }
     (true, 200, String::new())
 }

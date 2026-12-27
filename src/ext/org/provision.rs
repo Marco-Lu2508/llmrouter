@@ -219,7 +219,8 @@ pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, 
                     if identity_of_kind(idp.id, u.i64("id"), subject.starts_with("scim:")).is_some() {
                         return Err(format!("Für {email} ist schon ein anderes {}-Konto verknüpft", idp.label));
                     }
-                    let same_idp = u.str("auth_source") == idp.source();
+                    let same_idp = u.str("auth_source") == idp.source()
+                        && (purpose == Purpose::Sync || (email_proves_owner(idp, ext) && u.str("role") != "admin"));
                     let by_mail = idp.link_by_email && email_proves_owner(idp, ext) && u.str("role") != "admin";
                     if !(same_idp || by_mail) {
                         return Err(format!(

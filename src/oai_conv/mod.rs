@@ -57,17 +57,36 @@ fn check_items(b: &Value) -> Result<(), String> {
     }
 }
 
-/// Natives OpenAI-Konto (Provider-Zeile): `type=openai`, kein Azure-Endpunkt, kein OpenRouter.
-/// Nur dort gibt es die Conversations-API nativ (Operator-Regel: nichts nachbauen).
-fn native_provider() -> Option<Row> {
-    db::q(
+/// Natives OpenAI-Konto (Provider-Zeile): `type=openai`, kein Azure-Endpunkt, gefiltert nach Eigentümer,
+/// Datenresidenz (Geo-Pflicht) und aktivem Endpoint.
+fn native_provider_for(user: &Row, key: &Row, host: &str) -> Option<Row> {
+    let uid = user.i64("id");
+    let ep = crate::core::endpoints::current();
+    let rows = db::q(
         "SELECT * FROM providers WHERE type='openai' AND enabled=1 \
          AND base_url NOT LIKE '%openai.azure.com%' AND base_url NOT LIKE '%azure.com%' \
-         ORDER BY (CASE WHEN base_url LIKE '%api.openai.com%' OR name='openai' THEN 0 ELSE 1 END), id LIMIT 1",
-        &[],
-    )
-    .into_iter()
-    .next()
+         AND (owner_user_id IS NULL OR owner_user_id=?) \
+         ORDER BY (CASE WHEN base_url LIKE '%api.openai.com%' OR name='openai' THEN 0 ELSE 1 END), id",
+        &[&uid],
+    );
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host);
+    rows.into_iter().find(|p| {
+        if let Some(e) = &ep
+            && !e.provider_ok(p.i64("id"), p.opt_i64("zdr").unwrap_or(0))
+        {
+            return false;
+        }
+        if duties.conflict || duties.unknown {
+            return false;
+        }
+        if !duties.is_restricted() {
+            return true;
+        }
+        let prim = p.opt_str("geo").filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| p.opt_str("region").filter(|s| !s.trim().is_empty()).map(|r| crate::core::geo::geo_of_region(r).to_string()));
+        crate::core::geo::satisfies_all(&duties, prim.as_deref(), p.opt_str("geo_also"))
+    })
 }
 
 fn base_of(p: &Row) -> String {
@@ -124,12 +143,26 @@ async fn create_handler(State(st): State<AppState>, req: Request) -> Response {
     if let Err(w) = check_items(&b) {
         return bad(400, &w).into_response();
     }
-    let Some(p) = native_provider() else {
-        return bad(400, "Conversations gehen nur über ein natives OpenAI-Konto – keins eingerichtet").into_response();
+    let host = crate::proxy::prepare::request_host_of(&rq.headers);
+    let Some(p) = native_provider_for(&user, &key, &host) else {
+        return bad(400, "Conversations gehen nur über ein passendes natives OpenAI-Konto – keins verfügbar").into_response();
     };
+    // Guardrails auf mitgelieferte items anwenden (wie bei /v1/responses).
+    let mut b_send = b;
+    if let Some(items) = b_send.get("items").cloned() {
+        let probe = json!({"input": items});
+        let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "conversations").await;
+        if let Some(ge) = ge {
+            let st_code = u16::try_from(ge.status).unwrap_or(400);
+            return err("openai", st_code, &ge.message, ge.kind.as_deref()).into_response();
+        }
+        if let Some(new_items) = checked.get("input") {
+            b_send["items"] = new_items.clone();
+        }
+    }
     let hdr = crate::proxy::provider_headers(&p);
     let url = format!("{}/conversations", base_of(&p));
-    let (status, v) = match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b)).await {
+    let (status, v) = match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b_send)).await {
         Ok(x) => x,
         Err(e) => return e,
     };
@@ -325,6 +358,9 @@ async fn item_get_handler(State(st): State<AppState>, Path((cid, iid)): Path<(St
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !crate::oai_store::common::valid_upstream_id(&cid) || !crate::oai_store::common::valid_upstream_id(&iid) {
+        return bad(404, "Conversation-Item nicht gefunden").into_response();
+    }
     let o = match own(&cid, &user) {
         Ok(o) => o,
         Err(e) => return e,
@@ -352,6 +388,9 @@ async fn item_delete_handler(State(st): State<AppState>, Path((cid, iid)): Path<
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !crate::oai_store::common::valid_upstream_id(&cid) || !crate::oai_store::common::valid_upstream_id(&iid) {
+        return bad(404, "Conversation-Item nicht gefunden").into_response();
+    }
     let o = match own(&cid, &user) {
         Ok(o) => o,
         Err(e) => return e,

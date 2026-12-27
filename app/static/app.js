@@ -180,7 +180,7 @@
       cmdkList.innerHTML = html;
       cmdkList.querySelectorAll("a[data-i]").forEach((a) => {
         a.addEventListener("mousemove", () => { cIdx = +a.dataset.i; cmdkList.querySelectorAll("a").forEach((x) => x.classList.toggle("on", +x.dataset.i === cIdx)); });
-        a.addEventListener("click", (ev) => { ev.preventDefault(); goCmdk(cItems[cIdx]?.href); });
+        a.addEventListener("click", (ev) => { ev.preventDefault(); goCmdk(cItems[+a.dataset.i]?.href || a.getAttribute("href")); });
       });
     };
     const goCmdk = (href) => { if (href) location.href = href; };
@@ -206,10 +206,15 @@
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cmdk.hidden ? openCmdk() : closeCmdk(); }
       if (e.key === "Escape" && !cmdk.hidden) { e.preventDefault(); closeCmdk(); }
     });
-    // Klick/Fokus auf die globale Suche öffnet die Palette; #hsugg bleibt geschlossen.
+    // Klick oder Enter/Space auf die globale Suche öffnet die Palette; Tab-Fokus allein nicht.
     const hs = D.querySelector(".hsearch");
-    if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) { e.preventDefault(); if (inp) inp.blur(); openCmdk(); } });
-    if (inp) inp.addEventListener("focus", () => { inp.blur(); openCmdk(); });
+    if (inp) {
+      inp.readOnly = true;
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCmdk(); }
+      });
+    }
+    if (hs) hs.addEventListener("click", (e) => { if (e.target === inp || e.target.closest(".kbd")) { e.preventDefault(); openCmdk(); } });
   }
 
   // ---- L-Frame Sidebar Toggle (Desktop einklappen + Mobile Drawer) -----------

@@ -31,17 +31,17 @@ fn not_found() -> Response {
 }
 
 fn query_str(q: &ListQ) -> String {
-    let mut parts = Vec::new();
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
     if let Some(l) = q.limit {
-        parts.push(format!("limit={}", l.clamp(1, 100)));
+        ser.append_pair("limit", &l.clamp(1, 100).to_string());
     }
     if let Some(a) = &q.after {
-        parts.push(format!("after={a}"));
+        ser.append_pair("after", a);
     }
     if let Some(n) = &q.name {
-        parts.push(format!("name={n}"));
+        ser.append_pair("name", n);
     }
-    parts.join("&")
+    ser.finish()
 }
 
 /// Speicher-Stufe aus memory_limit (Doku: nur 1g/4g/16g/64g erlaubt).
@@ -78,9 +78,13 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     // Budget/Limit vorab (gesperrter Nutzer: Gate oben hat schon abgewiesen;
     // zusätzlich Reserve-Check über die Gebühr, damit ein knappes Limit nicht überrollt wird)
     let price = core::fees::oai_container_price(gb);
-    if let Some(w) = crate::oai_store::billing::budget_note(&user, &key, price) {
-        return err(402, &w);
-    }
+    let _reserve = {
+        let inflight = core::limits::media_inflight_cost(user.i64("id"));
+        if let Some(w) = crate::oai_store::billing::budget_note(&user, &key, price + inflight) {
+            return err(402, &w);
+        }
+        core::limits::media_reserve(user.i64("id"), price)
+    };
     let route = match pick_route(&user, &key, &host_of(&parts), "Containers") {
         Ok(r) => r,
         Err(w) => return err(400, &w),
@@ -238,17 +242,20 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
     let Some(row) = own_container(user.i64("id"), &id) else { return not_found() };
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     let ct = parts.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let ct_low = ct.to_ascii_lowercase();
     let url = format!("{}/containers/{id}/files", route.base_url.trim_end_matches('/'));
     let mut rb = st.client.post(&url).timeout(Duration::from_secs(120));
     for (k, v) in crate::proxy::upstream::route_headers(&route, None) {
-        rb = rb.header(k.as_str(), v.as_str());
+        if !k.eq_ignore_ascii_case("content-type") {
+            rb = rb.header(k.as_str(), v.as_str());
+        }
     }
     // Body komplett lesen (Container-Dateien sind klein; Limit 32 MB wie JSON)
     let raw = match axum::body::to_bytes(body, c::MAX_BODY).await {
         Ok(b) => b,
         Err(_) => return err(413, "Request zu groß"),
     };
-    if ct.contains("application/json") {
+    if ct_low.contains("application/json") {
         // Ownership-Prüfung + Datei-Brücke der JSON-Form {file_id}: eigene
         // Router-Datei einmalig hochladen (user_data), Upstream-ID senden.
         let mut send_raw = raw.clone();
@@ -269,6 +276,15 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
             }
         }
         rb = rb.header("content-type", &ct).body(send_raw);
+    } else if ct_low.starts_with("multipart/form-data") {
+        // Multipart auf file_id-Referenzen prüfen (ohne zusätzliche Crate-Abhängigkeit).
+        let raw_low = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+        let has_file_id = raw_low.contains("content-disposition:")
+            && (raw_low.contains("name=\"file_id\"") || raw_low.contains("name='file_id'") || raw_low.contains("name=file_id"));
+        if has_file_id {
+            return err(400, "file_id per Multipart wird nicht unterstützt – bitte JSON {file_id} verwenden");
+        }
+        rb = rb.header("content-type", &ct).body(raw);
     } else {
         rb = rb.header("content-type", &ct).body(raw);
     }
@@ -314,6 +330,9 @@ pub async fn file_get(State(st): State<AppState>, Path((id, fid)): Path<(String,
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !c::valid_upstream_id(&id) || !c::valid_upstream_id(&fid) {
+        return not_found();
+    }
     let Some(row) = own_container(user.i64("id"), &id) else { return not_found() };
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::GET, &format!("/containers/{id}/files/{fid}"), None, "").await {
@@ -331,6 +350,9 @@ pub async fn file_delete(State(st): State<AppState>, Path((id, fid)): Path<(Stri
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !c::valid_upstream_id(&id) || !c::valid_upstream_id(&fid) {
+        return not_found();
+    }
     let Some(row) = own_container(user.i64("id"), &id) else { return not_found() };
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::DELETE, &format!("/containers/{id}/files/{fid}"), None, "").await {

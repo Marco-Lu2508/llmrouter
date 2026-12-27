@@ -176,6 +176,7 @@ fn build_client() -> reqwest::Client {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            .dns_resolver(GuardResolver)
             .build()
             .expect("HTTP-Client ohne Redirects bauen")
     })

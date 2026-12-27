@@ -2,12 +2,42 @@
 //! optional. Port von `_Walker` aus gw_guard.py. Bilder/Audio/Reasoning-Blöcke bleiben unverändert.
 use serde_json::{Map, Value};
 
-/// Blocktypen, deren Inhalt nie geprüft oder verändert wird (Bilder, Audio, Dateien, Reasoning, Tool-Aufrufe …).
+/// Blocktypen, deren Inhalt nie geprüft oder verändert wird (Bilder, Audio, Dateien, Reasoning …).
 pub const SKIP_BLOCKS: &[&str] = &[
     "image", "image_url", "input_image", "input_audio", "audio", "file", "input_file", "document", "thinking",
-    "redacted_thinking", "tool_use", "server_tool_use", "function_call", "reasoning", "computer_call", "video",
+    "redacted_thinking", "reasoning", "computer_call", "video",
     "video_url", "container_upload", "search_result_image",
 ];
+
+fn walk_json_strings(v: &Value, f: F) -> Value {
+    match v {
+        Value::String(s) => Value::String(f(s)),
+        Value::Array(items) => Value::Array(items.iter().map(|x| walk_json_strings(x, f)).collect()),
+        Value::Object(o) => {
+            let mut m = Map::with_capacity(o.len());
+            for (k, val) in o {
+                m.insert(k.clone(), walk_json_strings(val, f));
+            }
+            Value::Object(m)
+        }
+        other => other.clone(),
+    }
+}
+
+fn walk_tool_args(v: &Value, f: F) -> Value {
+    match v {
+        Value::String(s) => {
+            if let Ok(parsed) = serde_json::from_str::<Value>(s)
+                && matches!(parsed, Value::Object(_) | Value::Array(_))
+            {
+                let walked = walk_json_strings(&parsed, f);
+                return Value::String(serde_json::to_string(&walked).unwrap_or_else(|_| f(s)));
+            }
+            Value::String(f(s))
+        }
+        other => walk_json_strings(other, f),
+    }
+}
 
 type F<'a> = &'a mut dyn FnMut(&str) -> String;
 
@@ -39,6 +69,14 @@ fn part(p: &Value, f: F) -> Value {
                         q.insert(k.to_string(), parts(&v, f));
                     }
                 }
+            } else if matches!(t, Some("tool_use" | "server_tool_use")) {
+                if let Some(v) = q.get("input").cloned() {
+                    q.insert("input".into(), walk_tool_args(&v, f));
+                }
+            } else if t == Some("function_call") {
+                if let Some(v) = q.get("arguments").cloned() {
+                    q.insert("arguments".into(), walk_tool_args(&v, f));
+                }
             } else if let Some(s) = o.get("text").and_then(Value::as_str) {
                 // text, input_text, output_text, refusal …
                 q.insert("text".into(), Value::String(f(s)));
@@ -63,6 +101,30 @@ fn message(m: &Value, f: F) -> Value {
             q.insert("output".into(), parts(&v, f));
         }
         return Value::Object(q);
+    }
+    if t == Some("function_call") {
+        if let Some(v) = q.get("arguments").cloned() {
+            q.insert("arguments".into(), walk_tool_args(&v, f));
+        }
+        return Value::Object(q);
+    }
+    if let Some(Value::Array(tcs)) = q.get("tool_calls").cloned() {
+        let out: Vec<Value> = tcs
+            .iter()
+            .map(|tc| {
+                if let Value::Object(mut tco) = tc.clone()
+                    && let Some(Value::Object(mut fn_o)) = tco.get("function").cloned()
+                {
+                    if let Some(args) = fn_o.get("arguments").cloned() {
+                        fn_o.insert("arguments".into(), walk_tool_args(&args, f));
+                    }
+                    tco.insert("function".into(), Value::Object(fn_o));
+                    return Value::Object(tco);
+                }
+                tc.clone()
+            })
+            .collect();
+        q.insert("tool_calls".into(), Value::Array(out));
     }
     if let Some(v) = q.get("content").cloned() {
         q.insert("content".into(), parts(&v, f));
@@ -95,8 +157,17 @@ pub fn body(body: &Value, f: F) -> Value {
             _ => {}
         }
     }
-    if let Some(Value::String(s)) = src.get("prompt") {
-        b.insert("prompt".into(), Value::String(f(s))); // Legacy-Completions
+    if let Some(prompt) = src.get("prompt").cloned() {
+        match prompt {
+            Value::String(s) => {
+                b.insert("prompt".into(), Value::String(f(&s))); // Legacy-Completions
+            }
+            Value::Array(items) => {
+                let out: Vec<Value> = items.iter().map(|it| walk_json_strings(it, f)).collect();
+                b.insert("prompt".into(), Value::Array(out));
+            }
+            _ => {}
+        }
     }
     Value::Object(b)
 }
@@ -111,7 +182,9 @@ fn input_item(it: &Value, f: F) -> Value {
                 || matches!(t, Some("message" | "function_call_output" | "custom_tool_call_output"));
             if is_msg {
                 message(it, f)
-            } else if !skip(t) && o.get("text").and_then(Value::as_str).is_some() {
+            } else if matches!(t, Some("function_call" | "tool_use" | "server_tool_use"))
+                || (!skip(t) && o.get("text").and_then(Value::as_str).is_some())
+            {
                 part(it, f)
             } else {
                 it.clone() // Token-Arrays, Bilder, Reasoning-Items …

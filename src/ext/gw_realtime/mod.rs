@@ -174,6 +174,22 @@ pub struct Checked {
     pub rt: Row,
     pub prices: Prices,
     pub variant: Variant,
+    pub conn_guard: Option<ConnGuard>,
+}
+
+/// RAII-Zähler für gleichzeitige Realtime-Verbindungen eines Nutzers (atomar vor Upgrade reserviert).
+pub struct ConnGuard(i64);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        let mut m = CONN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = m.get_mut(&self.0) {
+            *e = (*e - 1).max(0);
+            if *e == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
 }
 
 /// → Ok(Checked) oder Err((Meldung, Code)).
@@ -182,66 +198,79 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
         return Err(("Ungültiger API-Key".into(), "invalid_api_key"));
     };
     let name = req.query_param("model").unwrap_or("").trim().to_string();
-    // Kandidaten einmal laden; Auswahl unten nach Datenresidenz (P3: nicht nur erste Zeile).
+    // Kandidaten einmal laden; zuerst nach Datenresidenz filtern, dann Preise/Gate/model_rule auf
+    // genau dem gewählten Kandidaten `rt` prüfen (nie `prices`/`slug` von `rt0` mit anderem `rt`).
     let cands = find_models(&name, &user);
-    let Some(rt0) = cands.first().cloned() else {
+    if cands.is_empty() {
         let short: String = name.chars().take(80).collect();
         return Err((
             format!("Modell '{short}' ist für die Realtime-API nicht freigeschaltet (der Admin muss eine Realtime-Preisliste hinterlegen)."),
             "model_not_found",
         ));
-    };
-    let slug = rt0.str("slug").to_string();
-    let Some(prices) = parse_prices(&Value::from(rt0.str("prices"))) else {
-        return Err((format!("Realtime-Preise für '{slug}' sind unvollständig – Modell gesperrt."), "model_not_priced"));
-    };
-    // Zentrale Key-Prüfung wie an jedem Eingang (Ablauf, Limits, Team-/Org-Sperren, Management-Key-Verbot),
-    // hier zusätzlich mit der Modell-Freigabe des Keys
-    if let Err(d) = core::gate::gate(&key, &user, core::gate::Use::Infer, Some(&slug), false) {
-        let code = match d.kind {
-            "key_expired" => "key_expired",
-            "model_not_allowed" => "model_not_allowed",
-            "payment_required" => "payment_required",
-            "management_key" => "management_key",
-            "sso_login_required" => "sso_login_required",
-            _ => "limit_exceeded",
-        };
-        return Err((d.why, code));
     }
-    if let Err(d) = core::models::model_rule(Some(&user), &slug) {
-        return Err((d.message, "model_not_allowed"));
-    }
-    // Datenresidenz (ent-pol): Kandidaten durchlaufen, bis einer die Pflicht erfüllt (P3) –
-    // nicht nur die erste Zeile prüfen (die könnte z. B. US sein, eine spätere EU).
-    let rt = {
-        let host = crate::proxy::prepare::request_host_of(&req.headers);
-        let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), None, &host);
-        let pick = cands.iter().find(|r| {
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), None, &host);
+    let geo_cands: Vec<&Row> = cands
+        .iter()
+        .filter(|r| {
             if duties.conflict || duties.unknown {
                 return false;
             }
             let prim = r.opt_str("pgeo").filter(|s| !s.trim().is_empty()).map(str::to_string)
                 .or_else(|| r.opt_str("pregion").filter(|s| !s.trim().is_empty()).map(|p| core::geo::geo_of_region(p).to_string()));
             core::geo::satisfies_all(&duties, prim.as_deref(), r.opt_str("pgeo_also"))
-        });
-        match pick {
-            Some(r) => r.clone(),
-            None => {
-                let g = duties.label();
-                let msg = if duties.conflict || duties.unknown {
-                    format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
-                } else {
-                    format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{slug}'")
-                };
-                return Err((msg, "no_endpoints"));
-            }
-        }
-    };
-    let _ = rt0;
-    let n = CONN.lock().map(|m| m.get(&user.i64("id")).copied().unwrap_or(0)).unwrap_or(0);
-    if n >= MAX_CONN_PER_USER {
-        return Err((format!("Höchstens {MAX_CONN_PER_USER} gleichzeitige Realtime-Verbindungen"), "rate_limit_exceeded"));
+        })
+        .collect();
+    if geo_cands.is_empty() {
+        let first_slug = cands[0].str("slug");
+        let g = duties.label();
+        let msg = if duties.conflict || duties.unknown {
+            format!("Kein Anbieter erfüllt die Datenresidenz für '{first_slug}' (widersprüchliche Pflichten)")
+        } else {
+            format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{first_slug}'")
+        };
+        return Err((msg, "no_endpoints"));
     }
+    let mut chosen: Option<(Row, String, Prices)> = None;
+    let mut last_err: Option<(String, &'static str)> = None;
+    for r in geo_cands {
+        let slug = r.str("slug").to_string();
+        let Some(prices) = parse_prices(&Value::from(r.str("prices"))) else {
+            last_err = Some((format!("Realtime-Preise für '{slug}' sind unvollständig – Modell gesperrt."), "model_not_priced"));
+            continue;
+        };
+        if let Err(d) = core::gate::gate(&key, &user, core::gate::Use::Infer, Some(&slug), false) {
+            let code = match d.kind {
+                "key_expired" => "key_expired",
+                "model_not_allowed" => "model_not_allowed",
+                "payment_required" => "payment_required",
+                "management_key" => "management_key",
+                "sso_login_required" => "sso_login_required",
+                _ => "limit_exceeded",
+            };
+            last_err = Some((d.why, code));
+            continue;
+        }
+        if let Err(d) = core::models::model_rule(Some(&user), &slug) {
+            last_err = Some((d.message, "model_not_allowed"));
+            continue;
+        }
+        chosen = Some((r.clone(), slug, prices));
+        break;
+    }
+    let Some((rt, slug, prices)) = chosen else {
+        return Err(last_err.unwrap_or_else(|| ("Modell nicht verfügbar".into(), "model_not_found")));
+    };
+    let uid = user.i64("id");
+    let conn_guard = {
+        let mut m = CONN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.get(&uid).copied().unwrap_or(0);
+        if n >= MAX_CONN_PER_USER {
+            return Err((format!("Höchstens {MAX_CONN_PER_USER} gleichzeitige Realtime-Verbindungen"), "rate_limit_exceeded"));
+        }
+        *m.entry(uid).or_insert(0) += 1;
+        Some(ConnGuard(uid))
+    };
     // Variante nach Tarif-Art + Client-Wunsch (Pfad/Query). Kein belegter Tarif → oben gesperrt;
     // hier nur noch die unpassenden Kombinationen mit klarer Meldung ablehnen.
     let hint = variant_of(req, path_translate);
@@ -277,7 +306,7 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
             Variant::Conversation
         }
     };
-    Ok(Checked { key, user, rt, prices, variant })
+    Ok(Checked { key, user, rt, prices, variant, conn_guard })
 }
 
 /// Limits mit frischen Zeilen aus der DB erneut prüfen (zentrale Key-Prüfung).

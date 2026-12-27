@@ -439,6 +439,9 @@ pub async fn batch_get(State(st): State<AppState>, Path((id, bid)): Path<(String
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !c::valid_upstream_id(&id) || !c::valid_upstream_id(&bid) {
+        return not_found();
+    }
     let Some(row) = own_store(user.i64("id"), &id) else { return not_found() };
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::GET, &format!("/vector_stores/{id}/file_batches/{bid}"), None, "").await {
@@ -456,6 +459,9 @@ pub async fn batch_cancel(State(st): State<AppState>, Path((id, bid)): Path<(Str
         Ok(a) => a,
         Err(e) => return e,
     };
+    if !c::valid_upstream_id(&id) || !c::valid_upstream_id(&bid) {
+        return not_found();
+    }
     let Some(row) = own_store(user.i64("id"), &id) else { return not_found() };
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::POST, &format!("/vector_stores/{id}/file_batches/{bid}/cancel"), Some(&json!({})), "").await {

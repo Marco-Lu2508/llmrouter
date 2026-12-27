@@ -64,7 +64,7 @@ fn test_walker_all_formats() {
     assert_eq!(out["messages"][0]["content"], "sys [EMAIL]");
     assert_eq!(out["messages"][1]["content"][0]["text"], "hallo [EMAIL]");
     assert_eq!(out["messages"][1]["content"][1], img);
-    assert_eq!(out["messages"][2]["tool_calls"][0]["function"]["arguments"], "{\"m\":\"x@y.de\"}"); // Modell-Output unangetastet
+    assert_eq!(out["messages"][2]["tool_calls"][0]["function"]["arguments"], "{\"m\":\"[EMAIL]\"}"); // Tool-Argumente werden seit v2.8.2 ebenfalls geprüft/maskiert
     assert_eq!(out["messages"][3]["content"], "ergebnis [EMAIL]");
     assert_eq!(oa["messages"][0]["content"], "sys a@b.de"); // Original unverändert
 
@@ -79,7 +79,7 @@ fn test_walker_all_formats() {
     assert_eq!(out["messages"][0]["content"][0]["source"]["data"], "QUJD");
     assert_eq!(out["messages"][0]["content"][1]["text"], "T [EMAIL]");
     assert_eq!(out["messages"][1]["content"][0]["thinking"], "a@b.de");
-    assert_eq!(out["messages"][1]["content"][1]["input"], json!({"m": "a@b.de"}));
+    assert_eq!(out["messages"][1]["content"][1]["input"], json!({"m": "[EMAIL]"}));
     assert_eq!(out["messages"][2]["content"][0]["content"][0]["text"], "R [EMAIL]");
     assert_eq!(out["messages"][2]["content"][1]["content"], "R2 [EMAIL]");
     let out = mask_body(&json!({"model": "x", "system": "Sys a@b.de", "messages": [{"role": "user", "content": "u a@b.de"}]}));
@@ -97,7 +97,7 @@ fn test_walker_all_formats() {
     assert_eq!(out["input"][0]["content"][0]["text"], "U [EMAIL]");
     assert!(out["input"][0]["content"][1]["image_url"].as_str().unwrap_or("").starts_with("data:image"));
     assert_eq!(out["input"][1]["content"][0]["text"], "A [EMAIL]");
-    assert_eq!(out["input"][2]["arguments"], "{\"x\":\"a@b.de\"}");
+    assert_eq!(out["input"][2]["arguments"], "{\"x\":\"[EMAIL]\"}");
     assert_eq!(out["input"][3]["output"], "O [EMAIL]");
     assert_eq!(out["input"][4]["encrypted_content"], "a@b.de");
     assert_eq!(mask_body(&json!({"model": "x", "input": "S a@b.de"}))["input"], "S [EMAIL]");

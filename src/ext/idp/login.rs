@@ -67,7 +67,10 @@ async fn login_gate(req: ReqInfo, body: Bytes) -> Response {
     // Admin: normal prüfen (pages::login setzt Session oder meldet generisch).
     // Falsches Admin-Passwort muss dieselbe Meldung zeigen → Ergebnis umschreiben, wenn keine Session gesetzt wird.
     let resp = pages::login(&req, &f).await;
-    let sets_session = resp.headers().get_all(axum::http::header::SET_COOKIE).iter().any(|v| v.to_str().is_ok_and(|s| s.starts_with("lr_s=")));
+    let pending_prefix = format!("{}=", crate::ext::security_ext::totp_handlers::PENDING_COOKIE);
+    let sets_session = resp.headers().get_all(axum::http::header::SET_COOKIE).iter().any(|v| {
+        v.to_str().is_ok_and(|s| s.starts_with("lr_s=") || s.starts_with(&pending_prefix))
+    });
     if sets_session {
         return resp;
     }

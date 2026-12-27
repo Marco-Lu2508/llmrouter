@@ -150,25 +150,37 @@ pub async fn peek(resp: reqwest::Response) -> Peek {
     Peek { ok: true, why: None, src, up_id, seen_event: first.is_some() }
 }
 
-/// Erstes `data:`-Event (nicht `[DONE]`) in den bisher gelesenen Bytes (`\r\n` → `\n`, Blöcke durch Leerzeile).
-/// `from` ist ein monotoner Scan-Zeiger (Byte-Offset hinter der letzten vollständigen Blockgrenze,
-/// abzüglich eines Überlapp-Fensters für die CRLF-Grenze: jeder Byte wird im Mittel einmal betrachtet.
+/// Erstes `data:`-Event (nicht `[DONE]`) direkt im Byte-Slice suchen (`\r\n\r\n` oder `\n\n`).
+/// `from` bleibt ein exakter Roh-Byte-Offset in `seen` (kein UTF-8-Lossy/CRLF-Offset-Drift).
 fn first_data_from(seen: &[u8], from: &mut usize) -> Option<Vec<u8>> {
-    // Nur den noch nicht gescannten Rest betrachten; 3 Bytes Überlapp sichern Block-/CRLF-Grenzen.
     let start = (*from).min(seen.len());
     let window_start = start.saturating_sub(3);
-    let slice = &seen[window_start..];
-    // CRLF-normalisiert im Byte-Raum suchen (kein String-Kopieren des Gesamtpuffers).
-    let text = String::from_utf8_lossy(slice);
-    let norm = text.replace("\r\n", "\n");
-    let mut blocks: Vec<&str> = norm.split("\n\n").collect();
-    blocks.pop(); // letzter Block ist noch unvollständig
-    // Neuen Zeiger auf den Beginn des (noch unvollständigen) letzten Blocks setzen.
-    let consumed: usize = norm.split("\n\n").count().saturating_sub(1);
-    let joined_len: usize = norm.split("\n\n").take(consumed).map(|b| b.len() + 2).sum();
-    *from = window_start + joined_len;
-    for block in blocks {
-        let data: Vec<&str> = block.split('\n').filter_map(|l| l.strip_prefix("data:")).map(str::trim_start).collect();
+    let mut pos = window_start;
+    while pos < seen.len() {
+        let rest = &seen[pos..];
+        let delim = rest
+            .windows(2)
+            .enumerate()
+            .find_map(|(i, w)| {
+                if w == b"\n\n" {
+                    Some((i, 2))
+                } else if i + 3 < rest.len() && &rest[i..i + 4] == b"\r\n\r\n" {
+                    Some((i, 4))
+                } else {
+                    None
+                }
+            });
+        let Some((rel, dlen)) = delim else { break };
+        let block = &rest[..rel];
+        pos += rel + dlen;
+        *from = pos;
+        let text = String::from_utf8_lossy(block);
+        let data: Vec<&str> = text
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .filter_map(|l| l.strip_prefix("data:"))
+            .map(str::trim_start)
+            .collect();
         let joined = data.join("\n");
         if !joined.is_empty() && joined.trim() != "[DONE]" {
             return Some(joined.into_bytes());

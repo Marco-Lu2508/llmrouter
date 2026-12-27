@@ -388,7 +388,9 @@ pub async fn key_toggle(req: ReqInfo, Path(kid): Path<i64>, body: Bytes) -> Resp
     let Some(k) = db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid]) else {
         return err_go("/admin/users", "Key nicht gefunden");
     };
-    db::ex("UPDATE api_keys SET active=1-active WHERE id=?", &[&kid]);
+    let now_active = !k.bool("active");
+    let adm_dis = if now_active { 0 } else { 1 };
+    db::ex("UPDATE api_keys SET active=?, admin_disabled=? WHERE id=?", &[&(now_active as i64), &adm_dis, &kid]);
     ok_go(&format!("/admin/users/{}", k.i64("user_id")), "Key umgeschaltet")
 }
 

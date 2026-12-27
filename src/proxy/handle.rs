@@ -196,7 +196,23 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
     let mut rkeys: Option<(String, String, String)> = None;
     let mut emb: Option<Vec<f64>> = None;
     if let Some(rc) = &rc {
-        let ks = rcache::keys(user.i64("id"), in_fmt, &body);
+        let ep_slug = core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
+        let gr_eff = crate::ext::gw_guard::effective(Some(user), Some(key));
+        let gr_pii: std::collections::BTreeMap<_, _> = gr_eff.pii.iter().collect();
+        let gr_hash = crate::security::hash_key(&serde_json::json!({
+            "pii": gr_pii,
+            "mod": gr_eff.moderation,
+            "terms": gr_eff.blocked_terms,
+            "max": gr_eff.max_input_chars,
+        }).to_string());
+        let policy = format!(
+            "k={}|geo={}|ep={}|gr={}",
+            key.i64("id"),
+            key.opt_str("required_geo").unwrap_or(""),
+            ep_slug,
+            gr_hash
+        );
+        let ks = rcache::keys_with_policy(user.i64("id"), in_fmt, &body, &policy);
         let (mut hit, mut how, t0) = (None, "exakt".to_string(), now());
         if rc.read {
             hit = rcache::get_exact(&ks.0);

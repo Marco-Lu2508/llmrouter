@@ -225,12 +225,12 @@ async fn prepare_turn(
         let code = if ge.kind.as_deref() == Some("rate_limit") { "rate_limit_exceeded" } else { "invalid_request_error" };
         return Err(TurnErr::new(ge.message, code));
     }
-    let tier = crate::tiers::parse(b, "openai");
-    let mut payload = native_payload(b, &route, tier.as_deref());
+    let tier = crate::tiers::parse(&checked, "openai");
+    let mut payload = native_payload(&checked, &route, tier.as_deref());
     if let Some(o) = payload.as_object_mut() {
         o.insert("stream".into(), json!(true));
     }
-    let want_stream = truthy(b.get("stream"));
+    let want_stream = truthy(checked.get("stream"));
     // Reservierung gegen die gewählte Route (Limits inkl. Gebühren-Schätzung).
     let (ok, why, ticket) = core::limits::reserve_candidates(user, &checked, Some(&routes), Some(key));
     if !ok {
@@ -718,6 +718,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
     // Handshake: nur Key-Grundprüfung (aktiv/nicht abgelaufen/Management gesperrt).
     // Das Kosten-Limit prüft je Turn frisch (`gate_fresh` in `prepare_turn`) – sonst wäre
     // ein bereits erreichtes Limit ein generischer Handshake-Fehler statt 429/Quota.
+    let client_ip = crate::ui::client_ip(&req);
     let auth = core::key::lookup_key(&raw).filter(|(key, user)| {
         key.bool("active")
             && !core::gate::is_expired(key)
@@ -725,21 +726,61 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
             && crate::core::access_state(user).0
             && !user.bool("blocked")
     });
+    const MAX_WS_CONN_PER_USER: i64 = 4;
+    static WS_CONN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, i64>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    struct WsConnGuard(i64);
+    impl Drop for WsConnGuard {
+        fn drop(&mut self) {
+            let mut m = WS_CONN.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = m.get_mut(&self.0) {
+                *v = (*v - 1).max(0);
+                if *v == 0 {
+                    m.remove(&self.0);
+                }
+            }
+        }
+    }
+    let mut conn_guard: Option<WsConnGuard> = None;
     let sess = match auth {
-        Some((key, user)) => Sess {
-            key: key.clone(),
-            user: user.clone(),
-            host,
-            sub_geo,
-            no_fallback: crate::proxy::prepare::no_fallback_any(Some(&req.headers), &serde_json::json!({}), Some(&key), Some(&user)),
-            geo_wish: crate::proxy::prepare::geo_wish_of(&req.headers),
-            beta,
-            open: HashSet::new(),
-            current: None,
-            pending: None,
-            slot: None,
-            stop: None,
-        },
+        Some((key, user)) => {
+            use axum::response::IntoResponse;
+            if let Some(allow) = key.opt_str("ip_allowlist").filter(|s| !s.trim().is_empty())
+                && !crate::ext::security_ext::ip::allowed(&client_ip, allow)
+            {
+                return (
+                    axum::http::StatusCode::FORBIDDEN,
+                    axum::Json(json!({"error": {"message": "IP-Adresse nicht in der Allowlist dieses Keys", "type": "invalid_request_error"}})),
+                ).into_response();
+            }
+            let uid = user.i64("id");
+            {
+                let mut m = WS_CONN.lock().unwrap_or_else(|e| e.into_inner());
+                let cur = m.get(&uid).copied().unwrap_or(0);
+                if cur >= MAX_WS_CONN_PER_USER {
+                    return (
+                        axum::http::StatusCode::TOO_MANY_REQUESTS,
+                        axum::Json(json!({"error": {"message": format!("Höchstens {MAX_WS_CONN_PER_USER} gleichzeitige Responses-WebSocket-Verbindungen"), "type": "rate_limit_exceeded"}})),
+                    ).into_response();
+                }
+                *m.entry(uid).or_insert(0) += 1;
+            }
+            conn_guard = Some(WsConnGuard(uid));
+            Sess {
+                key: key.clone(),
+                user: user.clone(),
+                host,
+                sub_geo,
+                no_fallback: crate::proxy::prepare::no_fallback_any(Some(&req.headers), &serde_json::json!({}), Some(&key), Some(&user)),
+                geo_wish: crate::proxy::prepare::geo_wish_of(&req.headers),
+                beta,
+                open: HashSet::new(),
+                current: None,
+                pending: None,
+                slot: None,
+                stop: None,
+            }
+        }
         None => {
             // Kein gültiger Key: Verbindung öffnen, Fehler-Event senden und schließen (wie Realtime).
             Sess {
@@ -759,10 +800,11 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
         }
     };
     let bad_key = sess.stop.is_some();
-    // Endpoint-Regeln auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+    // Endpoint-Regeln + Client-IP auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
     let ep = crate::core::endpoints::current();
     ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| {
-        crate::core::endpoints::scope(ep, async move {
+        crate::ext::security_ext::CLIENT_IP.scope(client_ip, crate::core::endpoints::scope(ep, async move {
+            let _conn_guard = conn_guard;
             if bad_key {
                 let (tx, _rx) = sock.split();
                 let tx: ClTx = tokio::sync::Mutex::new(tx);
@@ -770,6 +812,6 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
                 return;
             }
             session(st, sock, sess).await;
-        })
+        }))
     })
 }

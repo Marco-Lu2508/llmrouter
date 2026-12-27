@@ -106,6 +106,9 @@ async fn key_toggle(req: ReqInfo, Path((tid, kid)): Path<(i64, i64)>, body: Byte
             db::ex("UPDATE api_keys SET active=0, team_disabled=1 WHERE id=?", &[&kid]);
             msg = "Key deaktiviert";
         } else {
+            if k.bool("admin_disabled") {
+                return go(&back, None, Some("Dieser Key wurde von einem Admin gesperrt"));
+            }
             if check::member_role(tid, k.i64("user_id")).is_none() {
                 return go(&back, None, Some("Der Besitzer ist kein Mitglied mehr – Key bleibt gesperrt"));
             }
@@ -113,8 +116,20 @@ async fn key_toggle(req: ReqInfo, Path((tid, kid)): Path<(i64, i64)>, body: Byte
             msg = "Key aktiviert";
         }
     } else if k.i64("user_id") == u.i64("id") {
+        if k.bool("admin_disabled") {
+            return go(&back, None, Some("Dieser Key wurde von einem Admin gesperrt"));
+        }
         if k.bool("team_disabled") {
             return go(&back, None, Some("Dieser Key wurde von einem Team-Admin gesperrt"));
+        }
+        if k.bool("org_disabled") {
+            return go(&back, None, Some("Dieser Key wurde von deiner Organisation gesperrt"));
+        }
+        if !k.bool("active") {
+            let (allowed, _, _) = crate::core::geo::key_create_allowed(&u);
+            if !allowed {
+                return go(&back, None, Some("Key-Selbstbedienung ist gesperrt – Reaktivierung nur durch einen Admin"));
+            }
         }
         db::ex("UPDATE api_keys SET active=1-active WHERE id=?", &[&kid]);
         msg = "Key umgeschaltet";

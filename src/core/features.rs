@@ -101,13 +101,19 @@ pub async fn module_gate(req: Request, next: Next) -> Response {
         && !module_on(m)
     {
         if path.starts_with("/admin/") && req.method() == Method::GET {
-            let msg = match m {
-                Module::Teams => "Das Modul Teams ist ausgeschaltet – hier kannst du es einschalten.",
-                Module::Departments => "Das Modul Abteilungen & Kostenstellen ist ausgeschaltet – hier kannst du es einschalten.",
-                Module::Sso => "Das Modul Anmeldung & SSO ist ausgeschaltet – hier kannst du es einschalten.",
-            };
-            let loc = format!("/admin/settings?msg={}#modules", crate::ui::session::quote(msg));
-            return crate::ui::session::redirect(&loc, StatusCode::SEE_OTHER);
+            let (parts, body) = req.into_parts();
+            let info = crate::ui::ReqInfo::from_parts(&parts);
+            let is_admin = crate::ui::session::current(&info).is_some_and(|(u, _)| u.str("role") == "admin");
+            if is_admin {
+                let msg = match m {
+                    Module::Teams => "Das Modul Teams ist ausgeschaltet – hier kannst du es einschalten.",
+                    Module::Departments => "Das Modul Abteilungen & Kostenstellen ist ausgeschaltet – hier kannst du es einschalten.",
+                    Module::Sso => "Das Modul Anmeldung & SSO ist ausgeschaltet – hier kannst du es einschalten.",
+                };
+                let loc = format!("/admin/settings?msg={}#modules", crate::ui::session::quote(msg));
+                return crate::ui::session::redirect(&loc, StatusCode::SEE_OTHER);
+            }
+            let _ = body;
         }
         return StatusCode::NOT_FOUND.into_response();
     }

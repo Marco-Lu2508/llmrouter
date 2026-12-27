@@ -22,16 +22,14 @@ pub const MAX_ENTRY_BYTES: usize = 256 * 1024;
 /// R5-8: höchstens so viele Einträge pro Nutzer (älteste fliegen raus).
 pub const MAX_ENTRIES_PER_USER: i64 = 500;
 pub const EMBED_MODEL: &str = "openai/text-embedding-3-small";
-/// Diese Body-Felder zählen nicht zum Cache-Schlüssel (Python `IGNORE`).
-const IGNORE: [&str; 10] = [
+/// Diese Body-Felder zählen nicht zum Cache-Schlüssel (`provider`, `models`, `transforms` zählen mit,
+/// da sie die Zielwahl bzw. den Prompt/Output verändern können).
+const IGNORE: [&str; 7] = [
     "stream",
     "stream_options",
     "cache",
     "metadata",
     "user",
-    "provider",
-    "models",
-    "transforms",
     "service_tier",
     "store",
 ];
@@ -151,8 +149,10 @@ fn norm(body: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Text der letzten Nutzer-Nachricht → (Index, Text). Blöcke: nur `type == "text"`, zusammengefügt mit "\n".
-fn last_user(body: &Value) -> (Option<usize>, String) {
+/// Text der letzten Nutzer-Nachricht → (Index, Text, ist_multimodal).
+/// Blöcke: nur `type == "text"` zusammengefügt; sobald Nicht-Text-Blöcke (Bilder/Dateien/Audio/Video)
+/// enthalten sind, wird `is_multimodal = true` geliefert, damit der semantische Cache nicht kollidiert.
+fn last_user(body: &Value) -> (Option<usize>, String, bool) {
     let msgs = get(body, "messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     for i in (0..msgs.len()).rev() {
         let m = &msgs[i];
@@ -160,38 +160,57 @@ fn last_user(body: &Value) -> (Option<usize>, String) {
             continue;
         }
         match get(m, "content") {
-            Some(Value::String(s)) => return (Some(i), s.clone()),
+            Some(Value::String(s)) => return (Some(i), s.clone(), false),
             Some(Value::Array(bs)) => {
+                let multimodal = bs.iter().any(|b| {
+                    matches!(
+                        get(b, "type").and_then(Value::as_str),
+                        Some("image" | "image_url" | "input_image" | "file" | "input_file" | "audio" | "input_audio" | "video" | "video_url" | "document")
+                    )
+                });
                 let parts: Vec<String> = bs
                     .iter()
                     .filter(|b| get(b, "type").and_then(Value::as_str) == Some("text"))
                     .map(|b| get(b, "text").and_then(Value::as_str).unwrap_or("").to_string())
                     .collect();
-                return (Some(i), parts.join("\n"));
+                return (Some(i), parts.join("\n"), multimodal);
             }
             _ => {}
         }
     }
-    (None, String::new())
+    (None, String::new(), false)
 }
 
-/// Hash über `[user_id, in_fmt, body]` mit sortierten Schlüsseln (Python `json.dumps(sort_keys=True)` + sha256).
-fn hash_of(user_id: i64, in_fmt: &str, body: &Value) -> String {
-    let s = dumps_opts(&serde_json::json!([user_id, in_fmt, body]), false, true);
+/// Hash über `[user_id, in_fmt, policy, body]` mit sortierten Schlüsseln (Python `json.dumps(sort_keys=True)` + sha256).
+fn hash_of(user_id: i64, in_fmt: &str, policy: &str, body: &Value) -> String {
+    let s = if policy.is_empty() {
+        dumps_opts(&serde_json::json!([user_id, in_fmt, body]), false, true)
+    } else {
+        dumps_opts(&serde_json::json!([user_id, in_fmt, policy, body]), false, true)
+    };
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
 /// → (exakter Schlüssel, Scope für die semantische Suche, Text der letzten Nutzer-Nachricht).
 /// Der Scope ersetzt die letzte Nutzer-Nachricht durch einen Platzhalter, damit ähnliche Fragen im selben Scope liegen.
+/// Bei multimodalen Nachrichten bleibt der semantische Text leer (kein Cross-Image-Fehltreffer).
 pub fn keys(user_id: i64, in_fmt: &str, body: &Value) -> (String, String, String) {
+    keys_with_policy(user_id, in_fmt, body, "")
+}
+
+/// Wie [`keys`], zusätzlich mit einem Policy-Fingerprint (Key-/Geo-/Endpoint-/Guardrail-Kontext).
+pub fn keys_with_policy(user_id: i64, in_fmt: &str, body: &Value, policy: &str) -> (String, String, String) {
     let n = norm(body);
-    let k = hash_of(user_id, in_fmt, &n);
-    let (i, txt) = last_user(&n);
+    let k = hash_of(user_id, in_fmt, policy, &n);
+    let (i, txt, multimodal) = last_user(&n);
+    if multimodal {
+        return (k, String::new(), String::new());
+    }
     let mut n2 = n.clone();
     if let (Some(i), Some(msgs)) = (i, n2.get_mut("messages").and_then(Value::as_array_mut)) {
         msgs[i] = serde_json::json!({"role": "user", "content": "<<frage>>"});
     }
-    let scope = hash_of(user_id, in_fmt, &n2);
+    let scope = hash_of(user_id, in_fmt, policy, &n2);
     (k, scope, txt)
 }
 
