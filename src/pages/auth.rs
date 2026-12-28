@@ -123,13 +123,13 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         return go("/login", None, Some("Zu viele Fehlversuche für diesen Account – später nochmal"));
     }
     let u = db::q1("SELECT * FROM users WHERE email=?", &[&email]);
-    // Accounts ohne scrypt-Hash (z. B. IdP-Konten mit „sso$…“) → gegen DUMMY_HASH prüfen (gleiche Laufzeit, immer falsch)
+    // Accounts ohne Passwort-Hash (z. B. IdP-Konten mit „sso$…“) → gegen DUMMY_HASH prüfen (gleiche Laufzeit, immer falsch)
     let stored = u.as_ref().map(|u| {
         let h = u.str("pw_hash");
-        if h.starts_with("scrypt$") { h.to_string() } else { DUMMY_HASH.clone() }
+        if crate::security::has_password_hash(h) { h.to_string() } else { DUMMY_HASH.clone() }
     }).unwrap_or_else(|| DUMMY_HASH.clone());
     let ok = password.chars().count() <= 256 && verify_password_async(password.to_string(), Some(stored)).await;
-    let Some(u) = u.filter(|_| ok) else {
+    let Some(mut u) = u.filter(|_| ok) else {
         hit(&format!("login:{ip}"));
         hit(&format!("login:{ip}:{email}"));
         hit(&format!("login:mail:{email}"));
@@ -137,6 +137,16 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
     };
     if !u.bool("active") {
         return go("/login", None, Some("Account gesperrt – melde dich beim Admin"));
+    }
+    // Transparentes Upgrade alter scrypt$-Hashes auf Argon2id beim erfolgreichen Login.
+    if crate::security::needs_password_rehash(u.str("pw_hash")) {
+        let new_h = hash_password_async(password.to_string()).await;
+        if !new_h.is_empty() {
+            db::ex("UPDATE users SET pw_hash=? WHERE id=?", &[&new_h, &u.i64("id")]);
+            if let Some(fresh) = db::q1("SELECT * FROM users WHERE id=?", &[&u.i64("id")]) {
+                u = fresh;
+            }
+        }
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &u.i64("id")]);
     // feat-security: Bei aktiver 2FA keine volle Session setzen, sondern Pending-Cookie + Challenge.

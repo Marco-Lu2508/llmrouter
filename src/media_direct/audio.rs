@@ -1,13 +1,12 @@
 //! Audio für Upstreams mit festem Eingabeformat (Meta Muse Voice Transcribe: nur WAV, mono, 16-Bit-PCM, 16/24 kHz).
 //! Passendes WAV geht unverändert durch; alles andere (MP3, M4A/AAC, FLAC, OGG/Vorbis, WAV in anderen Raten/Kanälen) wird
 //! lokal dekodiert, auf mono gemischt und auf 24 kHz (native Rate des Modells) umgerechnet.
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SErr;
 use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 pub const MONO_RATE: u32 = 24_000;
 
@@ -98,44 +97,50 @@ pub fn to_mono_wav(raw: &[u8], fmt: &str, max_secs: f64) -> Result<MonoWav, Stri
         hint.with_extension(fmt);
     }
     let unsupported = || format!("Audioformat '{fmt}' kann ich für dieses Modell nicht umwandeln (geht: wav, mp3, m4a/aac, flac, ogg/vorbis)");
-    let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|_| unsupported())?;
-    let mut format = probed.format;
-    let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(unsupported)?;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())
+        .ok_or_else(unsupported)?;
     let tid = track.id;
-    let mut rate = track.codec_params.sample_rate.unwrap_or(0);
-    let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|_| unsupported())?;
+    let audio_params = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or_else(unsupported)?.clone();
+    let mut rate = audio_params.sample_rate.unwrap_or(0);
+    let mut dec = symphonia::default::get_codecs().make_audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(|_| unsupported())?;
     let mut mono: Vec<f32> = Vec::new();
     // Harte Stichproben-Obergrenze unabhängig von `rate` (schützt vor RAM-Explosion bei rate==0 / komprimierter Stille)
-    const MAX_SAMPLES: usize = 48_000 * 60 * 30; // max. ~30 Min @ 48 kHz (~345 MB absolut; real zusätzlich durch max_secs begrenzt)
-    const MAX_RAW_SAMPLES: usize = 48_000 * 600 * 2; // 57,6 Mio Samples (~230 MB) als Fallback bevor rate bekannt ist
+    const MAX_SAMPLES: usize = 48_000 * 60 * 30;
+    const MAX_RAW_SAMPLES: usize = 48_000 * 600 * 2;
     let sample_cap = MAX_SAMPLES.min(MAX_RAW_SAMPLES);
     static DECODE_SEM: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
         std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)));
     let _permit = DECODE_SEM.try_acquire().map_err(|_| "Zu viele gleichzeitige Audio-Umwandlungen – kurz später erneut versuchen".to_string())?;
+    let mut interleaved: Vec<f32> = Vec::new();
     loop {
         let pkt = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(SErr::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(SErr::ResetRequired) => break,
             Err(_) => return Err("Audiodatei ist beschädigt".into()),
         };
-        if pkt.track_id() != tid {
+        if pkt.track_id != tid {
             continue;
         }
         match dec.decode(&pkt) {
             Ok(buf) => {
-                let spec = *buf.spec();
-                rate = spec.rate;
-                let ch = spec.channels.count().max(1);
-                let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-                sb.copy_interleaved_ref(buf);
-                let added = sb.samples().len() / ch;
+                let spec = buf.spec();
+                rate = spec.rate();
+                let ch = spec.channels().count().max(1);
+                let added = buf.frames();
                 if mono.len().saturating_add(added) > sample_cap {
                     return Err(too_long(max_secs));
                 }
-                mono.extend(sb.samples().chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
+                interleaved.clear();
+                buf.copy_to_vec_interleaved(&mut interleaved);
+                mono.extend(interleaved.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
                 if rate > 0 && mono.len() as f64 / rate as f64 > max_secs {
                     return Err(too_long(max_secs));
                 }

@@ -290,5 +290,8 @@ async fn test_mcp_gate_and_session_binding() {
         assert_eq!(st(&r), want, "key {k}");
     }
     assert_eq!(MCP_SEEN.lock().unwrap().len(), before);
+    let _ = mcp_post(&app, &ka, "secwetter", &init, &[]).await;
+    let c = reqwest::Client::new();
+    let _ = c.delete(app.url("/mcp/secwetter")).header("authorization", format!("Bearer {ka}")).header("mcp-session-id", "sess-42").send().await;
     db::ex("DELETE FROM mcp_servers WHERE name='secwetter'", &[]);
 }

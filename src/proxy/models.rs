@@ -550,11 +550,29 @@ pub async fn get_model(Path(params): Path<Vec<String>>, req: Request) -> Respons
         path: req.uri().path().to_string(),
         query: crate::ui::req::parse_urlencoded(req.uri().query().unwrap_or("").as_bytes()),
     };
-    let (key, user) = match optional_key_user(&rq) {
+    let (key, mut user) = match optional_key_user(&rq) {
         Ok(Some((k, u))) => (Some(k), Some(u)),
         Ok(None) => (None, None),
         Err(e) => return e,
     };
+    if user.is_none() && db::get_setting("login_required") == "1" {
+        let info = crate::ui::ReqInfo {
+            headers: rq.headers.clone(),
+            method: axum::http::Method::GET,
+            path: rq.path.clone(),
+            raw_query: String::new(),
+            query: rq.query.clone(),
+            netloc: String::new(),
+            scheme: String::new(),
+            peer: None,
+        };
+        if let Some((u, _)) = crate::ui::current(&info) {
+            user = Some(u);
+        } else {
+            let fmt = if rq.header("anthropic-version").is_empty() { "openai" } else { "anthropic" };
+            return err(fmt, 401, "Anmeldung oder API-Key erforderlich", Some("invalid_api_key")).into_response();
+        }
+    }
     let fmt = if rq.header("anthropic-version").is_empty() { "openai" } else { "anthropic" };
     let id = params.join("/");
     match model_single(&rq, user.as_ref(), key.as_ref(), &id) {

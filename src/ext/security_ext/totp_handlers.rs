@@ -23,43 +23,96 @@ pub const PENDING_COOKIE: &str = "lr-2fa";
 /// Gültigkeit des Pending-2FA-Cookies in Sekunden (5 Minuten).
 const PENDING_TTL: i64 = 300;
 
-// --- Pending-Cookie (signiert, kurzlebig) ----------------------------------------------------------------------------------------------
+// --- Pending-Cookie (signiert per HKDF-Subkey, kurzlebig, Base64url-nxt, pw_version + Einmal-JTI) --------------------------------------
 
-fn sign_pending(uid: i64, nxt: &str) -> String {
+static USED_2FA_JTIS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn pending_key() -> [u8; 32] {
+    security::hkdf_derive(b"lr-2fa-pending-v2")
+}
+
+fn sign_pending(uid: i64, nxt: &str, pwv: &str) -> String {
+    use base64::Engine;
     let exp = db::now() as i64 + PENDING_TTL;
-    let payload = format!("2fa|{uid}|{exp}|{nxt}");
-    // hash_key liefert Hex (64 Zeichen) — als Schlüsselbytes direkt verwenden (deterministisch, geheim aus config-Secret abgeleitet)
-    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(security::hash_key("lr-2fa-pending").as_bytes()).expect("HMAC");
+    let jti = security::token_hex(16);
+    let nxt_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nxt.as_bytes());
+    let payload = format!("2fa2|{uid}|{exp}|{pwv}|{jti}|{nxt_b64}");
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&pending_key()).expect("HMAC");
     m.update(payload.as_bytes());
     format!("{payload}.{}", hex::encode(m.finalize().into_bytes()))
 }
 
-fn read_pending(req: &ReqInfo) -> Option<(i64, String)> {
-    let tok = req.cookie(PENDING_COOKIE)?;
+fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)> {
+    use base64::Engine;
+    let pref = crate::config::cookie_name(PENDING_COOKIE);
+    let tok = req.cookie(&pref).or_else(|| if pref != PENDING_COOKIE { req.cookie(PENDING_COOKIE) } else { None })?;
     let (payload, sig) = tok.rsplit_once('.')?;
     let want = {
-        let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(crate::security::hash_key("lr-2fa-pending").as_bytes()).expect("HMAC");
+        let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&pending_key()).expect("HMAC");
         m.update(payload.as_bytes());
         hex::encode(m.finalize().into_bytes())
     };
     if !security::compare_digest(sig.as_bytes(), want.as_bytes()) {
         return None;
     }
-    let mut parts = payload.splitn(4, '|');
-    let _kind = parts.next()?;
-    let uid: i64 = parts.next()?.trim().parse().ok()?;
-    let exp: i64 = parts.next()?.trim().parse().ok()?;
-    if (exp as f64) < db::now() {
+    let mut parts = payload.splitn(6, '|');
+    if parts.next()? != "2fa2" {
         return None;
     }
-    let nxt = parts.next().unwrap_or("/").to_string();
-    Some((uid, nxt))
+    let uid: i64 = parts.next()?.trim().parse().ok()?;
+    let exp: i64 = parts.next()?.trim().parse().ok()?;
+    let now = db::now() as i64;
+    if exp < now {
+        return None;
+    }
+    let pwv = parts.next()?.to_string();
+    let jti = parts.next()?.to_string();
+    if jti.is_empty() {
+        return None;
+    }
+    {
+        let mut used = USED_2FA_JTIS.lock().unwrap_or_else(|e| e.into_inner());
+        used.retain(|_, t| *t >= now);
+        if used.contains_key(&jti) {
+            return None;
+        }
+    }
+    let nxt_b64 = parts.next().unwrap_or("");
+    let nxt = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(nxt_b64.as_bytes())
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .map(|s| safe_next(Some(&s)))
+        .unwrap_or_else(|| "/".into());
+    // An aktuelle Passwort-/Epochen-Version binden (nach Passwortwechsel/Abmelden-überall ungültig).
+    let u = db::q1("SELECT pw_hash, session_epoch, active FROM users WHERE id=?", &[&uid])?;
+    if !u.bool("active") {
+        return None;
+    }
+    let cur_pwv = security::pw_version(u.str("pw_hash"), u.i64("session_epoch"));
+    if !security::compare_digest(pwv.as_bytes(), cur_pwv.as_bytes()) {
+        return None;
+    }
+    Some((uid, nxt, jti, cur_pwv, exp))
 }
 
-fn set_pending_cookie(mut resp: Response, uid: i64, nxt: &str) -> Response {
-    let tok = sign_pending(uid, nxt);
+fn read_pending(req: &ReqInfo) -> Option<(i64, String)> {
+    read_pending_raw(req).map(|(uid, nxt, _, _, _)| (uid, nxt))
+}
+
+fn consume_pending_jti(jti: &str, exp: i64) {
+    let mut used = USED_2FA_JTIS.lock().unwrap_or_else(|e| e.into_inner());
+    let now = db::now() as i64;
+    used.retain(|_, t| *t >= now);
+    used.insert(jti.to_string(), exp);
+}
+
+fn set_pending_cookie(mut resp: Response, uid: i64, nxt: &str, pwv: &str) -> Response {
+    let tok = sign_pending(uid, nxt, pwv);
+    let cname = crate::config::cookie_name(PENDING_COOKIE);
     let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    let c = format!("{PENDING_COOKIE}={tok}; HttpOnly; Max-Age={PENDING_TTL}; Path=/; SameSite=lax{secure}");
+    let c = format!("{cname}={tok}; HttpOnly; Max-Age={PENDING_TTL}; Path=/; SameSite=lax{secure}");
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
@@ -67,21 +120,25 @@ fn set_pending_cookie(mut resp: Response, uid: i64, nxt: &str) -> Response {
 }
 
 fn clear_pending_cookie(mut resp: Response) -> Response {
+    let cname = crate::config::cookie_name(PENDING_COOKIE);
     let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    let c = format!("{PENDING_COOKIE}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Path=/; SameSite=lax{secure}");
+    let c = format!("{cname}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Path=/; SameSite=lax{secure}");
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
     resp
 }
 
-/// Häufige Fehlversuche auf der Challenge drosseln (`2fa:<uid>:<ip>`).
+/// Häufige Fehlversuche auf der Challenge drosseln (global pro Konto + pro IPv6-/64-Subnetz).
 fn challenge_throttled(req: &ReqInfo, uid: i64) -> bool {
-    throttled(&format!("2fa:{}:{}", uid, client_ip(req)), 10, 900.0)
+    let net = ui::session::rate_key_ip(&client_ip(req));
+    throttled(&format!("2fa:{uid}:{net}"), 10, 900.0) || throttled(&format!("2fa:{uid}"), 15, 900.0)
 }
 
 fn challenge_hit(req: &ReqInfo, uid: i64) {
-    hit(&format!("2fa:{}:{}", uid, client_ip(req)));
+    let net = ui::session::rate_key_ip(&client_ip(req));
+    hit(&format!("2fa:{uid}:{net}"));
+    hit(&format!("2fa:{uid}"));
 }
 
 /// Ist für `uid` die 2FA aktiv? (Login-Flow fragt hier nach.)
@@ -99,7 +156,8 @@ pub fn maybe_challenge(_req: &ReqInfo, user: &Row, next: &str) -> Option<Respons
         return None;
     }
     let nxt = safe_next(Some(next));
-    Some(set_pending_cookie(redirect("/login/2fa", StatusCode::SEE_OTHER), uid, &nxt))
+    let pwv = security::pw_version(user.str("pw_hash"), user.i64("session_epoch"));
+    Some(set_pending_cookie(redirect("/login/2fa", StatusCode::SEE_OTHER), uid, &nxt, &pwv))
 }
 
 /// GET /login/2fa – Challenge-Formular (nur mit Pending-Cookie sinnvoll).
@@ -113,7 +171,7 @@ pub async fn login_2fa_form(req: ReqInfo) -> Response {
 /// POST /login/2fa – Code prüfen (TOTP oder Backup), erst danach volle Session setzen.
 pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
-    let Some((uid, nxt)) = read_pending(&req) else {
+    let Some((uid, nxt, pending_jti, _pwv, pending_exp)) = read_pending_raw(&req) else {
         return go("/login", None, Some("Sitzung abgelaufen – bitte neu anmelden"));
     };
     if challenge_throttled(&req, uid) {
@@ -168,7 +226,10 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
         Ok(false)
     })();
     match outcome {
-        Ok(true) => return finish_login(&req, uid, &nxt),
+        Ok(true) => {
+            consume_pending_jti(&pending_jti, pending_exp);
+            return finish_login(&req, uid, &nxt);
+        }
         Ok(false) => {}
         Err(e) => {
             tracing::error!("2FA-Prüfung DB-Fehler: {e}");
@@ -273,12 +334,13 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
             return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
         }
     }
+    super::sessions::revoke_others(uid, &super::sessions::jti_of(&s));
     db::audit("totp_enable", json!({}), Some(uid));
     let mut ctx = Row::new();
     ctx.insert("totp_backup_codes".into(), json!(plains.clone()));
     ctx.insert("totp_enabled".into(), json!(true));
     ctx.insert("totp_backup_count".into(), json!(plains.len() as i64));
-    ctx.insert("has_password".into(), json!(u.str("pw_hash").starts_with("scrypt$")));
+    ctx.insert("has_password".into(), json!(security::has_password_hash(u.str("pw_hash"))));
     ctx.insert("active_sessions".into(), json!([]));
     ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx)
 }
@@ -286,7 +348,7 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
 /// POST /settings/account/2fa/disable – Passwort + TOTP- oder Backup-Code nötig.
 pub async fn disable_handler(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
-    let (u, _s) = match need_user(&req, false, f.get("csrf")) {
+    let (u, s) = match need_user(&req, false, f.get("csrf")) {
         Ok(x) => x,
         Err(e) => return e,
     };
@@ -314,6 +376,7 @@ pub async fn disable_handler(req: ReqInfo, body: Bytes) -> Response {
         return go("/settings/account", None, Some("Code falsch – bitte erneut versuchen"));
     }
     db::ex("UPDATE user_totp SET enabled=0, backup_hashes='[]', last_step=0 WHERE user_id=?", &[&uid]);
+    super::sessions::revoke_others(uid, &super::sessions::jti_of(&s));
     db::audit("totp_disable", json!({}), Some(uid));
     go("/settings/account", Some("Zwei-Faktor deaktiviert"), None)
 }

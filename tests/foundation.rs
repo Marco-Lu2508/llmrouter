@@ -70,10 +70,10 @@ fn rust_password_hash_format_and_roundtrip() {
     init_env();
     let h = security::hash_password("pw äö");
     let p: Vec<&str> = h.split('$').collect();
-    assert_eq!((p[0], p[1].len(), p[2].len()), ("scrypt", 32, 128));
+    assert_eq!((p[0], p[1], p[2].len(), p[3].len()), ("argon2id", "65536,3,1", 32, 64));
     assert!(security::verify_password("pw äö", Some(&h)));
     assert!(!security::verify_password("pw", Some(&h)));
-    assert!(security::DUMMY_HASH.starts_with("scrypt$"));
+    assert!(security::DUMMY_HASH.starts_with("argon2id$"));
 }
 
 #[test]
@@ -673,4 +673,35 @@ fn test_security_audit_v283_regressions() {
     assert_eq!(media_inflight_cost(uid), 5.0);
     drop(g1);
     assert_eq!(media_inflight_cost(uid), 0.0);
+}
+
+#[test]
+fn test_security_audit_v290_regressions() {
+    use llmrouter::ext::gw_guard::pii::normalize_for_scan;
+    use llmrouter::ext::security_ext::ip::{MAX_ALLOWLIST_ENTRIES, parse_allowlist};
+    use llmrouter::security::{has_password_hash, hash_password, hkdf_derive, needs_password_rehash, verify_password};
+    use llmrouter::ui::session::rate_key_ip;
+
+    // HKDF Domain-Separation liefert unterschiedliche Subkeys je Label
+    assert_ne!(hkdf_derive(b"lr-2fa-pending-v2"), hkdf_derive(b"lr-other-purpose"));
+
+    // Argon2id ist neuer Standard, Verify klappt
+    let h = hash_password("ein-sehr-sicheres-passwort-123!");
+    assert!(h.starts_with("argon2id$"), "{h}");
+    assert!(has_password_hash(&h));
+    assert!(!needs_password_rehash(&h));
+    assert!(verify_password("ein-sehr-sicheres-passwort-123!", Some(&h)));
+    assert!(!verify_password("falsch", Some(&h)));
+
+    // IPv6-Rate-Limit normalisiert auf /64
+    assert_eq!(rate_key_ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+    assert_eq!(rate_key_ip("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+    assert_eq!(rate_key_ip("203.0.113.5"), "203.0.113.5");
+
+    // Unicode-Normalisierung entfernt Zero-Width-Space, Soft-Hyphen & Fullwidth
+    assert_eq!(normalize_for_scan("ｓ\u{200B}ｋ\u{00AD}-test\u{FEFF}"), "sk-test");
+
+    // IP-Allowlist begrenzt Eintragsanzahl auf MAX_ALLOWLIST_ENTRIES
+    let too_many = (1..=MAX_ALLOWLIST_ENTRIES + 1).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>().join(",");
+    assert!(parse_allowlist(&too_many).is_err());
 }

@@ -220,9 +220,16 @@ fn report_count(out: &mut String, name: &str, n: &Count) -> bool {
     n.fail == 0
 }
 
-/// `scrypt$<salt-hex>$<hash-hex>` (dklen 64 → 128 Hex-Zeichen), wie `security::hash_password`.
+/// `argon2id$<m,t,p>$<salt-hex>$<hash-hex>` (dklen 32 → 64 Hex) oder Legacy `scrypt$<salt-hex>$<hash-hex>` (dklen 64 → 128 Hex).
 fn pw_hash_parsable(h: &str) -> bool {
     let p: Vec<&str> = h.split('$').collect();
+    if p.len() == 4 && p[0] == "argon2id" {
+        return !p[1].is_empty()
+            && !p[2].is_empty()
+            && hex::decode(p[2]).is_ok()
+            && p[3].len() == 64
+            && hex::decode(p[3]).is_ok();
+    }
     p.len() == 3
         && p[0] == "scrypt"
         && !p[1].is_empty()
@@ -234,14 +241,14 @@ fn pw_hash_parsable(h: &str) -> bool {
 fn check_pw_hashes(c: &Connection, out: &mut String) -> bool {
     let rows: rusqlite::Result<Vec<Option<String>>> = c
         .prepare("SELECT pw_hash FROM users")
-        .and_then(|mut st| st.query_map([], |r| r.get::<_, Option<String>>(0))?.collect());
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect());
     let Ok(rows) = rows else {
         let _ = writeln!(out, "pw_hash: FEHLER (users nicht lesbar)");
         return false;
     };
     let ok = rows.iter().filter(|h| h.as_deref().is_some_and(pw_hash_parsable)).count();
     let bad = rows.len() - ok;
-    let _ = writeln!(out, "pw_hash scrypt-Format: ok={ok} ungueltig={bad}");
+    let _ = writeln!(out, "pw_hash Format: ok={ok} ungueltig={bad}");
     bad == 0
 }
 

@@ -83,7 +83,8 @@ pub fn num_i(v: Option<&str>) -> Option<i64> {
 pub fn set_session(mut resp: Response, user: &Row) -> Response {
     let tok = crate::security::make_session(user.i64("id"), user.str("pw_hash"), user.i64("session_epoch"));
     let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    let c = format!("{COOKIE}={tok}; HttpOnly; Max-Age={}; Path=/; SameSite=lax{secure}", 14 * 24 * 3600);
+    let cname = crate::config::cookie_name(COOKIE);
+    let c = format!("{cname}={tok}; HttpOnly; Max-Age={}; Path=/; SameSite=lax{secure}", 14 * 24 * 3600);
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
@@ -102,7 +103,8 @@ pub fn set_session(mut resp: Response, user: &Row) -> Response {
 /// `delete_cookie(COOKIE)` wie Starlette – mit denselben Attributen wie beim Setzen (R1-3).
 pub fn delete_session(mut resp: Response) -> Response {
     let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    let c = format!("{COOKIE}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Path=/; SameSite=lax{secure}");
+    let cname = crate::config::cookie_name(COOKIE);
+    let c = format!("{cname}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Path=/; SameSite=lax{secure}");
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }

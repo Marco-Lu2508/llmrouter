@@ -50,12 +50,34 @@ pub fn secret_weak(s: &str) -> bool {
     distinct.len() < 16
 }
 
+/// Cookie-Präfix bei `LR_SECURE_COOKIES=1`: schützt vor Subdomain-Cookie-Tossing.
+pub fn cookie_name(base: &str) -> String {
+    if get().secure_cookies {
+        format!("__Host-{}", base.replace('-', "_"))
+    } else {
+        base.to_string()
+    }
+}
+
 impl Config {
-    /// Liest die Umgebung. Fehler wie security.py, wenn LR_SECRET_KEY fehlt/zu kurz ist.
+    /// Liest die Umgebung. Unterstützt `LR_SECRET_KEY_FILE` (bevorzugt, kein Secret in `/proc/*/environ`).
+    /// Lehnt fehlende, zu kurze (< 32 Zeichen) oder schwache Master-Keys ab.
     pub fn from_env() -> Result<Config, String> {
-        let secret = std::env::var("LR_SECRET_KEY").unwrap_or_default();
+        let secret = if let Ok(path) = std::env::var("LR_SECRET_KEY_FILE").map(|s| s.trim().to_string())
+            && !path.is_empty()
+        {
+            std::fs::read_to_string(&path)
+                .map_err(|e| format!("LR_SECRET_KEY_FILE '{path}' nicht lesbar: {e}"))?
+                .trim()
+                .to_string()
+        } else {
+            std::env::var("LR_SECRET_KEY").unwrap_or_default()
+        };
         if secret.chars().count() < 32 {
             return Err("LR_SECRET_KEY fehlt oder ist kürzer als 32 Zeichen".into());
+        }
+        if !cfg!(debug_assertions) && secret_weak(&secret) {
+            return Err("LR_SECRET_KEY ist zu schwach (mindestens 16 verschiedene Zeichen nötig)".into());
         }
         let secure_cookies = parse_secure_cookies(std::env::var("LR_SECURE_COOKIES").ok().as_deref())?;
         let tz = std::env::var("TZ").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Europe/Berlin".into());

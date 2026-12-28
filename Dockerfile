@@ -2,7 +2,7 @@
 # Templates + Static sind per rust-embed im Binary; zur Laufzeit liegt nur /data auf Platte.
 
 # ---- Build-Stage ----------------------------------------------------------------------------------------------
-FROM rust:1.99-slim-trixie AS build
+FROM rust:1.100-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS build
 # cmake/g++: aws-lc-sys (rustls), rusqlite "bundled" baut SQLite mit cc
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
@@ -30,7 +30,7 @@ RUN cargo build --release --locked \
 
 # ---- Runtime-Stage --------------------------------------------------------------------------------------------
 # distroless/cc (Debian 13): glibc, libgcc, ca-certificates, tzdata, keine Shell. Passt zur Build-glibc (trixie).
-FROM gcr.io/distroless/cc-debian13
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 ENV TZ=Europe/Berlin \
     LR_DB_PATH=/data/llmrouter.db
 # uid 10001 (wie das Python-Image, `lr`); /data gehört ihm auch ohne Bind-Mount

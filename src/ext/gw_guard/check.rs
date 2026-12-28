@@ -134,7 +134,8 @@ pub async fn check_input(
 
     if !cfg.blocked_terms.is_empty() {
         let joined = tx.join("\n");
-        let hits = cfg.blocked_terms.iter().filter(|t| term_matches(&joined, t)).count();
+        let norm = super::pii::normalize_for_scan(&joined);
+        let hits = cfg.blocked_terms.iter().filter(|t| term_matches(&joined, t) || term_matches(&norm, t)).count();
         if hits > 0 {
             log(user, key, "terms", "block", &format!("{hits} Begriff(e)"));
             return (body, Some(block("Guardrail: Eingabe enthält einen gesperrten Begriff – Request blockiert.".into())));
@@ -146,8 +147,19 @@ pub async fn check_input(
     if !blk.is_empty() {
         let mut found: BTreeMap<String, usize> = BTreeMap::new();
         for t in &tx {
+            // Fail-closed: übergroße Eingaben bei aktiver PII-Block-Regel nicht still abschneiden.
+            if t.chars().count() > super::pii::MAX_SCAN_CHARS {
+                log(user, key, "pii", "block", "oversized");
+                return (body, Some(block("Guardrail: Eingabe zu groß für PII-Prüfung – Request blockiert.".into())));
+            }
             for (k, n) in scan(t, &blk).1 {
                 *found.entry(k).or_insert(0) += n;
+            }
+            let norm = super::pii::normalize_for_scan(t);
+            if norm != *t {
+                for (k, n) in scan(&norm, &blk).1 {
+                    *found.entry(k).or_insert(0) += n;
+                }
             }
         }
         if !found.is_empty() {
@@ -158,6 +170,10 @@ pub async fn check_input(
         }
     }
     if !msk.is_empty() {
+        if tx.iter().any(|t| t.chars().count() > super::pii::MAX_SCAN_CHARS) {
+            log(user, key, "pii", "block", "oversized");
+            return (body, Some(block("Guardrail: Eingabe zu groß für PII-Prüfung – Request blockiert.".into())));
+        }
         let mut total: BTreeMap<String, usize> = BTreeMap::new();
         let nb = {
             let mut mask = |s: &str| -> String {

@@ -22,19 +22,22 @@ fn ldap_idp(slug: &str) -> Option<Idp> {
     idp::by_slug(slug).filter(|i| i.kind == "ldap" && i.enabled)
 }
 
-fn throttle_buckets(ip: &str, slug: &str, user: &str) -> (String, String) {
-    (format!("ldap:{ip}"), format!("ldap:{ip}:{slug}:{}", user.to_lowercase()))
+fn throttle_buckets(ip: &str, slug: &str, user: &str) -> (String, String, String) {
+    let net = crate::ui::session::rate_key_ip(ip);
+    let ul = user.to_lowercase();
+    (format!("ldap:{net}"), format!("ldap:{net}:{slug}:{ul}"), format!("ldap:user:{slug}:{ul}"))
 }
 
 fn throttled_now(ip: &str, slug: &str, user: &str) -> bool {
-    let (a, b) = throttle_buckets(ip, slug, user);
-    throttled(&a, 20, 900.0) || throttled(&b, 8, 900.0)
+    let (a, b, c) = throttle_buckets(ip, slug, user);
+    throttled(&a, 20, 900.0) || throttled(&b, 8, 900.0) || throttled(&c, 30, 900.0)
 }
 
 fn throttle_hit(ip: &str, slug: &str, user: &str) {
-    let (a, b) = throttle_buckets(ip, slug, user);
+    let (a, b, c) = throttle_buckets(ip, slug, user);
     hit(&a);
     hit(&b);
+    hit(&c);
 }
 
 /// Benutzername: 1–256 Zeichen, keine Steuerzeichen.
@@ -69,7 +72,7 @@ pub async fn login(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respo
     if throttled_now(&ip, &slug, &username) {
         return go(&login_url, None, Some("Zu viele Fehlversuche – 15 Minuten warten"));
     }
-    if !valid_username(&username) || password.is_empty() {
+    if !valid_username(&username) || password.is_empty() || password.chars().count() > 256 {
         throttle_hit(&ip, &slug, &username);
         db::audit("ldap_login_fail", json!({"idp": idp.id, "reason": "invalid_input"}), None);
         return go(&login_url, None, Some(GENERIC_ERR));
@@ -83,7 +86,13 @@ pub async fn login(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respo
         }
         Ok(ext) => match provision(&idp, &ext, Purpose::Login) {
             Err(msg) => go(&login_url, None, Some(&msg)),
-            Ok(user) => crate::pages::set_session(ui::redirect(&safe_next(Some(&next)), StatusCode::SEE_OTHER), &user),
+            Ok(user) => {
+                let dest = safe_next(Some(&next));
+                if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&req, &user, &dest) {
+                    return ch;
+                }
+                crate::pages::set_session(ui::redirect(&dest, StatusCode::SEE_OTHER), &user)
+            }
         },
     }
 }

@@ -33,14 +33,14 @@ pub fn media_models(kind: &str, user: Option<&Row>) -> Vec<(Row, Vec<Route>)> {
 
 pub fn media_models_host(kind: &str, user: Option<&Row>, host: &str) -> Vec<(Row, Vec<Route>)> {
     let permitted = core::models::permitted_filter(user);
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, None, None, host);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, None, None, host);
     let mut routes = super::bulk::routes_by_model(user);
     let mut out = Vec::new();
     for m in db::q("SELECT * FROM models WHERE enabled=1 AND output_modalities=? ORDER BY name", &[&kind]) {
         if !permitted(m.str("slug")) {
             continue;
         }
-        let (rs, _why) = crate::proxy::prepare::geo_filter(routes.remove(&m.i64("id")).unwrap_or_default(), eff_geo, eff_conflict, None);
+        let (rs, _why) = crate::proxy::prepare::geo_filter_duties(routes.remove(&m.i64("id")).unwrap_or_default(), &duties, None);
         let rs: Vec<Route> = rs
             .into_iter()
             .filter(|r| media::pricing(&route_row(r)).and_then(|p| p.get("kind").and_then(J::as_str).map(|k| k == kind)).unwrap_or(false))

@@ -35,17 +35,21 @@ pub fn redirect_uri_for(req: &ReqInfo, slug: &str) -> String {
 
 fn set_state_cookie(r: &mut Response, packed: &Map<String, Value>, legacy: bool) {
     let tok = security::encrypt(&Value::Object(packed.clone()).to_string());
-    let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    // Legacy-Alias lebt unter /auth/sso/* → Cookie braucht den weiteren Pfad /auth.
-    let path = if legacy { "/auth" } else { "/auth/oidc" };
-    let c = format!("{COOKIE}={tok}; Path={path}; Max-Age={}; HttpOnly; SameSite=Lax{secure}", TTL as i64);
+    let secure = ui::secure_cookies();
+    let cname = crate::config::cookie_name(COOKIE);
+    // __Host- erfordert Path=/; ohne __Host- bleibt es beim engeren /auth(/oidc)-Pfad.
+    let path = if secure { "/" } else if legacy { "/auth" } else { "/auth/oidc" };
+    let sec = if secure { "; Secure" } else { "" };
+    let c = format!("{cname}={tok}; Path={path}; Max-Age={}; HttpOnly; SameSite=Lax{sec}", TTL as i64);
     if let Ok(h) = c.parse() { r.headers_mut().append(SET_COOKIE, h); }
 }
 
 fn clear_cookie(r: &mut Response) {
-    let secure = if ui::secure_cookies() { "; Secure" } else { "" };
-    for p in ["/auth/oidc", "/auth"] {
-        let v = format!("{COOKIE}=; Path={p}; Max-Age=0; HttpOnly; SameSite=Lax{secure}");
+    let secure = ui::secure_cookies();
+    let cname = crate::config::cookie_name(COOKIE);
+    let sec = if secure { "; Secure" } else { "" };
+    for p in ["/", "/auth/oidc", "/auth"] {
+        let v = format!("{cname}=; Path={p}; Max-Age=0; HttpOnly; SameSite=Lax{sec}");
         if let Ok(h) = v.parse() { r.headers_mut().append(SET_COOKIE, h); }
     }
 }
@@ -238,7 +242,10 @@ async fn callback(req: ReqInfo, Path(slug): Path<String>, Query(q): Query<Callba
 
 async fn callback_inner(req: &ReqInfo, slug_expected: &str, q: &CallbackQ) -> Response {
     let ip = ui::client_ip(req);
-    let st = state_unpack(req.cookie(COOKIE).as_deref());
+    let st = {
+        let cname = crate::config::cookie_name(COOKIE);
+        state_unpack(req.cookie(&cname).or_else(|| if cname != COOKIE { req.cookie(COOKIE) } else { None }).as_deref())
+    };
     let nxt = st.as_ref().and_then(|s| s.get("next")).and_then(Value::as_str).unwrap_or("/").to_string();
     let link_uid_stored: Option<i64> = st.as_ref().and_then(|s| s.get("link_uid")).and_then(Value::as_i64);
     let is_link = link_uid_stored.is_some();

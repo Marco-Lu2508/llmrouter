@@ -102,10 +102,14 @@ pub fn route_by_id(route_id: i64) -> Option<Route> {
 }
 
 /// Route für einen NEUEN Store/Container wählen: erste passende native
-/// OpenAI-Route (Datenresidenz erfüllt). Fehlertext = fertige 400-Meldung,
+/// OpenAI-Route (Datenresidenz erfüllt, optional mit `X-LR-Geo`). Fehlertext = fertige 400-Meldung,
 /// wenn keine Route existiert oder nur Azure (ohne Beleg) vorhanden ist.
 pub fn pick_route(user: &Row, key: &Row, host: &str, was: &str) -> Result<Route, String> {
-    let routes = oai_routes(user, key, host);
+    pick_route_wish(user, key, host, None, was)
+}
+
+pub fn pick_route_wish(user: &Row, key: &Row, host: &str, wish: Option<&str>, was: &str) -> Result<Route, String> {
+    let routes = oai_routes_wish(user, key, host, wish);
     if let Some(r) = routes.into_iter().next() {
         return Ok(r);
     }

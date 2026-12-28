@@ -209,9 +209,30 @@ fn ctx_ok(text: &str, start: usize, end: usize, pre: &str, post: &str, kind: &st
     true
 }
 
+/// Normalisiert Text gegen Unicode-Evasion (entfernt unsichtbare Formatzeichen wie Zero-Width-Space,
+/// Soft-Hyphen, BOM, Bidi-Steuerzeichen und wandelt Fullwidth-ASCII in normales ASCII um).
+pub fn normalize_for_scan(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{00AD}' | '\u{FEFF}'
+            | '\u{180E}' | '\u{034F}' | '\u{200E}' | '\u{200F}'
+            | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => continue,
+            '\u{3000}' => out.push(' '),
+            '\u{FF01}'..='\u{FF5E}' => {
+                if let Some(a) = char::from_u32(ch as u32 - 0xFEE0) {
+                    out.push(a);
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// → (maskierter Text, {kind: anzahl}). Nur Kategorien aus `kinds`.
-/// Eingaben über `MAX_SCAN_CHARS` werden auf diese Länge gekappt (Danachliegendes bleibt unscannt,
-/// die aufrufende Stelle blockt oversized Eingaben ggf. über `max_input_chars`).
+/// Eingaben über `MAX_SCAN_CHARS` werden auf diese Länge gekappt (im Block-Modus blockt der Aufrufer
+/// fail-closed vorab).
 pub fn scan(text: &str, kinds: &[&str]) -> (String, BTreeMap<String, usize>) {
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
     let capped: String = if text.chars().count() > MAX_SCAN_CHARS {

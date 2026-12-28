@@ -36,6 +36,8 @@ fn cached_parse(raw: &str) -> Arc<Result<Vec<Net>, String>> {
 
 /// Einträge parsen (Komma, Zeilenumbruch, Semikolon oder Leerzeichen als Trenner).
 /// `Ok(vec![])` = keine Allowlist (alle IPs erlaubt). Fehlermeldung nennt den schlechten Eintrag.
+pub const MAX_ALLOWLIST_ENTRIES: usize = 64;
+
 pub fn parse_allowlist(raw: &str) -> Result<Vec<Net>, String> {
     let mut out = Vec::new();
     for part in raw.split([',', '\n', '\r', ';']) {
@@ -46,6 +48,9 @@ pub fn parse_allowlist(raw: &str) -> Result<Vec<Net>, String> {
         // Material im Eintrag auf Leerzeichen prüfen: "1.2.3.4 5.6.7.8" ist keine gültige Eingabe
         if p.chars().any(|c| c.is_whitespace()) {
             return Err(format!("Ungültiger Allowlist-Eintrag: {p} (bitte durch Komma trennen)"));
+        }
+        if out.len() >= MAX_ALLOWLIST_ENTRIES {
+            return Err(format!("Höchstens {MAX_ALLOWLIST_ENTRIES} Allowlist-Einträge erlaubt"));
         }
         let net = parse_entry(p).ok_or_else(|| format!("Ungültiger Allowlist-Eintrag: {p} (erlaubt: IPv4, IPv6, z. B. 192.168.0.0/16 oder 2001:db8::/32)"))?;
         out.push(net);

@@ -40,13 +40,17 @@ async fn opencode_config(req: ReqInfo) -> Response {
     };
     let rq = Rq { headers: req.headers.clone(), path: req.path.clone(), query: req.query.clone() };
     let raw = raw_key(&rq);
-    let (user, key): (Option<Row>, Option<Row>) = if !raw.is_empty() {
+    let (user, key): (Option<Row>, Option<Row>) =    if !raw.is_empty() {
         match core::key::lookup_key(&raw) {
             Some((k, u)) => (Some(u), Some(k)),
             None => return crate::pages::json_resp(401, &json!({"error": {"message": "Ungültiger API-Key", "code": 401}})),
         }
+    } else if let Some((u, _)) = current(&req) {
+        (Some(u), None)
+    } else if crate::db::get_setting("login_required") == "1" {
+        return crate::pages::json_resp(401, &json!({"error": {"message": "Anmeldung oder API-Key erforderlich", "code": 401}}));
     } else {
-        (current(&req).map(|c| c.0), None)
+        (None, None)
     };
     let base = public_base(&req);
     let cfg: Value = if version == 1 { opencode_v1(&base, user.as_ref(), key.as_ref()) } else { opencode_v2(&base, user.as_ref(), key.as_ref()) };

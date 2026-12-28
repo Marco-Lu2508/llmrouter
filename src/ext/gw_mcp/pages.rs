@@ -206,6 +206,7 @@ async fn admin_mcp_delete(Path(sid): Path<i64>, req: ReqInfo, body: Bytes) -> Re
     };
     if let Some(r) = db::q1("SELECT name FROM mcp_servers WHERE id=?", &[&sid]) {
         db::ex("DELETE FROM mcp_servers WHERE id=?", &[&sid]);
+        super::clear_server_sessions(sid);
         db::audit("mcp_server_delete", json!({"name": r.str("name")}), Some(u.i64("id")));
     }
     ui::go("/admin/mcp", Some("MCP-Server gelöscht"), None)

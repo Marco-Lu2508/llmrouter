@@ -73,8 +73,21 @@ pub fn init_db_conn(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Wie `db.init_db()` auf dem globalen Pool.
+/// Wie `db.init_db()` auf dem globalen Pool; setzt auf Unix restriktive `0600`-Rechte auf DB/-wal/-shm.
 pub fn init_db() -> rusqlite::Result<()> {
     let c = super::conn()?;
-    init_db_conn(&c)
+    init_db_conn(&c)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let base = crate::config::get().db_path.clone();
+        for p in [base.clone(), format!("{base}-wal"), format!("{base}-shm")] {
+            if let Ok(meta) = std::fs::metadata(&p)
+                && meta.is_file()
+            {
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    Ok(())
 }

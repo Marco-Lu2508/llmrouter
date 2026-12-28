@@ -249,14 +249,14 @@ pub fn make_tls() -> (String, TlsAcceptor) {
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params.distinguished_name.push(DnType::CommonName, "Test CA");
-    let ca = ca_params.self_signed(&ca_kp).expect("ca cert");
+    let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_kp).expect("ca cert");
 
     let leaf_kp = KeyPair::generate().expect("leaf key");
     let mut leaf_params = CertificateParams::new(vec!["127.0.0.1".to_string()]).expect("leaf params");
     leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
     leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     leaf_params.distinguished_name.push(DnType::CommonName, "127.0.0.1");
-    let leaf = leaf_params.signed_by(&leaf_kp, &ca, &ca_kp).expect("leaf cert");
+    let leaf = leaf_params.signed_by(&leaf_kp, &ca).expect("leaf cert");
 
     let cert = CertificateDer::from(pem_first_der(leaf.pem().as_str()));
     let pk8 = PrivatePkcs8KeyDer::from(pem_first_der(leaf_kp.serialize_pem().as_str()));

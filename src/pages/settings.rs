@@ -307,7 +307,7 @@ pub async fn account_page(req: ReqInfo) -> Response {
         Err(e) => e,
         Ok((u, s)) => {
             let uid = u.i64("id");
-            let has_pw = u.str("pw_hash").starts_with("scrypt$");
+            let has_pw = crate::security::has_password_hash(u.str("pw_hash"));
             let from_idp = u.str("auth_source").starts_with("idp:");
             let n_ids = db::q1("SELECT COUNT(*) n FROM user_identities WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
             let mut identities: Vec<J> = vec![];
@@ -360,7 +360,7 @@ pub async fn account_page_with_security(req: ReqInfo) -> Response {
         Err(e) => e,
         Ok((u, s)) => {
             let uid = u.i64("id");
-            let has_pw = u.str("pw_hash").starts_with("scrypt$");
+            let has_pw = crate::security::has_password_hash(u.str("pw_hash"));
             let from_idp = u.str("auth_source").starts_with("idp:");
             let n_ids = db::q1("SELECT COUNT(*) n FROM user_identities WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
             let mut identities: Vec<J> = vec![];
@@ -425,7 +425,7 @@ pub async fn identity_unlink(req: ReqInfo, Path(idp_id): Path<i64>, body: Bytes)
     if u.str("auth_source").starts_with("idp:") {
         return go("/settings/account", None, Some("Dieser Account wurde vom Identitätsanbieter angelegt und kann nicht getrennt werden"));
     }
-    let has_pw = u.str("pw_hash").starts_with("scrypt$");
+    let has_pw = crate::security::has_password_hash(u.str("pw_hash"));
     let n_ids = db::q1("SELECT COUNT(*) n FROM user_identities WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
     if !has_pw && n_ids <= 1 {
         return go("/settings/account", None, Some("Kein anderer Login-Weg – erst ein Passwort setzen oder einen weiteren Anbieter verknüpfen"));

@@ -516,11 +516,11 @@ fn duration_of_bytes(bytes: &[u8], fmt: Option<&Value>) -> Option<f64> {
 }
 
 fn duration_of_bytes_hint(bytes: &[u8], mime: &str) -> Option<f64> {
-    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+    use symphonia::core::codecs::audio::AudioDecoderOptions;
     use symphonia::core::formats::FormatOptions;
+    use symphonia::core::formats::probe::Hint;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
-    use symphonia::core::probe::Hint;
     // WAV-Header ohne Dekodierung (häufigster Fall, billig + exakt)
     if bytes.len() >= 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
         let rate = u32::from_le_bytes(bytes[24..28].try_into().ok()?) as f64;
@@ -549,19 +549,19 @@ fn duration_of_bytes_hint(bytes: &[u8], mime: &str) -> Option<f64> {
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes.to_vec())), Default::default());
     let mut hint = Hint::new();
     if !ext.is_empty() { hint.with_extension(ext); }
-    let probed = symphonia::default::get_probe().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default()).ok()?;
-    let mut format = probed.format;
-    let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
-    // Dauer aus n_frames/sample_rate, falls bekannt – sonst dekodieren (komprimiert, ≤20 min laut Gate)
-    let rate = track.codec_params.sample_rate.unwrap_or(0) as f64;
-    if rate > 0.0 && let Some(nf) = track.codec_params.n_frames {
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
+    let track = format.tracks().iter().find(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())?;
+    let audio_params = track.codec_params.as_ref().and_then(|c| c.audio())?.clone();
+    // Dauer aus num_frames/sample_rate, falls bekannt – sonst dekodieren (komprimiert, ≤20 min laut Gate)
+    let rate = audio_params.sample_rate.unwrap_or(0) as f64;
+    if rate > 0.0 && let Some(nf) = track.num_frames {
         return Some(nf as f64 / rate);
     }
     let tid = track.id;
-    let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
+    let mut dec = symphonia::default::get_codecs().make_audio_decoder(&audio_params, &AudioDecoderOptions::default()).ok()?;
     let mut frames: u64 = 0;
-    while let Ok(pkt) = format.next_packet() {
-        if pkt.track_id() != tid { continue; }
+    while let Ok(Some(pkt)) = format.next_packet() {
+        if pkt.track_id != tid { continue; }
         if let Ok(buf) = dec.decode(&pkt) {
             frames += buf.frames() as u64;
         }

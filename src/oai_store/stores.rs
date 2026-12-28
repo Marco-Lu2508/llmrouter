@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{
-    auth, check_files_owned, err, file_ids_of, host_of, ok_json, own_file, own_store, pick_route, read_json, record_store,
+    auth, check_files_owned, err, file_ids_of, host_of, ok_json, own_file, own_store, pick_route_wish, read_json, record_store,
     route_by_id, call_json, upstream_err,
 };
 use super::filebridge;
@@ -100,7 +100,8 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     if let Some(w) = check_files_owned(user.i64("id"), &fids) {
         return err(400, &w);
     }
-    let route = match pick_route(&user, &key, &host_of(&parts), "Vector Stores") {
+    let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+    let route = match pick_route_wish(&user, &key, &host_of(&parts), wish.as_deref(), "Vector Stores") {
         Ok(r) => r,
         Err(w) => return err(400, &w),
     };

@@ -52,7 +52,7 @@ fn selfcheck_ok_zaehlt_alles() {
     assert!(rep.contains("decrypt providers.billing_key_enc: ok=1 fehlgeschlagen=0"), "{rep}");
     assert!(rep.contains("decrypt settings[aa_key_enc]: ok=1 fehlgeschlagen=0"), "{rep}");
     assert!(rep.contains("decrypt mcp_servers.auth_header_enc: ok=1 fehlgeschlagen=0"), "{rep}");
-    assert!(rep.contains("pw_hash scrypt-Format: ok=1 ungueltig=0"), "{rep}");
+    assert!(rep.contains("pw_hash Format: ok=1 ungueltig=0"), "{rep}");
     assert!(rep.contains("session user1: ok"), "{rep}");
     assert!(rep.contains("api_keys: gesamt=1 aktiv=1 hash_format_ungueltig=0"), "{rep}");
     assert!(rep.contains("ergebnis: OK"), "{rep}");
@@ -81,7 +81,7 @@ fn selfcheck_kaputter_pw_hash() {
     sql(&path, "INSERT INTO users(id, email, pw_hash) VALUES(2, 'x@y.z', 'bcrypt$abc'), (3, 'q@y.z', 'scrypt$zz$00')");
     let (ok, rep) = selfcheck::run(&path);
     assert!(!ok, "{rep}");
-    assert!(rep.contains("pw_hash scrypt-Format: ok=1 ungueltig=2"), "{rep}");
+    assert!(rep.contains("pw_hash Format: ok=1 ungueltig=2"), "{rep}");
 }
 
 #[test]

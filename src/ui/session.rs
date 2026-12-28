@@ -54,10 +54,32 @@ fn gc(f: &mut Fails, now: f64) {
     }
 }
 
+/// Normalisiert IPv6-Adressen für Rate-Limits auf `/64` (ein Anschluss hat i. d. R. ein ganzes /64).
+pub fn rate_key_ip(ip: &str) -> String {
+    if let Ok(std::net::IpAddr::V6(v6)) = ip.parse::<std::net::IpAddr>() {
+        let segs = v6.segments();
+        return format!("{:x}:{:x}:{:x}:{:x}::/64", segs[0], segs[1], segs[2], segs[3]);
+    }
+    ip.to_string()
+}
+
+/// Account-gebundene Rate-Limit-Buckets bleiben getrennt von anonymen IP-Buckets,
+/// damit IPv6-Spam nie laufende Account-Sperren verdrängt.
+fn is_account_bucket(bucket: &str) -> bool {
+    bucket.starts_with("login:mail:")
+        || bucket.starts_with("2fa:")
+        || bucket.starts_with("pwchange:")
+        || bucket.starts_with("ldap:user:")
+        || bucket.starts_with("2fa-disable:")
+}
+
+static ACCOUNT_FAILS: LazyLock<Mutex<Fails>> = LazyLock::new(|| Mutex::new(Fails { map: HashMap::new(), last_gc: 0.0 }));
+
 /// `throttled(bucket, limit, window)`
 pub fn throttled(bucket: &str, limit: usize, window: f64) -> bool {
     let now = db::now();
-    let mut f = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let store = if is_account_bucket(bucket) { &ACCOUNT_FAILS } else { &FAILS };
+    let mut f = store.lock().unwrap_or_else(|e| e.into_inner());
     gc(&mut f, now);
     let lst: Vec<f64> = f.map.get(bucket).map(|v| v.iter().copied().filter(|t| now - t < window).collect()).unwrap_or_default();
     let n = lst.len();
@@ -77,7 +99,8 @@ pub fn throttled_default(bucket: &str) -> bool {
 const HIT_CAP: usize = 256;
 
 pub fn hit(bucket: &str) {
-    let mut f = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let store = if is_account_bucket(bucket) { &ACCOUNT_FAILS } else { &FAILS };
+    let mut f = store.lock().unwrap_or_else(|e| e.into_inner());
     let lst = f.map.entry(bucket.to_string()).or_default();
     lst.push(db::now());
     // Obergrenze pro Bucket muss über dem größten Limit liegen (Konto-Drossel 60) – sonst greift sie nie
@@ -192,9 +215,14 @@ pub fn password_problem(pw: &str, email: &str) -> Option<String> {
     None
 }
 
+pub fn read_session_cookie(req: &ReqInfo) -> Option<String> {
+    let pref = crate::config::cookie_name(COOKIE);
+    req.cookie(&pref).or_else(|| if pref != COOKIE { req.cookie(COOKIE) } else { None })
+}
+
 /// → (user_row, session) oder None.
 pub fn current(req: &ReqInfo) -> Option<(Row, Session)> {
-    let tok = req.cookie(COOKIE);
+    let tok = read_session_cookie(req);
     let s = security::read_session(tok.as_deref())?;
     if is_revoked(&s) {
         return None;

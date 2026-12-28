@@ -224,8 +224,26 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     resp
 }
 
-/// Browser-Formulare/JSON der UI: Größe begrenzen (auch ohne Content-Length, z. B. chunked) und Origin prüfen.
+/// Browser-Formulare/JSON der UI: doppelte Single-Value-Header ablehnen (HTTP/2-Desync-Schutz),
+/// Größe begrenzen (auch ohne Content-Length, z. B. chunked) und Origin prüfen.
 fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
+    const SINGLE_HEADERS: &[&str] = &[
+        "host",
+        "origin",
+        "sec-fetch-site",
+        "content-type",
+        "authorization",
+        "x-api-key",
+        "x-lr-proxy",
+        "x-forwarded-host",
+        "x-real-ip",
+    ];
+    for &hn in SINGLE_HEADERS {
+        let mut it = req.headers().get_all(hn).iter();
+        if it.next().is_some() && it.next().is_some() {
+            return Err(json_err(StatusCode::BAD_REQUEST, "Doppelter Header nicht erlaubt"));
+        }
+    }
     let m = req.method().clone();
     if matches!(m, Method::POST | Method::PUT | Method::PATCH | Method::DELETE) && !API_PREFIXES.iter().any(|p| path.starts_with(p)) {
         // Browser-Formulare/JSON der UI: Größe begrenzen + Origin muss die eigene sein (zweite CSRF-Schicht,
@@ -245,11 +263,17 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
         if hv("sec-fetch-site") == "cross-site" {
             return Err(json_err(StatusCode::FORBIDDEN, "Cross-Site-Request abgelehnt"));
         }
-        // Mit Session-Cookie und ohne Origin/Fetch-Metadata: nur mit CSRF-Header-Token erlaubt (R1-1).
-        // Requests ohne Session-Cookie (z. B. API-Clients mit Bearer-Key) bleiben unberührt.
-        // Formular-POSTs tragen das Token als Feld – sie werden hier nicht gelesen (kein Body-Peek
-        // in der Middleware); Browser senden bei POST immer Origin, die Prüfung oben greift dann.
-        let has_session = hv("cookie").split(';').any(|p| p.trim_start().starts_with(&format!("{}=", ui::COOKIE)));
+        // Alle Cookie-Header prüfen (HTTP/2-Multi-Cookie-Header-Schutz) + __Host-lr_s / lr_s.
+        let sess_pref = format!("{}=", config::cookie_name(ui::COOKIE));
+        let sess_leg = format!("{}=", ui::COOKIE);
+        let has_session = req.headers().get_all("cookie").iter().any(|h| {
+            h.to_str().is_ok_and(|s| {
+                s.split(';').any(|p| {
+                    let t = p.trim_start();
+                    t.starts_with(&sess_pref) || t.starts_with(&sess_leg)
+                })
+            })
+        });
         if has_session && origin.is_empty() && hv("sec-fetch-site").is_empty() && !matches!(m, Method::GET | Method::HEAD | Method::OPTIONS)
             && hv("x-csrf-token").is_empty()
             && !hv("content-type").contains("application/x-www-form-urlencoded")

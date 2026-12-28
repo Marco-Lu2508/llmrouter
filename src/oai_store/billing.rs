@@ -101,12 +101,21 @@ fn book_storage_fee(store: &Row, fee: f64, bytes: i64, secs: f64, now_s: f64) {
 /// Some(Text) = nicht genug Spielraum (402 beim Aufrufer). Monatliches
 /// Kosten-Limit des Nutzers wird mit der anstehenden Gebühr geprüft.
 pub fn budget_note(user: &Row, key: &Row, fee: f64) -> Option<String> {
-    let _ = key;
+    if user.str("role") == "admin" {
+        return None;
+    }
     let cl = user.opt_f64("monthly_cost_limit").unwrap_or(0.0);
     if cl > 0.0 {
         let used = core::month_usage(user.i64("id"), None).f64("cost");
         if used + fee > cl {
             return Some("Monatliches Kosten-Limit würde mit dieser Gebühr überschritten – bitte Limit erhöhen oder Gebühr später erneut versuchen".into());
+        }
+    }
+    let klc = key.opt_f64("limit_cost").unwrap_or(0.0);
+    if klc > 0.0 {
+        let kused = core::key_usage(key).f64("cost");
+        if kused + fee > klc {
+            return Some("Key-Kosten-Limit würde mit dieser Gebühr überschritten".into());
         }
     }
     None

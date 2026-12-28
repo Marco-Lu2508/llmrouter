@@ -11,7 +11,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::common::{auth, check_files_owned, err, file_ids_of, host_of, ok_json, own_container, pick_route, read_json, record_container, route_by_id, call_json, upstream_err};
+use super::common::{auth, check_files_owned, err, file_ids_of, host_of, ok_json, own_container, pick_route_wish, read_json, record_container, route_by_id, call_json, upstream_err};
 use super::common as c;
 use super::filebridge;
 use crate::core;
@@ -75,21 +75,33 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     if let Some(w) = check_files_owned(user.i64("id"), &fids) {
         return err(400, &w);
     }
-    // Budget/Limit vorab (gesperrter Nutzer: Gate oben hat schon abgewiesen;
-    // zusätzlich Reserve-Check über die Gebühr, damit ein knappes Limit nicht überrollt wird)
+    // Budget/Limit vorab (DB-Werte VOR dem Lock laden; kein SQL unter MEDIA_INFLIGHT-Mutex).
     let price = core::fees::oai_container_price(gb);
-    let mut reject_msg: Option<String> = None;
-    let _reserve = core::limits::try_media_reserve(user.i64("id"), price, |media_in, chat_in| {
-        if let Some(w) = crate::oai_store::billing::budget_note(&user, &key, price + media_in + chat_in) {
-            reject_msg = Some(w);
-            return false;
+    let uid = user.i64("id");
+    let is_admin = user.str("role") == "admin";
+    let mcl = user.opt_f64("monthly_cost_limit").unwrap_or(0.0);
+    let mu_used = if mcl > 0.0 && !is_admin { core::month_usage(uid, None).f64("cost") } else { 0.0 };
+    let klc = key.opt_f64("limit_cost").unwrap_or(0.0);
+    let ku_used = if klc > 0.0 && !is_admin { core::key_usage(&key).f64("cost") } else { 0.0 };
+    let tid = Some(key.i64("team_id")).filter(|t| *t > 0);
+    let team_lim = tid.and_then(crate::ext::teams::check::team_limits);
+    let (dept_anc, dept_lims) = if !is_admin { core::limits::load_dept_lims(user.opt_i64("department_id")) } else { (Vec::new(), Vec::new()) };
+    let _reserve = match core::limits::try_media_reserve_full(uid, is_admin, price, tid, team_lim, &dept_anc, &dept_lims, |media_in, chat_in| {
+        if !is_admin {
+            if mcl > 0.0 && mu_used + media_in + chat_in + price > mcl {
+                return Err("Monatliches Kosten-Limit würde mit dieser Gebühr überschritten – bitte Limit erhöhen oder Gebühr später erneut versuchen".into());
+            }
+            if klc > 0.0 && ku_used + media_in + chat_in + price > klc {
+                return Err("Key-Kosten-Limit würde mit dieser Gebühr überschritten".into());
+            }
         }
-        true
-    });
-    if let Some(w) = reject_msg {
-        return err(402, &w);
-    }
-    let route = match pick_route(&user, &key, &host_of(&parts), "Containers") {
+        Ok(())
+    }) {
+        Ok(g) => g,
+        Err(w) => return err(402, &w),
+    };
+    let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+    let route = match pick_route_wish(&user, &key, &host_of(&parts), wish.as_deref(), "Containers") {
         Ok(r) => r,
         Err(w) => return err(400, &w),
     };

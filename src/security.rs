@@ -99,30 +99,68 @@ pub fn hash_key(key: &str) -> String {
     hmac_hex(key.as_bytes())
 }
 
+/// RFC 5869 HKDF-SHA256 Subkey-Ableitung mit explizitem Zweck-Label (`enc`, `session`, `2fa_pending`, …).
+pub fn hkdf_derive(label: &[u8]) -> [u8; 32] {
+    let secret = crate::config::get().secret.as_bytes();
+    // Extract: PRK = HMAC-SHA256(salt="lr-hkdf-v1", IKM=secret)
+    let mut ex = <Hmac<Sha256> as KeyInit>::new_from_slice(b"lr-hkdf-v1").expect("HMAC");
+    ex.update(secret);
+    let prk = ex.finalize().into_bytes();
+    // Expand (1 block = 32 bytes): T(1) = HMAC-SHA256(PRK, info || 0x01)
+    let mut exp = <Hmac<Sha256> as KeyInit>::new_from_slice(&prk).expect("HMAC");
+    exp.update(label);
+    exp.update(&[1u8]);
+    exp.finalize().into_bytes().into()
+}
+
+pub fn has_password_hash(stored: &str) -> bool {
+    stored.starts_with("argon2id$") || stored.starts_with("scrypt$")
+}
+
+pub fn needs_password_rehash(stored: &str) -> bool {
+    stored.starts_with("scrypt$")
+}
+
 fn scrypt_hex(pw: &str, salt: &[u8]) -> Option<String> {
-    // hashlib.scrypt: dklen=64, n=2**14, r=8, p=1
+    // Legacy-Verifikation: hashlib.scrypt: dklen=64, n=2**14, r=8, p=1
     let params = scrypt::Params::new(14, 8, 1).ok()?;
-    let mut out = [0u8; 64];
-    scrypt::scrypt(pw.as_bytes(), salt, &params, &mut out).ok()?;
-    Some(hex::encode(out))
+    let mut out = zeroize::Zeroizing::new([0u8; 64]);
+    scrypt::scrypt(pw.as_bytes(), salt, &params, &mut out[..]).ok()?;
+    Some(hex::encode(*out))
+}
+
+fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
+    let params = argon2::Params::new(65_536, 3, 1, Some(32)).ok()?;
+    let a2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut out = zeroize::Zeroizing::new([0u8; 32]);
+    a2.hash_password_into(pw.as_bytes(), salt, &mut out[..]).ok()?;
+    Some(hex::encode(*out))
 }
 
 pub fn hash_password(pw: &str) -> String {
     let salt: [u8; 16] = rand_bytes();
-    let h = scrypt_hex(pw, &salt).unwrap_or_default();
-    format!("scrypt${}${}", hex::encode(salt), h)
+    let h = argon2id_hex(pw, &salt).unwrap_or_default();
+    format!("argon2id$65536,3,1${}${}", hex::encode(salt), h)
 }
 
 pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
-    let parts: Vec<&str> = stored.unwrap_or("").split('$').collect();
-    if parts.len() != 3 {
-        return false;
+    let s = stored.unwrap_or("");
+    let parts: Vec<&str> = s.split('$').collect();
+    if parts.len() == 4 && parts[0] == "argon2id" {
+        let Ok(salt) = hex::decode(parts[2]) else { return false };
+        return match argon2id_hex(pw, &salt) {
+            Some(calc) => compare_digest(calc.as_bytes(), parts[3].as_bytes()),
+            None => false,
+        };
     }
-    let Ok(salt) = hex::decode(parts[1]) else { return false };
-    match scrypt_hex(pw, &salt) {
-        Some(calc) => compare_digest(calc.as_bytes(), parts[2].as_bytes()),
-        None => false,
+    if parts.len() == 3 && parts[0] == "scrypt" {
+        let Ok(salt) = hex::decode(parts[1]) else { return false };
+        return match scrypt_hex(pw, &salt) {
+            Some(calc) => compare_digest(calc.as_bytes(), parts[2].as_bytes()),
+            None => false,
+        };
     }
+    false
 }
 
 pub async fn hash_password_async(pw: String) -> String {

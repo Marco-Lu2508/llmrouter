@@ -72,6 +72,10 @@ fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str {
     h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
+fn all_cookies_joined(h: &HeaderMap) -> String {
+    h.get_all("cookie").iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join("; ")
+}
+
 /// Schlüssel aus Hash der relevanten Felder (R5-11): keine rohen Cookie-/Auth-Werte als Schlüssel.
 fn key_of(req: &Request) -> String {
     let h = req.headers();
@@ -79,9 +83,11 @@ fn key_of(req: &Request) -> String {
     let lang = crate::ui::i18n::detect_lang(h);
     // Eigener Endpoint des Requests (Pfad `/<slug>/v1/models` → `/v1/models` oder eigener Host, auch hinter Proxy)
     let ep = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
+    let cookies = all_cookies_joined(h);
     let raw = format!(
-        "{pq}\0{lang}\0{}\0{}\0{}\0{}\0{}\0{}\0{ep}",
-        hv(h, "host"), hv(h, "x-forwarded-proto"), hv(h, "cookie"), hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
+        "{pq}\0{lang}\0{}\0{}\0{}\0{}\0{cookies}\0{}\0{}\0{}\0{ep}",
+        hv(h, "host"), hv(h, "x-forwarded-host"), hv(h, "x-lr-geo"), hv(h, "x-forwarded-proto"),
+        hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
     );
     crate::security::hash_key(&raw)
 }
@@ -91,19 +97,27 @@ fn key_of(req: &Request) -> String {
 /// sonst lässt sich der Cache mit beliebig vielen Fake-Einträgen fluten.
 fn known_identity(req: &Request) -> bool {
     let h = req.headers();
-    let cookie = hv(h, "cookie");
+    let cookie = all_cookies_joined(h);
     let auth = hv(h, "authorization");
     let xapi = hv(h, "x-api-key");
     if cookie.is_empty() && auth.is_empty() && xapi.is_empty() {
         return true;
     }
     // Session-Cookie vorhanden: nur mit gültiger, nicht widerrufener Session eines aktiven Nutzers bekannt.
-    if let Some(tok) = session_cookie_val(cookie) {
+    if let Some(tok) = session_cookie_val(&cookie) {
         return crate::ui::session::valid_session_token(&tok);
     }
     if !auth.is_empty() || !xapi.is_empty() {
-        // Authorization/X-API-Key ohne Session: nur cachen, wenn ein Key dazu existiert.
-        let key = if !auth.is_empty() { auth.strip_prefix("Bearer ").unwrap_or(auth) } else { xapi };
+        // Authorization/X-API-Key ohne Session (Bearer case-insensitiv): nur cachen, wenn ein Key dazu existiert.
+        let key = if !auth.is_empty() {
+            if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
+                &auth[7..]
+            } else {
+                auth
+            }
+        } else {
+            xapi
+        };
         return crate::core::key::lookup_key(key.trim()).is_some();
     }
     // Nur fremde Cookies (kein lr_s, keine Auth): unbekannt -> nicht cachen
@@ -112,12 +126,14 @@ fn known_identity(req: &Request) -> bool {
 
 /// Wert des Session-Cookies aus dem rohen Cookie-Header (ohne ReqInfo/Parts-Umbau).
 fn session_cookie_val(cookie: &str) -> Option<String> {
-    let name = crate::config::COOKIE;
+    let pref = crate::config::cookie_name(crate::config::COOKIE);
+    let leg = crate::config::COOKIE;
     for part in cookie.split(';') {
-        if let Some((k, v)) = part.trim().split_once('=')
-            && k.trim() == name
-        {
-            return Some(v.trim().trim_matches('"').to_string());
+        if let Some((k, v)) = part.trim().split_once('=') {
+            let kn = k.trim();
+            if kn == pref || kn == leg {
+                return Some(v.trim().trim_matches('"').to_string());
+            }
         }
     }
     None

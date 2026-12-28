@@ -318,7 +318,7 @@ pub async fn find_by_subject(ldap: &mut Ldap, cfg: &Cfg, subject: &str) -> Resul
     let attrs = cfg.wanted_attrs();
     let subj = subject.trim();
     let attr = cfg.attr_subject.trim();
-    let looks_dn = subj.contains('=') && subj.contains(',');
+    let looks_dn = attr.is_empty() && subj.contains('=') && subj.contains(',');
     if attr.eq_ignore_ascii_case("objectGUID") {
         if let Some(bytes) = guid_bytes(subj) {
             let filter = format!("(objectGUID={})", guid_filter_value(&bytes));

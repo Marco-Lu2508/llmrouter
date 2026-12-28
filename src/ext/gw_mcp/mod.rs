@@ -92,46 +92,76 @@ fn set_header(h: &mut Vec<(String, String)>, k: &str, v: &str) {
 const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 const MAX_SESSIONS: usize = 20_000;
 
-type SessionMap = std::collections::HashMap<String, (i64, i64, Instant)>;
+type SessionMap = std::collections::HashMap<(i64, String), (i64, Instant)>;
 
-/// Upstream-Session → (Nutzer-ID, Server-ID, letzter Zugriff): eine Session gehört genau dem Nutzer, der sie eröffnet hat (R4-9).
+/// `(Server-ID, Upstream-Session)` → `(Nutzer-ID, letzter Zugriff)`: eine Session gehört pro Server genau dem Nutzer, der sie eröffnet hat (R4-9).
 static SESSIONS: LazyLock<std::sync::Mutex<SessionMap>> =
     LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-fn session_owner(sid: &str) -> Option<(i64, i64)> {
+fn session_owner(srv_id: i64, sid: &str) -> Option<i64> {
     let mut m = SESSIONS.lock().ok()?;
-    let &(uid, srv_id, at) = m.get(sid)?;
+    let key = (srv_id, sid.to_string());
+    let &(uid, at) = m.get(&key)?;
     if at.elapsed() > SESSION_TTL {
-        m.remove(sid);
+        m.remove(&key);
         return None;
     }
-    m.insert(sid.to_string(), (uid, srv_id, Instant::now()));
-    Some((uid, srv_id))
+    m.insert(key, (uid, Instant::now()));
+    Some(uid)
 }
 
-fn bind_session(sid: &str, uid: i64, srv_id: i64) {
-    if let Ok(mut m) = SESSIONS.lock() {
-        let now = Instant::now();
-        if m.len() >= MAX_SESSIONS {
-            // Zuerst abgelaufene Sessions entfernen statt alle aktiven Nutzer rauszuwerfen.
-            m.retain(|_, v| now.duration_since(v.2) <= SESSION_TTL);
-            if m.len() >= MAX_SESSIONS {
-                // Noch voll: ältestes Viertel verdrängen (LRU-ähnlich nach letztem Zugriff).
-                let mut by_age: Vec<(String, Instant)> = m.iter().map(|(k, v)| (k.clone(), v.2)).collect();
-                by_age.sort_by_key(|(_, t)| *t);
-                let drop_n = (MAX_SESSIONS / 4).max(1);
-                for (k, _) in by_age.into_iter().take(drop_n) {
-                    m.remove(&k);
-                }
+const MAX_MCP_CONN_PER_USER: i64 = 8;
+static MCP_CONN: LazyLock<std::sync::Mutex<std::collections::HashMap<i64, i64>>> =
+    LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct McpConnGuard(i64);
+impl Drop for McpConnGuard {
+    fn drop(&mut self) {
+        let mut m = MCP_CONN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = m.get_mut(&self.0) {
+            *v = (*v - 1).max(0);
+            if *v == 0 {
+                m.remove(&self.0);
             }
         }
-        m.insert(sid.to_string(), (uid, srv_id, now));
     }
 }
 
-fn unbind_session(sid: &str) {
+/// Bindet eine MCP-Session pro `(srv_id, sid)` an `uid`. Überschreibt NIE eine aktive Session eines anderen Nutzers.
+fn bind_session(sid: &str, uid: i64, srv_id: i64) -> bool {
+    let mut m = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let key = (srv_id, sid.to_string());
+    if let Some(&(owner, at)) = m.get(&key)
+        && now.duration_since(at) <= SESSION_TTL
+        && owner != uid
+    {
+        return false;
+    }
+    if m.len() >= MAX_SESSIONS {
+        m.retain(|_, v| now.duration_since(v.1) <= SESSION_TTL);
+        if m.len() >= MAX_SESSIONS {
+            let mut by_age: Vec<((i64, String), Instant)> = m.iter().map(|(k, v)| (k.clone(), v.1)).collect();
+            by_age.sort_by_key(|(_, t)| *t);
+            let drop_n = (MAX_SESSIONS / 4).max(1);
+            for (k, _) in by_age.into_iter().take(drop_n) {
+                m.remove(&k);
+            }
+        }
+    }
+    m.insert(key, (uid, now));
+    true
+}
+
+pub(crate) fn clear_server_sessions(srv_id: i64) {
     if let Ok(mut m) = SESSIONS.lock() {
-        m.remove(sid);
+        m.retain(|(s, _), _| *s != srv_id);
+    }
+}
+
+fn unbind_session(sid: &str, srv_id: i64) {
+    if let Ok(mut m) = SESSIONS.lock() {
+        m.remove(&(srv_id, sid.to_string()));
     }
 }
 
@@ -209,7 +239,7 @@ fn auth(parts: &axum::http::request::Parts) -> Result<(Row, Row), Response> {
     let Some((key, user)) = lookup_key(&raw_key(&rq)) else {
         return Err(rpc_err(401, "Ungültiger API-Key (Authorization: Bearer sk-lr-…)"));
     };
-    if let Err(d) = crate::core::gate::gate(&key, &user, crate::core::gate::Use::Infer, None, false) {
+    if let Err(d) = crate::core::gate::gate(&key, &user, crate::core::gate::Use::Infer, None, true) {
         return Err(rpc_err(d.status, &d.why));
     }
     touch_key(key.i64("id"));
@@ -219,11 +249,20 @@ fn auth(parts: &axum::http::request::Parts) -> Result<(Row, Row), Response> {
 async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
-    let (_key, user) = match auth(&parts) {
+    let (key, user) = match auth(&parts) {
         Ok(a) => a,
         Err(e) => return e,
     };
     let uid = user.i64("id");
+    let _conn_guard = {
+        let mut m = MCP_CONN.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = m.get(&uid).copied().unwrap_or(0);
+        if cur >= MAX_MCP_CONN_PER_USER {
+            return rpc_err(429, &format!("Höchstens {MAX_MCP_CONN_PER_USER} gleichzeitige MCP-Verbindungen"));
+        }
+        *m.entry(uid).or_insert(0) += 1;
+        McpConnGuard(uid)
+    };
     let method = parts.method.clone();
     let Some(srv) = db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&name]) else {
         log(uid, &name, method.as_str(), 404, t0);
@@ -240,7 +279,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .filter(|s| !s.is_empty())
-        .filter(|sid| session_owner(sid) == Some((uid, srv_id)))
+        .filter(|sid| session_owner(srv_id, sid) == Some(uid))
         .map(str::to_string);
 
     // POST: Body begrenzen und JSON-RPC-Methode für das Log bestimmen
@@ -252,6 +291,21 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             Err(_) => return rpc_err(413, "Request zu groß"),
         };
         log_method = rpc_method(&raw);
+        if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw)
+            && let Some(params) = j.get("params").cloned()
+        {
+            let probe = serde_json::json!({"input": params});
+            let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
+            if let Some(ge) = ge {
+                return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+            }
+            if let Some(new_p) = checked.get("input") {
+                j["params"] = new_p.clone();
+                if let Ok(v) = serde_json::to_vec(&j) {
+                    raw = v;
+                }
+            }
+        }
     }
 
     // Query-String unverändert anhängen
@@ -305,10 +359,12 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {
         if let Some(sid) = &fwd_sid {
-            unbind_session(sid);
+            unbind_session(sid, srv_id);
         }
-    } else if let Some(sid) = &resp_sid {
-        bind_session(sid, uid, srv_id);
+    } else if let Some(sid) = &resp_sid
+        && !bind_session(sid, uid, srv_id)
+    {
+        return rpc_err(502, "MCP-Session-ID-Konflikt mit einem anderen Nutzer");
     }
     resp
 }

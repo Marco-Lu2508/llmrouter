@@ -130,6 +130,19 @@ pub async fn limits_save(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Res
         Ok(v) => v,
         Err(e) => return go(&here, None, Some(&e)),
     };
+    // Nicht-Admins (dept_manager) dürfen bestehende engere Limits nicht lockern oder entfernen.
+    if u.str("role") != "admin" {
+        if let Some(cur_c) = target.opt_f64("monthly_cost_limit").filter(|x| *x > 0.0)
+            && cost.is_none_or(|w| w > cur_c)
+        {
+            return go(&here, None, Some("Kosten-Limit darf nicht über das gesetzte Limit erhöht oder entfernt werden"));
+        }
+        if let Some(cur_t) = target.opt_i64("monthly_token_limit").filter(|x| *x > 0)
+            && tokens.is_none_or(|w| w > cur_t)
+        {
+            return go(&here, None, Some("Token-Limit darf nicht über das gesetzte Limit erhöht oder entfernt werden"));
+        }
+    }
     db::ex("UPDATE users SET monthly_cost_limit=?, monthly_token_limit=? WHERE id=?", &[&cost, &tokens, &uid]);
     db::audit(
         "org_user_limits",

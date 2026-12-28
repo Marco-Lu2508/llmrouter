@@ -354,11 +354,14 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     e.cost += cost;
     e.tok += toks;
     drop(g);
+    let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tkey = (uid, cost.to_bits(), toks);
+    TICKET_IDS.lock().entry(tkey).or_default().push_back(seq);
     if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
-        TEAM_TICKETS.lock().entry((uid, cost.to_bits(), toks)).or_default().push_back(tid);
+        TEAM_TICKETS.lock().entry(tkey).or_default().push_back((seq, tid));
     }
     if !dept_anc.is_empty() {
-        DEPT_TICKETS.lock().entry((uid, cost.to_bits(), toks)).or_default().push_back(dept_anc);
+        DEPT_TICKETS.lock().entry(tkey).or_default().push_back((seq, dept_anc));
     }
     (true, String::new(), Some((uid, cost, toks)))
 }
@@ -412,7 +415,98 @@ where
     }
     let add = est_cost.max(0.0);
     *g.entry(uid).or_insert(0.0) += add;
-    Some(MediaGuard(uid, add))
+    Some(MediaGuard(uid, add, None, Vec::new()))
+}
+
+pub type DeptLimTuple = (i64, String, Option<f64>, Option<i64>, f64, i64);
+
+/// Lädt Abteilungs-Limits und bisherige Monatsnutzung VOR einem Lock (kein SQL unter Mutex).
+pub fn load_dept_lims(dept: Option<i64>) -> (Vec<i64>, Vec<DeptLimTuple>) {
+    let Some(d) = dept.filter(|x| *x > 0) else {
+        return (Vec::new(), Vec::new());
+    };
+    let ancs = crate::ext::org::model::ancestors(d);
+    if ancs.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let month = crate::core::month_of(None);
+    let lims = ancs
+        .iter()
+        .filter_map(|&anc| {
+            let dr = crate::ext::org::model::get(anc)?;
+            let lc = dr.opt_f64("monthly_cost_limit").filter(|x| *x > 0.0);
+            let lt = dr.opt_i64("monthly_token_limit").filter(|x| *x > 0);
+            if lc.is_none() && lt.is_none() {
+                return None;
+            }
+            let du = crate::ext::org::budget::subtree_usage(anc, &month);
+            Some((anc, dr.str("name").to_string(), lc, lt, du.cost, du.tokens))
+        })
+        .collect();
+    (ancs, lims)
+}
+
+/// Wie `try_media_reserve`, prüft und reserviert zusätzlich Team- und Abteilungs-In-Flight-Budgets atomar.
+/// Gibt bei Ablehnung `Err(Meldung)` zurück (DB-Werte müssen vorab über `team_limits`/`load_dept_lims` geladen sein).
+#[allow(clippy::too_many_arguments)]
+pub fn try_media_reserve_full<F>(
+    uid: i64,
+    is_admin: bool,
+    est_cost: f64,
+    tid: Option<i64>,
+    team_lim: Option<(Option<f64>, Option<i64>, f64, i64)>,
+    dept_anc: &[i64],
+    dept_lims: &[DeptLimTuple],
+    check: F,
+) -> Result<MediaGuard, String>
+where
+    F: FnOnce(f64, f64) -> Result<(), String>,
+{
+    let add = est_cost.max(0.0);
+    let chat_in = inflight_cost_of(uid);
+    // Lock-Reihenfolge wie in reserve_candidates: TEAM_INFLIGHT -> DEPT_INFLIGHT -> MEDIA_INFLIGHT
+    let mut tg = TEAM_INFLIGHT.lock();
+    let mut dg = DEPT_INFLIGHT.lock();
+    let mut mg = MEDIA_INFLIGHT.lock();
+    let media_in = mg.get(&uid).copied().unwrap_or(0.0);
+    check(media_in, chat_in)?;
+    if !is_admin
+        && let (Some(tid), Some((tlc, _tlt, t_used_c, _t_used_t))) = (tid, team_lim)
+        && let Some(lc) = tlc
+    {
+        let (tin_c, _) = tg.get(&tid).copied().unwrap_or((0.0, 0));
+        if t_used_c + tin_c + add > lc {
+            return Err(format!("Team-Budget würde überschritten ({:.2} / {:.2} $)", t_used_c + tin_c, lc));
+        }
+    }
+    if !is_admin {
+        for (anc, dname, lc, _lt, d_used_c, _d_used_t) in dept_lims {
+            if let Some(lc) = lc {
+                let (din_c, _) = dg.get(anc).copied().unwrap_or((0.0, 0));
+                if d_used_c + din_c + add > *lc {
+                    return Err(format!("Budget der Abteilung „{dname}“ würde überschritten ({:.2} / {:.2} $)", d_used_c + din_c, lc));
+                }
+            }
+        }
+    }
+    *mg.entry(uid).or_insert(0.0) += add;
+    let reserved_tid = if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
+        let te = tg.entry(tid).or_insert((0.0, 0));
+        te.0 += add;
+        Some(tid)
+    } else {
+        None
+    };
+    let reserved_depts = if !dept_anc.is_empty() {
+        for anc in dept_anc {
+            let de = dg.entry(*anc).or_insert((0.0, 0));
+            de.0 += add;
+        }
+        dept_anc.to_vec()
+    } else {
+        Vec::new()
+    };
+    Ok(MediaGuard(uid, add, reserved_tid, reserved_depts))
 }
 
 /// Medien-Reservierung eintragen (nach erfolgreicher Limit-Prüfung in `media_api::bill::reserve`).
@@ -421,7 +515,7 @@ pub fn media_reserve(uid: i64, est_cost: f64) -> MediaGuard {
         let mut g = MEDIA_INFLIGHT.lock();
         *g.entry(uid).or_insert(0.0) += est_cost.max(0.0);
     }
-    MediaGuard(uid, est_cost.max(0.0))
+    MediaGuard(uid, est_cost.max(0.0), None, Vec::new())
 }
 
 /// Freigabe einer Medien-Reservierung (Idempotenz über `take` – doppeltes release zählt nicht).
@@ -436,22 +530,35 @@ pub fn media_release(uid: i64, est_cost: f64) {
 }
 
 /// RAII-Freigabe: fällt die Reservierung beim Drop frei – auch wenn der Handler abgebrochen wird.
-pub struct MediaGuard(i64, f64);
+pub struct MediaGuard(i64, f64, Option<i64>, Vec<i64>);
 
 impl Drop for MediaGuard {
     fn drop(&mut self) {
         media_release(self.0, self.1);
+        if let Some(tid) = self.2.take() {
+            team_release(tid, self.1, 0);
+        }
+        if !self.3.is_empty() {
+            let ancs = std::mem::take(&mut self.3);
+            dept_release(&ancs, self.1, 0);
+        }
     }
 }
 
+/// Monoton steigende Ticket-ID, damit parallele Team-/Dept-Requests mit identischen Kosten nie kollidieren.
+static TICKET_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// Laufende Team-Reservierungen (geschätzte Kosten + Tokens) je Team-ID.
 static TEAM_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-type TeamTicketMap = HashMap<(i64, u64, i64), std::collections::VecDeque<i64>>;
+type TeamTicketKey = (i64, u64, i64);
+type TeamTicketMap = HashMap<TeamTicketKey, std::collections::VecDeque<(u64, i64)>>;
+type DeptTicketMap = HashMap<TeamTicketKey, std::collections::VecDeque<(u64, Vec<i64>)>>;
 static TEAM_TICKETS: LazyLock<Mutex<TeamTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Laufende Abteilungs-Reservierungen (geschätzte Kosten + Tokens) je Abteilungs-ID.
 static DEPT_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-type DeptTicketMap = HashMap<(i64, u64, i64), std::collections::VecDeque<Vec<i64>>>;
 static DEPT_TICKETS: LazyLock<Mutex<DeptTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Ordnet einem aktiven Ticket `(uid, bits, toks)` eine eindeutige Sequenz-ID zu (FIFO beim Release).
+static TICKET_IDS: LazyLock<Mutex<HashMap<TeamTicketKey, std::collections::VecDeque<u64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn dept_inflight(did: i64) -> (f64, i64) {
     DEPT_INFLIGHT.lock().get(&did).copied().unwrap_or((0.0, 0))
@@ -500,11 +607,24 @@ pub fn inflight_of(uid: i64) -> i64 {
 /// Ticket freigeben (Anzahl, Kosten und Tokens zurück).
 pub fn release(ticket: Option<Ticket>) {
     let Some((uid, cost, toks)) = ticket else { return };
+    let k = (uid, cost.to_bits(), toks);
+    let seq = {
+        let mut ids = TICKET_IDS.lock();
+        if let Some(q) = ids.get_mut(&k) {
+            let s = q.pop_front();
+            if q.is_empty() {
+                ids.remove(&k);
+            }
+            s
+        } else {
+            None
+        }
+    };
     {
         let mut tt = TEAM_TICKETS.lock();
-        let k = (uid, cost.to_bits(), toks);
         if let Some(q) = tt.get_mut(&k) {
-            if let Some(tid) = q.pop_front() {
+            let pos = seq.and_then(|s| q.iter().position(|(id, _)| *id == s)).unwrap_or(0);
+            if let Some((_, tid)) = q.remove(pos) {
                 team_release(tid, cost, toks);
             }
             if q.is_empty() {
@@ -514,9 +634,9 @@ pub fn release(ticket: Option<Ticket>) {
     }
     {
         let mut dt = DEPT_TICKETS.lock();
-        let k = (uid, cost.to_bits(), toks);
         if let Some(q) = dt.get_mut(&k) {
-            if let Some(ancs) = q.pop_front() {
+            let pos = seq.and_then(|s| q.iter().position(|(id, _)| *id == s)).unwrap_or(0);
+            if let Some((_, ancs)) = q.remove(pos) {
                 dept_release(&ancs, cost, toks);
             }
             if q.is_empty() {

@@ -50,27 +50,40 @@ pub async fn verify_id_token(token: &str, doc: &Map<String, Value>, client_id: &
     if !auds.iter().any(|a| a.as_str() == Some(client_id)) {
         return Err("Ungültiges id_token (Empfänger)".into());
     }
-    if auds.len() > 1 {
-        let azp = claims.get("azp");
-        if !(azp.is_none() || azp.is_some_and(Value::is_null) || azp.and_then(Value::as_str) == Some(client_id)) {
+    // OIDC Core §3.1.3.7: azp prüfen, wenn gesetzt; bei mehreren aud-Einträgen verpflichtend.
+    if let Some(azp) = claims.get("azp").filter(|v| !v.is_null()) {
+        if azp.as_str() != Some(client_id) {
             return Err("Ungültiges id_token (azp)".into());
         }
+    } else if auds.len() > 1 {
+        return Err("Ungültiges id_token (azp fehlt bei mehreren aud-Werten)".into());
     }
     let exp = match claims.get("exp") {
-        Some(Value::Number(n)) => n.as_f64(),
-        Some(Value::String(s)) => s.parse::<f64>().ok(),
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()),
         _ => None,
     };
     let Some(exp) = exp else {
-        return Err("Ungültiges id_token (exp fehlt)".into());
+        return Err("Ungültiges id_token (exp fehlt oder ungültig)".into());
     };
     if exp + LEEWAY < now {
         return Err("id_token abgelaufen – bitte erneut anmelden".into());
     }
-    if let Some(iat) = claims.get("iat").and_then(Value::as_f64)
-        && iat - LEEWAY > now {
+    if let Some(nbf) = claims.get("nbf").filter(|v| !v.is_null()) {
+        let Some(nbf) = nbf.as_f64().filter(|x| x.is_finite()) else {
+            return Err("Ungültiges id_token (nbf ungültig)".into());
+        };
+        if nbf - LEEWAY > now {
+            return Err("Ungültiges id_token (nbf in der Zukunft)".into());
+        }
+    }
+    if let Some(iat) = claims.get("iat").filter(|v| !v.is_null()) {
+        let Some(iat) = iat.as_f64().filter(|x| x.is_finite()) else {
+            return Err("Ungültiges id_token (iat ungültig)".into());
+        };
+        if iat - LEEWAY > now {
             return Err("Ungültiges id_token (iat in der Zukunft)".into());
         }
+    }
     let nonce_ok = match claims.get("nonce").and_then(Value::as_str) {
         Some(n) => !nonce.is_empty() && security::compare_digest(n.as_bytes(), nonce.as_bytes()),
         None => false,
