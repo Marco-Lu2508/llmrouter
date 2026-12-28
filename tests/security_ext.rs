@@ -312,7 +312,7 @@ fn extract_backup_codes(html: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tok in html.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
         let t = tok.trim();
-        if t.len() == 14 && t.matches('-').count() == 2 && t.chars().filter(|c| *c == '-').count() == 2 && t.split('-').all(|g| g.len() == 4 && g.chars().all(|c| c.is_ascii_alphanumeric())) && !out.contains(&t.to_string()) {
+        if t.len() == 14 && t.matches('-').count() == 2 && t.split('-').all(|g| g.len() == 4 && g.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) && !out.contains(&t.to_string()) {
             out.push(t.to_string());
         }
     }
