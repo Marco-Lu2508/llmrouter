@@ -1,0 +1,181 @@
+//! Echte Passkeys / WebAuthn (FIDO2) Verifikation via `ring`.
+//!
+//! Prüft vollständig und Fail-Closed:
+//! - einmalig konsumierbare CSPRNG-Challenge (`TTL = 120 s`, gegen Replay!)
+//! - `clientDataJSON`: `type == "webauthn.get"`, exakter `challenge`-Vergleich, exakter `origin`-Vergleich
+//! - `authenticatorData`: `rpIdHash == SHA-256(rp_id)`, `UP`-Flag (`0x01`), monotoner `sign_count`-Check
+//! - echte kryptografische Signaturprüfung via `ring` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`)
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use axum::Json;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use parking_lot::Mutex;
+use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::db::{self, RowExt};
+use crate::security;
+
+const CHALLENGE_TTL_S: f64 = 120.0;
+const MAX_CHALLENGES: usize = 20_000;
+
+static CHALLENGES: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes).
+pub fn issue_challenge(rp_id: &str, now: f64) -> String {
+    let raw = uuid::Uuid::new_v4().as_bytes().to_vec();
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(&raw);
+    let r2 = uuid::Uuid::new_v4().as_bytes().to_vec();
+    bytes[16..].copy_from_slice(&r2);
+    let ch = URL_SAFE_NO_PAD.encode(bytes);
+    let mut map = CHALLENGES.lock();
+    map.retain(|_, (_, exp)| *exp > now);
+    if map.len() >= MAX_CHALLENGES {
+        map.clear();
+    }
+    map.insert(ch.clone(), (rp_id.to_string(), now + CHALLENGE_TTL_S));
+    ch
+}
+
+/// Konsumiert eine Challenge atomar (Replay unmöglich).
+pub fn consume_challenge(challenge: &str, expected_rp_id: &str, now: f64) -> bool {
+    let mut map = CHALLENGES.lock();
+    let Some((rp, exp)) = map.remove(challenge) else { return false };
+    exp > now && security::compare_digest(rp.as_bytes(), expected_rp_id.as_bytes())
+}
+
+/// Verifiziert eine WebAuthn-Assertion kryptografisch via `ring`.
+/// Gibt den neuen `sign_count` bei Erfolg zurück.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_assertion(
+    rp_id: &str,
+    expected_origin: &str,
+    expected_challenge: &str,
+    alg: i64,
+    pub_key_bytes: &[u8],
+    stored_sign_count: u32,
+    client_data_json: &[u8],
+    auth_data: &[u8],
+    signature: &[u8],
+) -> Result<u32, &'static str> {
+    if auth_data.len() < 37 {
+        return Err("authenticatorData zu kurz");
+    }
+    let cd: Value = serde_json::from_slice(client_data_json).map_err(|_| "clientDataJSON ungültig")?;
+    if cd.get("type").and_then(Value::as_str) != Some("webauthn.get") {
+        return Err("Falscher WebAuthn-Typ");
+    }
+    let got_ch = cd.get("challenge").and_then(Value::as_str).unwrap_or("");
+    if !security::compare_digest(got_ch.as_bytes(), expected_challenge.as_bytes()) {
+        return Err("WebAuthn-Challenge stimmt nicht überein");
+    }
+    let got_origin = cd.get("origin").and_then(Value::as_str).unwrap_or("");
+    if got_origin != expected_origin {
+        return Err("WebAuthn-Origin stimmt nicht überein");
+    }
+    // rpIdHash prüfen
+    let mut rh = Sha256::new();
+    rh.update(rp_id.as_bytes());
+    let expected_rp_hash = rh.finalize();
+    if !security::compare_digest(&auth_data[..32], &expected_rp_hash) {
+        return Err("rpIdHash stimmt nicht überein");
+    }
+    // UP-Flag (User Present, Bit 0) muss gesetzt sein.
+    let flags = auth_data[32];
+    if (flags & 0x01) == 0 {
+        return Err("User-Present-Flag fehlt");
+    }
+    let sign_count = u32::from_be_bytes([auth_data[33], auth_data[34], auth_data[35], auth_data[36]]);
+    if (stored_sign_count > 0 || sign_count > 0) && sign_count <= stored_sign_count {
+        return Err("Möglicher Passkey-Klon: sign_count nicht gestiegen");
+    }
+    // signed_data = auth_data || SHA-256(client_data_json)
+    let mut ch = Sha256::new();
+    ch.update(client_data_json);
+    let cd_hash = ch.finalize();
+    let mut signed = Vec::with_capacity(auth_data.len() + 32);
+    signed.extend_from_slice(auth_data);
+    signed.extend_from_slice(&cd_hash);
+    match alg {
+        -7 => UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, pub_key_bytes)
+            .verify(&signed, signature)
+            .map_err(|_| "ES256-Signatur ungültig")?,
+        -8 => UnparsedPublicKey::new(&ED25519, pub_key_bytes)
+            .verify(&signed, signature)
+            .map_err(|_| "Ed25519-Signatur ungültig")?,
+        _ => return Err("Nicht unterstützter Passkey-Algorithmus"),
+    }
+    Ok(sign_count)
+}
+
+/// POST /auth/passkey/challenge — gibt eine frische, einmalige Challenge zurück.
+pub async fn challenge_handler(req: Request) -> Response {
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&crate::ui::ReqInfo::from_parts(&req.into_parts().0)));
+    let bucket = format!("passkey-ch:{ip}");
+    if crate::ui::throttled(&bucket, 30, 300.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
+    let rp_id = db::get_setting("webauthn_rp_id");
+    let rp = if rp_id.trim().is_empty() { "localhost" } else { rp_id.trim() };
+    let ch = issue_challenge(rp, db::now());
+    (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
+}
+
+/// POST /auth/passkey/verify — verifiziert eine WebAuthn-Assertion echt via `ring`.
+pub async fn verify_handler(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&info));
+    let bucket = format!("passkey:{ip}");
+    if crate::ui::throttled(&bucket, 20, 300.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
+    let raw = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        crate::ui::hit(&bucket);
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let cred_id = v.get("credential_id").and_then(Value::as_str).unwrap_or("");
+    let challenge = v.get("challenge").and_then(Value::as_str).unwrap_or("");
+    let Some(cred) = db::q1("SELECT * FROM user_passkeys WHERE credential_id=?", &[&cred_id]) else {
+        crate::ui::hit(&bucket);
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey unknown"}))).into_response();
+    };
+    let rp_id = cred.str("rp_id");
+    if !consume_challenge(challenge, rp_id, db::now()) {
+        crate::ui::hit(&bucket);
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid or expired challenge"}))).into_response();
+    }
+    let b64 = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.as_bytes()).ok());
+    let (Some(cd), Some(ad), Some(sig), Some(pk)) = (
+        b64("client_data_json"),
+        b64("authenticator_data"),
+        b64("signature"),
+        base64::engine::general_purpose::STANDARD.decode(cred.str("public_key_b64").as_bytes()).ok(),
+    ) else {
+        crate::ui::hit(&bucket);
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid assertion encoding"}))).into_response();
+    };
+    let expected_origin = crate::ui::public_base(&info);
+    match verify_assertion(rp_id, &expected_origin, challenge, cred.i64("alg"), &pk, cred.i64("sign_count") as u32, &cd, &ad, &sig) {
+        Ok(new_count) => {
+            db::ex("UPDATE user_passkeys SET sign_count=? WHERE credential_id=?", &[&(new_count as i64), &cred_id]);
+            (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response()
+        }
+        Err(msg) => {
+            crate::ui::hit(&bucket);
+            (StatusCode::UNAUTHORIZED, Json(json!({"error": msg}))).into_response()
+        }
+    }
+}

@@ -9,11 +9,12 @@ fn main() {
         Some("health") => std::process::exit(llmrouter::selfcheck::health_cli()),
         Some("selfcheck") => std::process::exit(llmrouter::selfcheck::selfcheck_cli()),
         Some("audit-verify") => std::process::exit(llmrouter::ext::v3::audit_chain::cli()),
+        Some("edge") => std::process::exit(llmrouter::ext::v3::edge_daemon::cli(&std::env::args().skip(2).collect::<Vec<_>>())),
         Some("vertex-setup") => std::process::exit(llmrouter::vertex::setup_cli(&std::env::args().skip(2).collect::<Vec<_>>())),
         Some("merge-models") => std::process::exit(llmrouter::core::models::merge_cli(&std::env::args().skip(2).collect::<Vec<_>>())),
         Some("serve") | None => {}
         Some(other) => {
-            eprintln!("unbekannter Befehl: {other} (health | selfcheck | audit-verify | vertex-setup | merge-models | serve)");
+            eprintln!("unbekannter Befehl: {other} (health | selfcheck | audit-verify | edge | vertex-setup | merge-models | serve)");
             std::process::exit(2);
         }
     }

@@ -17,9 +17,11 @@ pub mod cel;
 pub mod channel_health;
 pub mod channel_tools;
 pub mod cli_skill;
+pub mod cloud_export;
 pub mod cluster;
 pub mod dashboard_ai;
 pub mod decisions;
+pub mod edge_daemon;
 pub mod edge_profile;
 pub mod email_brand;
 pub mod ephemeral;
@@ -27,6 +29,7 @@ pub mod ext_auth_guards;
 pub mod ext_guardrails;
 pub mod finops;
 pub mod gemini_in;
+pub mod grpc_a2a;
 pub mod i18n_ext;
 pub mod idp_jwt;
 pub mod key_rotation;
@@ -35,11 +38,15 @@ pub mod loop_breaker;
 pub mod mcp_next;
 pub mod oauth_mint;
 pub mod output_guard;
+pub mod passkeys;
+pub mod payment_providers;
+pub mod pg_cluster;
 pub mod pii_vault;
 pub mod prompts;
 pub mod receipts;
 pub mod retention;
 pub mod route_controls;
+pub mod saml;
 pub mod search;
 pub mod secrets;
 pub mod shadow;
@@ -47,6 +54,7 @@ pub mod simulate;
 pub mod sla;
 pub mod subscriptions;
 pub mod subscriptions_api;
+pub mod wasm_sandbox;
 
 use axum::Router;
 use axum::routing::{delete, get, post};
@@ -274,6 +282,15 @@ CREATE TABLE IF NOT EXISTS user_subscriptions(
   reset_at REAL NOT NULL,
   updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_passkeys(
+  credential_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rp_id TEXT NOT NULL,
+  alg INTEGER NOT NULL,
+  public_key_b64 TEXT NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[];
@@ -297,12 +314,18 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/hub", get(ai_hub::hub_handler))
         .route("/api/agents", get(a2a::list_agents).post(a2a::register_agent))
         .route("/a2a/{slug}/rpc", post(a2a::rpc_proxy))
+        .route("/a2a.v1.AgentService/{method}", post(grpc_a2a::handle_grpc))
+        .route("/api/v1/sandbox/wasm", post(wasm_sandbox::run_wasm_handler))
         .route("/api/v1/admin/export/usage", get(retention::export_usage_jsonl))
         .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
         .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
         .route("/api/v1/cli/manifest", get(cli_skill::manifest_handler))
         .route("/api/v1/webhooks/payment", post(subscriptions::payment_webhook))
+        .route("/api/v1/webhooks/stripe", post(payment_providers::stripe_webhook))
+        .route("/api/v1/webhooks/paypal", post(payment_providers::paypal_webhook))
+        .route("/api/v1/webhooks/sepa", post(payment_providers::sepa_webhook))
         .route("/internal/cluster/sync", post(cluster::sync_handler))
-        .route("/auth/passkey/verify", post(ext_auth_guards::passkey_unavailable))
-        .route("/auth/saml/acs", post(ext_auth_guards::saml_unavailable))
+        .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
+        .route("/auth/passkey/verify", post(passkeys::verify_handler))
+        .route("/auth/saml/acs", post(saml::acs_handler))
 }

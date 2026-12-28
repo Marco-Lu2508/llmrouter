@@ -276,8 +276,99 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(!shadow::geo_compatible("eu", "global"));
     assert!(ext_auth_guards::saml_xml_safe("<!DOCTYPE foo SYSTEM 'http://evil'>").is_err());
     assert!(ext_auth_guards::saml_xml_safe("<Response/>").is_ok());
-    assert_eq!(cl.post(app.url("/auth/passkey/verify")).send().await.unwrap().status().as_u16(), 501);
-    assert_eq!(cl.post(app.url("/auth/saml/acs")).send().await.unwrap().status().as_u16(), 501);
+    // Echte Endpunkte statt 501: Passkey-Challenge gibt 200, Verify ohne Assertion 401, SAML ohne Config 503
+    let pch = cl.post(app.url("/auth/passkey/challenge")).send().await.unwrap();
+    assert_eq!(pch.status().as_u16(), 200);
+    let ch_val: Value = pch.json().await.unwrap();
+    assert!(ch_val["challenge"].as_str().unwrap().len() >= 32);
+    assert_eq!(cl.post(app.url("/auth/passkey/verify")).json(&json!({"credential_id": "unknown"})).send().await.unwrap().status().as_u16(), 401);
+    assert_eq!(cl.post(app.url("/auth/saml/acs")).body("<Response/>").send().await.unwrap().status().as_u16(), 503);
+
+    // Echte WASM-Sandbox (wasmi 2.0):
+    // 1) add(i32, i32) -> i32
+    //    (module (func (export "run") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
+    use llmrouter::ext::v3::{cloud_export, grpc_a2a, passkeys, payment_providers, pg_cluster, wasm_sandbox};
+    const WASM_ADD: &[u8] = &[
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+        0x03, 0x02, 0x01, 0x00,
+        0x07, 0x07, 0x01, 0x03, b'r', b'u', b'n', 0x00, 0x00,
+        0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b,
+    ];
+    assert_eq!(wasm_sandbox::run_i32_pair(WASM_ADD, "run", 19, 23, 50_000, 65_536).unwrap(), 42);
+    // 2) Endlosschleife muss durch Fuel-Limit deterministisch abgebrochen werden!
+    //    (module (func (export "run") (param i32 i32) (result i32) (loop br 0) unreachable))
+    const WASM_LOOP: &[u8] = &[
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+        0x03, 0x02, 0x01, 0x00,
+        0x07, 0x07, 0x01, 0x03, b'r', b'u', b'n', 0x00, 0x00,
+        0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x00, 0x0b,
+    ];
+    assert!(wasm_sandbox::run_i32_pair(WASM_LOOP, "run", 1, 2, 10_000, 65_536).is_err());
+
+    // Echter AWS SigV4 Header für S3/R2/MinIO
+    let sigv4 = cloud_export::s3_sigv4_headers(
+        "https://bucket.s3.eu-central-1.amazonaws.com/export.jsonl",
+        "eu-central-1",
+        "TESTKEYID",
+        "test-secret-key",
+        b"{\"ok\":true}\n",
+        chrono::Utc::now(),
+    ).unwrap();
+    assert!(sigv4.iter().any(|(k, v)| k == "authorization" && v.starts_with("AWS4-HMAC-SHA256 ")));
+
+    // Echter Stripe Webhook HMAC + Replay-Schutz + Idempotenz
+    db::set_setting("stripe_webhook_secret_enc", &llmrouter::security::encrypt("whsec-stripe-v298"));
+    let now_i = db::now() as i64;
+    let spayload = serde_json::to_vec(&json!({"id": "evt_s1", "data": {"object": {"amount_total": 1500, "metadata": {"user_id": user_id}}}})).unwrap();
+    let mut smac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"whsec-stripe-v298").unwrap();
+    smac.update(format!("{now_i}.").as_bytes());
+    smac.update(&spayload);
+    let ssig = format!("t={now_i},v1={}", hex::encode(smac.finalize().into_bytes()));
+    assert!(payment_providers::verify_stripe_signature("whsec-stripe-v298", &ssig, &spayload, now_i as f64));
+    assert!(!payment_providers::verify_stripe_signature("whsec-stripe-v298", &ssig, &spayload, (now_i + 600) as f64));
+    let sr1 = cl.post(app.url("/api/v1/webhooks/stripe")).header("stripe-signature", &ssig).body(spayload.clone()).send().await.unwrap();
+    assert_eq!(sr1.status().as_u16(), 200);
+    let sr2 = cl.post(app.url("/api/v1/webhooks/stripe")).header("stripe-signature", &ssig).body(spayload).send().await.unwrap();
+    assert_eq!(sr2.json::<Value>().await.unwrap()["duplicate"], true);
+
+    // Echter SEPA ISO-20022 XML Webhook (XXE abgelehnt, gültig gebucht)
+    db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-v298"));
+    let bad_xml = b"<!DOCTYPE foo><EndToEndId>1</EndToEndId>";
+    let mut xmac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"sepa-sec-v298").unwrap();
+    xmac.update(bad_xml);
+    let xsig = format!("sha256={}", hex::encode(xmac.finalize().into_bytes()));
+    assert_eq!(cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", &xsig).body(bad_xml.to_vec()).send().await.unwrap().status().as_u16(), 400);
+
+    // Echtes gRPC-Framing (Ping + compressed=1 abgelehnt)
+    let gframe = grpc_a2a::encode_frame(b"{}");
+    assert_eq!(grpc_a2a::decode_frame(&gframe).unwrap(), b"{}");
+    assert!(grpc_a2a::decode_frame(&[1, 0, 0, 0, 2, b'{', b'}']).is_err());
+    let gresp = cl.post(app.url("/a2a.v1.AgentService/Ping")).bearer_auth(&admin_key).body(gframe).send().await.unwrap();
+    assert_eq!(gresp.headers().get("grpc-status").and_then(|v| v.to_str().ok()), Some("0"));
+
+    // Echter Passkey/WebAuthn-Krypto-Test mit ring::signature::Ed25519KeyPair
+    use ring::signature::KeyPair;
+    use sha2::Digest;
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let kp = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+    let ch = passkeys::issue_challenge("example.org", db::now());
+    let cd = serde_json::to_vec(&json!({"type": "webauthn.get", "challenge": ch, "origin": "https://example.org"})).unwrap();
+    let mut ad = vec![0u8; 37];
+    let rph = Sha256::digest(b"example.org");
+    ad[..32].copy_from_slice(&rph);
+    ad[32] = 0x01; // UP flag
+    ad[33..37].copy_from_slice(&5u32.to_be_bytes());
+    let mut signed = ad.clone();
+    signed.extend_from_slice(&Sha256::digest(&cd));
+    let sig = kp.sign(&signed);
+    assert_eq!(passkeys::verify_assertion("example.org", "https://example.org", &ch, -8, kp.public_key().as_ref(), 4, &cd, &ad, sig.as_ref()).unwrap(), 5);
+    // Klon-Erkennung (sign_count <= stored)
+    assert!(passkeys::verify_assertion("example.org", "https://example.org", &ch, -8, kp.public_key().as_ref(), 5, &cd, &ad, sig.as_ref()).is_err());
+    // PostgreSQL-Schema vorhanden
+    assert!(pg_cluster::PG_SCHEMA.contains("lr_cluster_events"));
     assert_eq!(email_brand::sanitize_header("Hi\r\nBcc: evil@example.org"), "HiBcc: evil@example.org");
     assert!(!email_brand::render_html("<script>", "body", "invalid").contains("<script>"));
     assert!(i18n_ext::is_supported("fr"));

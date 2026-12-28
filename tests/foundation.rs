@@ -147,7 +147,7 @@ fn init_db_schema_identical_to_python() {
         "projects", "tag_budgets", "model_budgets", "temp_budget_boosts", "user_groups", "a2a_agents",
         "a2a_grants", "a2a_logs", "alert_rules", "key_rotations", "mcp_tool_logs", "payment_events",
         "shadow_rules", "shadow_results", "external_guardrails", "team_provider_keys", "access_groups",
-        "live_sessions", "user_subscriptions",
+        "live_sessions", "user_subscriptions", "user_passkeys",
     ];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden

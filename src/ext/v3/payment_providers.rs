@@ -1,0 +1,207 @@
+//! Echte Payment-Provider-Webhook-Adapter: **Stripe**, **PayPal** und **SEPA (ISO-20022 camt.053)**.
+//!
+//! Alle drei buchen atomar + idempotent über `payment_events` + `payments` (`BEGIN IMMEDIATE`).
+
+use axum::Json;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::TransactionBehavior;
+use serde_json::{Value, json};
+use sha2::Sha256;
+
+use crate::proxy::util::read_limited;
+use crate::{db, net, security};
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Verifiziert `Stripe-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` (±300 s Replay-Fenster).
+pub fn verify_stripe_signature(secret: &str, sig_hdr: &str, body: &[u8], now: f64) -> bool {
+    let mut ts_s: Option<&str> = None;
+    let mut sigs = Vec::new();
+    for part in sig_hdr.split(',') {
+        let Some((k, v)) = part.trim().split_once('=') else { continue };
+        match k.trim() {
+            "t" => ts_s = Some(v.trim()),
+            "v1" => sigs.push(v.trim()),
+            _ => {}
+        }
+    }
+    let Some(t_str) = ts_s else { return false };
+    let Ok(t_val) = t_str.parse::<f64>() else { return false };
+    if !t_val.is_finite() || (now - t_val).abs() > 300.0 || sigs.is_empty() {
+        return false;
+    }
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else { return false };
+    mac.update(t_str.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    let expected = hex::encode(mac.finalize().into_bytes());
+    sigs.iter().any(|s| security::compare_digest(expected.as_bytes(), s.as_bytes()))
+}
+
+fn credit_idempotent(event_id: &str, user_id: i64, amount_usd: f64, provider: &str) -> Result<bool, String> {
+    if event_id.is_empty() || event_id.len() > 128 || user_id <= 0 || !amount_usd.is_finite() || amount_usd <= 0.0 || amount_usd > 100_000.0 {
+        return Err("Ungültige Buchungsparameter".into());
+    }
+    let now = db::now();
+    let month = chrono::Utc::now().format("%Y-%m").to_string();
+    let mut conn = db::conn().map_err(|e| e.to_string())?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let ins = tx
+        .execute(
+            "INSERT OR IGNORE INTO payment_events(event_id, user_id, amount_usd, provider, created_at) VALUES(?,?,?,?,?)",
+            rusqlite::params![event_id, user_id, amount_usd, provider, now],
+        )
+        .map_err(|e| e.to_string())?;
+    if ins == 0 {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO payments(user_id, month, amount, note, created_at) VALUES(?,?,?,?,?) \
+         ON CONFLICT(user_id, month) DO UPDATE SET amount = COALESCE(amount, 0) + excluded.amount, note = excluded.note",
+        rusqlite::params![user_id, month, amount_usd, format!("{provider} ({event_id})"), now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// POST /api/v1/webhooks/stripe
+pub async fn stripe_webhook(req: Request) -> Response {
+    let secret = security::decrypt(Some(&db::get_setting("stripe_webhook_secret_enc")));
+    if secret.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "stripe webhook not configured"}))).into_response();
+    }
+    let (parts, body) = req.into_parts();
+    let sig = parts.headers.get("stripe-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    if !verify_stripe_signature(&secret, &sig, &raw, db::now()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid stripe signature"}))).into_response();
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let eid = v.get("id").and_then(Value::as_str).unwrap_or("");
+    let obj = v.pointer("/data/object");
+    let uid = obj.and_then(|o| o.pointer("/metadata/user_id")).and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0);
+    let cents = obj.and_then(|o| o.get("amount_total")).and_then(Value::as_f64).unwrap_or(0.0);
+    let amount_usd = cents / 100.0;
+    match credit_idempotent(&format!("stripe:{eid}"), uid, amount_usd, "stripe") {
+        Ok(true) => (StatusCode::OK, Json(json!({"ok": true, "credited": amount_usd}))).into_response(),
+        Ok(false) => (StatusCode::OK, Json(json!({"ok": true, "duplicate": true}))).into_response(),
+        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+    }
+}
+
+/// POST /api/v1/webhooks/paypal — verifiziert über PayPal REST API (SSRF-sicher + `read_limited`).
+pub async fn paypal_webhook(req: Request) -> Response {
+    let token = security::decrypt(Some(&db::get_setting("paypal_access_token_enc")));
+    let webhook_id = db::get_setting("paypal_webhook_id");
+    let verify_url = db::get_setting("paypal_verify_url");
+    let target = if verify_url.trim().is_empty() {
+        "https://api-m.paypal.com/v1/notifications/verify-webhook-signature"
+    } else {
+        verify_url.trim()
+    };
+    if token.is_empty() || webhook_id.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
+    }
+    let Ok(u) = url::Url::parse(target) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid verify url"}))).into_response();
+    };
+    if net::public::check_url(&u).is_err() {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "verify url blocked"}))).into_response();
+    }
+    let (parts, body) = req.into_parts();
+    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let Ok(evt) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let hdr = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let verify_body = json!({
+        "auth_algo": hdr("paypal-auth-algo"),
+        "cert_url": hdr("paypal-cert-url"),
+        "transmission_id": hdr("paypal-transmission-id"),
+        "transmission_sig": hdr("paypal-transmission-sig"),
+        "transmission_time": hdr("paypal-transmission-time"),
+        "webhook_id": webhook_id,
+        "webhook_event": evt,
+    });
+    let Ok(client) = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "http client"}))).into_response();
+    };
+    let Ok(resp) = client.post(target).bearer_auth(&token).json(&verify_body).send().await else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify unreachable"}))).into_response();
+    };
+    let Ok(vb) = read_limited(resp, 64 * 1024).await else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify bad response"}))).into_response();
+    };
+    let vj: Value = serde_json::from_slice(&vb).unwrap_or(json!({}));
+    if vj.get("verification_status").and_then(Value::as_str) != Some("SUCCESS") {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "paypal signature invalid"}))).into_response();
+    }
+    let eid = evt.get("id").and_then(Value::as_str).unwrap_or("");
+    let uid = evt.pointer("/resource/custom_id").and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0);
+    let amount_usd = evt.pointer("/resource/amount/value").and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0.0);
+    match credit_idempotent(&format!("paypal:{eid}"), uid, amount_usd, "paypal") {
+        Ok(true) => (StatusCode::OK, Json(json!({"ok": true, "credited": amount_usd}))).into_response(),
+        Ok(false) => (StatusCode::OK, Json(json!({"ok": true, "duplicate": true}))).into_response(),
+        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+    }
+}
+
+/// Extrahiert ein XML-Tag-Inhalt strikt ohne Entity-Auflösung.
+fn xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)?;
+    Some(xml[start..start + end].trim().to_string())
+}
+
+/// POST /api/v1/webhooks/sepa — ISO-20022/camt.053 XML-Eingang (XXE-geschützt + HMAC + Idempotenz).
+pub async fn sepa_webhook(req: Request) -> Response {
+    let secret = security::decrypt(Some(&db::get_setting("sepa_webhook_secret_enc")));
+    if secret.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "sepa webhook not configured"}))).into_response();
+    }
+    let (parts, body) = req.into_parts();
+    let sig = parts.headers.get("x-lr-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let mut mac = match HmacSha256::new_from_slice(secret.as_bytes()) {
+        Ok(m) => m,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "hmac error"}))).into_response(),
+    };
+    mac.update(&raw);
+    let expected = hex::encode(mac.finalize().into_bytes());
+    let provided = sig.trim().strip_prefix("sha256=").unwrap_or(sig.trim());
+    if !security::compare_digest(expected.as_bytes(), provided.as_bytes()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sepa signature"}))).into_response();
+    }
+    let Ok(xml) = std::str::from_utf8(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid utf8"}))).into_response();
+    };
+    if let Err(m) = super::ext_auth_guards::saml_xml_safe(xml) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response();
+    }
+    let e2e = xml_tag(xml, "EndToEndId").unwrap_or_default();
+    let uid: i64 = xml_tag(xml, "Ustrd").and_then(|s| s.strip_prefix("LR-UID-").and_then(|n| n.parse().ok())).unwrap_or(0);
+    let amount: f64 = xml_tag(xml, "Amt").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    match credit_idempotent(&format!("sepa:{e2e}"), uid, amount, "sepa") {
+        Ok(true) => (StatusCode::OK, Json(json!({"ok": true, "credited": amount}))).into_response(),
+        Ok(false) => (StatusCode::OK, Json(json!({"ok": true, "duplicate": true}))).into_response(),
+        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+    }
+}
