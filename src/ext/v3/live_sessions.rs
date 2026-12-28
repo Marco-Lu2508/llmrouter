@@ -18,10 +18,16 @@ use crate::proxy::util::Rq;
 pub async fn create_session(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    let active_cnt = db::q1("SELECT COUNT(*) n FROM live_sessions WHERE user_id=? AND state='active'", &[&user.i64("id")])
+        .map(|r| r.i64("n"))
+        .unwrap_or(0);
+    if active_cnt >= 20 && user.str("role") != "admin" {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "Maximal 20 aktive Live-Sessions pro Nutzer"}}))).into_response();
+    }
     let raw = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),

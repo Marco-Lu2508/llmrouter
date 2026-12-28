@@ -128,5 +128,6 @@ pub fn on_usage(kw: &serde_json::Value) {
 /// ext.startup(client): Hintergrund-Start der Module (nicht mit LR_NO_BACKGROUND).
 pub async fn startup(state: crate::state::AppState) {
     observe::startup(state.clone()).await;
-    idp::startup(state).await;
+    idp::startup(state.clone()).await;
+    v3::startup(state).await;
 }

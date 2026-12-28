@@ -57,7 +57,7 @@ fn grpc_response(grpc_status: &str, payload: &[u8]) -> Response {
 pub async fn handle_grpc(Path(method): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
         Err(_) => return grpc_response("16", b"{\"error\":\"unauthenticated\"}"),
     };
@@ -72,6 +72,40 @@ pub async fn handle_grpc(Path(method): Path<String>, req: Request) -> Response {
     let reply = match method.as_str() {
         "Ping" => json!({"ok": true, "user_id": user.get("id").cloned().unwrap_or(Value::Null), "protocol": "a2a.v1"}),
         "Echo" => json!({"bytes": payload.len(), "text": String::from_utf8_lossy(payload)}),
+        "Invoke" => {
+            let Ok(v) = serde_json::from_slice::<Value>(payload) else {
+                return grpc_response("3", b"{\"error\":\"invalid_json\"}");
+            };
+            let slug = v.get("agent").and_then(Value::as_str).unwrap_or("");
+            let Some(agent) = crate::db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
+                return grpc_response("5", b"{\"error\":\"agent_not_found\"}");
+            };
+            let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
+            let kid = crate::db::RowExt::i64(&_k, "id");
+            if !is_admin && crate::db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&crate::db::RowExt::i64(&agent, "id"), &kid]).is_none() {
+                return grpc_response("7", b"{\"error\":\"permission_denied\"}");
+            }
+            let Ok(u) = url::Url::parse(crate::db::RowExt::str(&agent, "endpoint_url")) else {
+                return grpc_response("13", b"{\"error\":\"invalid_agent_url\"}");
+            };
+            if crate::net::public::check_url(&u).is_err() {
+                return grpc_response("7", b"{\"error\":\"ssrf_blocked\"}");
+            }
+            let body_out = v.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let Ok(resp) = crate::net::public::client().post(u).json(&body_out).send().await else {
+                return grpc_response("14", b"{\"error\":\"agent_unreachable\"}");
+            };
+            let st = resp.status().as_u16();
+            let Ok(rb) = crate::proxy::util::read_limited(resp, MAX_GRPC_FRAME).await else {
+                return grpc_response("8", b"{\"error\":\"agent_response_too_large\"}");
+            };
+            crate::db::ex(
+                "INSERT INTO a2a_logs(ts, agent_id, user_id, key_id, status, ms) VALUES(?,?,?,?,?,0)",
+                &[&crate::db::now(), &crate::db::RowExt::i64(&agent, "id"), &crate::db::RowExt::i64(&user, "id"), &kid, &(st as i64)],
+            );
+            let parsed: Value = serde_json::from_slice(&rb).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&rb)}));
+            json!({"status": st, "result": parsed})
+        }
         _ => return grpc_response("12", b"{\"error\":\"unimplemented\"}"),
     };
     grpc_response("0", serde_json::to_vec(&reply).unwrap_or_default().as_slice())

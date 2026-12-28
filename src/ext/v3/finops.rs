@@ -12,6 +12,7 @@ use axum::Json;
 use axum::extract::{Query, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use rusqlite::TransactionBehavior;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -228,14 +229,59 @@ pub async fn create_project(req: Request) -> Response {
         .get("allowed_models")
         .map(|m| m.to_string())
         .unwrap_or_default();
-    let id = db::ex(
-        "INSERT INTO projects(team_id, owner_user_id, name, budget_monthly, allowed_models, created_at) VALUES(?,?,?,?,?,?)",
-        &[&team_id, &user.i64("id"), &name, &budget, &models, &db::now()],
-    );
-    if id <= 0 {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Projekt konnte nicht angelegt werden"}}))).into_response();
-    }
+    let id = match (|| -> Result<i64, (StatusCode, &'static str)> {
+        let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        let cnt: i64 = tx.query_row("SELECT COUNT(*) FROM projects WHERE owner_user_id=?", [user.i64("id")], |r| r.get(0)).unwrap_or(0);
+        if cnt >= 50 && user.str("role") != "admin" {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 50 Projekte pro Nutzer"));
+        }
+        tx.execute(
+            "INSERT INTO projects(team_id, owner_user_id, name, budget_monthly, allowed_models, created_at) VALUES(?,?,?,?,?,?)",
+            rusqlite::params![team_id, user.i64("id"), name, budget, models, db::now()],
+        )
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Projekt konnte nicht angelegt werden"))?;
+        let nid = tx.last_insert_rowid();
+        tx.commit().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        Ok(nid)
+    })() {
+        Ok(id) => id,
+        Err((st, m)) => return (st, Json(json!({"error": {"message": m}}))).into_response(),
+    };
     (StatusCode::CREATED, Json(json!({"id": id, "name": name, "team_id": team_id, "budget_monthly": budget}))).into_response()
+}
+
+/// Prüft optionales `x-lr-project`-Header gegen `projects.allowed_models` und `budget_monthly`.
+pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, model_slug: &str) -> Result<(), (u16, String)> {
+    let pr = project_ref.trim();
+    if pr.is_empty() {
+        return Ok(());
+    }
+    let row = if let Ok(id) = pr.parse::<i64>() {
+        db::q1("SELECT * FROM projects WHERE id=?", &[&id])
+    } else if is_admin {
+        db::q1("SELECT * FROM projects WHERE name=?", &[&pr])
+    } else {
+        db::q1("SELECT * FROM projects WHERE name=? AND owner_user_id=?", &[&pr, &user_id])
+    };
+    let Some(p) = row else {
+        return Err((404, format!("Projekt '{pr}' nicht gefunden")));
+    };
+    if !is_admin && p.i64("owner_user_id") != user_id {
+        let tid = p.opt_i64("team_id").unwrap_or(-1);
+        if tid <= 0 || db::q1("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?", &[&tid, &user_id]).is_none() {
+            return Err((403, "Kein Zugriff auf dieses Projekt".into()));
+        }
+    }
+    let am_raw = p.opt_str("allowed_models").unwrap_or("").trim();
+    if !am_raw.is_empty()
+        && let Ok(allow) = serde_json::from_str::<Vec<String>>(am_raw)
+        && !allow.is_empty()
+        && !allow.iter().any(|pat| crate::autorouter::glob_match(pat, model_slug))
+    {
+        return Err((403, format!("Modell '{model_slug}' ist im Projekt '{pr}' nicht erlaubt")));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

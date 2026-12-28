@@ -463,4 +463,41 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let conn = db::conn().unwrap();
     let rep = llmrouter::ext::v3::audit_chain::verify_conn(&conn);
     assert!(rep.ok, "audit chain broken under concurrency: {:?}", rep.first_error);
+
+    // v2.9.10 Live-Integrationstests:
+    // 1) Rekursiver PII-Vault für Anthropic system + content[] & De-Tokenisierung von tool_calls/reasoning_content
+    let mut abody = json!({
+        "system": [{"type": "text", "text": "Kontakt: max@example.org"}],
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "Mail an max@example.org"}]}]
+    });
+    pii_vault::tokenize_request_body(user_id, "conv-v2910", &mut abody, db::now());
+    assert!(!abody.to_string().contains("max@example.org"));
+    let mut aresp = json!({
+        "choices": [{"message": {"content": "Gesendet an <EMAIL_1>", "reasoning_content": "Prüfe <EMAIL_1>", "tool_calls": [{"function": {"arguments": "{\"to\":\"<EMAIL_1>\"}"}}]}}],
+        "content": [{"type": "text", "text": "Antwort für <EMAIL_1>"}]
+    });
+    pii_vault::detokenize_response_body(user_id, "conv-v2910", &mut aresp, db::now());
+    assert!(aresp["choices"][0]["message"]["content"].as_str().unwrap().contains("max@example.org"));
+    assert!(aresp["choices"][0]["message"]["reasoning_content"].as_str().unwrap().contains("max@example.org"));
+    assert!(aresp["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"].as_str().unwrap().contains("max@example.org"));
+    assert!(aresp["content"][0]["text"].as_str().unwrap().contains("max@example.org"));
+
+    // 2) Output-Guardrails prüfen auch reasoning_content, tool_calls und Anthropic content[]
+    let mut bad_out = json!({"choices": [{"message": {"content": "ok", "reasoning_content": "secret-leak-here"}}]});
+    assert!(output_guard::check_response_body(&mut bad_out, None, &["secret-leak-here".into()], false, false).is_err());
+
+    // 3) i18n, email-preview (escaped) & grpc Invoke (agent_not_found -> grpc-status 5)
+    assert_eq!(cl.get(app.url("/api/v1/i18n/fr")).send().await.unwrap().status().as_u16(), 200);
+    assert_eq!(cl.get(app.url("/api/v1/i18n/xx")).send().await.unwrap().status().as_u16(), 404);
+    let ep = cl.post(app.url("/api/v1/admin/email-preview")).bearer_auth(&admin_key).json(&json!({"subject": "Hi\r\nBcc:x", "body": "<script>alert(1)</script>"})).send().await.unwrap();
+    assert_eq!(ep.status().as_u16(), 200);
+    assert!(!ep.text().await.unwrap().contains("<script>"));
+    let ginv = cl.post(app.url("/a2a.v1.AgentService/Invoke")).bearer_auth(&admin_key).body(grpc_a2a::encode_frame(b"{\"agent\":\"missing\"}")).send().await.unwrap();
+    assert_eq!(ginv.headers().get("grpc-status").and_then(|v| v.to_str().ok()), Some("5"));
+
+    // 4) Projekt-Allowlist live geprüft
+    let proj_resp = cl.post(app.url("/api/v1/projects")).bearer_auth(&admin_key).json(&json!({"name": "p-v2910", "allowed_models": ["openai/*"]})).send().await.unwrap();
+    assert_eq!(proj_resp.status().as_u16(), 201);
+    assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, "p-v2910", "openai/gpt-5").is_ok());
+    assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, "p-v2910", "anthropic/claude").is_err());
 }

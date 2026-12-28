@@ -123,7 +123,43 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
     let rq = Rq::from_parts(&parts);
     let rsp = handle(&st, &rq, "openai", "chat", None, Some(oai_body), None, Some("gemini")).await;
     if stream {
-        return rsp.into_response();
+        // Echte Gemini-SSE-Übersetzung (OpenAI data: {...} -> Gemini candidates[0].content.parts[0].text)
+        return match rsp {
+            Rsp::Stream(resp) if resp.status().is_success() => {
+                use futures::StreamExt;
+                let upstream_body = resp.into_body();
+                let s = async_stream::stream! {
+                    let mut buf = String::new();
+                    let mut ds = upstream_body.into_data_stream();
+                    while let Some(Ok(chunk)) = ds.next().await {
+                        buf.push_str(&String::from_utf8_lossy(&chunk));
+                        while let Some(pos) = buf.find('\n') {
+                            let line = buf[..pos].trim_end_matches('\r').to_string();
+                            buf.drain(..=pos);
+                            if let Some(data) = line.strip_prefix("data:") {
+                                let d = data.trim();
+                                if d == "[DONE]" {
+                                    continue;
+                                }
+                                if let Ok(v) = serde_json::from_str::<Value>(d)
+                                    && let Some(txt) = v.pointer("/choices/0/delta/content").and_then(Value::as_str)
+                                {
+                                    let gem = json!({"candidates": [{"content": {"role": "model", "parts": [{"text": txt}]}}]});
+                                    yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {gem}\n\n")));
+                                }
+                            }
+                        }
+                    }
+                };
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .header("cache-control", "no-cache")
+                    .body(axum::body::Body::from_stream(s))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+            other => other.into_response(),
+        };
     }
     match rsp {
         Rsp::Json(rep) => {

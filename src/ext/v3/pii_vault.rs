@@ -42,7 +42,66 @@ fn intern(scope: &mut ScopeMap, kind: &'static str, orig: &str) -> String {
     tok
 }
 
-/// Maskiert E-Mails und IBANs reversibel im Vault für `(user_id, conv_id)`.
+    /// Tokenisiert einen Request-Body (OpenAI-Strings, Content-Arrays, Anthropic `system` & `content[]`).
+    pub fn tokenize_request_body(user_id: i64, conv_id: &str, body: &mut serde_json::Value, now: f64) {
+        if let Some(sys) = body.get_mut("system") {
+            tokenize_text_or_parts(user_id, conv_id, sys, now);
+        }
+        if let Some(msgs) = body.get_mut("messages").and_then(serde_json::Value::as_array_mut) {
+            for m in msgs.iter_mut() {
+                if let Some(c) = m.get_mut("content") {
+                    tokenize_text_or_parts(user_id, conv_id, c, now);
+                }
+            }
+        }
+    }
+
+    fn tokenize_text_or_parts(user_id: i64, conv_id: &str, v: &mut serde_json::Value, now: f64) {
+        match v {
+            serde_json::Value::String(s) => {
+                let (tok, _) = tokenize(user_id, conv_id, s, now);
+                *s = tok;
+            }
+            serde_json::Value::Array(arr) => {
+                for item in arr.iter_mut() {
+                    if let Some(t) = item.get("text").and_then(serde_json::Value::as_str).map(str::to_string) {
+                        let (tok, _) = tokenize(user_id, conv_id, &t, now);
+                        item["text"] = serde_json::json!(tok);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// De-tokenisiert einen Response-Body (OpenAI `choices[].message.{content,reasoning_content,tool_calls}`, Anthropic `content[].text`).
+    pub fn detokenize_response_body(user_id: i64, conv_id: &str, body: &mut serde_json::Value, now: f64) {
+        if let Some(choices) = body.get_mut("choices").and_then(serde_json::Value::as_array_mut) {
+            for ch in choices.iter_mut() {
+                if let Some(msg) = ch.get_mut("message") {
+                    for f in ["content", "reasoning_content"] {
+                        if let Some(s) = msg.get(f).and_then(serde_json::Value::as_str).map(str::to_string) {
+                            msg[f] = serde_json::json!(detokenize(user_id, conv_id, &s, now));
+                        }
+                    }
+                    if let Some(tcs) = msg.get_mut("tool_calls").and_then(serde_json::Value::as_array_mut) {
+                        for tc in tcs.iter_mut() {
+                            if let Some(args) = tc.pointer("/function/arguments").and_then(serde_json::Value::as_str).map(str::to_string) {
+                                tc["function"]["arguments"] = serde_json::json!(detokenize(user_id, conv_id, &args, now));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(parts) = body.get_mut("content").and_then(serde_json::Value::as_array_mut) {
+            for p in parts.iter_mut() {
+                if let Some(t) = p.get("text").and_then(serde_json::Value::as_str).map(str::to_string) {
+                    p["text"] = serde_json::json!(detokenize(user_id, conv_id, &t, now));
+                }
+            }
+        }
+    }
 pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, usize) {
     let mut map = VAULT.lock();
     map.retain(|_, v| now - v.updated_at <= VAULT_TTL_S);

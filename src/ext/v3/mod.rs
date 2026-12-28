@@ -317,6 +317,10 @@ pub fn router() -> Router<AppState> {
         .route("/a2a.v1.AgentService/{method}", post(grpc_a2a::handle_grpc))
         .route("/api/v1/sandbox/wasm", post(wasm_sandbox::run_wasm_handler))
         .route("/api/v1/admin/export/usage", get(retention::export_usage_jsonl))
+        .route("/api/v1/admin/export/cloud", post(cloud_export_handler))
+        .route("/api/v1/admin/key-rotate", post(key_rotate_handler))
+        .route("/api/v1/admin/email-preview", post(email_preview_handler))
+        .route("/api/v1/i18n/{lang}", get(i18n_handler))
         .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
         .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
         .route("/api/v1/cli/manifest", get(cli_skill::manifest_handler))
@@ -330,16 +334,164 @@ pub fn router() -> Router<AppState> {
         .route("/auth/saml/acs", post(ext_auth_guards::saml_unavailable))
 }
 
-/// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker & Ephemeral-Sub-Key-Kosten).
+/// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker, Ephemeral-Sub-Key-Kosten & Tag-Budgets).
 pub fn on_usage(kw: &serde_json::Value) {
     let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
     if !cost.is_finite() || cost <= 0.0 {
         return;
     }
+    let now = crate::db::now();
     if let Some(kid) = kw.get("key_id").and_then(serde_json::Value::as_i64) {
-        loop_breaker::record_spend(kid, cost, crate::db::now());
+        loop_breaker::record_spend(kid, cost, now);
     }
     if let Some(kh) = kw.get("key_hash").and_then(serde_json::Value::as_str) {
         ephemeral::record_cost(kh, cost);
     }
+    if let Some(tags) = kw.get("tags").and_then(serde_json::Value::as_array) {
+        let tags_vec: Vec<String> = tags.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect();
+        if !tags_vec.is_empty() {
+            finops::record_tag_spend(&tags_vec, cost, now);
+        }
+    }
+}
+
+/// Background-Start für v3: täglicher `retention::prune_old`-Scheduler + optionaler `pg_cluster`-Heartbeat.
+pub async fn startup(_state: crate::state::AppState) {
+    tokio::spawn(async move {
+        let mut iv = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            iv.tick().await;
+            let _ = retention::prune_old(crate::db::now());
+        }
+    });
+    if let Ok(pg_url) = std::env::var("LR_PG_URL")
+        && !pg_url.trim().is_empty()
+    {
+        tokio::spawn(async move {
+            let Ok(client) = pg_cluster::connect(&pg_url).await else { return };
+            let _ = pg_cluster::ensure_schema(&client).await;
+            let node_id = std::env::var("HOSTNAME").unwrap_or_else(|_| "node-1".into());
+            let mut iv = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                iv.tick().await;
+                let _ = pg_cluster::heartbeat(&client, &node_id, crate::db::now()).await;
+            }
+        });
+    }
+}
+
+/// POST /api/v1/admin/export/cloud — exportiert Usage-JSONL nach S3/R2/MinIO, Azure Blob oder GCS.
+async fn cloud_export_handler(req: axum::extract::Request) -> axum::response::Response {
+    use axum::Json;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use serde_json::{Value, json};
+    let (parts, body) = req.into_parts();
+    let rq = crate::proxy::util::Rq::from_parts(&parts);
+    let (_k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    if crate::db::RowExt::str(&user, "role") != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    }
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response();
+    };
+    let payload = v.get("payload").and_then(Value::as_str).unwrap_or("").as_bytes();
+    let target = v.get("target").and_then(Value::as_str).unwrap_or("");
+    let res = match target {
+        "s3" => {
+            cloud_export::upload_s3(
+                v.get("url").and_then(Value::as_str).unwrap_or(""),
+                v.get("region").and_then(Value::as_str).unwrap_or("eu-central-1"),
+                v.get("access_key").and_then(Value::as_str).unwrap_or(""),
+                v.get("secret_key").and_then(Value::as_str).unwrap_or(""),
+                payload,
+            ).await
+        }
+        "azure" => cloud_export::upload_azure_blob(v.get("sas_url").and_then(Value::as_str).unwrap_or(""), payload).await,
+        "gcs" => {
+            cloud_export::upload_gcs(
+                v.get("bucket").and_then(Value::as_str).unwrap_or(""),
+                v.get("object").and_then(Value::as_str).unwrap_or("usage.jsonl"),
+                v.get("bearer_token").and_then(Value::as_str).unwrap_or(""),
+                payload,
+            ).await
+        }
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "target muss s3, azure oder gcs sein"}}))).into_response(),
+    };
+    match res {
+        Ok(code) => (StatusCode::OK, Json(json!({"ok": true, "status": code}))).into_response(),
+        Err(m) => (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "error": {"message": m}}))).into_response(),
+    }
+}
+
+/// POST /api/v1/admin/key-rotate — rotiert einen API-Key atomar mit Grace-Period.
+async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Response {
+    use axum::Json;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use serde_json::{Value, json};
+    let (parts, body) = req.into_parts();
+    let rq = crate::proxy::util::Rq::from_parts(&parts);
+    let (_k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 16 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response();
+    };
+    let key_id = v.get("key_id").and_then(Value::as_i64).unwrap_or(0);
+    let grace = v.get("grace_seconds").and_then(Value::as_f64).unwrap_or(3600.0);
+    match key_rotation::rotate_key(key_id, crate::db::RowExt::i64(&user, "id"), grace) {
+        Ok(r) => (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"new_key_id": r.new_key_id, "new_key": r.new_key_raw, "grace_until": r.grace_until}))).into_response(),
+        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": m}}))).into_response(),
+    }
+}
+
+/// POST /api/v1/admin/email-preview — rendert gebrandete, HTML-escaped E-Mail-Vorschau.
+async fn email_preview_handler(req: axum::extract::Request) -> axum::response::Response {
+    use axum::Json;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use serde_json::{Value, json};
+    let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    if crate::ui::need_user(&info, true, None).is_err() {
+        let rq = crate::proxy::util::Rq::from_parts(&parts);
+        let Ok((_k, u)) = crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) else {
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+        };
+        if crate::db::RowExt::str(&u, "role") != "admin" {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+        }
+    }
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
+    };
+    let v: Value = serde_json::from_slice(&raw).unwrap_or(json!({}));
+    let subj = email_brand::sanitize_header(v.get("subject").and_then(Value::as_str).unwrap_or("Test"));
+    let body_t = v.get("body").and_then(Value::as_str).unwrap_or("");
+    let color = v.get("color").and_then(Value::as_str).unwrap_or("#2563eb");
+    let html = email_brand::render_html(&subj, body_t, color);
+    (StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html).into_response()
+}
+
+/// GET /api/v1/i18n/{lang} — liefert verfügbare UI-Sprachpakete (FR/ES/ZH/JA).
+async fn i18n_handler(axum::extract::Path(lang): axum::extract::Path<String>) -> axum::response::Response {
+    use axum::Json;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use serde_json::json;
+    if !i18n_ext::is_supported(&lang) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Sprache nicht unterstützt"}}))).into_response();
+    }
+    (StatusCode::OK, Json(json!({"lang": lang, "labels": i18n_ext::labels(&lang)}))).into_response()
 }

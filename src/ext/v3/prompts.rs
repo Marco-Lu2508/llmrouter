@@ -143,6 +143,10 @@ pub async fn upsert_handler(req: Request) -> Response {
             Some((id, owner)) if owner == uid || user.str("role") == "admin" => id,
             Some(_) => return Err((StatusCode::FORBIDDEN, "Prompt gehört einem anderen Nutzer")),
             None => {
+                let cnt: i64 = tx.query_row("SELECT COUNT(*) FROM prompts WHERE user_id=?", [uid], |r| r.get(0)).unwrap_or(0);
+                if cnt >= 100 && user.str("role") != "admin" {
+                    return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 100 Prompts pro Nutzer"));
+                }
                 tx.execute(
                     "INSERT INTO prompts(slug, name, user_id, is_public, created_at) VALUES(?,?,?,?,?)",
                     rusqlite::params![slug, name, uid, is_public, now],

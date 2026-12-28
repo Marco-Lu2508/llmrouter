@@ -171,10 +171,10 @@ pub async fn verify_handler(req: Request) -> Response {
     let expected_origin = crate::ui::public_base(&info);
     match verify_assertion(rp_id, &expected_origin, challenge, cred.i64("alg"), &pk, cred.i64("sign_count") as u32, &cd, &ad, &sig) {
         Ok(new_count) => {
-            if db::q1("SELECT 1 FROM users WHERE id=? AND active=1", &[&cred.i64("user_id")]).is_none() {
+            let Some(user) = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&cred.i64("user_id")]) else {
                 crate::ui::hit(&bucket);
                 return (StatusCode::UNAUTHORIZED, Json(json!({"error": "user inactive"}))).into_response();
-            }
+            };
             let updated = db::ex_count(
                 "UPDATE user_passkeys SET sign_count=? WHERE credential_id=? AND (sign_count=0 OR sign_count<?)",
                 &[&(new_count as i64), &cred_id, &(new_count as i64)],
@@ -183,7 +183,8 @@ pub async fn verify_handler(req: Request) -> Response {
                 crate::ui::hit(&bucket);
                 return (StatusCode::UNAUTHORIZED, Json(json!({"error": "sign_count race detected"}))).into_response();
             }
-            (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response()
+            let resp = (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response();
+            crate::pages::set_session(resp, &user)
         }
         Err(msg) => {
             crate::ui::hit(&bucket);

@@ -57,18 +57,9 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
         .map(|r| json!({"slug": r.str("slug"), "name": r.str("nm")}))
         .collect();
 
-    let mcp: Vec<Value> = db::q("SELECT name, label, allow_all, allowed_users FROM mcp_servers WHERE enabled=1 ORDER BY name", &[])
+    let mcp: Vec<Value> = db::q("SELECT name, label, enabled, allow_all, allowed_user_ids FROM mcp_servers WHERE enabled=1 ORDER BY name", &[])
         .into_iter()
-        .filter(|r| {
-            if !(hit(r.str("name")) || hit(r.opt_str("label").unwrap_or(""))) {
-                return false;
-            }
-            if is_admin || r.bool("allow_all") {
-                return true;
-            }
-            let allow: Vec<i64> = serde_json::from_str(r.opt_str("allowed_users").unwrap_or("[]")).unwrap_or_default();
-            allow.contains(&uid)
-        })
+        .filter(|r| (hit(r.str("name")) || hit(r.opt_str("label").unwrap_or(""))) && crate::ext::gw_mcp::may_use(r, &user))
         .map(|r| json!({"name": r.str("name"), "label": r.opt_str("label").unwrap_or(r.str("name"))}))
         .collect();
 

@@ -57,6 +57,55 @@ pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &[String]
     OutAction::Allow(text.to_string())
 }
 
+/// Prüft alle Textfelder einer OpenAI- oder Anthropic-Antwort (`choices[].message.{content,reasoning_content,tool_calls}`, `content[].text`).
+pub fn check_response_body(
+    body: &mut serde_json::Value,
+    canary_tok: Option<&str>,
+    blocked_terms: &[String],
+    mask_pii: bool,
+    pii_block: bool,
+) -> Result<(), String> {
+    let apply = |s: &str| -> Result<Option<String>, String> {
+        match check_text(s, canary_tok, blocked_terms, mask_pii, pii_block) {
+            OutAction::Block(r) => Err(r),
+            OutAction::Mask(m) => Ok(Some(m)),
+            OutAction::Allow(_) => Ok(None),
+        }
+    };
+    if let Some(choices) = body.get_mut("choices").and_then(serde_json::Value::as_array_mut) {
+        for ch in choices.iter_mut() {
+            if let Some(msg) = ch.get_mut("message") {
+                for f in ["content", "reasoning_content"] {
+                    if let Some(s) = msg.get(f).and_then(serde_json::Value::as_str).map(str::to_string)
+                        && let Some(m) = apply(&s)?
+                    {
+                        msg[f] = serde_json::json!(m);
+                    }
+                }
+                if let Some(tcs) = msg.get_mut("tool_calls").and_then(serde_json::Value::as_array_mut) {
+                    for tc in tcs.iter_mut() {
+                        if let Some(args) = tc.pointer("/function/arguments").and_then(serde_json::Value::as_str).map(str::to_string)
+                            && let Some(m) = apply(&args)?
+                        {
+                            tc["function"]["arguments"] = serde_json::json!(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(parts) = body.get_mut("content").and_then(serde_json::Value::as_array_mut) {
+        for p in parts.iter_mut() {
+            if let Some(t) = p.get("text").and_then(serde_json::Value::as_str).map(str::to_string)
+                && let Some(m) = apply(&t)?
+            {
+                p["text"] = serde_json::json!(m);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Sliding-Window-Puffer für Streaming-Outputs, damit Secrets/Canarys über Chunk-Grenzen
 /// hinweg sicher erkannt werden.
 pub struct StreamWindow {

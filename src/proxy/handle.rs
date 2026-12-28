@@ -386,11 +386,68 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         let call = Call { state, rq, in_fmt, endpoint, key, user, api_label };
         let ticket = pr.ticket;
-        // v3: Tag-/Pro-Modell-Budgets prüfen (Fail-Closed vor Upstream-Call).
+        // v3: Projekt-Allowlist (`x-lr-project`), Tag-/Pro-Modell-Budgets (inkl. active_boost),
+        //     CEL-Routing-Blockregeln, Channel-Health & SLA-Filterung (`X-LR-Max-Cost`, `X-LR-Max-TTFT-Ms`).
+        let proj_ref = rq.header("x-lr-project");
+        if !proj_ref.is_empty()
+            && let Err((st_c, msg)) = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin", proj_ref, pr.model.str("slug"))
+        {
+            core::release(ticket);
+            return err(in_fmt, st_c, &msg, Some("project_policy"));
+        }
         let req_tags = crate::ext::v3::finops::extract_tags(&rq.headers, &pr.body);
-        if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, 0.0, now()) {
+        let boost = crate::ext::v3::finops::active_boost(&format!("user:{}", user.i64("id")), now());
+        if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, boost, now()) {
             core::release(ticket);
             return err(in_fmt, st_c, &msg, Some("budget_exceeded"));
+        }
+        let cel_rules = crate::db::q("SELECT expr, action FROM cel_rules WHERE enabled=1", &[]);
+        if !cel_rules.is_empty() {
+            let mut ctx = std::collections::HashMap::new();
+            ctx.insert("model".into(), crate::ext::v3::cel::Val::Str(pr.model.str("slug").to_string()));
+            ctx.insert("user_id".into(), crate::ext::v3::cel::Val::Num(user.i64("id") as f64));
+            ctx.insert("geo".into(), crate::ext::v3::cel::Val::Str(rq.header("x-lr-geo").to_string()));
+            ctx.insert("prompt_chars".into(), crate::ext::v3::cel::Val::Num(pr.body.to_string().len() as f64));
+            for cr in cel_rules {
+                use crate::db::RowExt;
+                if cr.str("action") == "block" && matches!(crate::ext::v3::cel::eval_bool(cr.str("expr"), &ctx), Ok(true)) {
+                    core::release(ticket);
+                    return err(in_fmt, 403, "Request durch CEL-Regel blockiert", Some("policy_block"));
+                }
+            }
+        }
+        // Channel-Health: automatisch deaktivierte Routen ausfiltern (nur wenn Alternativen bleiben).
+        let now_h = now();
+        let healthy_routes: Vec<_> = pr.routes.iter().filter(|r| !crate::ext::v3::channel_health::is_auto_disabled(r.route_id, now_h)).cloned().collect();
+        if !healthy_routes.is_empty() {
+            pr.routes = healthy_routes;
+        }
+        // SLA-Filterung (`X-LR-Max-Cost` / `X-LR-Max-TTFT-Ms`) live anwenden!
+        if let Ok(sla_req) = crate::ext::v3::sla::parse(&rq.headers)
+            && (sla_req.max_cost.is_some() || sla_req.max_ttft_ms.is_some())
+        {
+            let est_routes: Vec<crate::db::Row> = pr.routes.iter().map(|r| {
+                let mut m = crate::db::Row::new();
+                m.insert("route_id".into(), json!(r.route_id));
+                m.insert("price_in".into(), json!(r.price_in));
+                m.insert("price_out".into(), json!(r.price_out));
+                m
+            }).collect();
+            match crate::ext::v3::sla::filter_routes(
+                est_routes,
+                &sla_req,
+                |r| (r.f64("price_in") + r.f64("price_out")) / 1_000_000.0 * 1000.0,
+                |r| crate::ext::v3::channel_tools::route_ttft_ms(r.i64("route_id")),
+            ) {
+                Ok(kept) => {
+                    let ids: std::collections::HashSet<i64> = kept.iter().map(|r| r.i64("route_id")).collect();
+                    pr.routes.retain(|r| ids.contains(&r.route_id));
+                }
+                Err((st_c, msg)) => {
+                    core::release(ticket);
+                    return err(in_fmt, st_c, &msg, Some("sla_exceeded"));
+                }
+            }
         }
         // v3: Canary-Prompt-Injection-Schutz (optional, wenn aktiviert).
         let canary_tok = if crate::db::get_setting("canary_firewall_on") == "1" && endpoint == "chat" {
@@ -400,18 +457,13 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         } else {
             None
         };
-        // v3: Reversibler PII-Vault (optional, wenn aktiviert und Conversation-ID gesetzt).
+        // v3: Reversibler PII-Vault (OpenAI-Strings, Content-Arrays, Anthropic system/content[]) + Cache-Schutz!
         let vault_conv = if crate::db::get_setting("pii_vault_on") == "1" && endpoint == "chat" {
             let cid = rq.header("x-lr-conv-id");
             if !cid.is_empty() {
-                if let Some(msgs) = pr.body.get_mut("messages").and_then(Value::as_array_mut) {
-                    for m in msgs.iter_mut() {
-                        if let Some(txt) = m.get("content").and_then(Value::as_str).map(str::to_string) {
-                            let (tok_txt, _) = crate::ext::v3::pii_vault::tokenize(user.i64("id"), cid, &txt, now());
-                            m["content"] = json!(tok_txt);
-                        }
-                    }
-                }
+                crate::ext::v3::pii_vault::tokenize_request_body(user.i64("id"), cid, &mut pr.body, now());
+                // Niemals de-tokenisierte Klartext-Antworten im Response-Cache ablegen!
+                pr.cctx = None;
                 Some(cid.to_string())
             } else {
                 None
@@ -424,51 +476,71 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
         let mut slot = core::limits::SlotGuard::new(ticket);
         let mut resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
-        // v3: Loop-Breaker Ergebnis-Tracking + Output-Guardrails + PII-De-Tokenisierung + Signed Residency Receipt.
+        // v3: Loop-Breaker Ergebnis-Tracking + Output-Guardrails (JSON + Streaming!) + PII-De-Tokenisierung + Signed Residency Receipt.
         crate::ext::v3::loop_breaker::record_outcome(key.i64("id"), resp.status(), now());
-        if let Rsp::Json(ref mut r) = resp
-            && r.status < 400
-        {
-            if let Some(content) = r.body.pointer("/choices/0/message/content").and_then(Value::as_str).map(str::to_string) {
-                if crate::ext::v3::output_guard::enabled() || canary_tok.is_some() {
-                    match crate::ext::v3::output_guard::check_text(
-                        &content,
+        match resp {
+            Rsp::Json(ref mut r) if r.status < 400 => {
+                if (crate::ext::v3::output_guard::enabled() || canary_tok.is_some())
+                    && let Err(reason) = crate::ext::v3::output_guard::check_response_body(
+                        &mut r.body,
                         canary_tok.as_deref(),
                         &[],
                         crate::ext::v3::output_guard::enabled(),
                         crate::ext::v3::output_guard::block_pii(),
-                    ) {
-                        crate::ext::v3::output_guard::OutAction::Block(reason) => {
-                            if matches!(resp, Rsp::Stream(_)) {
-                                slot.disarm();
-                            }
-                            drop(slot);
-                            crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked: {reason}"));
-                            return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
-                        }
-                        crate::ext::v3::output_guard::OutAction::Mask(masked) => {
-                            r.body["choices"][0]["message"]["content"] = json!(masked);
-                        }
-                        crate::ext::v3::output_guard::OutAction::Allow(_) => {}
-                    }
+                    )
+                {
+                    drop(slot);
+                    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked: {reason}"));
+                    return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
                 }
                 if let Some(cid) = &vault_conv {
-                    let cur = r.body["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
-                    let restored = crate::ext::v3::pii_vault::detokenize(user.i64("id"), cid, &cur, now());
-                    r.body["choices"][0]["message"]["content"] = json!(restored);
+                    crate::ext::v3::pii_vault::detokenize_response_body(user.i64("id"), cid, &mut r.body, now());
+                }
+                // Ed25519 Signed Residency Receipt bei X-LR-Receipt: 1 (mit echten Kosten & provider_region aus generations!)
+                if rq.header("x-lr-receipt") == "1" {
+                    let gid = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-generation-id")).map(|(_, v)| v.clone()).unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
+                    let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
+                    let (real_cost, real_reg) = crate::db::q1("SELECT cost, provider_region FROM generations WHERE id=?", &[&gid])
+                        .map(|g| {
+                            use crate::db::RowExt;
+                            (g.f64("cost"), g.opt_str("provider_region").unwrap_or("").to_string())
+                        })
+                        .unwrap_or_else(|| (0.0, sgeo.clone()));
+                    let pt = r.body.pointer("/usage/prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
+                    let ct = r.body.pointer("/usage/completion_tokens").and_then(Value::as_i64).unwrap_or(0);
+                    let zdr = core::endpoints::current().is_some_and(|e| e.zdr);
+                    if let Some(jws) = crate::ext::v3::receipts::issue_and_store(&gid, user.i64("id"), pr.model.str("slug"), &sgeo, &real_reg, zdr, pt, ct, real_cost) {
+                        r.headers.push(("x-lr-receipt".into(), jws));
+                    }
                 }
             }
-            // Ed25519 Signed Residency Receipt bei X-LR-Receipt: 1
-            if rq.header("x-lr-receipt") == "1" {
-                let gid = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-generation-id")).map(|(_, v)| v.clone()).unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
-                let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
-                let pt = r.body.pointer("/usage/prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let ct = r.body.pointer("/usage/completion_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let zdr = core::endpoints::current().is_some_and(|e| e.zdr);
-                if let Some(jws) = crate::ext::v3::receipts::issue_and_store(&gid, user.i64("id"), pr.model.str("slug"), &sgeo, &sgeo, zdr, pt, ct, 0.0) {
-                    r.headers.push(("x-lr-receipt".into(), jws));
-                }
+            Rsp::Stream(sresp) if sresp.status().is_success() && (crate::ext::v3::output_guard::enabled() || canary_tok.is_some()) => {
+                use futures::StreamExt;
+                let (sparts, sbody) = sresp.into_parts();
+                let mut win = crate::ext::v3::output_guard::StreamWindow::new(512, canary_tok.clone(), Vec::new());
+                let wrapped = async_stream::stream! {
+                    let mut ds = sbody.into_data_stream();
+                    while let Some(item) = ds.next().await {
+                        match item {
+                            Ok(bytes) => {
+                                let txt = String::from_utf8_lossy(&bytes);
+                                if let Err(reason) = win.push(&txt) {
+                                    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
+                                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"));
+                                    break;
+                                }
+                                yield Ok(bytes);
+                            }
+                            Err(e) => {
+                                yield Err(std::io::Error::other(e.to_string()));
+                                break;
+                            }
+                        }
+                    }
+                };
+                resp = Rsp::Stream(axum::response::Response::from_parts(sparts, axum::body::Body::from_stream(wrapped)));
             }
+            _ => {}
         }
         // Streams geben ihre Reservierung im Stream-Wächter frei (läuft nach diesem return weiter)
         if matches!(resp, Rsp::Stream(_)) {
