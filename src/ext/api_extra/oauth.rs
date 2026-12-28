@@ -343,9 +343,12 @@ async fn oauth_exchange(req: Request) -> Response {
     if n != 1 {
         return bad("Code wurde schon eingelöst");
     }
-    let k = db::q1("SELECT active FROM api_keys WHERE id=?", &[&kid]);
-    if !k.is_some_and(|k| k.bool("active")) {
-        return bad("Der Key zu diesem Code wurde inzwischen gelöscht oder deaktiviert");
+    let k = db::q1(
+        "SELECT k.active, u.active uactive FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.id=?",
+        &[&kid],
+    );
+    if !k.is_some_and(|k| k.bool("active") && k.bool("uactive")) {
+        return bad("Der Key oder Nutzer zu diesem Code wurde inzwischen gelöscht oder deaktiviert");
     }
     let body = serde_json::json!({"key": raw, "user_id": row.i64("user_id").to_string()});
     let mut resp = axum::Json(body).into_response();

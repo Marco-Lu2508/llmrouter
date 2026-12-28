@@ -1137,3 +1137,25 @@ a.ep-name:hover{color:var(--acc)}
 .ep-stat.warn b{color:var(--warn)}
 .ep-warn{display:flex;align-items:flex-start;gap:8px;margin:10px 0 0;padding:8px 11px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:13px;line-height:1.45}
 .ep-warn .i{flex:0 0 auto;width:16px;height:16px;margin-top:1px}
+
+/* ===== Globale Spacing- & Responsive-Härtung (v2.9.19) ===== */
+.stack > .chk { display: flex; }
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sb-scroll { padding: 10px 10px 24px; }
+.sb-sec { margin-bottom: 10px; }
+.app-sb a { height: 32px; font-size: 13px; }
+@media (max-width: 640px) {
+  .fields[style*="grid-template-columns"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  select[style*="width:"],
+  input[style*="width:"] {
+    max-width: 100%;
+  }
+}
+.oax-k { text-transform: none; letter-spacing: 0; }

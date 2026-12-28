@@ -4,6 +4,9 @@ llm.example.org {
 	request_body {
 		max_size 100MB
 	}
+	# Interne Cluster-Sync-Routen nie ins Internet durchreichen!
+	@internal path /internal/*
+	respond @internal 403
 	reverse_proxy 127.0.0.1:8000 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-Host {host}

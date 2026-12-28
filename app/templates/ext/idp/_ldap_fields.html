@@ -76,7 +76,7 @@
     <b>{{ tr('Abgleich', 'Sync') }}</b>
     {% if ldap_status %}
       <div class="small" style="margin-top:6px">{{ tr('Letzter Abgleich:', 'Last sync:') }} {{ ldap_status.ts_text }} · {{ ldap_status.n }} {{ tr('geprüft,', 'checked,') }} {{ ldap_status.deact }} {{ tr('gesperrt', 'blocked') }}
-      {% if ldap_status.err %} · <span style="color:#b3261e">{{ ldap_status.err }}</span>{% endif %}</div>
+      {% if ldap_status.err %} · <span style="color:var(--bad)">{{ ldap_status.err }}</span>{% endif %}</div>
     {% else %}
       <div class="small mut" style="margin-top:6px">{{ tr('Noch kein Abgleich gelaufen.', 'No sync has run yet.') }}</div>
     {% endif %}

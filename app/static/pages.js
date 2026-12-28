@@ -199,9 +199,13 @@
       });
     };
     $$("[data-chart-mode]").forEach((b) => b.addEventListener("click", () => { $$("[data-chart-mode]").forEach((x) => x.classList.toggle("on", x === b)); drawStack(b.dataset.chartMode); }));
+    let resizeT = null;
     addEventListener("resize", () => {
-      const b = $("[data-chart-mode].on"); drawStack(b ? b.dataset.chartMode : "bar");
-      const t = $("[data-trend-mode].on"); drawTrend(t ? t.dataset.trendMode : "trend");
+      clearTimeout(resizeT);
+      resizeT = setTimeout(() => {
+        const b = $("[data-chart-mode].on"); drawStack(b ? b.dataset.chartMode : "bar");
+        const t = $("[data-trend-mode].on"); drawTrend(t ? t.dataset.trendMode : "trend");
+      }, 100);
     });
 
     const drawTrend = (mode) => {
@@ -374,7 +378,7 @@
       tickTimer = null;
       const mySeq = ++tickSeq;
       try {
-        const res = await fetch(`/api/live/model/${encodeURI(md.slug)}?pct=${encodeURIComponent(md.pct)}&days=${days}`);
+        const res = await fetch(`/api/live/model/${String(md.slug).split("/").map(encodeURIComponent).join("/")}?pct=${encodeURIComponent(md.pct)}&days=${days}`);
         if (mySeq !== tickSeq) return;
         if (!res.ok) { schedTick(6000); return; }
         const d = await res.json();
@@ -508,7 +512,7 @@
   const root = D.querySelector("[data-live-me]");
   if (!root || !window.fetch) return;
   const strip = D.getElementById("live-me");
-  const esc = window.lrEsc || ((x) => String(x ?? ""));
+  const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const F = window.lrFmt || { int: String, tps: String, ms: String };
   let rev = root.dataset.rev, pending = false, timer = null, busy = false;
 
@@ -586,7 +590,7 @@
   const D = document;
   const box = D.getElementById("board-live");
   if (!box || !window.fetch) return;
-  const esc = window.lrEsc || ((x) => String(x ?? ""));
+  const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   let lab = {}; try { lab = Object.fromEntries(JSON.parse((D.getElementById("home-plabels") || {}).textContent || "[]")); } catch (e) { /* egal */ }
   const name = (slug) => { const r = D.querySelector(`.board-t tr[data-slug="${CSS.escape(slug || "")}"] .bd-m b`); return r ? r.textContent : String(slug || "").split("/").pop(); };
   const ago = (s) => {

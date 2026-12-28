@@ -108,6 +108,9 @@ async fn passthrough(
         return err(401, "Ungültiger API-Key");
     };
     let uid = user.i64("id");
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err(403, "Ephemeral Keys dürfen /passthrough nicht nutzen");
+    }
     if user.str("role") != "admin" {
         return err(403, "Pass-through ist nur für Admins (Nutzung wäre nicht abrechenbar)");
     }
@@ -122,6 +125,11 @@ async fn passthrough(
     else {
         return err(404, &format!("Provider '{provider}' unbekannt oder deaktiviert"));
     };
+    if let Some(ep) = core::endpoints::current()
+        && !ep.provider_ok(p.i64("id"), p.i64("zdr"))
+    {
+        return err(403, "Provider durch Custom-Endpoint-Regeln (ZDR/Geo/Allowlist) gesperrt");
+    }
     if let Some(via) = p.opt_i64("via_id").filter(|v| *v != 0) {
         let Some(par) = db::q1("SELECT * FROM providers WHERE id=?", &[&via]).filter(|x| x.bool("enabled")) else {
             return err(404, "Eltern-Zugang deaktiviert");

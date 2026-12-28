@@ -230,6 +230,7 @@
   $('mform').addEventListener('submit', submit);
   document.querySelectorAll('.tabs [data-kind]').forEach((a) => a.addEventListener('click', (ev) => {
     ev.preventDefault();
+    if (typeof jobRunning !== 'undefined' && jobRunning) return;
     kind = a.dataset.kind;
     document.querySelectorAll('.tabs [data-kind]').forEach((x) => x.classList.toggle('on', x === a));
     history.replaceState(null, '', '/playground?kind=' + kind);

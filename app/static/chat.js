@@ -24,12 +24,8 @@ const KEY = 'lr-chat:' + (CD.uid || 0), KEY_CUR = KEY + ':cur';
 function readStore() {
   let raw = null;
   try {
+    // Keine Legacy-Übernahme von 'lr-rooms' ohne Nutzerbindung (verhindert Cross-User-Leak im geteilten Browser).
     raw = localStorage.getItem(KEY);
-    if (raw == null && localStorage.getItem('lr-rooms') != null) { // Altbestand (ein Schlüssel für alle) einmalig übernehmen
-      raw = localStorage.getItem('lr-rooms');
-      localStorage.setItem(KEY, raw); localStorage.removeItem('lr-rooms');
-      const lc = localStorage.getItem('lr-room'); if (lc) localStorage.setItem(KEY_CUR, lc); localStorage.removeItem('lr-room');
-    }
   } catch { /* Speicher gesperrt */ }
   let arr; try { arr = JSON.parse(raw || '[]'); } catch { arr = []; }
   return (Array.isArray(arr) ? arr : []).map(sanitizeRoom).filter(Boolean);
@@ -152,6 +148,7 @@ function emph(s) {
     .replace(/&lt;br\s*\/?&gt;/gi, '<br>');
 }
 function inline(s) {
+  s = String(s ?? '').replace(/[\u0000\u0001]/g, '');
   const slots = [], put = (h) => '\u0000' + (slots.push(h) - 1) + '\u0001';
   s = s.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, b, c) => put(`<code>${c.replace(/^ (.+) $/, '$1')}</code>`));
   const url = '(https?:\\/\\/(?:(?!&(?:quot|#39|lt|gt);)[^\\s<()]|\\([^\\s<()]*\\))+)';

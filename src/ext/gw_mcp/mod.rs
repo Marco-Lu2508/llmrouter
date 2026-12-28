@@ -297,7 +297,11 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         {
             return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
         }
-        if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw) {
+        let mut j = match serde_json::from_slice::<serde_json::Value>(&raw) {
+            Ok(v) => v,
+            Err(_) => return rpc_err(400, "Ungültiges JSON im MCP-POST-Body"),
+        };
+        {
             let host = crate::proxy::prepare::request_host_of(&parts.headers);
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
             let mut changed = false;

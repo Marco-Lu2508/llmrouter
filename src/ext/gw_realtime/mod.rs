@@ -86,7 +86,7 @@ pub fn find_model(name: &str, user: &Row) -> Option<Row> {
     let like = format!("%/{esc}");
     let mut rows = db::q(
         "SELECT rm.*, p.name pname, p.base_url, p.api_key_enc, p.enabled penabled, p.type ptype, p.owner_user_id powner, \
-         p.geo pgeo, p.region pregion, p.geo_also pgeo_also \
+         p.geo pgeo, p.region pregion, p.geo_also pgeo_also, p.zdr pzdr \
          FROM realtime_models rm JOIN providers p ON p.id=rm.provider_id WHERE rm.enabled=1 \
          AND (rm.slug=? OR rm.upstream_model=? OR rm.slug LIKE ? ESCAPE '\\')",
         &[&name, &name, &like],
@@ -111,7 +111,7 @@ pub fn find_models(name: &str, user: &Row) -> Vec<Row> {
     let like = format!("%/{esc}");
     let mut rows = db::q(
         "SELECT rm.*, p.name pname, p.base_url, p.api_key_enc, p.enabled penabled, p.type ptype, p.owner_user_id powner, \
-         p.geo pgeo, p.region pregion, p.geo_also pgeo_also \
+         p.geo pgeo, p.region pregion, p.geo_also pgeo_also, p.zdr pzdr \
          FROM realtime_models rm JOIN providers p ON p.id=rm.provider_id WHERE rm.enabled=1 \
          AND (rm.slug=? OR rm.upstream_model=? OR rm.slug LIKE ? ESCAPE '\\')",
         &[&name, &name, &like],
@@ -316,8 +316,25 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
     Ok(Checked { key, user, rt, prices, variant, conn_guard })
 }
 
-/// Limits mit frischen Zeilen aus der DB erneut prüfen (zentrale Key-Prüfung).
+/// Limits mit frischen Zeilen aus der DB erneut prüfen (inkl. Ephemeral-Sub-Key-Ablauf/Widerruf/Budget!).
 pub(crate) fn limits_ok(key: &Row, user: &Row) -> (bool, String) {
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        let kh = key.str("key_hash");
+        let Some(ek) = db::q1("SELECT active, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]) else {
+            return (false, "Ephemeral Key nicht gefunden".into());
+        };
+        if !ek.bool("active") {
+            return (false, "Ephemeral Key wurde widerrufen".into());
+        }
+        if ek.f64("expires_at") <= db::now() {
+            return (false, "Ephemeral Key ist abgelaufen".into());
+        }
+        if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
+            && ek.f64("used_cost") >= mc
+        {
+            return (false, "Ephemeral-Key-Kostenlimit erreicht".into());
+        }
+    }
     match core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, None, false) {
         Ok(_) => (true, String::new()),
         Err(d) => (false, d.why),
@@ -342,9 +359,19 @@ async fn upgrade(ws: WebSocketUpgrade, req: ReqInfo, path_translate: bool) -> Re
     let res = check(&req, &subs, path_translate);
     // R5-3: Client-Frames hart auf die Upstream-Grenze (32 MB) deckeln statt axum-Defaults
     ws.max_message_size(32 << 20).max_frame_size(32 << 20).protocols(["realtime"]).on_upgrade({
-        // Endpoint-Regeln & Client-IP auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+        // Endpoint-Regeln, Client-IP & v3::ReqCtx (inkl. ephemeral_key_hash!) auch in der Sitzung!
         let ep = crate::core::endpoints::current();
         let cip = crate::ui::client_ip(&req);
-        move |sock| crate::core::endpoints::scope(ep, crate::ext::security_ext::CLIENT_IP.scope(cip, session::run(sock, res, beta)))
+        let eph_kh = res.as_ref().ok().filter(|c| crate::ext::v3::ephemeral::is_ephemeral_key_row(&c.key)).map(|c| c.key.str("key_hash").to_string());
+        move |sock| {
+            crate::core::endpoints::scope(ep, crate::ext::security_ext::CLIENT_IP.scope(cip, async move {
+                if let Some(kh) = eph_kh
+                    && let Some(arc) = crate::ext::v3::current_ctx_arc()
+                {
+                    arc.lock().ephemeral_key_hash = Some(kh);
+                }
+                session::run(sock, res, beta).await;
+            }))
+        }
     })
 }

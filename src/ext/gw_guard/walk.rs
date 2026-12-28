@@ -60,18 +60,38 @@ fn part(p: &Value, f: F) -> Value {
         Value::Object(o) => {
             let t = o.get("type").and_then(Value::as_str);
             if skip(t) {
-                // Klartext-Dokumentblöcke (`source.type == "text"`) trotzdem scannen,
+                // Klartext- und Base64-Text-Dokumentblöcke scannen,
                 // damit sensible Daten nicht über `document` an Guardrails vorbeigehen.
                 if t == Some("document")
                     && let Some(Value::Object(src)) = o.get("source")
-                    && src.get("type").and_then(Value::as_str) == Some("text")
-                    && let Some(data) = src.get("data").and_then(Value::as_str)
                 {
-                    let mut q: Map<String, Value> = o.clone();
-                    let mut nsrc = src.clone();
-                    nsrc.insert("data".into(), Value::String(f(data)));
-                    q.insert("source".into(), Value::Object(nsrc));
-                    return Value::Object(q);
+                    let st = src.get("type").and_then(Value::as_str);
+                    if st == Some("text")
+                        && let Some(data) = src.get("data").and_then(Value::as_str)
+                    {
+                        let mut q: Map<String, Value> = o.clone();
+                        let mut nsrc = src.clone();
+                        nsrc.insert("data".into(), Value::String(f(data)));
+                        q.insert("source".into(), Value::Object(nsrc));
+                        return Value::Object(q);
+                    }
+                    if st == Some("base64")
+                        && let Some(mt) = src.get("media_type").and_then(Value::as_str)
+                        && (mt.starts_with("text/") || mt == "application/json" || mt == "application/xml")
+                        && let Some(b64) = src.get("data").and_then(Value::as_str)
+                        && b64.len() <= 2_000_000
+                        && let Ok(decoded) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
+                        && let Ok(txt) = std::str::from_utf8(&decoded)
+                    {
+                        let checked = f(txt);
+                        if checked != txt {
+                            let mut q: Map<String, Value> = o.clone();
+                            let mut nsrc = src.clone();
+                            nsrc.insert("data".into(), Value::String(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, checked.as_bytes())));
+                            q.insert("source".into(), Value::Object(nsrc));
+                            return Value::Object(q);
+                        }
+                    }
                 }
                 return p.clone();
             }

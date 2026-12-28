@@ -1,51 +1,140 @@
 {% extends "admin/_layout.html" %}
-{% block content %}
-<div class="card">
-  <h1>Enterprise</h1>
-  <p class="mut small">Optionale Sicherheits-, Compliance- und FinOps-Module. Normale API-Keys und lokal verschlüsselte Provider-Keys bleiben immer der Standard.</p>
-  {% if msg %}<div class="ok" style="margin:8px 0">{{ msg }}</div>{% endif %}
-  <div class="row" style="gap:16px;flex-wrap:wrap;margin:12px 0">
-    <div><strong>Audit-Hash-Kette:</strong> {% if chain_ok %}OK ({{ chain_checked }} Einträge){% else %}FEHLER: {{ chain_error }}{% endif %}</div>
-    <div><strong>Quittungen:</strong> {{ counts.receipts }}</div>
-    <div><strong>Ephemeral Keys:</strong> {{ counts.ephemeral }}</div>
-    <div><strong>CEL-Regeln:</strong> {{ counts.cel }}</div>
-    <div><strong>Prompts:</strong> {{ counts.prompts }}</div>
-    <div><strong>Projekte:</strong> {{ counts.projects }}</div>
-    <div><strong>A2A-Agents:</strong> {{ counts.agents }}</div>
-    <div><strong>Alerts:</strong> {{ counts.alerts }}</div>
-    <div><strong>MCP-Tool-Logs:</strong> {{ counts.mcp_logs }}</div>
+{% block atitle %}Enterprise{% endblock %}
+{% block admincontent %}
+<p class="lead" style="margin:0 0 18px;max-width:74ch">
+  {{ tr('Optionale Sicherheits-, Compliance- und FinOps-Module. Normale API-Keys und lokal verschlüsselte Provider-Keys bleiben immer der Standard.',
+        'Optional security, compliance, and FinOps modules. Standard API keys and locally encrypted provider keys always remain the default.') }}
+</p>
+
+<div class="na-kpi" style="margin-bottom:18px">
+  <div class="kpi-cell">
+    <div class="kpi-top"><span class="kpi-lab">{{ tr('Audit-Hash-Kette', 'Audit hash chain') }}</span></div>
+    <div class="kpi-val" style="font-size:20px">
+      {% if chain_ok %}<span class="pill ok">OK</span>{% else %}<span class="pill bad">{{ tr('Fehler', 'Error') }}</span>{% endif %}
+    </div>
+    <div class="kpi-sub">{{ chain_checked }} {{ tr('Einträge', 'entries') }}{% if not chain_ok and chain_error %} · {{ chain_error }}{% endif %}</div>
+  </div>
+  <div class="kpi-cell">
+    <div class="kpi-top"><span class="kpi-lab">{{ tr('Quittungen', 'Receipts') }}</span></div>
+    <div class="kpi-val">{{ counts.receipts }}</div>
+    <div class="kpi-sub">Ed25519 JWS</div>
+  </div>
+  <div class="kpi-cell">
+    <div class="kpi-top"><span class="kpi-lab">Ephemeral Keys</span></div>
+    <div class="kpi-val">{{ counts.ephemeral }}</div>
+    <div class="kpi-sub">{{ tr('Sub-Keys', 'Sub-keys') }}</div>
+  </div>
+  <div class="kpi-cell">
+    <div class="kpi-top"><span class="kpi-lab">{{ tr('CEL / Prompts / Projekte', 'CEL / Prompts / Projects') }}</span></div>
+    <div class="kpi-val">{{ counts.cel }} / {{ counts.prompts }} / {{ counts.projects }}</div>
+    <div class="kpi-sub">{{ tr('Regeln & Ressourcen', 'Rules & resources') }}</div>
+  </div>
+  <div class="kpi-cell">
+    <div class="kpi-top"><span class="kpi-lab">{{ tr('Agents / Alerts / MCP', 'Agents / Alerts / MCP') }}</span></div>
+    <div class="kpi-val">{{ counts.agents }} / {{ counts.alerts }} / {{ counts.mcp_logs }}</div>
+    <div class="kpi-sub">{{ tr('Gateway & Tool-Logs', 'Gateway & tool logs') }}</div>
   </div>
 </div>
 
-<form method="post" action="/admin/enterprise" class="card" style="margin-top:16px">
+<form method="post" action="/admin/enterprise" class="set-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h2>Schalter & Richtlinien</h2>
-  <label><input type="checkbox" name="loop_breaker_on" value="1"{% if cfg.loop_breaker_on %} checked{% endif %}> Agent-Loop- & Spend-Velocity-Circuit-Breaker</label><br>
-  <label><input type="checkbox" name="output_guardrails_on" value="1"{% if cfg.output_guardrails_on %} checked{% endif %}> Output-Guardrails (inkl. Streaming-Puffer)</label><br>
-  <label><input type="checkbox" name="canary_firewall_on" value="1"{% if cfg.canary_firewall_on %} checked{% endif %}> Canary-Prompt-Injection- & Exfiltrations-Firewall</label><br>
-  <label><input type="checkbox" name="pii_vault_on" value="1"{% if cfg.pii_vault_on %} checked{% endif %}> Reversibler PII-Vault (RAM, 15 min TTL)</label><br>
-  <label><input type="checkbox" name="admin_private_only" value="1"{% if cfg.admin_private_only %} checked{% endif %}> Admin-UI nur aus privaten/internen Netzen</label><br>
-  <label><input type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}> Optionale direkte IdP-JWT-API-Authentifizierung</label><br>
-  <div style="margin-top:12px">
-    <label>Log-Retention (Tage, leer = aus): <input type="text" name="log_retention_days" value="{{ cfg.log_retention_days }}"></label>
-  </div>
-  <div style="margin-top:8px">
-    <label>Pflicht-Parameter (Kommaliste, z. B. <code>user,metadata.cost_center,x-lr-tags</code>): <input type="text" name="required_params" value="{{ cfg.required_params }}"></label>
-  </div>
-  <div style="margin-top:8px">
-    <label>Search-Provider:
-      <select name="search_provider">
-        <option value="">(aus)</option>
-        {% for p in ["tavily","brave","exa","perplexity","firecrawl"] %}
-        <option value="{{ p }}"{% if cfg.search_provider == p %} selected{% endif %}>{{ p }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </div>
-  <div style="margin-top:14px">
-    <button class="btn" type="submit">Speichern</button>
-    <a class="btn" href="/api/v1/admin/export/usage?days=30">Usage-JSONL exportieren</a>
+
+  <section class="set-sec card">
+    <div class="set-head">
+      <h2>{{ tr('Schutz- & Sicherheitsmodule', 'Protection & security modules') }}</h2>
+      <p>{{ tr('Aktiviert zusätzliche Laufzeit-Schutzschichten für Agenten, Guardrails und Zugriffskontrolle.',
+               'Enables additional runtime protection layers for agents, guardrails, and access control.') }}</p>
+    </div>
+
+    <div class="sw-list">
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Agent-Loop- & Spend-Velocity-Circuit-Breaker', 'Agent loop & spend-velocity circuit breaker') }}</b>
+          <span>{{ tr('Stoppt Endlosschleifen und sprunghafte Ausgaben autonomer Agents automatisch.', 'Automatically stops infinite loops and runaway spending from autonomous agents.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="loop_breaker_on" value="1"{% if cfg.loop_breaker_on %} checked{% endif %}>
+      </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Output-Guardrails (inkl. Streaming-Puffer)', 'Output guardrails (incl. streaming buffer)') }}</b>
+          <span>{{ tr('Prüft Modell-Antworten laufend auf PII, gesperrte Begriffe und Leaks.', 'Continuously inspects model responses for PII, blocked terms, and leaks.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="output_guardrails_on" value="1"{% if cfg.output_guardrails_on %} checked{% endif %}>
+      </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Canary-Prompt-Injection- & Exfiltrations-Firewall', 'Canary prompt-injection & exfiltration firewall') }}</b>
+          <span>{{ tr('Erkennt System-Prompt-Extraktion und Markdown-Bild-Exfiltration.', 'Detects system-prompt extraction and Markdown image exfiltration.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="canary_firewall_on" value="1"{% if cfg.canary_firewall_on %} checked{% endif %}>
+      </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Reversibler PII-Vault (RAM, 15 min TTL)', 'Reversible PII vault (RAM, 15 min TTL)') }}</b>
+          <span>{{ tr('Ersetzt sensible Daten vor dem Upstream durch Platzhalter und stellt sie auf dem Rückweg wieder her.', 'Replaces sensitive data with placeholders before upstream calls and restores them on the way back.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="pii_vault_on" value="1"{% if cfg.pii_vault_on %} checked{% endif %}>
+      </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Admin-UI nur aus privaten/internen Netzen', 'Admin UI restricted to private/internal networks') }}</b>
+          <span>{{ tr('Blockiert /admin-, /internal/-, /metrics-, /api/agents- und /scim/-Aufrufe von öffentlichen IPs.', 'Blocks /admin, /internal/, /metrics, /api/agents, and /scim/ requests from public IPs.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="admin_private_only" value="1"{% if cfg.admin_private_only %} checked{% endif %}>
+      </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Optionale direkte IdP-JWT-API-Authentifizierung', 'Optional direct IdP JWT API authentication') }}</b>
+          <span>{{ tr('Erlaubt RS256-/EdDSA-JWTs eines konfigurierten IdP zusätzlich zu sk-lr-Keys.', 'Allows RS256/EdDSA JWTs from a configured IdP in addition to sk-lr keys.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}>
+      </label>
+    </div>
+  </section>
+
+  <section class="set-sec card">
+    <div class="set-head">
+      <h2>{{ tr('Richtlinien, Retention & Suche', 'Policies, retention & search') }}</h2>
+      <p>{{ tr('Grenzen für Protokoll-Aufbewahrung, verpflichtende Request-Felder und den Web-Search-Provider.',
+               'Settings for log retention, required request fields, and the web search provider.') }}</p>
+    </div>
+
+    <div class="set-grid">
+      <div class="set-f">
+        <label for="ent-ret">{{ tr('Log-Retention (Tage, leer = aus)', 'Log retention (days, empty = off)') }}</label>
+        <input id="ent-ret" type="number" min="35" step="1" name="log_retention_days" value="{{ cfg.log_retention_days }}" placeholder="{{ tr('z. B. 90 (min. 35)', 'e.g. 90 (min. 35)') }}">
+        <p class="set-hint">{{ tr('Mindestens 35 Tage, damit laufende Monatsabrechnungen erhalten bleiben.', 'Minimum 35 days so active monthly billing remains intact.') }}</p>
+      </div>
+
+      <div class="set-f">
+        <label for="ent-req">{{ tr('Pflicht-Parameter (Kommaliste)', 'Required parameters (comma-separated)') }}</label>
+        <input id="ent-req" type="text" name="required_params" value="{{ cfg.required_params }}" placeholder="user,metadata.cost_center,x-lr-tags">
+        <p class="set-hint">{{ tr('z. B.', 'e.g.') }} <code>user,metadata.cost_center,x-lr-tags</code></p>
+      </div>
+
+      <div class="set-f">
+        <label for="ent-sp">{{ tr('Search-Provider', 'Search provider') }}</label>
+        <select id="ent-sp" name="search_provider">
+          <option value="">{{ tr('(aus)', '(off)') }}</option>
+          {% for p in ["tavily","brave","exa","perplexity","firecrawl"] %}
+          <option value="{{ p }}"{% if cfg.search_provider == p %} selected{% endif %}>{{ p }}</option>
+          {% endfor %}
+        </select>
+        <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen.', 'Used by POST /v1/search.') }}</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="savebar">
+    <a class="btn" href="/api/v1/admin/export/usage?days=30">{{ tr('Usage-JSONL exportieren', 'Export usage JSONL') }}</a>
     <a class="btn" href="/.well-known/jwks.json">JWKS</a>
+    <span class="savebar-gap"></span>
+    <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>
   </div>
 </form>
 {% endblock %}

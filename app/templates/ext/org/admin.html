@@ -19,7 +19,7 @@
 </form>
 
 {% for t in tree %}{% set d = t.d %}
-<div class="card pad" style="margin-top:16px;{% if t.depth %}margin-left:{{ t.depth * 24 }}px{% endif %}">
+<div class="card pad" style="margin-top:16px;{% if t.depth %}margin-left:min({{ t.depth * 24 }}px,96px){% endif %}">
   <div class="row between wrap" style="gap:8px">
     <div><b>{{ d.name }}</b>
       {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}
