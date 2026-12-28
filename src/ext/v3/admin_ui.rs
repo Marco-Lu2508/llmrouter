@@ -56,7 +56,7 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "search_geo": db::get_setting("search_geo"),
             "saml_sp_entity_id": db::get_setting("saml_sp_entity_id"),
             "saml_acs_url": db::get_setting("saml_acs_url"),
-            "saml_sso_url": db::get_setting("saml_sso_url"),
+            "saml_idp_sso_url": db::get_setting("saml_idp_sso_url"),
             "saml_idp_entity_id": db::get_setting("saml_idp_entity_id"),
             "webauthn_rp_id": db::get_setting("webauthn_rp_id"),
             "webauthn_origin": db::get_setting("webauthn_origin"),
@@ -80,6 +80,29 @@ pub async fn page(req: Request) -> Response {
     ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx_for(None))
 }
 
+fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let u = url::Url::parse(raw).map_err(|_| format!("{key}: ungültige URL"))?;
+    let host = u.host_str().unwrap_or("");
+    if host.is_empty() {
+        return Err(format!("{key}: Host fehlt"));
+    }
+    let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
+    let scheme_ok = u.scheme() == "https" || (cfg!(debug_assertions) && u.scheme() == "http" && is_loopback);
+    if !scheme_ok {
+        return Err(format!("{key}: nur https:// erlaubt"));
+    }
+    if u.username() != "" || u.password().is_some() {
+        return Err(format!("{key}: eingebettete Zugangsdaten nicht erlaubt"));
+    }
+    if key == "webauthn_origin" && ((u.path() != "/" && !u.path().is_empty()) || u.query().is_some() || u.fragment().is_some()) {
+        return Err(format!("{key}: muss ein reiner Origin ohne Pfad/Query/Fragment sein"));
+    }
+    Ok(())
+}
+
 /// POST /admin/enterprise
 pub async fn save(req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -97,6 +120,16 @@ pub async fn save(req: Request) -> Response {
     };
     if u.str("role") != "admin" {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
+    }
+    // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
+    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr"];
+    for k in url_keys {
+        if let Some(v) = pairs.get(k) {
+            let trimmed = v.trim();
+            if let Err(err_msg) = validate_setting_url(k, trimmed) {
+                return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some(&err_msg)));
+            }
+        }
     }
     let flag = |k: &str| if matches!(pairs.get(k).map(String::as_str), Some("1" | "on")) { "1" } else { "0" };
     db::set_setting("loop_breaker_on", flag("loop_breaker_on"));
@@ -118,9 +151,16 @@ pub async fn save(req: Request) -> Response {
     if matches!(sg, "" | "global" | "eu" | "local") {
         db::set_setting("search_geo", sg);
     }
-    for k in ["saml_sp_entity_id", "saml_acs_url", "saml_sso_url", "saml_idp_entity_id", "webauthn_rp_id", "webauthn_origin", "vault_addr"] {
+    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id"] {
         if let Some(v) = pairs.get(k) {
             db::set_setting(k, v.trim());
+        }
+    }
+    for k in url_keys {
+        if let Some(v) = pairs.get(k) {
+            let trimmed = v.trim();
+            let store = if k == "webauthn_origin" { trimmed.trim_end_matches('/') } else { trimmed };
+            db::set_setting(k, store);
         }
     }
     db::audit("enterprise_settings_save", "v3 switches updated", Some(u.i64("id")));

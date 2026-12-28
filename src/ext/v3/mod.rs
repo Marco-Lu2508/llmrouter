@@ -373,9 +373,10 @@ pub fn router() -> Router<AppState> {
         .route("/internal/cluster/sync", post(cluster::sync_handler))
         .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
         .route("/auth/passkey/verify", post(passkeys::verify_handler))
-        .route("/api/v1/passkeys", get(passkeys::list_handler))
-        .route("/api/v1/passkeys/register", post(passkeys::register_handler))
-        .route("/api/v1/passkeys/{id}", delete(passkeys::delete_handler))
+        .route("/settings/account/passkeys", get(passkeys::list_handler))
+        .route("/settings/account/passkeys/challenge", post(passkeys::register_challenge_handler))
+        .route("/settings/account/passkeys/register", post(passkeys::register_handler))
+        .route("/settings/account/passkeys/{cred_id}", delete(passkeys::delete_handler))
         .route("/auth/saml/login", get(saml::login_handler))
         .route("/auth/saml/acs", post(saml::acs_handler))
         .route("/auth/saml/metadata", get(saml::metadata_handler))
@@ -415,16 +416,33 @@ pub fn enforce_request_policies(
     model_slug: &str,
     est_cost: f64,
 ) -> Result<(), (u16, String)> {
+    enforce_request_policies_opts(user, key, headers, body, model_slug, est_cost, true, None)
+}
+
+/// Erweiterte Variante (z. B. für Batches: `loop_breaker` nur 1× pro Batch zählen und echte Item-`prompt_chars` übergeben).
+#[allow(clippy::too_many_arguments)]
+pub fn enforce_request_policies_opts(
+    user: &crate::db::Row,
+    key: &crate::db::Row,
+    headers: &axum::http::HeaderMap,
+    body: &serde_json::Value,
+    model_slug: &str,
+    est_cost: f64,
+    count_loop: bool,
+    prompt_chars_override: Option<usize>,
+) -> Result<(), (u16, String)> {
     use crate::db::RowExt;
     let now = crate::db::now();
     if let Err(msg) = finops::check_required_params(headers, body) {
         return Err((400, msg));
     }
-    let lb_pol = loop_breaker::Policy::from_settings();
-    if lb_pol.enabled {
-        let fp = loop_breaker::request_fingerprint(body);
-        if let Err(code) = loop_breaker::check_before(key.i64("id"), &fp, est_cost, &lb_pol, now) {
-            return Err((429, code.to_string()));
+    if count_loop {
+        let lb_pol = loop_breaker::Policy::from_settings();
+        if lb_pol.enabled {
+            let fp = loop_breaker::request_fingerprint(body);
+            if let Err(code) = loop_breaker::check_before(key.i64("id"), &fp, est_cost, &lb_pol, now) {
+                return Err((429, code.to_string()));
+            }
         }
     }
     let proj_ref = headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -444,6 +462,7 @@ pub fn enforce_request_policies(
     let host = crate::proxy::prepare::request_host_of(headers);
     let wish = crate::proxy::prepare::geo_wish_of(headers);
     let duties_cel = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
+    let pchars = prompt_chars_override.unwrap_or_else(|| body.to_string().len());
     let mut ctx = std::collections::HashMap::new();
     ctx.insert("model".into(), cel::Val::Str(model_slug.to_string()));
     ctx.insert("user_id".into(), cel::Val::Num(user.i64("id") as f64));
@@ -452,7 +471,7 @@ pub fn enforce_request_policies(
     ctx.insert("role".into(), cel::Val::Str(user.str("role").to_string()));
     ctx.insert("geo".into(), cel::Val::Str(duties_cel.canon().to_string()));
     ctx.insert("tag".into(), cel::Val::Str(req_tags.first().cloned().unwrap_or_default()));
-    ctx.insert("prompt_chars".into(), cel::Val::Num(body.to_string().len() as f64));
+    ctx.insert("prompt_chars".into(), cel::Val::Num(pchars as f64));
     for r in crate::db::q("SELECT name, expr, action FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
         let act = r.str("action");
         if !matches!(act, "block" | "deny") {

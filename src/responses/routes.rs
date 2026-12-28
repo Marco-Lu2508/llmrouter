@@ -366,7 +366,28 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
     // Eigen-Fall (Ownership + gleiches Konto oben, native Route erzwungen) wird der
     // native Call hier direkt gebaut: Payload aus native_payload + `conversation`
     // einsetzen, Abrechnung wie finish_json (Tokens + Hosted-Gebühren aus der Antwort).
-    if let Some(cid) = &conv_id {
+    // v3: Canary-Token in `instructions` injizieren (nur wenn canary_firewall_on=1).
+    let canary_tok = if db::get_setting("canary_firewall_on") == "1" {
+        let t = crate::ext::v3::canary::new_token();
+        crate::ext::v3::canary::inject_responses(&mut b, &t);
+        Some(t)
+    } else {
+        None
+    };
+    // v3: Ephemeral-In-Flight-Guard auch auf /v1/responses (HTTP) — echte Schätzung via est_request_candidates!
+    let mut eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        let est_c = core::limits::est_request_candidates(&b, Some(&routes)).0;
+        match crate::ext::v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est_c) {
+            Ok(g) => Some(g),
+            Err((sc, msg)) => {
+                drop(slot);
+                return err("openai", sc, &msg, Some("budget_exceeded"));
+            }
+        }
+    } else {
+        None
+    };
+    let mut resp = if let Some(cid) = &conv_id {
         // Nur OpenAI-direkt-Routen (kein Azure-Beleg für `conversation`): Provider des
         // Eigentums muss zum nativen Konto passen und die Route dazu nativ sein.
         let nat: Vec<_> = routes.iter().filter(|r| is_native(r) && !is_azure(r)).cloned().collect();
@@ -374,14 +395,141 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
             return bad(400, &format!("`conversation` geht nur bei Anbietern mit nativer Responses-Unterstützung (OpenAI direkt) – für '{slug}' nicht verfügbar"));
         }
         let route = nat.into_iter().next().unwrap();
-        let resp = conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket, &dec).await;
-        if matches!(resp, Rsp::Stream(_)) || bg_owned(&resp) {
-            slot.disarm();
+        conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket, &dec).await
+    } else {
+        run(st, rq, key, user, &model, &b, routes, ticket, &dec).await
+    };
+    // v3: Output-Guardrails + Canary-Firewall für alle HTTP-Responses-Pfade (nativ, conversation & Chat-Fallback).
+    let guard_on = crate::ext::v3::output_guard::enabled() || canary_tok.is_some();
+    match resp {
+        Rsp::Json(ref mut rep) if rep.status < 400 && guard_on => {
+            if let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
+                &mut rep.body,
+                canary_tok.as_deref(),
+                &[],
+                crate::ext::v3::output_guard::enabled(),
+                crate::ext::v3::output_guard::block_pii(),
+            ) {
+                if !bg_owned(&resp) {
+                    drop(slot);
+                } else {
+                    slot.disarm();
+                }
+                crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses output blocked: {reason}"));
+                return err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+            }
         }
-        drop(slot);
-        return resp;
+        Rsp::Stream(sresp) if sresp.status().is_success() && (guard_on || eph_guard.is_some()) => {
+            let (sparts, sbody) = sresp.into_parts();
+            let eph_stream_guard = eph_guard.take();
+            let pii_block_stream = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
+            let mut win = crate::ext::v3::output_guard::StreamWindow::new(512, canary_tok.clone(), Vec::new())
+                .with_pii_block(pii_block_stream);
+            let wrapped = async_stream::stream! {
+                let _eph_stream_guard = eph_stream_guard;
+                let mut ds = sbody.into_data_stream();
+                if !guard_on {
+                    while let Some(item) = ds.next().await {
+                        yield item;
+                    }
+                    return;
+                }
+                let mut parser = crate::translate::SseParser::new();
+                let mut blocked = false;
+                while let Some(item) = ds.next().await {
+                    match item {
+                        Ok(bytes) => {
+                            let events = parser.push(&bytes);
+                            let mut out_bytes: Vec<u8> = Vec::new();
+                            for (ev, data) in events {
+                                if let Ok(mut d) = serde_json::from_str::<Value>(&data) {
+                                    let ty = d.get("type").and_then(Value::as_str).unwrap_or("");
+                                    let delta_opt = matches!(
+                                        ty,
+                                        "response.output_text.delta"
+                                            | "response.reasoning_summary_text.delta"
+                                            | "response.reasoning_text.delta"
+                                            | "response.function_call_arguments.delta"
+                                            | "response.refusal.delta"
+                                    )
+                                    .then(|| d.get("delta").and_then(Value::as_str))
+                                    .flatten();
+                                    if let Some(txt) = delta_opt && !txt.is_empty()
+                                        && let Err(reason) = win.push(txt)
+                                    {
+                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses stream blocked: {reason}"));
+                                        blocked = true;
+                                        break;
+                                    }
+                                    if matches!(ty, "response.completed" | "response.incomplete")
+                                        && let Some(r_obj) = d.get_mut("response")
+                                        && let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
+                                            r_obj,
+                                            canary_tok.as_deref(),
+                                            &[],
+                                            false,
+                                            pii_block_stream,
+                                        )
+                                    {
+                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses stream blocked: {reason}"));
+                                        blocked = true;
+                                        break;
+                                    }
+                                }
+                                if let Some(ev_name) = ev.filter(|e| !e.is_empty()) {
+                                    out_bytes.extend_from_slice(format!("event: {ev_name}\n").as_bytes());
+                                }
+                                out_bytes.extend_from_slice(b"data: ");
+                                out_bytes.extend_from_slice(data.as_bytes());
+                                out_bytes.extend_from_slice(b"\n\n");
+                            }
+                            if blocked {
+                                yield Ok::<_, axum::Error>(axum::body::Bytes::from_static(
+                                    b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"content_filter\",\"message\":\"stream blocked by output guardrail\"}}\n\n",
+                                ));
+                                break;
+                            }
+                            if !out_bytes.is_empty() {
+                                yield Ok::<_, axum::Error>(axum::body::Bytes::from(out_bytes));
+                            }
+                        }
+                        Err(e) => {
+                            yield Err(e);
+                            break;
+                        }
+                    }
+                }
+                if !blocked && let Some((ev, data)) = parser.finish() {
+                    if let Ok(mut d) = serde_json::from_str::<Value>(&data)
+                        && let Some(r_obj) = d.get_mut("response")
+                        && crate::ext::v3::output_guard::check_responses_body(
+                            r_obj,
+                            canary_tok.as_deref(),
+                            &[],
+                            false,
+                            pii_block_stream,
+                        )
+                        .is_err()
+                    {
+                        yield Ok::<_, axum::Error>(axum::body::Bytes::from_static(
+                            b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"content_filter\",\"message\":\"stream blocked by output guardrail\"}}\n\n",
+                        ));
+                    } else {
+                        let mut out_bytes: Vec<u8> = Vec::new();
+                        if let Some(ev_name) = ev.filter(|e| !e.is_empty()) {
+                            out_bytes.extend_from_slice(format!("event: {ev_name}\n").as_bytes());
+                        }
+                        out_bytes.extend_from_slice(b"data: ");
+                        out_bytes.extend_from_slice(data.as_bytes());
+                        out_bytes.extend_from_slice(b"\n\n");
+                        yield Ok::<_, axum::Error>(axum::body::Bytes::from(out_bytes));
+                    }
+                }
+            };
+            resp = Rsp::Stream(axum::response::Response::from_parts(sparts, Body::from_stream(wrapped)));
+        }
+        _ => {}
     }
-    let resp = run(st, rq, key, user, &model, &b, routes, ticket, &dec).await;
     if matches!(resp, Rsp::Stream(_)) || bg_owned(&resp) {
         slot.disarm();
     }

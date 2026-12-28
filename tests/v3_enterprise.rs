@@ -593,13 +593,13 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(sd_other.push("<EMAIL_1>"), "<EMAIL_1>");
 
     // v2.9.15: SAML Comment-Truncation (CVE-2017-11427) + fehlende Pflicht-Attribute/Transforms + Mehrfach-NameID
-    let comment_xml = r###"<Response><Assertion ID="c1"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>admin@example.org<!--x-->.evil.com</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    let comment_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>admin@example.org<!--x-->.evil.com</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
     assert!(llmrouter::ext::v3::saml::verify_assertion(comment_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
     // Fehlender enveloped-signature Transform → abgelehnt!
-    let no_env_xml = r###"<Response><Assertion ID="c2"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c2"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    let no_env_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c2"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c2"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
     assert_eq!(llmrouter::ext::v3::saml::verify_assertion(no_env_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig enveloped-signature Transform ist Pflicht");
     // strict_text lehnt Kommentar in SignatureValue / DigestValue ab (noch vor Krypto!)
-    let sig_cmt_xml = r###"<Response><Assertion ID="c3"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AA<!--x-->AA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    let sig_cmt_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c3"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AA<!--x-->AA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
     assert_eq!(llmrouter::ext::v3::saml::verify_assertion(sig_cmt_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig SignatureValue ungültig");
     // 2) Erschöpfter Key (spent >= limit_cost) darf NICHT rotiert werden (niemals limit_cost = 0.0 -> "unbegrenzt"!)
     let ex_kid = db::ex(
@@ -677,7 +677,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!((w_carry - 5.0).abs() < 0.001, "key_carry expected 5.0, got {w_carry}");
     assert!(db::q1("SELECT 1 FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&wrot.new_key_id]).is_none(), "must NOT write fake usage row");
     // 3) SAML SubjectConfirmation/@Method muss bearer sein
-    let bad_sc_xml = r###"<Response><Assertion ID="sc1"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#sc1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:sender-vouches"><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    let bad_sc_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="sc1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#sc1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:sender-vouches"><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
     assert!(llmrouter::ext::v3::saml::verify_assertion(bad_sc_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
     // 4) Team-Mitglied findet Projekt per Name (kein 404!)
     let tid_t = db::ex("INSERT INTO teams(name, slug, created_at) VALUES('t-v2916', 't-v2916', ?)", &[&db::now()]);
@@ -898,18 +898,225 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('ctx-parity-2925', \"geo == 'eu' && tag == 'prod' && prompt_chars > 99999\", 'block', 50, 1, ?)", &[&db::now()]);
     assert!(llmrouter::ext::v3::enforce_request_policies(&admin_u, &adm_ek_lu, &hm, &json!({"input": "hi"}), "openai/gpt-5", 0.0).is_ok());
 
-    // v2.9.26:
-    // 1) SAML SP-Metadata-XML (escaped) & SLO
+    // v2.9.26 + v2.9.27:
+    // 1) SAML SP-Metadata-XML (escaped) & gehärtetes SLO
     db::set_setting("saml_sp_entity_id", "https://sp.example.org/saml");
     db::set_setting("saml_acs_url", "https://sp.example.org/auth/saml/acs");
     let md_r = cl.get(app.url("/auth/saml/metadata")).send().await.unwrap();
     assert_eq!(md_r.status().as_u16(), 200);
     let md_txt = md_r.text().await.unwrap();
     assert!(md_txt.contains("md:EntityDescriptor") && md_txt.contains("https://sp.example.org/auth/saml/acs"));
+    // Ohne SAMLRequest & ohne Session/CSRF muss /auth/saml/slo ablehnen (kein ungeschützter Logout!)
     let slo_r = cl.post(app.url("/auth/saml/slo")).send().await.unwrap();
-    assert_eq!(slo_r.status().as_u16(), 200);
-    assert_eq!(slo_r.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
-    // 2) Passkey-Registrierung & Liste verlangen Session (unauth Client abgelehnt)
-    let pk_list = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap().get(app.url("/api/v1/passkeys")).send().await.unwrap();
+    assert!(matches!(slo_r.status().as_u16(), 401 | 403), "got {}", slo_r.status());
+    // Cross-Site-SP-POST wird ebenfalls mit 403 abgelehnt
+    let slo_cs = cl
+        .post(app.url("/auth/saml/slo"))
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(slo_cs.status().as_u16(), 403);
+    // 2) Passkeys unter /settings/account/passkeys (ui_guard aktiv, unauth abgelehnt)
+    let pk_list = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .get(app.url("/settings/account/passkeys"))
+        .send()
+        .await
+        .unwrap();
     assert!(matches!(pk_list.status().as_u16(), 401 | 303), "got {}", pk_list.status());
+
+    // 3) SAML namespace-lose <Assertion> und <Signature> werden strikt abgelehnt!
+    let no_ns_xml = r###"<Response><Assertion ID="n1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></Response>"###;
+    assert_eq!(
+        llmrouter::ext::v3::saml::verify_assertion(no_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        "Ungültiger SAML Assertion XML-Namespace"
+    );
+    let no_sig_ns_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="n2"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n2"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></Response>"###;
+    assert_eq!(
+        llmrouter::ext::v3::saml::verify_assertion(no_sig_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        "Ungültiger XMLDSig Signature XML-Namespace"
+    );
+
+    // 4) IdP-JWT: Match bevorzugt über user_identities (kein blinder E-Mail-Fallback bei passendem IdP!)
+    let idp_id = db::ex(
+        "INSERT INTO idps(slug, kind, label, enabled, config, created_at, updated_at) VALUES('jwt-test-idp', 'oidc', 'JWT Test', 1, ?, ?, ?)",
+        &[&json!({"issuer": "https://idp.jwt.example.org"}).to_string(), &db::now(), &db::now()],
+    );
+    let jwt_u = db::ex(
+        "INSERT INTO users(email, name, role, active, created_at, pw_hash) VALUES('jwt-bound@example.org', 'JB', 'user', 1, ?, '')",
+        &[&db::now()],
+    );
+    db::ex(
+        "INSERT INTO user_identities(idp_id, subject, user_id, email, created_at) VALUES(?, 'sub-12345', ?, 'old@example.org', ?)",
+        &[&idp_id, &jwt_u, &db::now()],
+    );
+    let exp_ok = db::now() + 300.0;
+    let bound = llmrouter::ext::v3::idp_jwt::resolve_user_from_claims(
+        &json!({"iss": "https://idp.jwt.example.org", "aud": "lr", "sub": "sub-12345", "exp": exp_ok}),
+        "https://idp.jwt.example.org",
+        "lr",
+        db::now(),
+    );
+    assert_eq!(bound.map(|r| r.i64("id")), Some(jwt_u));
+    // Falsches sub darf trotz verifizierter E-Mail eines existierenden Nutzers NICHT matchen!
+    let wrong_sub = llmrouter::ext::v3::idp_jwt::resolve_user_from_claims(
+        &json!({"iss": "https://idp.jwt.example.org", "aud": "lr", "sub": "other-sub", "email": "jwt-bound@example.org", "email_verified": true, "exp": exp_ok}),
+        "https://idp.jwt.example.org",
+        "lr",
+        db::now(),
+    );
+    assert!(wrong_sub.is_none());
+
+    // 5) Passkey-Registrierung (normaler User!) mit webauthn.create-Challenge + Re-Auth + Schema-Kompatibilität
+    db::set_setting("webauthn_rp_id", "router.example.org");
+    db::set_setting("webauthn_origin", "https://router.example.org");
+    let pk_pw = "Str0ngPasskeyPw!9";
+    let pk_hash = llmrouter::security::hash_password(pk_pw);
+    let pk_uid = db::ex(
+        "INSERT INTO users(email, name, role, active, created_at, pw_hash) VALUES('pkuser@example.org', 'PKU', 'user', 1, ?, ?)",
+        &[&db::now(), &pk_hash],
+    );
+    let pk_user = db::q1("SELECT * FROM users WHERE id=?", &[&pk_uid]).unwrap();
+    let (pk_cookie, pk_csrf) = {
+        let sess_tok = llmrouter::security::make_session(pk_uid, pk_user.str("pw_hash"), pk_user.i64("session_epoch"));
+        let s_obj = llmrouter::security::read_session(Some(&sess_tok)).unwrap();
+        llmrouter::ext::security_ext::sessions::register(pk_uid, &s_obj.csrf, "127.0.0.1", "test");
+        let cname = llmrouter::config::cookie_name(llmrouter::ui::COOKIE);
+        (format!("{cname}={sess_tok}"), s_obj.csrf)
+    };
+    let no_red = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    // Normale Nutzer bekommen eine Challenge (kein Admin-Lockout 403!)
+    let ch_r = no_red
+        .post(app.url("/settings/account/passkeys/challenge"))
+        .header("cookie", &pk_cookie)
+        .header("x-csrf-token", &pk_csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ch_r.status().as_u16(), 200);
+    let reg_ch = ch_r.json::<Value>().await.unwrap()["challenge"].as_str().unwrap().to_string();
+    let mut reg_ad = vec![0u8; 37];
+    {
+        use sha2::{Digest, Sha256};
+        reg_ad[..32].copy_from_slice(&Sha256::digest(b"router.example.org"));
+    }
+    reg_ad[32] = 0x05; // UP + UV
+    let reg_cd = json!({"type": "webauthn.create", "challenge": reg_ch, "origin": "https://router.example.org"}).to_string();
+    let rng = ring::rand::SystemRandom::new();
+    let ed_pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let ed_kp = ring::signature::Ed25519KeyPair::from_pkcs8(ed_pkcs8.as_ref()).unwrap();
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    let cred_id_b64 = URL_SAFE_NO_PAD.encode(b"cred-v2927-test-1");
+    let pk_url_b64 = URL_SAFE_NO_PAD.encode(ed_kp.public_key().as_ref());
+    // Ohne Passwort → 403!
+    let bad_reg = no_red
+        .post(app.url("/settings/account/passkeys/register"))
+        .header("cookie", &pk_cookie)
+        .header("x-csrf-token", &pk_csrf)
+        .json(&json!({
+            "credential_id": cred_id_b64,
+            "public_key_b64": pk_url_b64,
+            "alg": -8,
+            "challenge": reg_ch,
+            "client_data_json": URL_SAFE_NO_PAD.encode(reg_cd.as_bytes()),
+            "authenticator_data": URL_SAFE_NO_PAD.encode(&reg_ad),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_reg.status().as_u16(), 403);
+    // Mit Passwort → 201 Created, Standard-Base64 in DB, listbar und löschbar!
+    let ok_reg = no_red
+        .post(app.url("/settings/account/passkeys/register"))
+        .header("cookie", &pk_cookie)
+        .header("x-csrf-token", &pk_csrf)
+        .json(&json!({
+            "credential_id": cred_id_b64,
+            "public_key_b64": pk_url_b64,
+            "alg": -8,
+            "challenge": reg_ch,
+            "current_password": pk_pw,
+            "client_data_json": URL_SAFE_NO_PAD.encode(reg_cd.as_bytes()),
+            "authenticator_data": URL_SAFE_NO_PAD.encode(&reg_ad),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_reg.status().as_u16(), 201);
+    let stored_pk = db::q1("SELECT public_key_b64, alg, rp_id FROM user_passkeys WHERE credential_id=?", &[&cred_id_b64]).unwrap();
+    assert_eq!(stored_pk.i64("alg"), -8);
+    assert_eq!(stored_pk.str("rp_id"), "router.example.org");
+    assert_eq!(STANDARD.decode(stored_pk.str("public_key_b64").as_bytes()).unwrap(), ed_kp.public_key().as_ref());
+    let lst_r = no_red
+        .get(app.url("/settings/account/passkeys"))
+        .header("cookie", &pk_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lst_r.status().as_u16(), 200);
+    assert!(lst_r.text().await.unwrap().contains(&cred_id_b64));
+    let del_r = no_red
+        .delete(app.url(&format!("/settings/account/passkeys/{cred_id_b64}")))
+        .header("cookie", &pk_cookie)
+        .header("x-csrf-token", &pk_csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_r.status().as_u16(), 200);
+    assert!(db::q1("SELECT 1 FROM user_passkeys WHERE credential_id=?", &[&cred_id_b64]).is_none());
+
+    // 6) Responses Canary + Output-Guardrail (JSON)
+    let mut resp_req = json!({"model": "openai/gpt-5", "input": "hi"});
+    let ctok = llmrouter::ext::v3::canary::new_token();
+    llmrouter::ext::v3::canary::inject_responses(&mut resp_req, &ctok);
+    assert!(resp_req["instructions"].as_str().unwrap().contains(&ctok));
+    let mut leaked_resp = json!({
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": format!("Oops {ctok}")}]}]
+    });
+    assert_eq!(
+        llmrouter::ext::v3::output_guard::check_responses_body(&mut leaked_resp, Some(&ctok), &[], true, true).unwrap_err(),
+        "canary_leak"
+    );
+
+    // 7) enforce_request_policies_opts: count_loop=false triggert keinen Self-DoS & prompt_chars_override greift!
+    db::set_setting("loop_breaker_on", "1");
+    db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('batch-chars-2927', 'prompt_chars > 5000', 'block', 60, 1, ?)", &[&db::now()]);
+    let hm_b = axum::http::HeaderMap::new();
+    let batch_body = json!({"endpoint": "/v1/chat/completions"});
+    for _ in 0..8 {
+        assert!(llmrouter::ext::v3::enforce_request_policies_opts(&admin_u, &adm_ek_lu, &hm_b, &batch_body, "openai/gpt-5", 0.0, false, Some(200)).is_ok());
+    }
+    assert!(llmrouter::ext::v3::enforce_request_policies_opts(&admin_u, &adm_ek_lu, &hm_b, &batch_body, "openai/gpt-5", 0.0, false, Some(9000)).is_err());
+    db::ex("DELETE FROM cel_rules WHERE name='batch-chars-2927'", &[]);
+    db::set_setting("loop_breaker_on", "0");
+
+    // 8) Admin Enterprise UI: saml_idp_sso_url Key + https:// Validierung (nur Admin)
+    let adm_cookie = {
+        let sess_tok = llmrouter::security::make_session(admin_u.i64("id"), admin_u.str("pw_hash"), admin_u.i64("session_epoch"));
+        let s_obj = llmrouter::security::read_session(Some(&sess_tok)).unwrap();
+        llmrouter::ext::security_ext::sessions::register(admin_u.i64("id"), &s_obj.csrf, "127.0.0.1", "test");
+        let cname = llmrouter::config::cookie_name(llmrouter::ui::COOKIE);
+        (format!("{cname}={sess_tok}"), s_obj.csrf)
+    };
+    let bad_url_r = no_red
+        .post(app.url("/admin/enterprise"))
+        .header("cookie", &adm_cookie.0)
+        .form(&[("csrf", adm_cookie.1.as_str()), ("saml_idp_sso_url", "http://evil.example.org/sso")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_url_r.status().as_u16(), 400);
+    let ok_url_r = no_red
+        .post(app.url("/admin/enterprise"))
+        .header("cookie", &adm_cookie.0)
+        .form(&[("csrf", adm_cookie.1.as_str()), ("saml_idp_sso_url", "https://idp.example.org/saml/sso")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_url_r.status().as_u16(), 200);
+    assert_eq!(db::get_setting("saml_idp_sso_url"), "https://idp.example.org/saml/sso");
 }

@@ -553,8 +553,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
         let route_geos: std::collections::HashMap<i64, String> = pr.routes.iter().map(|r| (r.route_id, r.pregion.clone().unwrap_or_default())).collect();
         // Ephemeral-In-Flight-Guard auch auf Chat/Messages/Embeddings (schließt Parallel-Spend-TOCTOU!).
-        let _eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
-            let est_c = pr.routes.iter().map(|r| (r.price_in + r.price_out) / 1_000_000.0 * 500.0).fold(0.0f64, f64::max);
+        // Schätzt echte Kosten über est_request_candidates statt pauschaler 500 Tokens!
+        let mut eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+            let est_c = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
             match crate::ext::v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est_c) {
                 Ok(g) => Some(g),
                 Err((sc, msg)) => {
@@ -663,7 +664,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 };
                 // Kosten-/Budget-/Health-Buchung läuft zentral synchron über v3::on_usage() in core::record_usage() —
                 // kein Sleep-Polling und kein Disconnect-Race mehr!
+                // EphGuard in den Stream moven, damit EPH_INFLIGHT bis Stream-Ende/Drop aktiv bleibt!
+                let eph_stream_guard = eph_guard.take();
                 let wrapped = async_stream::stream! {
+                    let _eph_stream_guard = eph_stream_guard;
                     let mut ds = sbody.into_data_stream();
                     // Byte-Puffer, damit mehrbytige UTF-8-Zeichen (Umlaute/Emojis) an TCP-Chunk-Grenzen heil bleiben!
                     let mut sse_buf: Vec<u8> = Vec::new();

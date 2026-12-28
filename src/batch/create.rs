@@ -192,6 +192,18 @@ fn estimate_rows(rows: &[Item]) -> (f64, f64) {
     (est_cost, est_tok)
 }
 
+/// Geschätzte Batch-Kosten (inkl. `batch_factor`) und Prompt-Zeichen je kanonischem Modell-Slug.
+pub fn estimate_by_model(rows: &[Item]) -> (std::collections::HashMap<String, f64>, std::collections::HashMap<String, usize>) {
+    let mut costs: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let mut chars: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for it in rows {
+        let (c1, _) = est_request(&it.body, Some(&it.route));
+        *costs.entry(it.slug.clone()).or_insert(0.0) += c1 * batch_factor(&it.route);
+        *chars.entry(it.slug.clone()).or_insert(0) += it.body.to_string().len();
+    }
+    (costs, chars)
+}
+
 /// Budget: Obergrenze aller Items (+ laufende In-Flight-/offene Batch-Reservierungen) gegen Account-, Key- und Team-Limit.
 fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
     let (est_cost, est_tok) = estimate_rows(rows);

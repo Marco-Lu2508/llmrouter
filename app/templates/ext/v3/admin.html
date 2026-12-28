@@ -142,8 +142,8 @@
   <section class="set-sec card">
     <div class="set-head">
       <h2>{{ tr('SAML 2.0, Passkeys & Vault', 'SAML 2.0, passkeys & Vault') }}</h2>
-      <p>{{ tr('SP-Metadata abrufbar unter /auth/saml/metadata · SLO unter POST /auth/saml/slo · Passkeys unter /api/v1/passkeys.',
-               'SP metadata at /auth/saml/metadata · SLO at POST /auth/saml/slo · Passkeys at /api/v1/passkeys.') }}</p>
+      <p>{{ tr('SP-Metadata abrufbar unter /auth/saml/metadata · SLO unter POST /auth/saml/slo · Passkeys unter /settings/account/passkeys.',
+               'SP metadata at /auth/saml/metadata · SLO at POST /auth/saml/slo · Passkeys at /settings/account/passkeys.') }}</p>
     </div>
 
     <div class="set-grid">
@@ -157,7 +157,7 @@
       </div>
       <div class="set-f">
         <label for="ent-saml-sso">{{ tr('SAML IdP SSO URL', 'SAML IdP SSO URL') }}</label>
-        <input id="ent-saml-sso" type="url" name="saml_sso_url" value="{{ cfg.saml_sso_url }}" placeholder="https://idp.example.org/saml/sso">
+        <input id="ent-saml-sso" type="url" name="saml_idp_sso_url" value="{{ cfg.saml_idp_sso_url }}" placeholder="https://idp.example.org/saml/sso">
       </div>
       <div class="set-f">
         <label for="ent-saml-idp">{{ tr('SAML IdP Entity ID', 'SAML IdP entity ID') }}</label>

@@ -94,6 +94,8 @@ struct Plan {
     payload: Value,
     tier: Option<String>,
     ticket: Option<Ticket>,
+    eph_guard: Option<std::sync::Arc<crate::ext::v3::ephemeral::EphGuard>>,
+    canary_tok: Option<String>,
     want_stream: bool,
     t0: f64,
 }
@@ -117,6 +119,7 @@ async fn prepare_turn(
     st: &AppState,
     key: &Row,
     user: &Row,
+    headers: &axum::http::HeaderMap,
     host: &str,
     sub_geo: Option<&'static str>,
     b: &Value,
@@ -140,9 +143,10 @@ async fn prepare_turn(
     if let Err(d) = core::models::model_rule(Some(user), &slug) {
         return Err(TurnErr::new(d.message, "model_not_allowed"));
     }
-    // Zentrale v3-Policy-Kette auch im Responses-WebSocket durchsetzen!
-    let empty_hm = axum::http::HeaderMap::new();
-    if let Err((st, msg)) = crate::ext::v3::enforce_request_policies(user, key, &empty_hm, b, &slug, 0.0) {
+    // Zentrale v3-Policy-Kette auch im Responses-WebSocket mit den echten Handshake-Headern & Kostenschätzung!
+    let routes_est = core::routing::routes_for(model.i64("id"), None, Some(user));
+    let est_pol = core::limits::est_request_candidates(b, Some(&routes_est)).0;
+    if let Err((st, msg)) = crate::ext::v3::enforce_request_policies(user, key, headers, b, &slug, est_pol) {
         return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "policy_blocked" }));
     }
     // Frisches Key-Gate je Turn (inkl. Ephemeral allowed_models + Limit/Ablauf/Widerruf!).
@@ -247,17 +251,35 @@ async fn prepare_turn(
     }
     let tier = crate::tiers::parse(&checked, "openai");
     let mut payload = native_payload(&checked, &route, tier.as_deref());
+    // v3: Canary-Token in `instructions` injizieren (nur wenn canary_firewall_on=1).
+    let canary_tok = if db::get_setting("canary_firewall_on") == "1" {
+        let t = crate::ext::v3::canary::new_token();
+        crate::ext::v3::canary::inject_responses(&mut payload, &t);
+        Some(t)
+    } else {
+        None
+    };
     if let Some(o) = payload.as_object_mut() {
         o.insert("stream".into(), json!(true));
     }
     let want_stream = truthy(checked.get("stream"));
+    // Ephemeral-In-Flight-Guard für den gesamten Turn (Parallel-Spend-TOCTOU-Schutz!).
+    let eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        let est_c = core::limits::est_request_candidates(&checked, Some(&routes)).0;
+        match crate::ext::v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est_c) {
+            Ok(g) => Some(std::sync::Arc::new(g)),
+            Err((_sc, msg)) => return Err(TurnErr::new(msg, "insufficient_quota")),
+        }
+    } else {
+        None
+    };
     // Reservierung gegen die gewählte Route (Limits inkl. Gebühren-Schätzung).
     let (ok, why, ticket) = core::limits::reserve_candidates(user, &checked, Some(&routes), Some(key));
     if !ok {
         return Err(TurnErr::new(why, "rate_limit_exceeded"));
     }
     let _ = betas;
-    Ok(Plan { route, slug, model, payload, tier, ticket, want_stream, t0: crate::proxy::util::now() })
+    Ok(Plan { route, slug, model, payload, tier, ticket, eph_guard, canary_tok, want_stream, t0: crate::proxy::util::now() })
 }
 
 /// WS-URL aus der Route: https→wss, http→ws, `{base}/responses`.
@@ -311,11 +333,14 @@ struct TurnAcc {
     stream_fees: crate::core::fees::StreamFees,
     final_output: Option<Value>,
     billed: bool,
+    guard_win: Option<crate::ext::v3::output_guard::StreamWindow>,
+    guard_blocked: Option<String>,
 }
 
 struct Sess {
     key: Row,
     user: Row,
+    headers: axum::http::HeaderMap,
     host: String,
     sub_geo: Option<&'static str>,
     /// Strikter No-Fallback (Header/Key/Nutzer): nur die erste native Route, kein Wechsel.
@@ -402,8 +427,27 @@ impl Sess {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         let cur = self.current.as_mut()?;
         cur.started = true;
-        if ["response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta"].contains(&ty.as_str()) {
-            cur.chars += ev.get("delta").and_then(Value::as_str).map(|s| s.chars().count() as i64).unwrap_or(0);
+        // v3: Output-Guardrail + Canary-Firewall im Responses-WebSocket!
+        let guard_on = crate::ext::v3::output_guard::enabled() || plan.canary_tok.is_some();
+        let pii_block = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
+        if guard_on && cur.guard_win.is_none() {
+            cur.guard_win = Some(
+                crate::ext::v3::output_guard::StreamWindow::new(512, plan.canary_tok.clone(), Vec::new())
+                    .with_pii_block(pii_block),
+            );
+        }
+        if ["response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta"].contains(&ty.as_str())
+            && let Some(d_txt) = ev.get("delta").and_then(Value::as_str)
+        {
+            cur.chars += d_txt.chars().count() as i64;
+            if let Some(win) = cur.guard_win.as_mut()
+                && !d_txt.is_empty()
+                && let Err(reason) = win.push(d_txt)
+            {
+                crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses ws blocked: {reason}"));
+                cur.guard_blocked = Some(reason);
+                return Some(err_text("Antwort durch Output-Guardrail blockiert", "content_filter"));
+            }
         }
         if ty == "response.output_item.added"
             && let Some(item) = ev.get("item").cloned()
@@ -436,6 +480,21 @@ impl Sess {
             }
         }
         if terminal {
+            if guard_on
+                && let Some(r_obj) = ev.get_mut("response").filter(|r| r.is_object())
+                && let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
+                    r_obj,
+                    plan.canary_tok.as_deref(),
+                    &[],
+                    false,
+                    pii_block,
+                )
+            {
+                crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses ws blocked: {reason}"));
+                cur.guard_blocked = Some(reason);
+                self.open.remove(&cur.rid);
+                return Some(err_text("Antwort durch Output-Guardrail blockiert", "content_filter"));
+            }
             // cost/cost_details ins Event schreiben (exakt wie finish_json im HTTP-Pfad).
             let usage = cur.usage.clone();
             let fees = {
@@ -490,6 +549,8 @@ impl Plan {
             payload: self.payload.clone(),
             tier: self.tier.clone(),
             ticket: self.ticket,
+            eph_guard: self.eph_guard.clone(),
+            canary_tok: self.canary_tok.clone(),
             want_stream: self.want_stream,
             t0: self.t0,
         }
@@ -531,7 +592,7 @@ async fn on_client_text(
                 }
                 o.insert("_lr_no_fallback".into(), json!(sess.no_fallback));
             }
-            match prepare_turn(st, &sess.key, &sess.user, &sess.host, sess.sub_geo, &ev2, sess.beta.as_deref()).await {
+            match prepare_turn(st, &sess.key, &sess.user, &sess.headers, &sess.host, sess.sub_geo, &ev2, sess.beta.as_deref()).await {
                 Ok(plan) => {
                     sess.pending = Some(plan);
                 }
@@ -611,6 +672,13 @@ async fn step_up(
             {
                 return "client";
             }
+            if sess.current.as_ref().is_some_and(|c| c.guard_blocked.is_some()) {
+                if let Some((p, r)) = sess.slot.take() {
+                    sess.book(&p, &r, false);
+                }
+                sess.stop = Some("Antwort durch Output-Guardrail blockiert".into());
+                return "guardrail";
+            }
             let finished = sess.current.as_ref().is_some_and(|c| {
                 c.usage.is_some() || c.final_output.is_some() || matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed"))
             }) && sess.slot.is_some()
@@ -681,7 +749,7 @@ async fn session(st: AppState, sock: WebSocket, mut sess: Sess) {
     };
     // Offenen Turn abbrechen/drainen und immer buchen (nie 0 $).
     let has_open = sess.slot.is_some() || sess.current.is_some() || sess.pending.is_some();
-    if has_open && reason != "upstream" {
+    if has_open && reason != "upstream" && reason != "guardrail" {
         if let Some(plan) = sess.pending.take() {
             core::release(plan.ticket);
         }
@@ -731,6 +799,10 @@ async fn session(st: AppState, sock: WebSocket, mut sess: Sess) {
         "timeout" => {
             let mins = (MAX_SECONDS.load(std::sync::atomic::Ordering::Relaxed) / 60).max(1);
             reject(&tx, &format!("Verbindung nach {mins} min beendet (Höchstdauer)"), "session_expired", 1000).await;
+        }
+        "guardrail" => {
+            let why = sess.stop.clone().unwrap_or_else(|| "Antwort durch Output-Guardrail blockiert".into());
+            reject(&tx, &why, "content_filter", 1008).await;
         }
         _ => {
             let why = sess.stop.clone().unwrap_or_else(|| "Limit erreicht".into());
@@ -811,6 +883,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
             let s = Sess {
                 key: key.clone(),
                 user: user.clone(),
+                headers: req.headers.clone(),
                 host,
                 sub_geo,
                 no_fallback: crate::proxy::prepare::no_fallback_any(Some(&req.headers), &serde_json::json!({}), Some(&key), Some(&user)),

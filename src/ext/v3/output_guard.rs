@@ -106,6 +106,52 @@ pub fn check_response_body(
     Ok(())
 }
 
+/// Prüft alle Textfelder einer OpenAI-Responses-API-Antwort
+/// (`output_text`, `output[].content[].{text,refusal}`, `output[].summary[].text`, `output[].arguments`).
+pub fn check_responses_body(
+    body: &mut serde_json::Value,
+    canary_tok: Option<&str>,
+    blocked_terms: &[String],
+    mask_pii: bool,
+    pii_block: bool,
+) -> Result<(), String> {
+    let apply = |s: &str| -> Result<Option<String>, String> {
+        match check_text(s, canary_tok, blocked_terms, mask_pii, pii_block) {
+            OutAction::Block(r) => Err(r),
+            OutAction::Mask(m) => Ok(Some(m)),
+            OutAction::Allow(_) => Ok(None),
+        }
+    };
+    if let Some(s) = body.get("output_text").and_then(serde_json::Value::as_str).map(str::to_string)
+        && let Some(m) = apply(&s)?
+    {
+        body["output_text"] = serde_json::json!(m);
+    }
+    if let Some(output) = body.get_mut("output").and_then(serde_json::Value::as_array_mut) {
+        for item in output.iter_mut() {
+            if let Some(args) = item.get("arguments").and_then(serde_json::Value::as_str).map(str::to_string)
+                && let Some(m) = apply(&args)?
+            {
+                item["arguments"] = serde_json::json!(m);
+            }
+            for arr_key in ["content", "summary"] {
+                if let Some(parts) = item.get_mut(arr_key).and_then(serde_json::Value::as_array_mut) {
+                    for p in parts.iter_mut() {
+                        for f in ["text", "refusal"] {
+                            if let Some(t) = p.get(f).and_then(serde_json::Value::as_str).map(str::to_string)
+                                && let Some(m) = apply(&t)?
+                            {
+                                p[f] = serde_json::json!(m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Sliding-Window-Puffer für Streaming-Outputs, damit Secrets/Canarys über Chunk-Grenzen
 /// hinweg sicher erkannt werden.
 pub struct StreamWindow {

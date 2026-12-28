@@ -152,6 +152,79 @@ fn encode_rsa_der(n: &[u8], e: &[u8]) -> Vec<u8> {
     seq
 }
 
+/// Löst einen validierten JWT-Claim-Satz bevorzugt über `user_identities` (an `idps.config.issuer` bzw.
+/// `idp_jwt_idp_id` gebunden!) auf. Nur wenn kein passender `idps`-Eintrag konfiguriert ist, wird auf
+/// einen verifizierten `email`-Claim (`email_verified == true`) gegen `users.email` zurückgefallen.
+pub fn resolve_user_from_claims(claims: &Value, expected_iss: &str, expected_aud: &str, now: f64) -> Option<Row> {
+    let exp = claims.get("exp").and_then(Value::as_f64)?;
+    if !exp.is_finite() || now >= exp {
+        return None;
+    }
+    if let Some(nbf) = claims.get("nbf").and_then(Value::as_f64)
+        && now + 30.0 < nbf
+    {
+        return None;
+    }
+    if expected_iss.trim().is_empty() || expected_aud.trim().is_empty() {
+        return None;
+    }
+    if claims.get("iss").and_then(Value::as_str) != Some(expected_iss) {
+        return None;
+    }
+    let aud_ok = match claims.get("aud") {
+        Some(Value::String(s)) => s == expected_aud,
+        Some(Value::Array(a)) => a.iter().any(|x| x.as_str() == Some(expected_aud)),
+        _ => false,
+    };
+    if !aud_ok {
+        return None;
+    }
+    // 1) Passenden IdP anhand von `idp_jwt_idp_id` oder `idps.config.issuer` suchen.
+    let norm_iss = expected_iss.trim().trim_end_matches('/');
+    let pinned_idp: Option<i64> = db::get_setting("idp_jwt_idp_id").trim().parse::<i64>().ok().filter(|&id| id > 0);
+    let mut matched_idp_ids: Vec<i64> = Vec::new();
+    if let Some(pid) = pinned_idp {
+        if db::q1("SELECT id FROM idps WHERE id=? AND enabled=1", &[&pid]).is_some() {
+            matched_idp_ids.push(pid);
+        } else {
+            return None;
+        }
+    } else {
+        for r in db::q("SELECT id, config FROM idps WHERE enabled=1", &[]) {
+            if let Ok(cfg) = serde_json::from_str::<Value>(r.str("config")) {
+                let c_iss = cfg.get("issuer").and_then(Value::as_str).unwrap_or("").trim().trim_end_matches('/');
+                if !c_iss.is_empty() && c_iss == norm_iss {
+                    matched_idp_ids.push(r.i64("id"));
+                }
+            }
+        }
+    }
+    if !matched_idp_ids.is_empty() {
+        let sub = claims.get("sub").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if sub.is_empty() {
+            return None;
+        }
+        for idp_id in matched_idp_ids {
+            if let Some(u) = db::q1(
+                "SELECT u.* FROM user_identities ui JOIN users u ON u.id=ui.user_id \
+                 WHERE ui.idp_id=? AND ui.subject=? AND u.active=1 LIMIT 1",
+                &[&idp_id, &sub],
+            ) {
+                return Some(u);
+            }
+        }
+        // Existiert ein passender IdP, niemals still auf users.email zurückfallen!
+        return None;
+    }
+    // 2) Fallback nur ohne zugeordneten `idps`-Eintrag: verifizierte E-Mail erforderlich.
+    let email = validate_claims(claims, expected_iss, expected_aud, now).ok()?;
+    let user = db::q1("SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND active=1", &[&email])?;
+    if !user.bool("active") {
+        return None;
+    }
+    Some(user)
+}
+
 /// Lädt JWKS SSRF-sicher mit TTL-Cache und authentifiziert optional einen Bearer-JWT.
 pub async fn authenticate_jwt(token: &str) -> Option<Row> {
     if !enabled() || token.split('.').count() != 3 {
@@ -191,10 +264,5 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
         }
         Err(_) => return None,
     };
-    let email = validate_claims(&claims, &iss, &aud, now).ok()?;
-    let user = db::q1("SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND active=1", &[&email])?;
-    if !user.bool("active") {
-        return None;
-    }
-    Some(user)
+    resolve_user_from_claims(&claims, &iss, &aud, now)
 }

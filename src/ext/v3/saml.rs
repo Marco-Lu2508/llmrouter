@@ -537,9 +537,7 @@ pub fn verify_assertion(
         return Err("Es muss genau eine SAML Assertion vorhanden sein");
     }
     let assertion = assertions[0];
-    if let Some(ns) = assertion.tag_name().namespace()
-        && ns != "urn:oasis:names:tc:SAML:2.0:assertion"
-    {
+    if assertion.tag_name().namespace() != Some("urn:oasis:names:tc:SAML:2.0:assertion") {
         return Err("Ungültiger SAML Assertion XML-Namespace");
     }
     let assertion_id = assertion.attribute("ID").unwrap_or("").trim().to_string();
@@ -547,15 +545,13 @@ pub fn verify_assertion(
         return Err("SAML Assertion ID fehlt");
     }
 
-    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion> (+ XMLDSig-Namespace, falls gesetzt)!
+    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion> (+ XMLDSig-Namespace Pflicht)!
     let sigs = direct_children(assertion, "Signature");
     if sigs.len() != 1 {
         return Err("SAML Assertion muss genau eine direkte Kind-Signature enthalten");
     }
     let sig_node = sigs[0];
-    if let Some(ns) = sig_node.tag_name().namespace()
-        && ns != "http://www.w3.org/2000/09/xmldsig#"
-    {
+    if sig_node.tag_name().namespace() != Some("http://www.w3.org/2000/09/xmldsig#") {
         return Err("Ungültiger XMLDSig Signature XML-Namespace");
     }
 
@@ -868,16 +864,230 @@ pub async fn metadata_handler() -> Response {
         .into_response()
 }
 
-/// POST /auth/saml/slo — Single Logout: widerruft die aktive Session & löscht das Session-Cookie.
-pub async fn slo_handler(req: Request) -> Response {
-    let (parts, _) = req.into_parts();
-    let info = crate::ui::ReqInfo::from_parts(&parts);
-    let cname = crate::config::cookie_name(crate::ui::COOKIE);
-    if let Some(raw_cookie) = info.cookie(&cname).or_else(|| info.cookie(crate::ui::COOKIE))
-        && let Some(s) = crate::security::read_session(Some(&raw_cookie))
-    {
-        crate::ui::session::revoke(&s);
+/// Verifiziert ein IdP-initiiertes SAML-2.0-`<LogoutRequest>` (XSW- & Comment-Truncation-resistent).
+pub fn verify_logout_request(
+    xml: &str,
+    idp_rsa_der: &[u8],
+    expected_idp_issuer: &str,
+    expected_slo_url: Option<&str>,
+    now_ts: f64,
+) -> Result<(String, String, u64), &'static str> {
+    super::ext_auth_guards::saml_xml_safe(xml)?;
+    let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
+    let lrs: Vec<Node> = doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "LogoutRequest")
+        .collect();
+    if lrs.len() != 1 {
+        return Err("Es muss genau ein SAML LogoutRequest vorhanden sein");
     }
+    let lr = lrs[0];
+    if lr.tag_name().namespace() != Some("urn:oasis:names:tc:SAML:2.0:protocol") {
+        return Err("Ungültiger SAML LogoutRequest XML-Namespace");
+    }
+    let req_id = lr.attribute("ID").unwrap_or("").trim().to_string();
+    if req_id.is_empty() {
+        return Err("SAML LogoutRequest ID fehlt");
+    }
+    if let Some(exp_dest) = expected_slo_url.filter(|s| !s.is_empty())
+        && let Some(dest) = lr.attribute("Destination")
+        && dest != exp_dest
+    {
+        return Err("SAML LogoutRequest Destination stimmt nicht überein");
+    }
+    let mut exp_ts = (now_ts + 300.0).max(0.0) as u64;
+    if let Some(noa_str) = lr.attribute("NotOnOrAfter") {
+        let noa_dt = DateTime::parse_from_rfc3339(noa_str).map_err(|_| "SAML LogoutRequest NotOnOrAfter ungültig")?;
+        if now_ts - 60.0 >= noa_dt.timestamp() as f64 {
+            return Err("SAML LogoutRequest abgelaufen");
+        }
+        exp_ts = noa_dt.timestamp().max(0) as u64;
+    }
+    let sigs = direct_children(lr, "Signature");
+    if sigs.len() != 1 {
+        return Err("SAML LogoutRequest muss genau eine direkte Kind-Signature enthalten");
+    }
+    let sig_node = sigs[0];
+    if sig_node.tag_name().namespace() != Some("http://www.w3.org/2000/09/xmldsig#") {
+        return Err("Ungültiger XMLDSig Signature XML-Namespace");
+    }
+    if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
+        return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
+    }
+    let signed_info = direct_child(sig_node, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
+    let sig_val_node = direct_child(sig_node, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
+    let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
+    let si_c14n = if let Some(cm) = direct_child(signed_info, "CanonicalizationMethod") {
+        c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
+    } else {
+        C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
+    };
+    let sig_method = direct_child(signed_info, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
+    let sm_alg = sig_method.attribute("Algorithm").unwrap_or("");
+    if !sm_alg.ends_with("#rsa-sha256") && !sm_alg.ends_with("rsa-sha256") {
+        return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
+    }
+    let refs = direct_children(signed_info, "Reference");
+    if refs.len() != 1 {
+        return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
+    }
+    let ref_node = refs[0];
+    if ref_node.attribute("URI").unwrap_or("") != format!("#{req_id}") {
+        return Err("XMLDSig Reference URI stimmt nicht mit LogoutRequest ID überein");
+    }
+    let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
+    let mut saw_enveloped = false;
+    if let Some(transforms) = direct_child(ref_node, "Transforms") {
+        for tr in direct_children(transforms, "Transform") {
+            let alg = tr.attribute("Algorithm").unwrap_or("");
+            if alg == TRANSFORM_ENVELOPED {
+                saw_enveloped = true;
+                continue;
+            }
+            ref_c14n = c14n_mode_from_alg(alg, tr)?;
+        }
+    }
+    if !saw_enveloped {
+        return Err("XMLDSig enveloped-signature Transform ist Pflicht");
+    }
+    let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
+    let dm_alg = digest_method.attribute("Algorithm").unwrap_or("");
+    if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
+        return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
+    }
+    let digest_node = direct_child(ref_node, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
+    let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
+        .verify(&si_canon, &sig_bytes)
+        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über LogoutRequest ungültig")?;
+    let lr_canon = canonicalize_node(xml, lr, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));
+    let actual_digest = Sha256::digest(&lr_canon);
+    if !crate::security::compare_digest(&actual_digest, &expected_digest) {
+        return Err("XMLDSig DigestValue stimmt nicht überein");
+    }
+    if !expected_idp_issuer.trim().is_empty() {
+        let iss = direct_child(lr, "Issuer")
+            .ok_or("SAML LogoutRequest Issuer fehlt")
+            .and_then(|n| strict_text(n, "SAML LogoutRequest Issuer ungültig"))?;
+        if iss != expected_idp_issuer.trim() {
+            return Err("SAML LogoutRequest Issuer stimmt nicht überein");
+        }
+    }
+    let name_ids = direct_children(lr, "NameID");
+    if name_ids.len() != 1 {
+        return Err("SAML LogoutRequest muss genau ein NameID enthalten");
+    }
+    let name_id = strict_text(name_ids[0], "SAML LogoutRequest NameID ungültig")?;
+    Ok((req_id, name_id, exp_ts))
+}
+
+/// POST /auth/saml/slo — Single Logout (IdP-initiiertes signiertes SAML-LogoutRequest ODER
+/// SP-initiierter Logout mit Same-Origin/Sec-Fetch-Site- & CSRF-Schutz).
+/// Kein Fallback auf unpräfixte `lr_s`-Cookies bei `LR_SECURE_COOKIES=1`!
+pub async fn slo_handler(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&info));
+    let bucket = format!("saml_slo:{ip}");
+    if crate::ui::throttled(&bucket, 30, 300.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
+    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let form_pairs: HashMap<String, String> = url::form_urlencoded::parse(&raw)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let saml_req_opt = form_pairs
+        .get("SAMLRequest")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let trimmed = String::from_utf8_lossy(&raw).trim().to_string();
+            trimmed.starts_with('<').then_some(trimmed)
+        });
+
+    if let Some(saml_in) = saml_req_opt {
+        let pub_b64 = db::get_setting("saml_idp_pubkey_der_b64");
+        if pub_b64.trim().is_empty() {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key nicht konfiguriert"}))).into_response();
+        }
+        let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_b64.trim().as_bytes()) else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAML Public-Key ungültig"}))).into_response();
+        };
+        let xml = match base64::engine::general_purpose::STANDARD.decode(saml_in.trim().as_bytes()) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(_) => saml_in,
+        };
+        let expected_idp_iss = db::get_setting("saml_idp_entity_id");
+        let expected_slo_url = {
+            let configured = db::get_setting("saml_acs_url");
+            if let Ok(u) = url::Url::parse(configured.trim()) {
+                u.origin().ascii_serialization().starts_with("http").then(|| format!("{}/auth/saml/slo", u.origin().ascii_serialization()))
+            } else {
+                None
+            }
+        };
+        let now = db::now();
+        let (req_id, name_id, exp_ts) = match verify_logout_request(&xml, &der, expected_idp_iss.trim(), expected_slo_url.as_deref(), now) {
+            Ok(x) => x,
+            Err(m) => {
+                crate::ui::hit(&bucket);
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
+            }
+        };
+        if let Err(m) = consume_assertion_id(&format!("slo:{req_id}"), exp_ts as f64, now) {
+            crate::ui::hit(&bucket);
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
+        }
+        if let Some(u) = db::q1("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", &[&name_id]) {
+            db::ex("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", &[&now, &u.i64("id")]);
+        }
+        let cname = crate::config::cookie_name(crate::ui::COOKIE);
+        if let Some(raw_cookie) = info.cookie(&cname)
+            && let Some(s) = crate::security::read_session(Some(&raw_cookie))
+        {
+            crate::ui::session::revoke(&s);
+        }
+        let resp = (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({"ok": true, "logged_out": true})),
+        )
+            .into_response();
+        return crate::pages::delete_session(resp);
+    }
+
+    // SP-initiierter Logout (ohne SAMLRequest): Same-Origin/Sec-Fetch-Site + CSRF-Pflicht!
+    // (Notwendig, weil /auth/saml/slo für IdP-initiierte POSTs in API_PREFIXES steht.)
+    let origin = info.header("origin").unwrap_or("");
+    let host = info.header("host").unwrap_or("");
+    let allow_http = !crate::config::get().secure_cookies;
+    if !origin.is_empty() && origin != format!("https://{host}") && !(allow_http && origin == format!("http://{host}")) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Fremde Herkunft (Origin) – Request abgelehnt"}))).into_response();
+    }
+    if info.header("sec-fetch-site") == Some("cross-site") {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Cross-Site-Request abgelehnt"}))).into_response();
+    }
+    if crate::ui::current(&info).is_none() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "authentication required"}))).into_response();
+    }
+    let csrf = info.header("x-csrf-token").or_else(|| form_pairs.get("csrf").map(String::as_str));
+    let (_u, s) = match crate::ui::need_user(&info, false, csrf) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    crate::ui::session::revoke(&s);
     let resp = (
         StatusCode::OK,
         [(header::CACHE_CONTROL, "no-store")],

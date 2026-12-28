@@ -50,9 +50,6 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(v) => v,
         Err(e) => return e,
     };
-    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &body_v, "", 0.0) {
-        return err_resp("openai", sc, &msg);
-    }
     let ep_name = body_v.get("endpoint").and_then(Value::as_str).unwrap_or("");
     let ep = match ep_name {
         "/v1/chat/completions" => "chat",
@@ -109,14 +106,22 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(r) => r,
         Err(why) => return err_resp("openai", 400, &why),
     };
-    // Nach Item-Parsing einmal pro eindeutigem kanonischem Modell-Slug gegen alle v3-Policies prüfen!
+    // Nach Item-Parsing einmal pro eindeutigem kanonischem Modell-Slug gegen alle v3-Policies prüfen;
+    // loop_breaker nur 1× pro Batch zählen, echte geschätzte Kosten & Item-prompt_chars übergeben!
+    let (est_by_model, chars_by_model) = super::create::estimate_by_model(&rows);
     let mut seen_models: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut first_model = true;
     for r in &rows {
         let mslug = r.slug.as_str();
-        if seen_models.insert(mslug.to_string())
-            && let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &body_v, mslug, 0.0)
-        {
-            return err_resp("openai", sc, &msg);
+        if seen_models.insert(mslug.to_string()) {
+            let est_c = est_by_model.get(mslug).copied().unwrap_or(0.0);
+            let pchars = chars_by_model.get(mslug).copied().unwrap_or(0);
+            if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies_opts(
+                &user, &key, &rq.headers, &body_v, mslug, est_c, first_model, Some(pchars),
+            ) {
+                return err_resp("openai", sc, &msg);
+            }
+            first_model = false;
         }
     }
     if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "openai", ep, &mut rows, &host, wish.as_deref()).await {
@@ -217,9 +222,6 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(v) => v,
         Err(e) => return e,
     };
-    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, "", 0.0) {
-        return err_resp("anthropic", sc, &msg);
-    }
     let Some(reqs) = b.get("requests").and_then(Value::as_array) else {
         return err_resp("anthropic", 400, "Feld 'requests' fehlt");
     };
@@ -237,13 +239,22 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(r) => r,
         Err(why) => return err_resp("anthropic", 400, &why),
     };
+    // Nach Item-Parsing einmal pro eindeutigem kanonischem Modell-Slug gegen alle v3-Policies prüfen;
+    // loop_breaker nur 1× pro Batch zählen, echte geschätzte Kosten & Item-prompt_chars übergeben!
+    let (est_by_model, chars_by_model) = super::create::estimate_by_model(&rows);
     let mut seen_models: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut first_model = true;
     for r in &rows {
         let mslug = r.slug.as_str();
-        if seen_models.insert(mslug.to_string())
-            && let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, mslug, 0.0)
-        {
-            return err_resp("anthropic", sc, &msg);
+        if seen_models.insert(mslug.to_string()) {
+            let est_c = est_by_model.get(mslug).copied().unwrap_or(0.0);
+            let pchars = chars_by_model.get(mslug).copied().unwrap_or(0);
+            if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies_opts(
+                &user, &key, &rq.headers, &b, mslug, est_c, first_model, Some(pchars),
+            ) {
+                return err_resp("anthropic", sc, &msg);
+            }
+            first_model = false;
         }
     }
     if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "anthropic", "chat", &mut rows, &host, wish.as_deref()).await {
