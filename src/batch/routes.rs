@@ -50,6 +50,9 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(v) => v,
         Err(e) => return e,
     };
+    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &body_v, "", 0.0) {
+        return err_resp("openai", sc, &msg);
+    }
     let ep_name = body_v.get("endpoint").and_then(Value::as_str).unwrap_or("");
     let ep = match ep_name {
         "/v1/chat/completions" => "chat",
@@ -204,6 +207,9 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(v) => v,
         Err(e) => return e,
     };
+    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, "", 0.0) {
+        return err_resp("anthropic", sc, &msg);
+    }
     let Some(reqs) = b.get("requests").and_then(Value::as_array) else {
         return err_resp("anthropic", 400, "Feld 'requests' fehlt");
     };

@@ -287,6 +287,28 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     let mut raw: Vec<u8> = Vec::new();
     let mut log_method = method.as_str().to_owned();
     if method == Method::POST {
+        // Datenresidenz- & ZDR-Prüfung analog a2a.rs (Fail-Closed bei harter Geo-/ZDR-Bindung!).
+        let host = crate::proxy::prepare::request_host_of(&parts.headers);
+        let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+        let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
+        if duties.unknown || duties.conflict {
+            return rpc_err(400, "Ungültige Datenresidenz");
+        }
+        let srv_geo = crate::db::get_setting("mcp_default_geo");
+        let mg = if srv_geo.trim().is_empty() { "global" } else { srv_geo.trim() };
+        let geo_ok = match duties.canon().as_str() {
+            "local" => mg == "local",
+            "eu" => matches!(mg, "eu" | "local"),
+            "eu+local" => mg == "local",
+            "" => true,
+            other => mg == other,
+        };
+        if duties.is_restricted() && !geo_ok {
+            return rpc_err(403, "MCP-Server verletzt Datenresidenz-Pflicht");
+        }
+        if crate::core::endpoints::current().is_some_and(|ep| ep.zdr) && crate::db::get_setting("mcp_default_zdr") != "1" {
+            return rpc_err(403, "MCP-Server verletzt ZDR-Pflicht dieses Endpoints");
+        }
         raw = match axum::body::to_bytes(body, MAX_BODY).await {
             Ok(b) => b.to_vec(),
             Err(_) => return rpc_err(413, "Request zu groß"),

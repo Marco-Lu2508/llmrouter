@@ -528,7 +528,7 @@ pub fn verify_assertion(
     super::ext_auth_guards::saml_xml_safe(xml)?;
     let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
 
-    // XSW-Abwehr 1: Genau EINE Assertion im gesamten Dokument zulassen!
+    // XSW-Abwehr 1: Genau EINE Assertion im gesamten Dokument zulassen (+ Namespace-Prüfung, falls gesetzt)!
     let assertions: Vec<Node> = doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "Assertion")
@@ -537,17 +537,27 @@ pub fn verify_assertion(
         return Err("Es muss genau eine SAML Assertion vorhanden sein");
     }
     let assertion = assertions[0];
+    if let Some(ns) = assertion.tag_name().namespace()
+        && ns != "urn:oasis:names:tc:SAML:2.0:assertion"
+    {
+        return Err("Ungültiger SAML Assertion XML-Namespace");
+    }
     let assertion_id = assertion.attribute("ID").unwrap_or("").trim().to_string();
     if assertion_id.is_empty() {
         return Err("SAML Assertion ID fehlt");
     }
 
-    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion>!
+    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion> (+ XMLDSig-Namespace, falls gesetzt)!
     let sigs = direct_children(assertion, "Signature");
     if sigs.len() != 1 {
         return Err("SAML Assertion muss genau eine direkte Kind-Signature enthalten");
     }
     let sig_node = sigs[0];
+    if let Some(ns) = sig_node.tag_name().namespace()
+        && ns != "http://www.w3.org/2000/09/xmldsig#"
+    {
+        return Err("Ungültiger XMLDSig Signature XML-Namespace");
+    }
 
     // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
     if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
@@ -824,12 +834,5 @@ pub async fn acs_handler(req: Request) -> Response {
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
     let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();
-    let resp = crate::pages::set_session(resp, &user);
-    if let Some(s) = crate::security::read_session(
-        resp.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| c.split(';').next()).and_then(|kv| kv.split_once('=').map(|(_, v)| v)),
-    ) {
-        let ua: String = dummy_req.header("user-agent").unwrap_or("").chars().take(120).collect();
-        crate::ext::security_ext::sessions::register(user.i64("id"), &crate::ext::security_ext::sessions::jti_of(&s), &crate::ui::client_ip(&dummy_req), &ua);
-    }
-    resp
+    crate::pages::set_session(resp, &user)
 }

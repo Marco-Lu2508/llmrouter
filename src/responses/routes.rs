@@ -153,7 +153,14 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(e) => return e.into_response(),
     };
+    // Ephemeral-Keys dürfen NIEMALS background-Jobs starten — ganz oben VOR jedem Upstream-Call prüfen!
+    if super::background::wants_background(&b) && crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err("openai", 403, "Ephemeral Keys dürfen keine background-Jobs starten", Some("forbidden")).into_response();
+    }
     let model_s = b.get("model").map(pystr).unwrap_or_default();
+    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, &model_s, 0.0) {
+        return err("openai", sc, &msg, Some("policy_blocked")).into_response();
+    }
     if model_s.contains("@preset/") || truthy(b.get("preset")) || crate::autorouter::is_auto_model(&model_s) {
         b = match pre_route(&user, b) {
             Ok(b) => b,
@@ -506,13 +513,6 @@ async fn conv_native_call(
         data["model"] = json!(slug);
         let gid = data.get("id").filter(|v| truthy(Some(v))).map(|v| v.as_str().map(String::from).unwrap_or_else(|| pystr(v))).unwrap_or_else(|| local_id.clone());
         if super::background::wants_background(b) {
-            if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
-                return Rsp::Json(Reply {
-                    status: 403,
-                    body: json!({"error": {"message": "Ephemeral Keys dürfen keine background-Jobs starten", "type": "forbidden"}}),
-                    headers: vec![],
-                });
-            }
             let gst = data.get("status").and_then(Value::as_str).unwrap_or("");
             let jt = ticket;
             super::background::create_job_f(&gid, user, key, route, &slug, jt, asecs.iter().sum::<f64>(), super::background::window_factor(b));

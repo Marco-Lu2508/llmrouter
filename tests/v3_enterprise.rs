@@ -875,4 +875,21 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // 4) Batch-API lehnt Ephemeral Key mit 403 ab
     let br_eph = cl.post(app.url("/v1/batches")).bearer_auth(&adm_ek_raw).json(&json!({"endpoint": "/v1/chat/completions", "completion_window": "24h", "input_file_id": "file-x"})).send().await.unwrap();
     assert_eq!(br_eph.status().as_u16(), 403);
+
+    // v2.9.24:
+    // 1) Ephemeral In-Flight-TOCTOU-Guard blockt parallelen Overspend (auch für Admins!)
+    let g1 = llmrouter::ext::v3::ephemeral::try_reserve_inflight(&adm_ek_h, 0.04).unwrap();
+    assert!(llmrouter::ext::v3::ephemeral::try_reserve_inflight(&adm_ek_h, 0.04).is_err(), "parallel inflight must block");
+    drop(g1);
+    assert!(llmrouter::ext::v3::ephemeral::try_reserve_inflight(&adm_ek_h, 0.04).is_ok(), "drop must release inflight");
+    // 2) enforce_request_policies() blockt CEL-deny-Regeln auf /v1/responses & /v1/batches
+    db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('no-banned-2924', \"model == 'banned/model'\", 'block', 1, 1, ?)", &[&db::now()]);
+    let br_pol = cl.post(app.url("/v1/responses")).bearer_auth(&adm_ek_raw).json(&json!({"model": "banned/model", "input": "hi"})).send().await.unwrap();
+    assert_eq!(br_pol.status().as_u16(), 403);
+    // 3) background: true mit Ephemeral-Key wird VOR jedem Upstream-Call mit 403 abgelehnt
+    let br_bg = cl.post(app.url("/v1/responses")).bearer_auth(&adm_ek_raw).json(&json!({"model": "openai/gpt-5", "input": "hi", "background": true})).send().await.unwrap();
+    assert_eq!(br_bg.status().as_u16(), 403);
+    // 4) SAML mit falschem XML-Namespace wird abgelehnt
+    let bad_ns_xml = r###"<evil:Response xmlns:evil="urn:evil"><evil:Assertion ID="ns1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#ns1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID></Subject></evil:Assertion></evil:Response>"###;
+    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
 }

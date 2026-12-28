@@ -140,6 +140,11 @@ async fn prepare_turn(
     if let Err(d) = core::models::model_rule(Some(user), &slug) {
         return Err(TurnErr::new(d.message, "model_not_allowed"));
     }
+    // Zentrale v3-Policy-Kette auch im Responses-WebSocket durchsetzen!
+    let empty_hm = axum::http::HeaderMap::new();
+    if let Err((st, msg)) = crate::ext::v3::enforce_request_policies(user, key, &empty_hm, b, &slug, 0.0) {
+        return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "policy_blocked" }));
+    }
     // Frisches Key-Gate je Turn (inkl. Ephemeral allowed_models + Limit/Ablauf/Widerruf!).
     if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
         if let Some(am) = key.opt_str("allowed_models").filter(|s| !s.is_empty()) {

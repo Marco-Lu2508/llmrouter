@@ -226,14 +226,7 @@ pub async fn verify_handler(req: Request) -> Response {
             }
             db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &user.i64("id")]);
             let resp = (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response();
-            let resp = crate::pages::set_session(resp, &user);
-            if let Some(s) = crate::security::read_session(
-                resp.headers().get(axum::http::header::SET_COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| c.split(';').next()).and_then(|kv| kv.split_once('=').map(|(_, v)| v)),
-            ) {
-                let ua: String = info.header("user-agent").unwrap_or("").chars().take(120).collect();
-                crate::ext::security_ext::sessions::register(user.i64("id"), &crate::ext::security_ext::sessions::jti_of(&s), &crate::ui::client_ip(&info), &ua);
-            }
-            resp
+            crate::pages::set_session(resp, &user)
         }
         Err(msg) => {
             crate::ui::hit(&bucket);

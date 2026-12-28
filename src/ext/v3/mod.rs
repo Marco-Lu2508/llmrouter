@@ -400,6 +400,62 @@ pub fn sync_scope_ctx<R>(f: impl FnOnce() -> R) -> R {
     V3_CTX.sync_scope(std::sync::Arc::new(parking_lot::Mutex::new(ReqCtx::default())), f)
 }
 
+/// Zentrale v3-Policy-Kette für Nicht-Chat-Endpunkte (`/v1/responses`, WS, `/v1/batches`):
+/// prüft `required_params`, `loop_breaker`, `project_spend`, `tag_budgets`, `model_budgets` und `cel_rules`.
+pub fn enforce_request_policies(
+    user: &crate::db::Row,
+    key: &crate::db::Row,
+    headers: &axum::http::HeaderMap,
+    body: &serde_json::Value,
+    model_slug: &str,
+    est_cost: f64,
+) -> Result<(), (u16, String)> {
+    use crate::db::RowExt;
+    let now = crate::db::now();
+    if let Err(msg) = finops::check_required_params(headers, body) {
+        return Err((400, msg));
+    }
+    let lb_pol = loop_breaker::Policy::from_settings();
+    if lb_pol.enabled {
+        let fp = loop_breaker::request_fingerprint(body);
+        if let Err(code) = loop_breaker::check_before(key.i64("id"), &fp, est_cost, &lb_pol, now) {
+            return Err((429, code.to_string()));
+        }
+    }
+    let proj_ref = headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let proj_id = finops::check_project_access(
+        user.i64("id"),
+        !ephemeral::is_ephemeral_key_row(key) && user.str("role") == "admin",
+        proj_ref,
+        model_slug,
+    )?
+    .unwrap_or(0);
+    let req_tags = finops::extract_tags(headers, body);
+    set_tags_and_project(&req_tags, proj_id);
+    let boost = finops::active_boost(&format!("user:{}", user.i64("id")), now)
+        + finops::active_boost(&format!("key:{}", key.i64("id")), now);
+    finops::check_tag_and_model_budgets(key.i64("id"), model_slug, &req_tags, est_cost, boost, now)?;
+    // CEL-Regeln (`block`/`deny`) gegen diesen Request auswerten (fail-closed bei Block-Treffer).
+    let mut ctx = std::collections::HashMap::new();
+    ctx.insert("model".into(), cel::Val::Str(model_slug.to_string()));
+    ctx.insert("user_id".into(), cel::Val::Num(user.i64("id") as f64));
+    ctx.insert("key_id".into(), cel::Val::Num(key.i64("id") as f64));
+    ctx.insert("est_cost".into(), cel::Val::Num(est_cost));
+    ctx.insert("role".into(), cel::Val::Str(user.str("role").to_string()));
+    for r in crate::db::q("SELECT name, expr, action FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
+        let act = r.str("action");
+        if !matches!(act, "block" | "deny") {
+            continue;
+        }
+        match cel::eval_bool(r.str("expr"), &ctx) {
+            Ok(true) => return Err((403, format!("Request durch CEL-Regel '{}' blockiert", r.str("name")))),
+            Err(e) => return Err((500, format!("Fehler in CEL-Regel '{}': {e}", r.str("name")))),
+            Ok(false) => {}
+        }
+    }
+    Ok(())
+}
+
 /// Liefert das aktuelle `Arc<Mutex<ReqCtx>>` zum Binden an `spawn_blocking`.
 pub fn current_ctx_arc() -> Option<std::sync::Arc<parking_lot::Mutex<ReqCtx>>> {
     V3_CTX.try_with(Clone::clone).ok()

@@ -128,11 +128,22 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
                 if crate::ext::v3::idp_jwt::enabled() && !raw.starts_with("sk-lr-") && raw.split('.').count() == 3
                     && let Some(u) = crate::ext::v3::idp_jwt::authenticate_jwt(&raw).await
                 {
-                    // Keine Umgehung von Admin-Key-Sperren via IdP-JWT: hat der Nutzer keinen aktiven Key mehr & self-service=0 → ablehnen.
-                    if let Err(msg) = crate::core::geo::check_key_create(&u) {
-                        let has_active_key = crate::db::q1("SELECT 1 FROM api_keys WHERE user_id=? AND active=1 AND COALESCE(admin_disabled,0)=0 LIMIT 1", &[&u.i64("id")]).is_some();
-                        if !has_active_key {
-                            return err(in_fmt, 403, &msg, Some("forbidden"));
+                    // Keine Umgehung von Admin-/Org-/Team-Key-Sperren via IdP-JWT (unabhängig von keys_self_service!).
+                    let has_disabled = crate::db::q1(
+                        "SELECT 1 FROM api_keys WHERE user_id=? AND (COALESCE(admin_disabled,0)=1 OR COALESCE(org_disabled,0)=1 OR COALESCE(team_disabled,0)=1) LIMIT 1",
+                        &[&u.i64("id")],
+                    )
+                    .is_some();
+                    if has_disabled {
+                        let has_good_key = crate::db::q1(
+                            "SELECT 1 FROM api_keys WHERE user_id=? AND active=1 AND COALESCE(is_mgmt,0)=0 \
+                             AND COALESCE(admin_disabled,0)=0 AND COALESCE(org_disabled,0)=0 AND COALESCE(team_disabled,0)=0 \
+                             AND (expires_at IS NULL OR expires_at > ?) LIMIT 1",
+                            &[&u.i64("id"), &now()],
+                        )
+                        .is_some();
+                        if !has_good_key {
+                            return err(in_fmt, 403, "API-Zugang gesperrt (kein aktiver entsperrter Key vorhanden)", Some("forbidden"));
                         }
                     }
                     let mut sk = Row::new();
@@ -704,24 +715,40 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                                     }
                                                 }
                                                 if detok_on {
-                                                    for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
+                                                    // Alle choices[] de-tokenisieren (symmetrisch zum Output-Guardrail!)
+                                                    if let Some(choices) = v.get_mut("choices").and_then(Value::as_array_mut) {
+                                                        for (ci, ch) in choices.iter_mut().enumerate() {
+                                                            for f in ["content", "reasoning_content"] {
+                                                                let ptr = format!("/delta/{f}");
+                                                                if let Some(s) = ch.pointer(&ptr).and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
+                                                                    let dk = format!("ch:{ci}:{f}");
+                                                                    let dt = detoks.entry(dk).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
+                                                                    let rep = dt.push(&s);
+                                                                    if let Some(slot_v) = ch.pointer_mut(&ptr) {
+                                                                        *slot_v = Value::String(rep);
+                                                                    }
+                                                                }
+                                                            }
+                                                            if let Some(tcs) = ch.pointer_mut("/delta/tool_calls").and_then(Value::as_array_mut) {
+                                                                for (idx, tc) in tcs.iter_mut().enumerate() {
+                                                                    if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
+                                                                        let dk = format!("ch:{ci}:tc:{idx}");
+                                                                        let dt = detoks.entry(dk).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
+                                                                        let rep = dt.push(&s);
+                                                                        if let Some(slot_v) = tc.pointer_mut("/function/arguments") {
+                                                                            *slot_v = Value::String(rep);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    for ptr in ["/delta/text", "/delta/thinking", "/delta/partial_json"] {
                                                         if let Some(s) = v.pointer(ptr).and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
                                                             let dt = detoks.entry(ptr.to_string()).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
                                                             let rep = dt.push(&s);
                                                             if let Some(slot_v) = v.pointer_mut(ptr) {
                                                                 *slot_v = Value::String(rep);
-                                                            }
-                                                        }
-                                                    }
-                                                    if let Some(tcs) = v.pointer_mut("/choices/0/delta/tool_calls").and_then(Value::as_array_mut) {
-                                                        for (idx, tc) in tcs.iter_mut().enumerate() {
-                                                            if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
-                                                                let dk = format!("tc:{idx}");
-                                                                let dt = detoks.entry(dk).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
-                                                                let rep = dt.push(&s);
-                                                                if let Some(slot_v) = tc.pointer_mut("/function/arguments") {
-                                                                    *slot_v = Value::String(rep);
-                                                                }
                                                             }
                                                         }
                                                     }

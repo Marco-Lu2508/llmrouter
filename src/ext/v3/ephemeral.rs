@@ -271,6 +271,53 @@ pub async fn revoke_handler(Path(id): Path<i64>, req: Request) -> Response {
     (StatusCode::OK, Json(json!({"id": id, "revoked": true}))).into_response()
 }
 
+static EPH_INFLIGHT: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+
+/// RAII-Guard für laufende In-Flight-Kosten eines Ephemeral Sub-Keys (TOCTOU-Schutz).
+pub struct EphGuard {
+    key_hash: String,
+    amount: f64,
+}
+
+impl Drop for EphGuard {
+    fn drop(&mut self) {
+        let mut map = EPH_INFLIGHT.lock();
+        if let Some(v) = map.get_mut(&self.key_hash) {
+            *v = (*v - self.amount).max(0.0);
+            if *v <= 1e-9 {
+                map.remove(&self.key_hash);
+            }
+        }
+    }
+}
+
+/// Reserviert `est_cost` atomar gegen `used_cost + inflight + est_cost <= max_cost` (auch bei parallelen Requests & Admin-Parent-Keys!).
+pub fn try_reserve_inflight(key_hash: &str, est_cost: f64) -> Result<EphGuard, (u16, String)> {
+    let safe_est = if est_cost.is_finite() && est_cost > 0.0 { est_cost } else { 0.0 };
+    let now = db::now();
+    let Some(ek) = db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&key_hash]) else {
+        return Err((401, "Ephemeral Key nicht gefunden".into()));
+    };
+    if ek.opt_f64("revoked_at").is_some() {
+        return Err((401, "Ephemeral Key wurde widerrufen".into()));
+    }
+    if ek.f64("expires_at") <= now {
+        return Err((401, "Ephemeral Key ist abgelaufen".into()));
+    }
+    let mut map = EPH_INFLIGHT.lock();
+    let cur = *map.get(key_hash).unwrap_or(&0.0);
+    if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
+        && ek.f64("used_cost") + cur + safe_est > mc
+    {
+        return Err((429, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {safe_est:.4} $)")));
+    }
+    if safe_est > 0.0 {
+        *map.entry(key_hash.to_string()).or_insert(0.0) += safe_est;
+    }
+    Ok(EphGuard { key_hash: key_hash.to_string(), amount: safe_est })
+}
+
 /// Prüft und reserviert atomar 1 Request auf einem Ephemeral Sub-Key.
 /// Liefert `Ok(())` oder `Err((status, msg))`.
 pub fn consume_request(key_hash: &str) -> Result<(), (u16, String)> {

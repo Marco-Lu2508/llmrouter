@@ -108,27 +108,25 @@ pub fn book(b: Book<'_>) {
 /// Limit-Prüfung mit der Schätzung (auch beim ersten Request – Medien können teuer sein). → (ok, Grund, Guard).
 /// R5-5: laufende Medien-Requests (INFLIGHT) zählen mit – parallel startet nichts vorbei am Limit.
 /// Der Guard muss vom Aufrufer bis zur Buchung gehalten werden; danach gibt er die Reservierung frei.
-pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<core::limits::MediaGuard>) {
-    // Ephemeral-Sub-Key-Kostenlimit IMMER prüfen — auch für Admin-Parent-Keys!
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
-        let kh = key.str("key_hash");
-        let Some(ek) = db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]) else {
-            return (false, "Ephemeral Key nicht gefunden".into(), None);
-        };
-        if ek.opt_f64("revoked_at").is_some() {
-            return (false, "Ephemeral Key wurde widerrufen".into(), None);
+/// Hält den In-Flight-Guard für Medien-Anfragen (inkl. Admin-Ephemeral-Key-Schutz!).
+pub enum ReserveGuard {
+    Media(core::limits::MediaGuard),
+    Eph(crate::ext::v3::ephemeral::EphGuard),
+    Both(core::limits::MediaGuard, crate::ext::v3::ephemeral::EphGuard),
+}
+
+pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<ReserveGuard>) {
+    // Ephemeral-Sub-Key-Kostenlimit IMMER atomar mit In-Flight-Guard prüfen — auch für Admin-Parent-Keys!
+    let eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        match crate::ext::v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est_cost) {
+            Ok(g) => Some(g),
+            Err((_st, msg)) => return (false, msg, None),
         }
-        if ek.f64("expires_at") <= db::now() {
-            return (false, "Ephemeral Key ist abgelaufen".into(), None);
-        }
-        if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
-            && ek.f64("used_cost") + est_cost > mc
-        {
-            return (false, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {est_cost:.4} $)"), None);
-        }
-    }
+    } else {
+        None
+    };
     if user.str("role") == "admin" {
-        return (true, String::new(), None);
+        return (true, String::new(), eph_guard.map(ReserveGuard::Eph));
     }
     let uid = user.i64("id");
     let pend = db::q1(
@@ -154,7 +152,13 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<co
         }
         Ok(())
     }) {
-        Ok(g) => (true, String::new(), Some(g)),
+        Ok(g) => {
+            let rg = match eph_guard {
+                Some(eg) => ReserveGuard::Both(g, eg),
+                None => ReserveGuard::Media(g),
+            };
+            (true, String::new(), Some(rg))
+        }
         Err(why) => (false, why, None),
     }
 }
