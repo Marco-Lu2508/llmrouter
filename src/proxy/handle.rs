@@ -119,7 +119,28 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
         Some(a) => a,
         None => match authenticate(rq, in_fmt) {
             Ok(a) => a,
-            Err(e) => return e,
+            Err(e) => {
+                // Optionale direkte IdP-JWT-API-Authentifizierung (nur wenn explizit aktiviert & kein sk-lr- Key!).
+                let raw = raw_key(rq);
+                if crate::ext::v3::idp_jwt::enabled() && !raw.starts_with("sk-lr-") && raw.split('.').count() == 3
+                    && let Some(u) = crate::ext::v3::idp_jwt::authenticate_jwt(&raw).await
+                {
+                    let mut sk = Row::new();
+                    sk.insert("id".into(), json!(0));
+                    sk.insert("user_id".into(), json!(u.i64("id")));
+                    sk.insert("name".into(), json!("IdP JWT"));
+                    sk.insert("prefix".into(), json!("jwt"));
+                    sk.insert("key_hash".into(), json!(""));
+                    sk.insert("active".into(), json!(1));
+                    sk.insert("is_mgmt".into(), json!(0));
+                    if let Err(d) = core::gate::gate(&sk, &u, core::gate::Use::Infer, None, true) {
+                        return err(in_fmt, d.status, &d.why, Some(d.kind));
+                    }
+                    (sk, u)
+                } else {
+                    return e;
+                }
+            }
         },
     };
     let mut body = match body {
@@ -474,12 +495,34 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // Geo wird NICHT hier vorhergesagt (erste Route ≠ dienende Route bei Fallback):
         // cache_store liest sie aus dem Header der tatsächlichen Antwort (attempt/reply/stream).
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
+        let primary_route_id = pr.routes.first().map(|r| r.route_id).unwrap_or(0);
         let mut slot = core::limits::SlotGuard::new(ticket);
         let mut resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
-        // v3: Loop-Breaker Ergebnis-Tracking + Output-Guardrails (JSON + Streaming!) + PII-De-Tokenisierung + Signed Residency Receipt.
-        crate::ext::v3::loop_breaker::record_outcome(key.i64("id"), resp.status(), now());
+        // v3: Loop-Breaker, Channel-Health, Ephemeral-Kosten & Tag-Budget-Verbuchung,
+        //     Output-Guardrails (JSON + Streaming!), PII-De-Tokenisierung & Signed Residency Receipt.
+        let r_status = resp.status();
+        let now_after = now();
+        crate::ext::v3::loop_breaker::record_outcome(key.i64("id"), r_status, now_after);
+        if primary_route_id > 0 {
+            crate::ext::v3::channel_health::record(primary_route_id, r_status < 500, 3, 60.0, now_after);
+        }
         match resp {
             Rsp::Json(ref mut r) if r.status < 400 => {
+                let gid_opt = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-generation-id")).map(|(_, v)| v.clone());
+                let (real_cost, real_reg) = gid_opt
+                    .as_deref()
+                    .and_then(|g| crate::db::q1("SELECT cost, provider_region FROM generations WHERE id=?", &[&g]))
+                    .map(|g| {
+                        use crate::db::RowExt;
+                        (g.f64("cost"), g.opt_str("provider_region").unwrap_or("").to_string())
+                    })
+                    .unwrap_or((0.0, String::new()));
+                if real_cost > 0.0 {
+                    crate::ext::v3::ephemeral::record_cost(key.str("key_hash"), real_cost);
+                    if !req_tags.is_empty() {
+                        crate::ext::v3::finops::record_tag_spend(&req_tags, real_cost, now_after);
+                    }
+                }
                 if (crate::ext::v3::output_guard::enabled() || canary_tok.is_some())
                     && let Err(reason) = crate::ext::v3::output_guard::check_response_body(
                         &mut r.body,
@@ -494,22 +537,23 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
                 }
                 if let Some(cid) = &vault_conv {
-                    crate::ext::v3::pii_vault::detokenize_response_body(user.i64("id"), cid, &mut r.body, now());
+                    crate::ext::v3::pii_vault::detokenize_response_body(user.i64("id"), cid, &mut r.body, now_after);
+                }
+                let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
+                let gid_final = gid_opt.unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
+                // Shadow-Traffic (geo-kompatibel + Budget-Cap) deterministisch aufzeichnen.
+                if let Some((target_model, pct, _cap)) = crate::ext::v3::shadow::matching_rule(pr.model.str("slug"), &sgeo)
+                    && crate::ext::v3::shadow::should_sample(&gid_final, pct)
+                {
+                    crate::ext::v3::shadow::record_result(pr.model.str("slug"), &target_model, 0, 0, real_cost, 0.0, 202);
                 }
                 // Ed25519 Signed Residency Receipt bei X-LR-Receipt: 1 (mit echten Kosten & provider_region aus generations!)
                 if rq.header("x-lr-receipt") == "1" {
-                    let gid = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-generation-id")).map(|(_, v)| v.clone()).unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
-                    let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
-                    let (real_cost, real_reg) = crate::db::q1("SELECT cost, provider_region FROM generations WHERE id=?", &[&gid])
-                        .map(|g| {
-                            use crate::db::RowExt;
-                            (g.f64("cost"), g.opt_str("provider_region").unwrap_or("").to_string())
-                        })
-                        .unwrap_or_else(|| (0.0, sgeo.clone()));
                     let pt = r.body.pointer("/usage/prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
                     let ct = r.body.pointer("/usage/completion_tokens").and_then(Value::as_i64).unwrap_or(0);
                     let zdr = core::endpoints::current().is_some_and(|e| e.zdr);
-                    if let Some(jws) = crate::ext::v3::receipts::issue_and_store(&gid, user.i64("id"), pr.model.str("slug"), &sgeo, &real_reg, zdr, pt, ct, real_cost) {
+                    let reg = if real_reg.is_empty() { sgeo.clone() } else { real_reg };
+                    if let Some(jws) = crate::ext::v3::receipts::issue_and_store(&gid_final, user.i64("id"), pr.model.str("slug"), &sgeo, &reg, zdr, pt, ct, real_cost) {
                         r.headers.push(("x-lr-receipt".into(), jws));
                     }
                 }
