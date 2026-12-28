@@ -36,6 +36,13 @@ pub fn issue_challenge(rp_id: &str, now: f64) -> String {
     let ch = URL_SAFE_NO_PAD.encode(bytes);
     let exp = now + CHALLENGE_TTL_S;
     db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
+    // Storage-DoS-Schutz: globale Obergrenze auf passkey_challenges
+    if db::q1("SELECT COUNT(*) n FROM passkey_challenges", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_CHALLENGES as i64 {
+        db::ex(
+            "DELETE FROM passkey_challenges WHERE challenge IN (SELECT challenge FROM passkey_challenges ORDER BY expires_at ASC LIMIT 1000)",
+            &[],
+        );
+    }
     db::ex("INSERT OR REPLACE INTO passkey_challenges(challenge, rp_id, expires_at) VALUES(?,?,?)", &[&ch, &rp_id, &exp]);
     let mut map = CHALLENGES.lock();
     map.retain(|_, (_, e)| *e > now);

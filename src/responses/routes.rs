@@ -506,6 +506,13 @@ async fn conv_native_call(
         data["model"] = json!(slug);
         let gid = data.get("id").filter(|v| truthy(Some(v))).map(|v| v.as_str().map(String::from).unwrap_or_else(|| pystr(v))).unwrap_or_else(|| local_id.clone());
         if super::background::wants_background(b) {
+            if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+                return Rsp::Json(Reply {
+                    status: 403,
+                    body: json!({"error": {"message": "Ephemeral Keys dürfen keine background-Jobs starten", "type": "forbidden"}}),
+                    headers: vec![],
+                });
+            }
             let gst = data.get("status").and_then(Value::as_str).unwrap_or("");
             let jt = ticket;
             super::background::create_job_f(&gid, user, key, route, &slug, jt, asecs.iter().sum::<f64>(), super::background::window_factor(b));

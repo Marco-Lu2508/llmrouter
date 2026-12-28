@@ -451,6 +451,13 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
 pub fn register_request_id(id: &str, now: f64) {
     let exp = now + AUTHN_REQUEST_TTL_S;
     db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
+    // Storage-DoS-Schutz: globale Obergrenze auf saml_pending_requests
+    if db::q1("SELECT COUNT(*) n FROM saml_pending_requests", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_PENDING_IDS as i64 {
+        db::ex(
+            "DELETE FROM saml_pending_requests WHERE request_id IN (SELECT request_id FROM saml_pending_requests ORDER BY expires_at ASC LIMIT 1000)",
+            &[],
+        );
+    }
     db::ex("INSERT OR REPLACE INTO saml_pending_requests(request_id, expires_at) VALUES(?, ?)", &[&id, &exp]);
     let mut map = PENDING_REQUEST_IDS.lock();
     map.retain(|_, e| *e > now);

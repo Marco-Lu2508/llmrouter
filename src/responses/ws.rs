@@ -140,11 +140,21 @@ async fn prepare_turn(
     if let Err(d) = core::models::model_rule(Some(user), &slug) {
         return Err(TurnErr::new(d.message, "model_not_allowed"));
     }
-    // Frisches Key-Gate je Turn (inkl. Ephemeral-Sub-Key-Limit/Modell/Ablauf/Widerruf!).
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
-        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
-    {
-        return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
+    // Frisches Key-Gate je Turn (inkl. Ephemeral allowed_models + Limit/Ablauf/Widerruf!).
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        if let Some(am) = key.opt_str("allowed_models").filter(|s| !s.is_empty()) {
+            let lst: Vec<String> = serde_json::from_str::<Vec<Value>>(am)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            if !lst.is_empty() && !lst.iter().any(|m| crate::autorouter::glob_match(m, &slug)) {
+                return Err(TurnErr::new(format!("Modell '{slug}' ist für diesen Ephemeral Key nicht freigegeben"), "model_not_allowed"));
+            }
+        }
+        if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {
+            return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
+        }
     }
     if let Err(d) = core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, Some(&slug), false) {
         let code = if d.status == 429 { "rate_limit_exceeded" } else if d.kind == "payment_required" || d.kind == "budget_exceeded" { "insufficient_quota" } else { d.kind };

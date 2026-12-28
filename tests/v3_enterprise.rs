@@ -724,7 +724,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // v2.9.18:
     // 1) SEPA camt.053 mit Kontostand (<Bal><Amt>50000</Amt></Bal>) + 5.00 USD <Ntry>: NUR 5.00 gutschreiben!
     db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-2918"));
-    let camt = r###"<Document><BkToCstmrStmt><Stmt><Bal><Amt Ccy="USD">50000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal><Ntry><Amt Ccy="USD">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><NtryDtls><TxDtls><Refs><EndToEndId>e2e-2918-bal</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let camt = r###"<Document><BkToCstmrStmt><Stmt><Bal><Amt Ccy="USD">50000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal><Ntry><Amt Ccy="USD">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-2918-bal</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
     let mut smac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
     smac.update(camt.as_bytes());
     let ssig = hex::encode(smac.finalize().into_bytes());
@@ -842,4 +842,37 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(db::q1("SELECT 1 FROM passkey_challenges WHERE challenge=?", &[&pk_ch]).is_some());
     assert!(llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
     assert!(!llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
+
+    // v2.9.23:
+    // 1) core::key::key_state() unterstützt Glob-Wildcards (openai/*) in allowed_models!
+    let wc_k = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, allowed_models) VALUES(?,?,?,?,1,?,?,?)",
+        &[&user_id, &"wc-key", &"sk-lr-wc", &llmrouter::security::hash_key("wc-key-v2923"), &db::now(), &db::now(), &r#"["openai/*"]"#],
+    );
+    let wc_row = db::q1("SELECT * FROM api_keys WHERE id=?", &[&wc_k]).unwrap();
+    assert!(llmrouter::core::key::key_state(&wc_row, Some("openai/gpt-5"), false).0);
+    assert!(!llmrouter::core::key::key_state(&wc_row, Some("anthropic/claude-opus-5-5"), false).0);
+    // 2) SEPA camt.053 ohne <Sts> wird fail-closed ignoriert
+    let sepa_nosts = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><NtryDtls><TxDtls><Refs><EndToEndId>e2e-nosts-2923</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let mut nsmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
+    nsmac.update(sepa_nosts.as_bytes());
+    let nsr: Value = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(nsmac.finalize().into_bytes())).body(sepa_nosts).send().await.unwrap().json().await.unwrap();
+    assert_eq!(nsr["ignored"], "not_credit");
+    // 3) media_api::bill::reserve() blockt Ephemeral-Key eines Admins über max_cost!
+    let admin_u = db::q1("SELECT * FROM users WHERE role='admin' LIMIT 1", &[]).unwrap();
+    let adm_pk = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at) VALUES(?,?,?,?,1,?,?)",
+        &[&admin_u.i64("id"), &"adm-eph-p", &"sk-lr-aep", &llmrouter::security::hash_key("adm-eph-parent-2923"), &db::now(), &db::now()],
+    );
+    let adm_ek_raw = format!("sk-lr-e-adm-{}", uuid::Uuid::new_v4().simple());
+    let adm_ek_h = llmrouter::security::hash_key(&adm_ek_raw);
+    db::ex(
+        "INSERT INTO ephemeral_keys(parent_key_id, user_id, key_hash, prefix, expires_at, max_cost, max_requests, created_at) VALUES(?,?,?,'sk-lr-e-ad',?,0.05,10,?)",
+        &[&adm_pk, &admin_u.i64("id"), &adm_ek_h, &(db::now() + 300.0), &db::now()],
+    );
+    let (adm_ek_lu, adm_u_lu) = llmrouter::core::key::lookup_key(&adm_ek_raw).unwrap();
+    assert!(!llmrouter::media_api::bill::reserve(&adm_u_lu, &adm_ek_lu, 1.0).0);
+    // 4) Batch-API lehnt Ephemeral Key mit 403 ab
+    let br_eph = cl.post(app.url("/v1/batches")).bearer_auth(&adm_ek_raw).json(&json!({"endpoint": "/v1/chat/completions", "completion_window": "24h", "input_file_id": "file-x"})).send().await.unwrap();
+    assert_eq!(br_eph.status().as_u16(), 403);
 }

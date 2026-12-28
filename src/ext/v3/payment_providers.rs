@@ -275,13 +275,15 @@ pub async fn sepa_webhook(req: Request) -> Response {
             } else {
                 return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported or missing SEPA currency (set sepa_eur_to_usd_rate for EUR)"}))).into_response();
             };
-            // Status prüfen: wenn <Sts> vorhanden, MUSS es BOOK sein (nie PDNG/INFO buchen!).
-            if let Some(sts_node) = child_named(ntry, "Sts") {
-                let sts = child_named(sts_node, "Cd").and_then(|n| n.text()).or_else(|| sts_node.text()).map(str::trim).unwrap_or("");
-                if sts != "BOOK" {
-                    ignored += 1;
-                    continue;
-                }
+            // Status Fail-Closed prüfen: <Sts> MUSS vorhanden und BOOK sein (nie fehlend/PDNG/INFO buchen!).
+            let Some(sts_node) = child_named(ntry, "Sts") else {
+                ignored += 1;
+                continue;
+            };
+            let sts = child_named(sts_node, "Cd").and_then(|n| n.text()).or_else(|| sts_node.text()).map(str::trim).unwrap_or("");
+            if sts != "BOOK" {
+                ignored += 1;
+                continue;
             }
             // Sammelbuchungs-Schutz: mehr als 1 <TxDtls> pro <Ntry> ablehnen (sonst würde Gesamtbetrag falsch zugeordnet!).
             let tx_list: Vec<_> = ntry

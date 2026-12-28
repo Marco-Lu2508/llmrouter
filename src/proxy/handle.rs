@@ -128,6 +128,13 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
                 if crate::ext::v3::idp_jwt::enabled() && !raw.starts_with("sk-lr-") && raw.split('.').count() == 3
                     && let Some(u) = crate::ext::v3::idp_jwt::authenticate_jwt(&raw).await
                 {
+                    // Keine Umgehung von Admin-Key-Sperren via IdP-JWT: hat der Nutzer keinen aktiven Key mehr & self-service=0 → ablehnen.
+                    if let Err(msg) = crate::core::geo::check_key_create(&u) {
+                        let has_active_key = crate::db::q1("SELECT 1 FROM api_keys WHERE user_id=? AND active=1 AND COALESCE(admin_disabled,0)=0 LIMIT 1", &[&u.i64("id")]).is_some();
+                        if !has_active_key {
+                            return err(in_fmt, 403, &msg, Some("forbidden"));
+                        }
+                    }
                     let mut sk = Row::new();
                     // Stabiler positiver Namespace für loop_breaker (kollidiert nicht mit normalen Auto-Increment key_ids).
                     sk.insert("id".into(), json!(1_000_000_000i64 + u.i64("id")));

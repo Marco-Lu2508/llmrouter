@@ -78,7 +78,10 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let reset = old.2.as_deref().unwrap_or("never");
     let is_periodic = matches!(reset, "daily" | "weekly" | "monthly");
     let since = crate::core::key::key_period_start(reset, Some(now));
-    let mut has_finite_limit = false;
+    let has_model_budgets: bool = tx
+        .query_row("SELECT 1 FROM model_budgets WHERE key_id=? LIMIT 1", rusqlite::params![key_id], |_| Ok(()))
+        .is_ok();
+    let mut has_finite_limit = has_model_budgets;
     let mut carry_cost = 0.0f64;
     let mut carry_tokens = 0i64;
 
@@ -89,6 +92,16 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap_or((0.0, 0));
+    let arch_spent: (f64, i64) = if !is_periodic {
+        tx.query_row(
+            "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM usage_archive_monthly WHERE key_id=?",
+            rusqlite::params![key_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0.0, 0))
+    } else {
+        (0.0, 0)
+    };
 
     let new_limit_cost: Option<f64> = match old.1 {
         Some(lim) if lim > 0.0 => {
@@ -96,7 +109,7 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
             let live_spent: f64 = tx
                 .query_row("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND ts >= ?", rusqlite::params![key_id, since], |r| r.get(0))
                 .unwrap_or(0.0);
-            let spent = live_spent + prev_carry.0;
+            let spent = live_spent + prev_carry.0 + arch_spent.0;
             if spent >= lim {
                 return Err("Key-Kostenlimit ist erschöpft; Rotation abgelehnt".into());
             }
@@ -119,7 +132,7 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
                     |r| r.get(0),
                 )
                 .unwrap_or(0);
-            let spent_tok = live_tok + prev_carry.1;
+            let spent_tok = live_tok + prev_carry.1 + arch_spent.1;
             if spent_tok >= lim_tok {
                 return Err("Key-Tokenlimit ist erschöpft; Rotation abgelehnt".into());
             }

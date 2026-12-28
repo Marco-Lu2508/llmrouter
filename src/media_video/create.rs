@@ -99,6 +99,9 @@ pub async fn create_video_body(st: &AppState, rq: &Rq, (key, user): Auth, body: 
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
     let est = rs.iter().map(|r| est_video(r, &body)).fold(0.0f64, f64::max);
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err(403, "Ephemeral Keys dürfen keine asynchronen Video-Jobs starten");
+    }
     let (ok, why, _guard) = reserve(&user, &key, est);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");

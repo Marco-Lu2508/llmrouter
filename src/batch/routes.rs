@@ -43,6 +43,9 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(a) => a,
         Err(e) => return e,
     };
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err_resp("openai", 403, "Ephemeral Keys dürfen keine 24h-Batches einreichen");
+    }
     let body_v = match read_json(&parts.headers, body, "openai").await {
         Ok(v) => v,
         Err(e) => return e,
@@ -194,6 +197,9 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(a) => a,
         Err(e) => return e,
     };
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err_resp("anthropic", 403, "Ephemeral Keys dürfen keine 24h-Batches einreichen");
+    }
     let b = match read_json(&parts.headers, body, "anthropic").await {
         Ok(v) => v,
         Err(e) => return e,

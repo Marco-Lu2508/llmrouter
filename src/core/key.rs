@@ -97,7 +97,7 @@ pub fn key_state(key: &Row, model_slug: Option<&str>, count_rpm: bool) -> (bool,
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
-            if !lst.is_empty() && !lst.iter().any(|m| m == slug) {
+            if !lst.is_empty() && !lst.iter().any(|m| crate::autorouter::glob_match(m, slug)) {
                 return (false, 403, format!("Modell '{slug}' ist für diesen Key nicht freigegeben"));
             }
         }

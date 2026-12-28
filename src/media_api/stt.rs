@@ -29,10 +29,20 @@ fn audio_ext(sub: &str) -> &'static str {
 }
 
 fn plain(up: &Up, genid: &str) -> Response {
+    let raw_ct = up.ctype().unwrap_or_default();
+    let lower = raw_ct.to_ascii_lowercase();
+    let safe_ct = if lower.starts_with("application/json") {
+        "application/json"
+    } else if lower.starts_with("text/vtt") {
+        "text/vtt; charset=utf-8"
+    } else {
+        "text/plain; charset=utf-8"
+    };
     Response::builder()
         .status(200)
-        .header("content-type", up.ctype().unwrap_or_else(|| "text/plain".into()))
+        .header("content-type", safe_ct)
         .header("content-length", up.body.len())
+        .header("x-content-type-options", "nosniff")
         .header("x-generation-id", genid)
         .body(Body::from(up.body.clone()))
         .unwrap_or_default()

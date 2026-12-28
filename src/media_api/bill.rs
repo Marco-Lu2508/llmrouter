@@ -109,6 +109,24 @@ pub fn book(b: Book<'_>) {
 /// R5-5: laufende Medien-Requests (INFLIGHT) zählen mit – parallel startet nichts vorbei am Limit.
 /// Der Guard muss vom Aufrufer bis zur Buchung gehalten werden; danach gibt er die Reservierung frei.
 pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<core::limits::MediaGuard>) {
+    // Ephemeral-Sub-Key-Kostenlimit IMMER prüfen — auch für Admin-Parent-Keys!
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        let kh = key.str("key_hash");
+        let Some(ek) = db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]) else {
+            return (false, "Ephemeral Key nicht gefunden".into(), None);
+        };
+        if ek.opt_f64("revoked_at").is_some() {
+            return (false, "Ephemeral Key wurde widerrufen".into(), None);
+        }
+        if ek.f64("expires_at") <= db::now() {
+            return (false, "Ephemeral Key ist abgelaufen".into(), None);
+        }
+        if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
+            && ek.f64("used_cost") + est_cost > mc
+        {
+            return (false, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {est_cost:.4} $)"), None);
+        }
+    }
     if user.str("role") == "admin" {
         return (true, String::new(), None);
     }

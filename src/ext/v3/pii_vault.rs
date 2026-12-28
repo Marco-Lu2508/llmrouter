@@ -189,12 +189,13 @@ impl StreamDetokenizer {
         let mut combined = std::mem::take(&mut self.pending);
         combined.push_str(chunk);
 
-        // Zuerst alle vollständigen Platzhalter ersetzen.
-        for (tok, orig) in &self.tok_to_orig {
-            if combined.contains(tok.as_str()) {
-                combined = combined.replace(tok.as_str(), orig.as_str());
-            }
-        }
+        // Zuerst alle vollständigen Platzhalter in einem einzigen Pass ersetzen (keine Kaskade!).
+        combined = TOKEN_RE
+            .replace_all(&combined, |caps: &regex::Captures| {
+                let tok = &caps[0];
+                self.tok_to_orig.iter().find(|(t, _)| t == tok).map(|(_, o)| o.as_str()).unwrap_or(tok).to_string()
+            })
+            .into_owned();
 
         // Prüfen, ob am Ende ein offenes `<...`-Fragment steht, das Präfix eines bekannten Tokens ist.
         if let Some(lt_pos) = combined.rfind('<') {
@@ -209,12 +210,12 @@ impl StreamDetokenizer {
 
     /// Gibt am Stream-Ende eventuell gepufferte Restzeichen zurück.
     pub fn flush(&mut self) -> String {
-        let mut rest = std::mem::take(&mut self.pending);
-        for (tok, orig) in &self.tok_to_orig {
-            if rest.contains(tok.as_str()) {
-                rest = rest.replace(tok.as_str(), orig.as_str());
-            }
-        }
-        rest
+        let rest = std::mem::take(&mut self.pending);
+        TOKEN_RE
+            .replace_all(&rest, |caps: &regex::Captures| {
+                let tok = &caps[0];
+                self.tok_to_orig.iter().find(|(t, _)| t == tok).map(|(_, o)| o.as_str()).unwrap_or(tok).to_string()
+            })
+            .into_owned()
     }
 }
