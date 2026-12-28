@@ -810,9 +810,10 @@ pub async fn acs_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unbekannter oder gesperrter SAML-Nutzer"}))).into_response();
     };
-    // 2FA respektieren: ist TOTP aktiv, darf SAML keine Session ohne zweiten Faktor ausstellen!
-    if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&user.i64("id")]).is_some_and(|r| r.bool("enabled")) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "2FA erforderlich (bitte mit TOTP anmelden)"}))).into_response();
+    // 2FA respektieren: wie bei OIDC/LDAP sauber über maybe_challenge() führen!
+    let dummy_req = crate::ui::ReqInfo::from_parts(&parts);
+    if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&dummy_req, &user, "/") {
+        return ch;
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
     let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();

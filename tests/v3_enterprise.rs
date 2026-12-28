@@ -773,4 +773,10 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let _ = llmrouter::ext::v3::retention::prune_old(db::now());
     let arch_c = db::q1("SELECT cost FROM usage_archive_monthly WHERE user_id=? AND key_id=? AND month='2026-01'", &[&user_id, &pkid]).unwrap().f64("cost");
     assert!((arch_c - 3.5).abs() < 0.001);
+    // v2.9.20: SCIM globales Slug-Limit
+    let scim_slug = "scim-global-v2920";
+    for _ in 0..100 {
+        llmrouter::ui::hit(&format!("scim-global:{scim_slug}"));
+    }
+    assert!(llmrouter::ui::throttled(&format!("scim-global:{scim_slug}"), 100, 900.0));
 }

@@ -115,7 +115,23 @@ pub async fn admin_target(req: ReqInfo, Path(name): Path<String>, body: Bytes) -
     config::invalidate();
     super::user::clear_cache();
     let anchor = if name == "privacy" { String::new() } else { format!("#{name}") };
-    let msg = format!("{}: gespeichert.", if name == "privacy" { "Datenschutz" } else { target_label(&name) });
+    let mut msg = format!("{}: gespeichert.", if name == "privacy" { "Datenschutz" } else { target_label(&name) });
+    let target_url: String = match name.as_str() {
+        "webhook" => fv("url"),
+        "langfuse" => fv("host"),
+        "otel" => fv("endpoint"),
+        _ => String::new(),
+    };
+    if on == "1"
+        && !target_url.is_empty()
+        && let Ok(pu) = url::Url::parse(&target_url)
+        && let Some(h) = pu.host_str()
+        && let Ok(ip) = h.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>()
+        && crate::net::public::ip_blocked(ip)
+        && std::env::var("LR_FETCH_ALLOW_HOSTS").unwrap_or_default().trim().is_empty()
+    {
+        msg.push_str(" Hinweis: Private Ziel-IP wird zur Laufzeit nur gesendet, wenn LR_FETCH_ALLOW_HOSTS diesen Host freigibt.");
+    }
     ui::go(&format!("/admin/observability{anchor}"), Some(&msg), None)
 }
 

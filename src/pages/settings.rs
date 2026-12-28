@@ -477,6 +477,23 @@ pub async fn settings_password(req: ReqInfo, body: Bytes) -> Response {
         hit(&b);
         return go("/settings/account", None, Some("Aktuelles Passwort falsch"));
     }
+    // Ist TOTP aktiv, beim Passwortwechsel ebenfalls 2FA-Code prüfen (Fail-Closed).
+    if crate::ext::security_ext::totp_handlers::is_enabled(uid) {
+        let code = f.get("totp_code").unwrap_or("").trim();
+        let ok_2fa = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|row| {
+            let hashes: Vec<String> = serde_json::from_str(row.str("backup_hashes")).unwrap_or_default();
+            if crate::ext::security_ext::totp::consume_backup(code, &hashes).is_some() {
+                return true;
+            }
+            let sb32 = crate::security::decrypt(Some(row.str("secret_enc")));
+            let secret = crate::ext::security_ext::totp::base32_decode(&sb32).unwrap_or_default();
+            crate::ext::security_ext::totp::verify(&secret, code, db::now() as i64, row.i64("last_step"))
+        });
+        if code.is_empty() || !ok_2fa {
+            hit(&b);
+            return go("/settings/account", None, Some("2FA-Code fehlt oder ist ungültig"));
+        }
+    }
     if new != new2 {
         return go("/settings/account", None, Some("Neue Passwörter stimmen nicht überein"));
     }

@@ -375,7 +375,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         url.push_str(q);
     }
 
-    let mut rb = st.client.request(method.clone(), &url);
+    // SSRF- & DNS-Rebinding-Schutz: öffentliche Ziele über GuardResolver (blockiert Link-Local/Metadata/Private-IPs außer LR_FETCH_ALLOW_HOSTS).
+    let mcp_client = crate::net::public::client();
+    let mut rb = mcp_client.request(method.clone(), &url).timeout(std::time::Duration::from_secs(60));
     for (k, v) in upstream_headers(&srv, Some(&parts.headers), fwd_sid.as_deref()) {
         rb = rb.header(k.as_str(), v.as_str());
     }

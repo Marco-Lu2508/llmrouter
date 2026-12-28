@@ -30,6 +30,12 @@ async fn serve() {
     if config::secret_weak(&cfg.secret) {
         tracing::warn!("LR_SECRET_KEY ist schwach (wenige verschiedene Zeichen) – bitte mit `openssl rand -base64 48` neu erzeugen (R6-4)");
     }
+    if let Ok(ps) = std::env::var("LR_PROXY_SECRET") {
+        let p = ps.trim();
+        if !p.is_empty() && (p == "PROXY_SECRET" || p.len() < 24) {
+            tracing::warn!("LR_PROXY_SECRET ist schwach oder noch der Beispielwert 'PROXY_SECRET' (< 24 Zeichen) – bitte sofort mit `openssl rand -hex 32` ersetzen!");
+        }
+    }
     if let Err(e) = db::init(&cfg.db_path).and_then(|_| db::init_db().map_err(|e| e.to_string())) {
         tracing::error!("DB-Init fehlgeschlagen: {e}");
         std::process::exit(1);

@@ -58,6 +58,26 @@ fn clear_cookie(r: &mut Response) {
     }
 }
 
+static USED_OIDC_STATES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+
+fn consume_oidc_state_once(tok: &str, exp: f64) -> bool {
+    let key = security::hash_key(tok);
+    let now = db::now();
+    let mut map = USED_OIDC_STATES.lock();
+    map.retain(|_, e| *e > now);
+    if map.contains_key(&key) {
+        return false;
+    }
+    if map.len() >= 10_000
+        && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(key, exp.max(now + 600.0));
+    true
+}
+
 fn state_unpack(tok: Option<&str>) -> Option<Map<String, Value>> {
     let tok = tok?;
     if tok.is_empty() || tok.len() > 6000 { return None; }
@@ -65,6 +85,10 @@ fn state_unpack(tok: Option<&str>) -> Option<Map<String, Value>> {
     let Value::Object(d) = serde_json::from_str::<Value>(&raw).ok()? else { return None };
     let exp = d.get("exp").and_then(Value::as_f64).unwrap_or(0.0);
     if exp < db::now() { return None; }
+    // Einmal-Verbrauch des State-Cookies gegen Replay innerhalb des 10-Minuten-Fensters.
+    if !consume_oidc_state_once(tok, exp) {
+        return None;
+    }
     Some(d)
 }
 
