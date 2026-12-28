@@ -92,7 +92,7 @@ struct VsCreateGuard(i64);
 impl VsCreateGuard {
     fn try_reserve(uid: i64) -> Option<Self> {
         let mut map = VS_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        let cnt = db::q1("SELECT COUNT(*) n FROM vector_stores WHERE user_id=? AND state='active'", &[&uid])
+        let cnt = db::q1("SELECT COUNT(*) n FROM oai_vector_stores WHERE user_id=? AND deleted_at IS NULL", &[&uid])
             .map(|r| r.i64("n"))
             .unwrap_or(0);
         let inflight = map.get(&uid).copied().unwrap_or(0);

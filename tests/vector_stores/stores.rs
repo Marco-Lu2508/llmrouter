@@ -111,6 +111,26 @@ async fn vs_crud_and_ownership() {
 }
 
 #[tokio::test]
+async fn vs_quota_counts_active_rows_only() {
+    let e = env().await;
+    let (uid, key, kid) = fresh_user(&e, "quota");
+    let now = core::now_ts();
+    for i in 0..50 {
+        db::ex(
+            "INSERT INTO oai_vector_stores(id,user_id,key_id,created_at,last_billed_at,billed_bytes) VALUES(?,?,?,?,?,0)",
+            &[&format!("vs_quota_{uid}_{i}"), &uid, &kid, &now, &now],
+        );
+    }
+    // Gelöschter Store zählt nicht mit (hier schon 50 aktive -> 429).
+    let (st, body) = e.post_k("/v1/vector_stores", &json!({"name": "overflow"}), &key).await;
+    assert_eq!(st, 429, "50 aktive Stores in oai_vector_stores müssen blocken: {body}");
+    // Einen auf deleted_at setzen -> Kontingent frei -> 200.
+    db::ex("UPDATE oai_vector_stores SET deleted_at=? WHERE id=?", &[&now, &format!("vs_quota_{uid}_0")]);
+    let (st, body) = e.post_k("/v1/vector_stores", &json!({"name": "ok"}), &key).await;
+    assert_eq!(st, 200, "Gelöschte Stores dürfen Kontingent nicht belegen: {body}");
+}
+
+#[tokio::test]
 async fn vs_storage_billing_gb_days() {
     let e = env().await;
     let (uid, key, _kid) = fresh_user(&e, "stor");

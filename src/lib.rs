@@ -114,7 +114,6 @@ pub fn app(state: AppState) -> Router {
     r = r.fallback(web::not_found);
     // innen → außen; PathFix zuletzt = äußerste Schicht
     let inner = r
-        .layer(middleware::from_fn(ext::security_ext::client_ip_layer))
         // Seiten ausgeschalteter Module (Teams, Abteilungen, SSO) → 404 bzw. Admin zu den Einstellungen
         .layer(middleware::from_fn(core::features::module_gate))
         .layer(middleware::from_fn(web::normalize_errors))
@@ -125,6 +124,8 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn(ui::i18n::lang_layer))
         .layer(web::compression())
         .layer(middleware::from_fn(web::pagecache::layer))
+        // Muss außerhalb von pagecache liegen, damit gate(..., Use::Read) im Cache die echte Client-IP sieht.
+        .layer(middleware::from_fn(ext::security_ext::client_ip_layer))
         .with_state(state);
     web::pathfix::wrap(inner)
 }

@@ -688,3 +688,37 @@ async fn global_ip_layer_enforces_allowlist_on_proxy_and_logs_session_meta() {
         .expect("chat");
     assert_eq!(resp.status().as_u16(), 403, "Allowlist muss auch auf /v1/chat/completions 403 liefern");
 }
+
+#[tokio::test]
+async fn pagecache_enforces_ip_allowlist_on_cached_models() {
+    init_env();
+    let app = common::TestApp::spawn().await;
+    let email = "pc-ip-allowlist@example.org";
+    mkuser(email, "user");
+    let u = uid(email);
+    llmrouter::web::pagecache::clear();
+    let raw = llmrouter::security::new_api_key();
+    let h = llmrouter::security::hash_key(&raw);
+    db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, ip_allowlist, created_at) VALUES(?,?,?,?,1,?,?)",
+        &[&u, &"pc-ip", &"test-pc", &h, &"127.0.0.1/32", &db::now()],
+    );
+    let cl = reqwest::Client::new();
+    // 1. Erlaubte Peer-IP (127.0.0.1) wärmt den Pagecache für /v1/models auf.
+    let ok = cl
+        .get(app.url("/v1/models"))
+        .header("authorization", format!("Bearer {raw}"))
+        .send()
+        .await
+        .expect("allowed models");
+    assert_eq!(st(&ok), 200, "erlaubte IP muss 200 erhalten");
+    // 2. Allowlist verengen: derselbe Key von 127.0.0.1 darf NICHT den gecachten 200-Eintrag bekommen.
+    db::ex("UPDATE api_keys SET ip_allowlist='198.51.100.0/24' WHERE key_hash=?", &[&h]);
+    let denied = cl
+        .get(app.url("/v1/models"))
+        .header("authorization", format!("Bearer {raw}"))
+        .send()
+        .await
+        .expect("denied models");
+    assert_eq!(st(&denied), 403, "gesperrte IP darf keinen gecachten /v1/models-Eintrag erhalten");
+}
