@@ -39,7 +39,7 @@ pub async fn export_usage_jsonl(Query(q): Query<ExportQuery>, req: Request) -> R
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
     let is_admin = match authenticate_use(&rq, "openai", Use::Read, false) {
-        Ok((_k, user)) => user.str("role") == "admin",
+        Ok((k, user)) => !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin",
         Err(_) => {
             let info = crate::ui::ReqInfo::from_parts(&parts);
             crate::ui::need_user(&info, true, None).map(|(u, _)| u.str("role") == "admin").unwrap_or(false)

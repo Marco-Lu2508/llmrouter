@@ -24,25 +24,33 @@ const MAX_AGENT_RESP_BYTES: usize = 8 * 1024 * 1024;
 pub async fn list_agents(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let rows = if user.str("role") == "admin" {
+    let is_admin = !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin";
+    let rows = if is_admin {
         db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents ORDER BY slug", &[])
     } else {
-        db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents WHERE enabled=1 ORDER BY slug", &[])
+        db::q(
+            "SELECT a.id, a.slug, a.name, '' AS endpoint_url, a.enabled, a.created_at \
+             FROM a2a_agents a JOIN a2a_grants g ON g.agent_id=a.id WHERE a.enabled=1 AND g.key_id=? ORDER BY a.slug",
+            &[&k.i64("id")],
+        )
     };
     let data: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            json!({
+            let mut obj = json!({
                 "id": r.i64("id"),
                 "slug": r.str("slug"),
                 "name": r.str("name"),
-                "endpoint_url": r.str("endpoint_url"),
                 "enabled": r.i64("enabled") == 1,
-            })
+            });
+            if is_admin {
+                obj["endpoint_url"] = json!(r.str("endpoint_url"));
+            }
+            obj
         })
         .collect();
     (StatusCode::OK, Json(json!({"data": data}))).into_response()
@@ -52,12 +60,12 @@ pub async fn list_agents(req: Request) -> Response {
 pub async fn register_agent(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    if user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    if super::ephemeral::is_ephemeral_key_row(&k) || user.str("role") != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
     }
     let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
@@ -128,16 +136,24 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
-    let mut probe = json!({"input": String::from_utf8_lossy(&raw_in).chars().take(16_000).collect::<String>()});
+    let full_texts = crate::ext::gw_guard::walk::texts(&serde_json::from_slice::<Value>(&raw_in).unwrap_or(json!({}))).join("\n");
+    let mut probe = json!({"input": if full_texts.is_empty() { String::from_utf8_lossy(&raw_in).into_owned() } else { full_texts }});
     let host = crate::proxy::prepare::request_host_of(&parts.headers);
+    let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
+    if duties.unknown || duties.conflict {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige Datenresidenz"}}))).into_response();
+    }
     probe["_lr_host"] = json!(host);
-    if let Some(w) = crate::proxy::prepare::geo_wish_of(&parts.headers) {
+    if let Some(w) = &wish {
         probe["_lr_geo_wish"] = json!(w);
     }
-    let (_, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "a2a").await;
+    let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "a2a").await;
     if let Some(ge) = ge {
         return (StatusCode::from_u16(ge.status as u16).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"error": {"message": ge.message}}))).into_response();
     }
+    // Maskierten Inhalt weiterreichen statt Original-PII!
+    let fwd_body = checked.get("input").and_then(Value::as_str).map(|s| s.as_bytes().to_vec()).unwrap_or_else(|| raw_in.to_vec());
     let Ok(u) = url::Url::parse(agent.str("endpoint_url")) else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-URL ungültig"}}))).into_response();
     };
@@ -145,7 +161,7 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Agent-Ziel durch SSRF-Schutz blockiert"}}))).into_response();
     }
     let client = crate::net::public::client();
-    let mut rb = client.post(agent.str("endpoint_url")).header("content-type", "application/json").body(raw_in.to_vec());
+    let mut rb = client.post(agent.str("endpoint_url")).timeout(std::time::Duration::from_secs(30)).header("content-type", "application/json").body(fwd_body);
     let auth = security::decrypt(agent.opt_str("auth_header_enc"));
     if let Some((hn, hv)) = auth.split_once(':') {
         rb = rb.header(hn.trim(), hv.trim());

@@ -57,9 +57,6 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let Ok(_permit) = WASM_SEM.try_acquire() else {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
-    };
     let raw = match axum::body::to_bytes(body, 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
@@ -77,6 +74,10 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     let a = v.get("a").and_then(Value::as_i64).unwrap_or(0) as i32;
     let b = v.get("b").and_then(Value::as_i64).unwrap_or(0) as i32;
     let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL);
+    // Semaphore erst NACH Body-Read & Parse belegen (verhindert Slowloris-Starvation!).
+    let Ok(_permit) = WASM_SEM.try_acquire() else {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
+    };
     let join = tokio::task::spawn_blocking(move || run_i32_pair(&wasm, &func, a, b, fuel, MAX_MEMORY_BYTES)).await;
     match join {
         Ok(Ok(res)) => (StatusCode::OK, Json(json!({"ok": true, "result": res, "sandbox": "wasmi"}))).into_response(),

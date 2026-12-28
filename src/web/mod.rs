@@ -18,7 +18,7 @@ use crate::ui::{self, ReqInfo};
 pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
 media-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
 frame-ancestors 'none'; manifest-src 'self'";
-pub const API_PREFIXES: [&str; 10] = [
+pub const API_PREFIXES: [&str; 11] = [
     "/v1",
     "/v1beta/",
     "/api/v1",
@@ -29,6 +29,7 @@ pub const API_PREFIXES: [&str; 10] = [
     "/a2a/",
     "/a2a.v1.",
     "/internal/cluster/",
+    "/auth/saml/acs",
 ];
 pub const FORM_MAX: u64 = 1_000_000;
 pub const MEDIA_MAX: u64 = 60_000_000;

@@ -107,10 +107,13 @@ pub async fn list_handler(req: Request) -> Response {
 pub async fn upsert_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if super::ephemeral::is_ephemeral_key_row(&k) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Prompts ändern"}}))).into_response();
+    }
     let bytes = match axum::body::to_bytes(body, 128 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
@@ -179,10 +182,13 @@ pub async fn upsert_handler(req: Request) -> Response {
 pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if super::ephemeral::is_ephemeral_key_row(&k) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Prompts zurückrollen"}}))).into_response();
+    }
     let bytes = match axum::body::to_bytes(body, 16 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),

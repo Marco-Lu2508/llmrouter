@@ -154,7 +154,8 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
     let jwks_url = db::get_setting("idp_jwt_jwks_url");
     let iss = db::get_setting("idp_jwt_iss");
     let aud = db::get_setting("idp_jwt_aud");
-    if jwks_url.trim().is_empty() {
+    // Fail-Closed: ohne explizites iss & aud niemals fremde JWTs akzeptieren!
+    if jwks_url.trim().is_empty() || iss.trim().is_empty() || aud.trim().is_empty() {
         return None;
     }
     let now = db::now();

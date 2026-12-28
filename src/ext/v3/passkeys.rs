@@ -77,6 +77,9 @@ pub fn verify_assertion(
     if !security::compare_digest(got_ch.as_bytes(), expected_challenge.as_bytes()) {
         return Err("WebAuthn-Challenge stimmt nicht überein");
     }
+    if cd.get("crossOrigin").and_then(Value::as_bool) == Some(true) {
+        return Err("Cross-Origin WebAuthn-Assertion abgelehnt");
+    }
     let got_origin = cd.get("origin").and_then(Value::as_str).unwrap_or("");
     if got_origin != expected_origin {
         return Err("WebAuthn-Origin stimmt nicht überein");
@@ -88,10 +91,13 @@ pub fn verify_assertion(
     if !security::compare_digest(&auth_data[..32], &expected_rp_hash) {
         return Err("rpIdHash stimmt nicht überein");
     }
-    // UP-Flag (User Present, Bit 0) muss gesetzt sein.
+    // UP-Flag (Bit 0) Pflicht; UV-Flag (Bit 2) Pflicht wenn nicht explizit deaktiviert.
     let flags = auth_data[32];
     if (flags & 0x01) == 0 {
         return Err("User-Present-Flag fehlt");
+    }
+    if db::get_setting("webauthn_require_uv") != "0" && (flags & 0x04) == 0 {
+        return Err("User-Verification-Flag (UV) fehlt");
     }
     let sign_count = u32::from_be_bytes([auth_data[33], auth_data[34], auth_data[35], auth_data[36]]);
     if (stored_sign_count > 0 || sign_count > 0) && sign_count <= stored_sign_count {
@@ -125,7 +131,10 @@ pub async fn challenge_handler(req: Request) -> Response {
     }
     crate::ui::hit(&bucket);
     let rp_id = db::get_setting("webauthn_rp_id");
-    let rp = if rp_id.trim().is_empty() { "localhost" } else { rp_id.trim() };
+    let rp = rp_id.trim();
+    if rp.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "webauthn_rp_id nicht konfiguriert"}))).into_response();
+    }
     let ch = issue_challenge(rp, db::now());
     (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
 }

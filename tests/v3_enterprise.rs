@@ -287,13 +287,15 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(!shadow::geo_compatible("eu", "global"));
     assert!(ext_auth_guards::saml_xml_safe("<!DOCTYPE foo SYSTEM 'http://evil'>").is_err());
     assert!(ext_auth_guards::saml_xml_safe("<Response/>").is_ok());
-    // Echte Endpunkte: Passkey-Challenge gibt 200, Verify ohne Assertion 401, SAML bewusst fail-closed 501
+    // Passkey-Challenge gibt 503 ohne konfiguriertes webauthn_rp_id, 200 mit RP-ID; SAML ohne Config 503 (echter Handler!)
+    assert_eq!(cl.post(app.url("/auth/passkey/challenge")).send().await.unwrap().status().as_u16(), 503);
+    db::set_setting("webauthn_rp_id", "example.org");
     let pch = cl.post(app.url("/auth/passkey/challenge")).send().await.unwrap();
     assert_eq!(pch.status().as_u16(), 200);
     let ch_val: Value = pch.json().await.unwrap();
     assert!(ch_val["challenge"].as_str().unwrap().len() >= 32);
     assert_eq!(cl.post(app.url("/auth/passkey/verify")).json(&json!({"credential_id": "unknown"})).send().await.unwrap().status().as_u16(), 401);
-    assert_eq!(cl.post(app.url("/auth/saml/acs")).body("<Response/>").send().await.unwrap().status().as_u16(), 501);
+    assert_eq!(cl.post(app.url("/auth/saml/acs")).body("<Response/>").send().await.unwrap().status().as_u16(), 503);
 
     // Echte WASM-Sandbox (wasmi 2.0):
     // 1) add(i32, i32) -> i32
@@ -371,10 +373,11 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let kp = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
     let ch = passkeys::issue_challenge("example.org", db::now());
     let cd = serde_json::to_vec(&json!({"type": "webauthn.get", "challenge": ch, "origin": "https://example.org"})).unwrap();
+    // Passkey-Assertions jetzt mit Pflicht-UV-Flag (0x04) & ohne crossOrigin
     let mut ad = vec![0u8; 37];
     let rph = Sha256::digest(b"example.org");
     ad[..32].copy_from_slice(&rph);
-    ad[32] = 0x01; // UP flag
+    ad[32] = 0x05; // UP (0x01) + UV (0x04)
     ad[33..37].copy_from_slice(&5u32.to_be_bytes());
     let mut signed = ad.clone();
     signed.extend_from_slice(&Sha256::digest(&cd));
@@ -382,6 +385,13 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(passkeys::verify_assertion("example.org", "https://example.org", &ch, -8, kp.public_key().as_ref(), 4, &cd, &ad, sig.as_ref()).unwrap(), 5);
     // Klon-Erkennung (sign_count <= stored)
     assert!(passkeys::verify_assertion("example.org", "https://example.org", &ch, -8, kp.public_key().as_ref(), 5, &cd, &ad, sig.as_ref()).is_err());
+    // Fehlendes UV-Flag abgelehnt
+    let mut ad_no_uv = ad.clone();
+    ad_no_uv[32] = 0x01;
+    let mut signed_no_uv = ad_no_uv.clone();
+    signed_no_uv.extend_from_slice(&Sha256::digest(&cd));
+    let sig_no_uv = kp.sign(&signed_no_uv);
+    assert!(passkeys::verify_assertion("example.org", "https://example.org", &ch, -8, kp.public_key().as_ref(), 4, &cd, &ad_no_uv, sig_no_uv.as_ref()).is_err());
     // PostgreSQL-Schema vorhanden
     assert!(pg_cluster::PG_SCHEMA.contains("lr_cluster_events"));
     assert_eq!(email_brand::sanitize_header("Hi\r\nBcc: evil@example.org"), "HiBcc: evil@example.org");
@@ -500,4 +510,23 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(proj_resp.status().as_u16(), 201);
     assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, "p-v2910", "openai/gpt-5").is_ok());
     assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, "p-v2910", "anthropic/claude").is_err());
+
+    // v2.9.12 Regressionstests:
+    // 1) Budget-Boost erhöht Limit (nicht Ausgaben!)
+    db::ex("INSERT OR REPLACE INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(9901, 'm-boost', 1.0)", &[]);
+    assert!(llmrouter::ext::v3::finops::check_tag_and_model_budgets(9901, "m-boost", &[], 0.9, 50.0, db::now()).is_ok());
+    // 2) Gesperrter Key (org_disabled=1) darf nicht rotiert werden
+    let locked_kid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, org_disabled) VALUES(?,?,?,?,1,?,?,1)",
+        &[&user_id, &"locked", &"sk-lr-lck", &llmrouter::security::hash_key("sk-lr-locked-test"), &db::now(), &db::now()],
+    );
+    assert!(llmrouter::ext::v3::key_rotation::rotate_key(locked_kid, user_id, 60.0).is_err());
+    // 3) SAML Replay-Schutz & Fail-Closed ohne XMLDSig
+    assert!(llmrouter::ext::v3::saml::consume_assertion_id("aid-1", db::now() + 600.0, db::now()).is_ok());
+    assert!(llmrouter::ext::v3::saml::consume_assertion_id("aid-1", db::now() + 600.0, db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion("<Assertion ID=\"x\"><NameID>a@b.c</NameID></Assertion>", &[0u8; 32], "sp", "", db::now()).is_err());
+    // 4) pg_cluster Fail-Closed auf libpq-Key-Value-String ohne LR_PG_ALLOW_PLAINTEXT
+    assert!(llmrouter::ext::v3::pg_cluster::connect("host=db.prod.local user=app").await.is_err());
+    // 5) GCS-Bucket-Pfad-Injektion abgelehnt
+    assert!(cloud_export::upload_gcs("../evil", "a.jsonl", "tok", b"{}").await.is_err());
 }

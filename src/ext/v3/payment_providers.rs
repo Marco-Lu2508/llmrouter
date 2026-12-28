@@ -190,7 +190,7 @@ pub async fn paypal_webhook(req: Request) -> Response {
         "webhook_event": evt,
     });
     let client = net::public::client();
-    let Ok(resp) = client.post(target).bearer_auth(&token).json(&verify_body).send().await else {
+    let Ok(resp) = client.post(target).timeout(std::time::Duration::from_secs(15)).bearer_auth(&token).json(&verify_body).send().await else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify unreachable"}))).into_response();
     };
     let Ok(vb) = read_limited(resp, 64 * 1024).await else {

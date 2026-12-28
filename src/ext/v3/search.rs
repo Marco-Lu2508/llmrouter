@@ -42,12 +42,24 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "query muss 1..=2000 Zeichen lang sein"}}))).into_response();
     }
 
-    // Datenresidenz prüfen: nur erlauben, wenn keine unbekannte/konfligierende Pflicht vorliegt.
+    // Datenresidenz prüfen: US-Such-APIs bei local/eu-Pflicht blocken!
     let host = proxy::prepare::request_host_of(&parts.headers);
     let wish = proxy::prepare::geo_wish_of(&parts.headers);
     let duties = proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
     if duties.unknown || duties.conflict {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige Datenresidenz"}}))).into_response();
+    }
+    let search_geo = db::get_setting("search_geo");
+    let sg = if search_geo.trim().is_empty() { "global" } else { search_geo.trim() };
+    let geo_ok = match duties.canon().as_str() {
+        "local" => sg == "local",
+        "eu" => matches!(sg, "eu" | "local"),
+        "eu+local" => sg == "local",
+        "" => true,
+        other => sg == other,
+    };
+    if duties.is_restricted() && !geo_ok {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Search-Provider verletzt Datenresidenz-Pflicht"}}))).into_response();
     }
 
     // Guardrail-Prüfung auf query — den MASKIERTEN Output weiterverwenden!
@@ -83,16 +95,17 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Search-Ziel durch SSRF-Schutz blockiert"}}))).into_response();
     }
     let client = net::public::client();
+    let tmo = std::time::Duration::from_secs(20);
     let resp = match provider.as_str() {
-        "tavily" => client.post(&target).json(&json!({"api_key": raw_key, "query": query, "max_results": max_results})).send().await,
+        "tavily" => client.post(&target).timeout(tmo).json(&json!({"api_key": raw_key, "query": query, "max_results": max_results})).send().await,
         "brave" => {
             let mut u = parsed.clone();
             u.query_pairs_mut().append_pair("q", &query).append_pair("count", &max_results.to_string());
-            client.get(u).header("X-Subscription-Token", &raw_key).send().await
+            client.get(u).timeout(tmo).header("X-Subscription-Token", &raw_key).send().await
         }
-        "exa" => client.post(&target).header("x-api-key", &raw_key).json(&json!({"query": query, "numResults": max_results})).send().await,
-        "firecrawl" => client.post(&target).bearer_auth(&raw_key).json(&json!({"query": query, "limit": max_results})).send().await,
-        _ => client.post(&target).bearer_auth(&raw_key).json(&json!({"model": "sonar", "messages": [{"role": "user", "content": query}]})).send().await,
+        "exa" => client.post(&target).timeout(tmo).header("x-api-key", &raw_key).json(&json!({"query": query, "numResults": max_results})).send().await,
+        "firecrawl" => client.post(&target).timeout(tmo).bearer_auth(&raw_key).json(&json!({"query": query, "limit": max_results})).send().await,
+        _ => client.post(&target).timeout(tmo).bearer_auth(&raw_key).json(&json!({"model": "sonar", "messages": [{"role": "user", "content": query}]})).send().await,
     };
     let Ok(r) = resp else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Search-Upstream nicht erreichbar"}}))).into_response();

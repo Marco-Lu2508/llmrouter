@@ -34,18 +34,15 @@ pub async fn check_input(st: &AppState, user: &Row, key: &Row, body: Value, in_f
         &[&crate::db::RowExt::i64(user, "id")],
     );
     if !ext_rules.is_empty() {
-        let probe_text = out
-            .get("input")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| out.pointer("/messages/0/content").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_else(|| out.to_string());
-        let clipped: String = probe_text.chars().take(8000).collect();
+        let joined = crate::ext::gw_guard::walk::texts(&out).join("\n");
+        if joined.len() > 32_000 {
+            return (out, Some(GuardError { status: 400, message: "Eingabe überschreitet externes Guardrail-Limit (32 KB)".into(), kind: Some("guardrail".into()) }));
+        }
         for r in ext_rules {
             use crate::db::RowExt;
             let on_err = r.str("on_error");
             if let crate::ext::v3::ext_guardrails::ExtVerdict::Block(reason) =
-                crate::ext::v3::ext_guardrails::check_external(r.str("engine"), r.str("url"), r.str("secret_enc"), on_err, &clipped).await
+                crate::ext::v3::ext_guardrails::check_external(r.str("engine"), r.str("url"), r.str("secret_enc"), on_err, &joined).await
             {
                 return (out, Some(GuardError { status: 400, message: format!("Externes Guardrail blockiert ({reason})"), kind: Some("guardrail".into()) }));
             }

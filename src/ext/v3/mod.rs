@@ -331,7 +331,7 @@ pub fn router() -> Router<AppState> {
         .route("/internal/cluster/sync", post(cluster::sync_handler))
         .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
         .route("/auth/passkey/verify", post(passkeys::verify_handler))
-        .route("/auth/saml/acs", post(ext_auth_guards::saml_unavailable))
+        .route("/auth/saml/acs", post(saml::acs_handler))
 }
 
 /// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker, Ephemeral-Sub-Key-Kosten & Tag-Budgets).
@@ -388,12 +388,12 @@ async fn cloud_export_handler(req: axum::extract::Request) -> axum::response::Re
     use serde_json::{Value, json};
     let (parts, body) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (_k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+    let (k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    if crate::db::RowExt::str(&user, "role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    if ephemeral::is_ephemeral_key_row(&k) || crate::db::RowExt::str(&user, "role") != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
     }
     let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
@@ -430,7 +430,7 @@ async fn cloud_export_handler(req: axum::extract::Request) -> axum::response::Re
     }
 }
 
-/// POST /api/v1/admin/key-rotate — rotiert einen API-Key atomar mit Grace-Period.
+/// POST /api/v1/admin/key-rotate — rotiert einen API-Key atomar (nur Admin oder Management-Key, niemals Ephemeral Keys!).
 async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Response {
     use axum::Json;
     use axum::http::StatusCode;
@@ -438,10 +438,21 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
     use serde_json::{Value, json};
     let (parts, body) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (_k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+    let (k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if ephemeral::is_ephemeral_key_row(&k) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Keys rotieren"}}))).into_response();
+    }
+    let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
+    let is_mgmt = crate::db::RowExt::i64(&k, "is_mgmt") == 1;
+    if !is_admin && !is_mgmt {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin oder Management-Key erforderlich"}}))).into_response();
+    }
+    if !is_admin && crate::db::get_setting("keys_self_service") == "0" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key-Selbstverwaltung ist deaktiviert"}}))).into_response();
+    }
     let Ok(raw) = axum::body::to_bytes(body, 16 * 1024).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
     };
@@ -466,11 +477,11 @@ async fn email_preview_handler(req: axum::extract::Request) -> axum::response::R
     let info = crate::ui::ReqInfo::from_parts(&parts);
     if crate::ui::need_user(&info, true, None).is_err() {
         let rq = crate::proxy::util::Rq::from_parts(&parts);
-        let Ok((_k, u)) = crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) else {
+        let Ok((k, u)) = crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) else {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
         };
-        if crate::db::RowExt::str(&u, "role") != "admin" {
-            return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+        if ephemeral::is_ephemeral_key_row(&k) || crate::db::RowExt::str(&u, "role") != "admin" {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
         }
     }
     let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {

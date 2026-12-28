@@ -113,17 +113,23 @@ pub struct StreamWindow {
     window: usize,
     canary: Option<String>,
     terms: Vec<String>,
+    pii_block: bool,
 }
 
 impl StreamWindow {
     pub fn new(window: usize, canary: Option<String>, terms: Vec<String>) -> Self {
-        Self { buf: String::new(), window: window.clamp(32, 4096), canary, terms }
+        Self { buf: String::new(), window: window.clamp(32, 4096), canary, terms, pii_block: false }
     }
 
-    /// Nimmt einen neuen Chunk auf und gibt `Err(reason)` zurück, sobald ein Leak erkannt wird.
+    pub fn with_pii_block(mut self, block: bool) -> Self {
+        self.pii_block = block;
+        self
+    }
+
+    /// Nimmt einen neuen Chunk auf und gibt `Err(reason)` zurück, sobald ein Leak/PII erkannt wird.
     pub fn push(&mut self, chunk: &str) -> Result<(), String> {
         self.buf.push_str(chunk);
-        match check_text(&self.buf, self.canary.as_deref(), &self.terms, false, false) {
+        match check_text(&self.buf, self.canary.as_deref(), &self.terms, false, self.pii_block) {
             OutAction::Block(r) => Err(r),
             _ => {
                 if self.buf.len() > self.window {

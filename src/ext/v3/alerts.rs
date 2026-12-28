@@ -51,7 +51,7 @@ pub fn emit(event: String, severity: String, message: String) {
             }
             let payload = format_channel(r.str("channel"), &event, &severity, &message);
             let body = serde_json::to_vec(&payload).unwrap_or_default();
-            let mut rb = client.post(url_s).header("content-type", "application/json");
+            let mut rb = client.post(url_s).timeout(std::time::Duration::from_secs(10)).header("content-type", "application/json");
             let sec = security::decrypt(r.opt_str("secret_enc"));
             if !sec.is_empty() {
                 rb = rb.header("x-lr-signature", sign_payload(&sec, &body));

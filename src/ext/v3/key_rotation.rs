@@ -1,7 +1,9 @@
 //! Automatische Virtual-Key-Rotation mit konfigurierbarer Grace-Period.
 //!
-//! Atomar per `BEGIN IMMEDIATE`: Der neue Key wird sofort aktiv, der alte Key bleibt in
-//! `key_rotations` bis `grace_until` gültig und wird danach automatisch abgelehnt.
+//! Atomar per `BEGIN IMMEDIATE`: Kopiert **alle** Sperr-, Team- und Limit-Spalten
+//! (`admin_disabled`, `org_disabled`, `team_disabled`, `team_id`, `rpm`, `tpm`,
+//! `limit_tokens`, `no_fallback`, `limit_cost`, `limit_reset`, `allowed_models`,
+//! `required_geo`, `ip_allowlist`, `expires_at`). Gesperrte Keys dürfen nie rotiert werden!
 
 use rusqlite::TransactionBehavior;
 
@@ -15,7 +17,7 @@ pub struct RotationResult {
     pub grace_until: f64,
 }
 
-/// Rotiert einen normalen API-Key atomar mit Grace-Period in Sekunden.
+/// Rotiert einen aktiven, ungesperrten API-Key atomar mit Grace-Period in Sekunden.
 pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<RotationResult, String> {
     let grace = if grace_seconds.is_finite() { grace_seconds } else { 0.0 }.clamp(0.0, 30.0 * 86400.0);
     let now = db::now();
@@ -28,7 +30,8 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     let old = tx
         .query_row(
-            "SELECT name, limit_cost, limit_reset, allowed_models, required_geo, ip_allowlist, is_mgmt, expires_at \
+            "SELECT name, limit_cost, limit_reset, allowed_models, required_geo, ip_allowlist, is_mgmt, expires_at, \
+                    admin_disabled, org_disabled, team_disabled, team_id, rpm, tpm, limit_tokens, no_fallback \
              FROM api_keys WHERE id=? AND user_id=? AND active=1",
             rusqlite::params![key_id, user_id],
             |r| {
@@ -41,21 +44,39 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, i64>(6)?,
                     r.get::<_, Option<f64>>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, Option<i64>>(12)?,
+                    r.get::<_, Option<i64>>(13)?,
+                    r.get::<_, Option<i64>>(14)?,
+                    r.get::<_, i64>(15)?,
                 ))
             },
         )
         .map_err(|_| "Key nicht gefunden oder inaktiv".to_string())?;
+    if old.8 != 0 || old.9 != 0 || old.10 != 0 {
+        return Err("Gesperrte Keys (admin/org/team_disabled) dürfen nicht rotiert werden".into());
+    }
+    if old.7.is_some_and(|e| e.is_finite() && now >= e) {
+        return Err("Abgelaufene Keys dürfen nicht rotiert werden".into());
+    }
 
     tx.execute(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, \
-         limit_cost, limit_reset, allowed_models, required_geo, ip_allowlist, is_mgmt, expires_at) \
-         VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?)",
-        rusqlite::params![user_id, old.0, prefix, new_hash, now, now, old.1, old.2, old.3, old.4, old.5, old.6, old.7],
+         limit_cost, limit_reset, allowed_models, required_geo, ip_allowlist, is_mgmt, expires_at, \
+         admin_disabled, org_disabled, team_disabled, team_id, rpm, tpm, limit_tokens, no_fallback) \
+         VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?)",
+        rusqlite::params![
+            user_id, old.0, prefix, new_hash, now, now,
+            old.1, old.2, old.3, old.4, old.5, old.6, old.7,
+            old.11, old.12, old.13, old.14, old.15
+        ],
     )
     .map_err(|e| e.to_string())?;
     let new_key_id = tx.last_insert_rowid();
 
-    // Alter Key erhält Ablaufdatum = grace_until (so bleibt er während der Grace-Period nutzbar).
     let old_exp = old.7.map(|e| e.min(grace_until)).unwrap_or(grace_until);
     tx.execute("UPDATE api_keys SET expires_at=?, updated_at=? WHERE id=?", rusqlite::params![old_exp, now, key_id])
         .map_err(|e| e.to_string())?;
@@ -65,5 +86,6 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
+    db::bump(true);
     Ok(RotationResult { old_key_id: key_id, new_key_id, new_key_raw: new_raw, grace_until })
 }

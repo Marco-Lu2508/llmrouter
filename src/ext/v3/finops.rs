@@ -103,9 +103,11 @@ pub fn active_boost(scope: &str, now: f64) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// Prüft Tag- und Pro-Modell-Budgets (Tagesfenster UTC).
-pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, now: f64) -> Result<(), (u16, String)> {
+/// Prüft Tag- und Pro-Modell-Budgets (Tagesfenster UTC). `boost` erhöht das **Limit** (nie die Ausgaben!).
+pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, boost: f64, now: f64) -> Result<(), (u16, String)> {
     let day_start = now - (now % 86400.0);
+    let safe_boost = if boost.is_finite() && boost > 0.0 { boost } else { 0.0 };
+    let safe_est = if est_cost.is_finite() && est_cost > 0.0 { est_cost } else { 0.0 };
     // Pro-Modell-Budget für diesen Key.
     if let Some(b) = db::q1(
         "SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug=?",
@@ -113,14 +115,15 @@ pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String
     ) {
         let lim = b.f64("max_daily_cost");
         if lim > 0.0 {
+            let eff_lim = lim + safe_boost;
             let spent = db::q1(
                 "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
                 &[&key_id, &model_slug, &day_start],
             )
             .map(|r| r.f64("s"))
             .unwrap_or(0.0);
-            if spent + est_cost > lim {
-                return Err((402, format!("Pro-Modell-Tagesbudget für '{model_slug}' erreicht ({spent:.4}/{lim:.2} USD)")));
+            if spent + safe_est > eff_lim {
+                return Err((402, format!("Pro-Modell-Tagesbudget für '{model_slug}' erreicht ({spent:.4}/{eff_lim:.2} USD)")));
             }
         }
     }
@@ -129,9 +132,10 @@ pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String
         if let Some(tb) = db::q1("SELECT max_daily_cost, spent_today, day_ts FROM tag_budgets WHERE tag=?", &[tag]) {
             let lim = tb.f64("max_daily_cost");
             if lim > 0.0 {
+                let eff_lim = lim + safe_boost;
                 let spent = if tb.f64("day_ts") >= day_start { tb.f64("spent_today") } else { 0.0 };
-                if spent + est_cost > lim {
-                    return Err((402, format!("Tag-Tagesbudget für '{tag}' erreicht ({spent:.4}/{lim:.2} USD)")));
+                if spent + safe_est > eff_lim {
+                    return Err((402, format!("Tag-Tagesbudget für '{tag}' erreicht ({spent:.4}/{eff_lim:.2} USD)")));
                 }
             }
         }
@@ -201,10 +205,13 @@ pub async fn list_projects(req: Request) -> Response {
 pub async fn create_project(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if super::ephemeral::is_ephemeral_key_row(&k) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Projekte anlegen"}}))).into_response();
+    }
     let bytes = match axum::body::to_bytes(body, 32 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
@@ -280,6 +287,16 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
         && !allow.iter().any(|pat| crate::autorouter::glob_match(pat, model_slug))
     {
         return Err((403, format!("Modell '{model_slug}' ist im Projekt '{pr}' nicht erlaubt")));
+    }
+    if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b > 0.0) {
+        let month = chrono::Utc::now().format("%Y-%m").to_string();
+        let owner = p.i64("owner_user_id");
+        let spent = db::q1("SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE user_id=? AND month=?", &[&owner, &month])
+            .map(|r| r.f64("s"))
+            .unwrap_or(0.0);
+        if spent >= budget {
+            return Err((402, format!("Projekt-Monatsbudget für '{pr}' erreicht ({spent:.4}/{budget:.2} USD)")));
+        }
     }
     Ok(())
 }

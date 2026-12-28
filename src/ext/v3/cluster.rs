@@ -57,16 +57,21 @@ pub async fn sync_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sync signature"}))).into_response();
     }
-    // Replay-Schutz innerhalb des ±60-s-Fensters über HMAC-Signatur-Deduplizierung.
+    // Replay-Schutz innerhalb des ±60-s-Fensters über **normalisierten** HMAC-Hex + Timestamp!
+    let norm_sig = sig_hdr.trim().strip_prefix("sha256=").unwrap_or(sig_hdr.trim()).to_ascii_lowercase();
+    let nonce_key = format!("{}:{norm_sig}", ts_hdr.trim());
     {
         let mut seen = SEEN_NONCES.lock();
         seen.retain(|_, exp| *exp > now);
-        if seen.contains_key(&sig_hdr) {
+        if seen.contains_key(&nonce_key) {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": "replay detected"}))).into_response();
         }
-        if seen.len() < 10_000 {
-            seen.insert(sig_hdr.clone(), now + 120.0);
+        if seen.len() >= 10_000
+            && let Some(oldest) = seen.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
+        {
+            seen.remove(&oldest);
         }
+        seen.insert(nonce_key, now + 120.0);
     }
     let v: Value = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) => v,

@@ -51,6 +51,7 @@ pub fn insert_chained_audit(ts: f64, user_id: Option<i64>, action: &str, detail:
         rusqlite::params![id, prev, row_hash, ts_ms],
     );
     let _ = tx.commit();
+    db::bump(false);
 }
 
 /// Fügt einen bereits eingefügten `audit`-Eintrag atomar (`BEGIN IMMEDIATE`) in `audit_chain` ein.

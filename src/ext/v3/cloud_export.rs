@@ -78,7 +78,7 @@ pub async fn upload_s3(endpoint_url: &str, region: &str, access_key: &str, secre
     net::public::check_url(&u).map_err(|e| format!("S3-Ziel blockiert: {e}"))?;
     let hdrs = s3_sigv4_headers(endpoint_url, region, access_key, secret_key, payload, Utc::now())?;
     let client = build_client()?;
-    let mut rb = client.put(endpoint_url).header("content-type", "application/x-ndjson").body(payload.to_vec());
+    let mut rb = client.put(endpoint_url).timeout(std::time::Duration::from_secs(30)).header("content-type", "application/x-ndjson").body(payload.to_vec());
     for (k, v) in hdrs {
         rb = rb.header(&k, &v);
     }
@@ -98,6 +98,7 @@ pub async fn upload_azure_blob(sas_url: &str, payload: &[u8]) -> Result<u16, Str
     let client = build_client()?;
     let resp = client
         .put(sas_url)
+        .timeout(std::time::Duration::from_secs(30))
         .header("x-ms-blob-type", "BlockBlob")
         .header("content-type", "application/x-ndjson")
         .body(payload.to_vec())
@@ -114,12 +115,21 @@ pub async fn upload_azure_blob(sas_url: &str, payload: &[u8]) -> Result<u16, Str
 
 /// Lädt JSONL in Google Cloud Storage hoch (`bucket`, `object_name`, OAuth2 Bearer-Token).
 pub async fn upload_gcs(bucket: &str, object_name: &str, bearer_token: &str, payload: &[u8]) -> Result<u16, String> {
-    let mut u = url::Url::parse(&format!("https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o")).map_err(|_| "Ungültige GCS-URL".to_string())?;
+    let b = bucket.trim();
+    if b.is_empty()
+        || b.len() > 63
+        || b.contains("..")
+        || !b.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' || c == '-')
+    {
+        return Err("Ungültiger GCS-Bucket-Name".into());
+    }
+    let mut u = url::Url::parse(&format!("https://storage.googleapis.com/upload/storage/v1/b/{b}/o")).map_err(|_| "Ungültige GCS-URL".to_string())?;
     u.query_pairs_mut().append_pair("uploadType", "media").append_pair("name", object_name);
     net::public::check_url(&u).map_err(|e| format!("GCS-Ziel blockiert: {e}"))?;
     let client = build_client()?;
     let resp = client
         .post(u)
+        .timeout(std::time::Duration::from_secs(30))
         .bearer_auth(bearer_token)
         .header("content-type", "application/x-ndjson")
         .body(payload.to_vec())

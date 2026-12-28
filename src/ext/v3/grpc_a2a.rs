@@ -92,7 +92,12 @@ pub async fn handle_grpc(Path(method): Path<String>, req: Request) -> Response {
                 return grpc_response("7", b"{\"error\":\"ssrf_blocked\"}");
             }
             let body_out = v.get("payload").cloned().unwrap_or_else(|| json!({}));
-            let Ok(resp) = crate::net::public::client().post(u).json(&body_out).send().await else {
+            let mut rb = crate::net::public::client().post(u).timeout(std::time::Duration::from_secs(30)).json(&body_out);
+            let auth_hdr = crate::security::decrypt(crate::db::RowExt::opt_str(&agent, "auth_header_enc"));
+            if let Some((hn, hv)) = auth_hdr.split_once(':') {
+                rb = rb.header(hn.trim(), hv.trim());
+            }
+            let Ok(resp) = rb.send().await else {
                 return grpc_response("14", b"{\"error\":\"agent_unreachable\"}");
             };
             let st = resp.status().as_u16();

@@ -18,12 +18,12 @@ use crate::proxy::util::Rq;
 pub async fn assistant_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    if user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    if super::ephemeral::is_ephemeral_key_row(&k) || user.str("role") != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin-Zugriff erforderlich (keine Ephemeral Keys)"}}))).into_response();
     }
     let bytes = match axum::body::to_bytes(body, 32 * 1024).await {
         Ok(b) => b,

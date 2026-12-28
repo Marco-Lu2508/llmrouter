@@ -27,15 +27,14 @@ CREATE TABLE IF NOT EXISTS lr_shared_rate_limits(
 "#;
 
 /// Verbindet sich mit PostgreSQL (`LR_PG_URL`) und startet den Background-Connection-Task.
-/// Verweigert `NoTls` auf nicht-lokalen Hosts ohne explizites `LR_PG_ALLOW_PLAINTEXT=1`.
+/// Verweigert `NoTls` auf nicht-lokalen Hosts oder nicht-URL libpq-Strings ohne explizites `LR_PG_ALLOW_PLAINTEXT=1`.
 pub async fn connect(url: &str) -> Result<Client, String> {
-    if let Ok(u) = url::Url::parse(url)
-        && let Some(host) = u.host_str()
-    {
-        let is_local = matches!(host, "localhost" | "127.0.0.1" | "::1");
-        if !is_local && std::env::var("LR_PG_ALLOW_PLAINTEXT").as_deref() != Ok("1") {
-            return Err("PostgreSQL NoTls auf nicht-lokalem Host blockiert (setze LR_PG_ALLOW_PLAINTEXT=1 für TLS-Tunnel/WireGuard)".into());
-        }
+    let is_local = match url::Url::parse(url) {
+        Ok(u) => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "::1")),
+        Err(_) => false,
+    };
+    if !is_local && std::env::var("LR_PG_ALLOW_PLAINTEXT").as_deref() != Ok("1") {
+        return Err("PostgreSQL NoTls auf nicht-lokalem oder nicht-URL Host blockiert (setze LR_PG_ALLOW_PLAINTEXT=1 für TLS-Tunnel/WireGuard)".into());
     }
     let (client, conn) = tokio_postgres::connect(url, NoTls).await.map_err(|e| format!("PostgreSQL-Verbindung fehlgeschlagen: {e}"))?;
     tokio::spawn(async move {

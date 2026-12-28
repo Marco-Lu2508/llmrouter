@@ -103,11 +103,12 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
     {
         parts.headers.insert("authorization", hv);
     }
-    // Authentifizieren BEVOR wir bis zu 16 MB Body in den RAM lesen!
+    // Authentifizieren BEVOR wir bis zu 16 MB Body in den RAM lesen — Auth weiterreichen (keine Doppelabbuchung!).
     let rq = Rq::from_parts(&parts);
-    if let Err(e) = authenticate_use(&rq, "openai", crate::core::gate::Use::Infer, false) {
-        return e.into_response();
-    }
+    let auth_pair = match authenticate_use(&rq, "openai", crate::core::gate::Use::Infer, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
     let raw = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
@@ -121,7 +122,7 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": msg}}))).into_response(),
     };
     let rq = Rq::from_parts(&parts);
-    let rsp = handle(&st, &rq, "openai", "chat", None, Some(oai_body), None, Some("gemini")).await;
+    let rsp = handle(&st, &rq, "openai", "chat", Some(auth_pair), Some(oai_body), None, Some("gemini")).await;
     if stream {
         // Echte Gemini-SSE-Übersetzung (OpenAI data: {...} -> Gemini candidates[0].content.parts[0].text)
         return match rsp {
@@ -141,11 +142,15 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
                                 if d == "[DONE]" {
                                     continue;
                                 }
-                                if let Ok(v) = serde_json::from_str::<Value>(d)
-                                    && let Some(txt) = v.pointer("/choices/0/delta/content").and_then(Value::as_str)
-                                {
-                                    let gem = json!({"candidates": [{"content": {"role": "model", "parts": [{"text": txt}]}}]});
-                                    yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {gem}\n\n")));
+                                if let Ok(v) = serde_json::from_str::<Value>(d) {
+                                    if v.get("error").is_some() {
+                                        yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {v}\n\n")));
+                                        break;
+                                    }
+                                    if let Some(txt) = v.pointer("/choices/0/delta/content").and_then(Value::as_str) {
+                                        let gem = json!({"candidates": [{"content": {"role": "model", "parts": [{"text": txt}]}}]});
+                                        yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {gem}\n\n")));
+                                    }
                                 }
                             }
                         }

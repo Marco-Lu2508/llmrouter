@@ -33,6 +33,7 @@ pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_se
         .finish();
     let resp = client
         .post(token_url)
+        .timeout(std::time::Duration::from_secs(15))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(body_str)
         .send()

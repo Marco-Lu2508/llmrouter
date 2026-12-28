@@ -39,7 +39,7 @@ pub async fn check_external(engine: &str, url_str: &str, secret_enc: &str, on_er
         "azure_content_safety" => json!({"text": text}),
         _ => json!({"text": text}),
     };
-    let mut rb = client.post(url_str).header("content-type", "application/json");
+    let mut rb = client.post(url_str).timeout(std::time::Duration::from_secs(5)).header("content-type", "application/json");
     if !secret.is_empty() {
         rb = match engine {
             "azure_content_safety" => rb.header("Ocp-Apim-Subscription-Key", &secret),

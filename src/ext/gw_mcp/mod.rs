@@ -302,6 +302,14 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             let mut changed = false;
             match &mut j {
                 serde_json::Value::Object(obj) => {
+                    if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
+                        && let Some(tool) = obj.get("params").and_then(|p| p.get("name")).and_then(serde_json::Value::as_str)
+                    {
+                        if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
+                            return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
+                        }
+                        crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, tool, &obj.get("params").map(|v| v.to_string()).unwrap_or_default(), 0, 0);
+                    }
                     if let Some(params) = obj.get("params").cloned() {
                         let mut probe = serde_json::json!({"input": params, "_lr_host": host});
                         if let Some(w) = &wish {
@@ -322,6 +330,14 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                         let Some(obj) = item.as_object_mut() else {
                             return rpc_err(400, "Ungültiges JSON-RPC-Batch-Element");
                         };
+                        if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
+                            && let Some(tool) = obj.get("params").and_then(|p| p.get("name")).and_then(serde_json::Value::as_str)
+                        {
+                            if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
+                                return rpc_err(403, "MCP-Tool im Batch durch Ephemeral-Sub-Key-Allowlist gesperrt");
+                            }
+                            crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, tool, &obj.get("params").map(|v| v.to_string()).unwrap_or_default(), 0, 0);
+                        }
                         if let Some(params) = obj.get("params").cloned() {
                             let mut probe = serde_json::json!({"input": params, "_lr_host": host});
                             if let Some(w) = &wish {

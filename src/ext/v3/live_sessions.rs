@@ -22,12 +22,6 @@ pub async fn create_session(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let active_cnt = db::q1("SELECT COUNT(*) n FROM live_sessions WHERE user_id=? AND state='active'", &[&user.i64("id")])
-        .map(|r| r.i64("n"))
-        .unwrap_or(0);
-    if active_cnt >= 20 && user.str("role") != "admin" {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "Maximal 20 aktive Live-Sessions pro Nutzer"}}))).into_response();
-    }
     let raw = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
@@ -36,10 +30,27 @@ pub async fn create_session(req: Request) -> Response {
     let model = v.get("model").and_then(Value::as_str).unwrap_or("openai/gpt-realtime").trim();
     let sid = format!("ls_{}", uuid::Uuid::new_v4().simple());
     let now = db::now();
-    db::ex(
-        "INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at) VALUES(?,?,?,?,'active',30,?,?)",
-        &[&sid, &user.i64("id"), &key.i64("id"), &model, &now, &now],
-    );
+    let id = match (|| -> Result<i64, (StatusCode, &'static str)> {
+        let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        let active_cnt: i64 = tx
+            .query_row("SELECT COUNT(*) FROM live_sessions WHERE user_id=? AND state='active'", [user.i64("id")], |r| r.get(0))
+            .unwrap_or(0);
+        if active_cnt >= 20 && user.str("role") != "admin" {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 20 aktive Live-Sessions pro Nutzer"));
+        }
+        tx.execute(
+            "INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at) VALUES(?,?,?,?,'active',30,?,?)",
+            rusqlite::params![sid, user.i64("id"), key.i64("id"), model, now, now],
+        )
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        tx.commit().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        Ok(1)
+    })() {
+        Ok(x) => x,
+        Err((st, m)) => return (st, Json(json!({"error": {"message": m}}))).into_response(),
+    };
+    let _ = id;
     (StatusCode::CREATED, Json(json!({"id": sid, "model": model, "state": "active", "window_seconds": 30, "created_at": now}))).into_response()
 }
 

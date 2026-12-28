@@ -1605,7 +1605,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "llmrouter"
-version = "2.9.11"
+version = "2.9.12"
 dependencies = [
  "argon2",
  "async-stream",
@@ -1639,6 +1639,7 @@ dependencies = [
  "regex",
  "reqwest",
  "ring",
+ "roxmltree",
  "rusqlite",
  "rust-embed",
  "rustls",
@@ -2476,6 +2477,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
