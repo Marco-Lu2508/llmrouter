@@ -383,7 +383,13 @@ fn dec(c: &Checked) -> String {
 }
 
 async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
-    let url = ws_url_for(c.rt.str("base_url"), c.rt.str("upstream_model"), c.variant);
+    let base_raw = c.rt.str("base_url");
+    if let Ok(bu) = url::Url::parse(base_raw)
+        && let Err(_why) = crate::net::public::check_url(&bu)
+    {
+        return Err(("BlockedURL".to_string(), Some(403)));
+    }
+    let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
     let mut req = url.as_str().into_client_request().map_err(|_| ("InvalidURL".to_string(), None))?;
     if let Ok(v) = format!("Bearer {}", dec(c)).parse() {
         req.headers_mut().insert("Authorization", v);
@@ -485,7 +491,7 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
                     if sh.is_minute() {
                         sh.book_minutes("limit");
                     }
-                    let (mut ok, why) = limits_ok(&sh.key, &sh.user);
+                    let (mut ok, mut why) = limits_ok(&sh.key, &sh.user);
                     if ok && accrued > 0.0 {
                         let unbooked = accrued - sh.booked_cost();
                         if unbooked > 0.0 {
@@ -496,8 +502,8 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
                                 && spent + unbooked >= l
                             {
                                 ok = false;
+                                why = "Key-Kostenlimit erreicht".into();
                             }
-                            let _ = why;
                         }
                     }
                     if !ok {

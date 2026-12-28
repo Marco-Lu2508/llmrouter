@@ -276,7 +276,7 @@ pub async fn authenticate(cfg: &Cfg, service_pw: &str, username: &str, password:
         let tpl = cfg.bind_template.trim();
         let is_upn = tpl.contains('@') && !tpl.contains('=');
         let safe_user = if is_upn {
-            if username.chars().any(|c| c.is_control() || c == '@' || c == ' ') {
+            if username.chars().any(|c| c.is_control() || matches!(c, '@' | ' ' | '\\' | '/')) {
                 return Err(AuthErr::Denied("bad_password"));
             }
             std::borrow::Cow::Borrowed(username)

@@ -233,10 +233,14 @@ pub async fn t_link_and_existing(env: &Env) {
     login(c, "idpmem@t.org").await;
     let r = oidc_flow(env, c, "firma-a", "oidc-a", &start_a(env), "idpmem2@t.org", Flow { link: true, claims_subject: Some("firma-a-sub-idpmem2".into()), ..Default::default() }).await;
     assert!(r.err().contains("schon"), "{}", r.err());
+    // GET /auth/oidc/firma-a/start?link=1 muss abgelehnt werden (405 Method Not Allowed)!
+    let r_get_link = c.get_q("/auth/oidc/firma-a/start", &[("next", "/settings/account"), ("link", "1")]).await;
+    assert_eq!(r_get_link.status, 405);
+    // POST ohne gültiges CSRF-Token → 403!
+    let r_no_csrf = c.post("/auth/oidc/firma-a/link", &[("next", "/settings/account")]).await;
+    assert_eq!(r_no_csrf.status, 403);
     // Andere Session im Callback → Fehler (Start mit Mem-Session, Callback ohne Cookies)
-    c.clear();
-    login(c, "idpmem@t.org").await;
-    let r_start = c.get_q("/auth/oidc/firma-a/start", &[("next", "/settings/account"), ("link", "1")]).await;
+    let r_start = post(c, "/auth/oidc/firma-a/link", &[("next", "/settings/account")], Some("/settings/account")).await;
     assert_eq!(r_start.status, 303);
     let loc = r_start.loc();
     let url = url::Url::parse(&loc).expect("loc");

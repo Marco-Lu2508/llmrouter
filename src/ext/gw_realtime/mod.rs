@@ -262,6 +262,12 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
             last_err = Some((d.message, "model_not_allowed"));
             continue;
         }
+        // v3-Policies (CEL-Regeln, Projekt-/Tag-/Modell-Budgets, required_params, Loop-Breaker) auch auf /v1/realtime!
+        let rt_body = serde_json::json!({"model": slug});
+        if let Err((st, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &req.headers, &rt_body, &slug, 0.0) {
+            last_err = Some((msg, if st == 429 { "rate_limit_exceeded" } else { "policy_blocked" }));
+            continue;
+        }
         chosen = Some((r.clone(), slug, prices));
         break;
     }

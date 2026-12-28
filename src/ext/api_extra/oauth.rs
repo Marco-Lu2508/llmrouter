@@ -36,8 +36,8 @@ pub fn check_callback(raw: &str) -> Result<(String, String, String), OAuthError>
     if !matches!(u.scheme(), "http" | "https") || host.is_empty() {
         return Err(OAuthError("callback_url muss mit https:// beginnen (http:// nur für localhost)".into()));
     }
-    if u.scheme() == "http" && host != "localhost" && host != "127.0.0.1" {
-        return Err(OAuthError("http:// ist nur für localhost bzw. 127.0.0.1 erlaubt – sonst https:// verwenden".into()));
+    if u.scheme() == "http" && !LOCAL.contains(&host.as_str()) {
+        return Err(OAuthError("http:// ist nur für localhost, 127.0.0.1 bzw. [::1] erlaubt – sonst https:// verwenden".into()));
     }
     if !u.username().is_empty() || u.password().is_some() {
         return Err(OAuthError("callback_url darf keine Zugangsdaten enthalten".into()));
@@ -117,7 +117,7 @@ fn bad(msg: &str) -> Response {
     crate::proxy::err("openai", 400, msg, None).into_response()
 }
 
-const LOCAL: [&str; 2] = ["localhost", "127.0.0.1"];
+const LOCAL: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
 /// Zustimmungsseite rendern (Template `ext/api_extra/oauth.html`).
 fn consent(req: &ReqInfo, u: Option<&Row>, s: Option<&crate::security::Session>, status: u16, ctx: Value) -> Response {

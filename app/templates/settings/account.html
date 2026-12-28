@@ -30,7 +30,7 @@
     <p class="small" style="margin:0 0 10px">{{ tr('Weitere Anbieter verknüpfen:', 'Link more providers:') }}</p>
     <div class="row wrap" style="gap:8px;align-items:center">
     {% for b in linkable %}
-      {% if b.kind == 'oidc' %}<a class="btn sm" href="/auth/oidc/{{ b.slug }}/start?link=1&amp;next=/settings/account">{% if is_en %}Link with {{ b.label }}{% else %}Mit {{ b.label }} verknüpfen{% endif %}</a>
+      {% if b.kind == 'oidc' %}<form method="post" action="/auth/oidc/{{ b.slug }}/link" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/settings/account"><button class="btn sm" type="submit">{% if is_en %}Link with {{ b.label }}{% else %}Mit {{ b.label }} verknüpfen{% endif %}</button></form>
       {% elif b.kind == 'ldap' %}<form method="post" action="/auth/ldap/{{ b.slug }}/link" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="text" name="username" placeholder="{{ tr('Benutzername', 'Username') }}" autocomplete="username" required style="width:160px;max-width:100%"><input type="password" name="password" placeholder="{{ tr('Passwort', 'Password') }}" autocomplete="current-password" required style="width:140px;max-width:100%"><button class="btn sm" type="submit">{% if is_en %}Link {{ b.label }}{% else %}{{ b.label }} verknüpfen{% endif %}</button></form>{% endif %}
     {% endfor %}
     </div>

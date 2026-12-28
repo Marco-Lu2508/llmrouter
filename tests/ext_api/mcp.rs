@@ -131,6 +131,7 @@ async fn mcp_post(app: &TestApp, key: &str, name: &str, payload: &Value, extra: 
 #[tokio::test]
 async fn test_mcp_gateway() {
     let _g = LOCK.lock().await;
+    unsafe { std::env::set_var("LR_FETCH_ALLOW_HOSTS", "127.0.0.1"); }
     let mut app = TestApp::spawn().await;
     let fake = FakeUpstream::spawn(fake_router()).await;
     let up = fake.base.clone();
@@ -243,6 +244,7 @@ async fn test_mcp_gateway() {
 #[tokio::test]
 async fn test_mcp_gate_and_session_binding() {
     let _g = LOCK.lock().await;
+    unsafe { std::env::set_var("LR_FETCH_ALLOW_HOSTS", "127.0.0.1"); }
     let app = TestApp::spawn().await;
     let fake = FakeUpstream::spawn(fake_router()).await;
     let up = fake.base.clone();

@@ -29,18 +29,19 @@ fn fget<'a>(f: &'a [(String, String)], k: &str) -> Option<&'a str> {
 }
 
 /// Test per `initialize` → (ok, Text).
-pub async fn test_server(st: &AppState, srv: &Row) -> (bool, String) {
+pub async fn test_server(_st: &AppState, srv: &Row) -> (bool, String) {
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": crate::brand::PRODUCT, "version": crate::config::VERSION}}});
     let url = srv.str("url").to_string();
-    if let Ok(u) = url::Url::parse(&url)
-        && u.host_str().is_some_and(crate::proxy::util::is_always_blocked_ip)
-    {
-        return (false, "Zieladresse blockiert (Link-Local/Metadata)".into());
+    let Ok(parsed_url) = url::Url::parse(&url) else {
+        return (false, "URL ist ungültig".into());
+    };
+    if let Err(why) = crate::net::public::check_url(&parsed_url) {
+        return (false, format!("Zieladresse blockiert ({why})"));
     }
     // Derselbe SSRF-/DNS-Guard wie in mcp_proxy (kein Widerspruch zwischen Test-Button und Live-Calls!).
     let mcp_client = crate::net::public::client();
-    let mut rb = mcp_client.post(&url).timeout(Duration::from_secs(20));
+    let mut rb = mcp_client.post(parsed_url.as_str()).timeout(Duration::from_secs(20));
     let mut h = upstream_headers(srv, None, None);
     h.retain(|(k, _)| !k.eq_ignore_ascii_case("accept") && !k.eq_ignore_ascii_case("content-type"));
     h.push(("accept".into(), "application/json, text/event-stream".into()));
@@ -82,8 +83,8 @@ pub async fn test_server(st: &AppState, srv: &Row) -> (bool, String) {
         data = serde_json::from_str(&text).ok();
     }
     if let Some(sid) = sid {
-        // Test-Session gleich wieder schließen
-        let mut d = st.client.delete(&url).timeout(Duration::from_secs(10));
+        // Test-Session gleich wieder über denselben GuardResolver-Client schließen (kein st.client!).
+        let mut d = mcp_client.delete(parsed_url.as_str()).timeout(Duration::from_secs(10));
         for (k, v) in upstream_headers(srv, None, None) {
             d = d.header(k.as_str(), v.as_str());
         }
@@ -167,8 +168,8 @@ async fn admin_mcp_save(req: ReqInfo, body: Bytes) -> Response {
     if !matches!(parsed_url.scheme(), "http" | "https") || url.chars().any(|c| (c as u32) < 33) {
         return err("URL muss mit http:// oder https:// beginnen");
     }
-    if parsed_url.host_str().is_none_or(str::is_empty) || parsed_url.host_str().is_some_and(crate::proxy::util::is_always_blocked_ip) {
-        return err("URL-Ziel ist nicht erlaubt (Link-Local/Metadata/Multicast blockiert)");
+    if let Err(why) = crate::net::public::check_url(&parsed_url) {
+        return err(&format!("URL-Ziel ist nicht erlaubt ({why})"));
     }
     let auth = g("auth_header");
     if !auth.is_empty() {

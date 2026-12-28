@@ -1,8 +1,9 @@
-//! Routen: GET /auth/oidc/{slug}/start|callback (+ Aliase /auth/sso/* → IdP „sso“).
+//! Routen: GET /auth/oidc/{slug}/start|callback, POST /auth/oidc/{slug}/link (+ Aliase /auth/sso/* → IdP „sso“).
+use axum::body::Bytes;
 use axum::extract::{Path, Query};
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -58,24 +59,22 @@ fn clear_cookie(r: &mut Response) {
     }
 }
 
-static USED_OIDC_STATES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
-    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
-
 fn consume_oidc_state_once(tok: &str, exp: f64) -> bool {
     let key = security::hash_key(tok);
     let now = db::now();
-    let mut map = USED_OIDC_STATES.lock();
-    map.retain(|_, e| *e > now);
-    if map.contains_key(&key) {
-        return false;
+    let keep_until = exp.max(now + 600.0);
+    db::ex("DELETE FROM oidc_used_states WHERE expires_at <= ?", &[&now]);
+    // DoS-Schutz: globale Obergrenze auf verbrauchte States
+    if db::q1("SELECT COUNT(*) n FROM oidc_used_states", &[]).map(|r| r.i64("n")).unwrap_or(0) >= 20_000 {
+        db::ex(
+            "DELETE FROM oidc_used_states WHERE state_hash IN (SELECT state_hash FROM oidc_used_states ORDER BY expires_at ASC LIMIT 2000)",
+            &[],
+        );
     }
-    if map.len() >= 10_000
-        && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
-    {
-        map.remove(&oldest);
-    }
-    map.insert(key, exp.max(now + 600.0));
-    true
+    db::ex_count(
+        "INSERT OR IGNORE INTO oidc_used_states(state_hash, expires_at) VALUES(?, ?)",
+        &[&key, &keep_until],
+    ) == 1
 }
 
 fn state_unpack(tok: Option<&str>) -> Option<Map<String, Value>> {
@@ -117,23 +116,37 @@ struct StartQ {
 }
 
 async fn start(req: ReqInfo, Path(slug): Path<String>, Query(q): Query<StartQ>) -> Response {
-    start_inner(&req, &slug, &q.next, &q.link).await
+    if q.link == "1" || q.link == "true" {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::METHOD_NOT_ALLOWED,
+            "Account-Verknüpfung erfordert POST mit CSRF-Token",
+        ));
+    }
+    start_inner(&req, &slug, &q.next, None).await
+}
+
+async fn link_start(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Response {
+    let pairs: std::collections::HashMap<String, String> = url::form_urlencoded::parse(&body)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let (u, _s) = match ui::need_user(&req, false, pairs.get("csrf").map(String::as_str)) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let next = pairs.get("next").map(String::as_str).unwrap_or("/settings/account");
+    start_inner(&req, &slug, next, Some(u.i64("id"))).await
 }
 
 fn link_uid_now(req: &ReqInfo) -> Option<i64> {
     ui::current(req).map(|(u, _)| u.i64("id"))
 }
 
-async fn start_inner(req: &ReqInfo, slug: &str, next_raw: &str, link_raw: &str) -> Response {
+async fn start_inner(req: &ReqInfo, slug: &str, next_raw: &str, link_uid: Option<i64>) -> Response {
     let nxt: String = {
         let t: String = next_raw.chars().take(500).collect();
         ui::safe_next(if t.is_empty() { None } else { Some(&t) })
     };
-    let want_link = link_raw == "1" || link_raw == "true";
-    let link_uid: Option<i64> = if want_link { link_uid_now(req) } else { None };
-    if want_link && link_uid.is_none() {
-        return go("/login", None, Some("Zum Verknüpfen bitte zuerst anmelden"));
-    }
+    let want_link = link_uid.is_some();
     let Some(idp) = super::super::by_slug(slug) else {
         return login_page("Identitätsanbieter nicht gefunden", &nxt);
     };
@@ -401,7 +414,16 @@ fn claims_need_userinfo(idp: &Idp, claims: &Map<String, Value>) -> bool {
 
 // Aliase auf IdP „sso“
 async fn legacy_start(req: ReqInfo, Query(q): Query<StartQ>) -> Response {
-    start_inner(&req, "sso", &q.next, &q.link).await
+    if q.link == "1" || q.link == "true" {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::METHOD_NOT_ALLOWED,
+            "Account-Verknüpfung erfordert POST mit CSRF-Token",
+        ));
+    }
+    start_inner(&req, "sso", &q.next, None).await
+}
+async fn legacy_link_start(req: ReqInfo, body: Bytes) -> Response {
+    link_start(req, Path("sso".to_string()), body).await
 }
 async fn legacy_callback(req: ReqInfo, Query(q): Query<CallbackQ>) -> Response {
     callback_inner(&req, "sso", &q).await
@@ -410,8 +432,10 @@ async fn legacy_callback(req: ReqInfo, Query(q): Query<CallbackQ>) -> Response {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/oidc/{slug}/start", get(start))
+        .route("/auth/oidc/{slug}/link", post(link_start))
         .route("/auth/oidc/{slug}/callback", get(callback))
         .route("/auth/sso/start", get(legacy_start))
+        .route("/auth/sso/link", post(legacy_link_start))
         .route("/auth/sso/callback", get(legacy_callback))
 }
 

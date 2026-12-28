@@ -349,12 +349,14 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
             de.1 += toks.max(0);
         }
     }
+    let cost = if cost.is_finite() { cost.max(0.0) } else { 0.0 };
     let e = g.entry(uid).or_default();
     e.n += 1;
     e.cost += cost;
-    e.tok += toks;
+    e.tok += toks.max(0);
     drop(g);
     let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let toks = toks.max(0);
     let tkey = (uid, cost.to_bits(), toks);
     TICKET_IDS.lock().entry(tkey).or_default().push_back(seq);
     if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
@@ -647,8 +649,10 @@ pub fn release(ticket: Option<Ticket>) {
     let mut g = INFLIGHT.lock();
     let Some(cur) = g.get_mut(&uid) else { return };
     cur.n -= 1;
-    cur.cost = (cur.cost - cost).max(0.0);
-    cur.tok = (cur.tok - toks).max(0);
+    let safe_cost = if cost.is_finite() { cost.max(0.0) } else { 0.0 };
+    let base_cost = if cur.cost.is_finite() { cur.cost } else { 0.0 };
+    cur.cost = (base_cost - safe_cost).max(0.0);
+    cur.tok = (cur.tok - toks.max(0)).max(0);
     if cur.n <= 0 {
         g.remove(&uid);
     }

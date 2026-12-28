@@ -124,7 +124,50 @@ pub async fn get_meta(Path(fid): Path<String>, req: Request) -> Response {
     }
 }
 
-/// GET /v1/files/{fid}/content – Rohinhalt als application/jsonl.
+fn mime_for_filename(fname: &str) -> &'static str {
+    let low = fname.to_ascii_lowercase();
+    if low.ends_with(".jsonl") {
+        "application/jsonl"
+    } else if low.ends_with(".json") {
+        "application/json"
+    } else if low.ends_with(".pdf") {
+        "application/pdf"
+    } else if low.ends_with(".csv") {
+        "text/csv; charset=utf-8"
+    } else if low.ends_with(".md") {
+        "text/markdown; charset=utf-8"
+    } else if low.ends_with(".txt") {
+        "text/plain; charset=utf-8"
+    } else if low.ends_with(".wav") {
+        "audio/wav"
+    } else if low.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if low.ends_with(".m4a") {
+        "audio/mp4"
+    } else if low.ends_with(".ogg") {
+        "audio/ogg"
+    } else if low.ends_with(".webm") {
+        "video/webm"
+    } else if low.ends_with(".mp4") {
+        "video/mp4"
+    } else if low.ends_with(".mov") {
+        "video/quicktime"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn safe_download_name(fname: &str) -> String {
+    let base = fname.rsplit(['/', '\\']).next().unwrap_or("file");
+    let clean: String = base
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(120)
+        .collect();
+    if clean.is_empty() { "file.bin".into() } else { clean }
+}
+
+/// GET /v1/files/{fid}/content – Rohinhalt mit passendem MIME-Typ und sanitisiertem Dateinamen.
 pub async fn get_content(Path(fid): Path<String>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
@@ -132,19 +175,25 @@ pub async fn get_content(Path(fid): Path<String>, req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e,
     };
-    match db::q1("SELECT content FROM files WHERE id=? AND user_id=?", &[&fid, &user.i64("id")]) {
+    match db::q1("SELECT filename, content FROM files WHERE id=? AND user_id=?", &[&fid, &user.i64("id")]) {
         Some(r) => {
             let bytes = match r.get("content") {
                 Some(serde_json::Value::String(b64)) => {
                     use base64::Engine;
-                    base64::engine::general_purpose::STANDARD.decode(b64).unwrap_or_default()
+                    match base64::engine::general_purpose::STANDARD.decode(b64) {
+                        Ok(b) => b,
+                        Err(_) => return err_resp("openai", 500, "Gespeicherte Datei ist beschädigt"),
+                    }
                 }
-                _ => Vec::new(),
+                _ => return err_resp("openai", 500, "Gespeicherte Datei ist beschädigt"),
             };
+            let dl_name = safe_download_name(r.str("filename"));
+            let ct = mime_for_filename(&dl_name);
             Response::builder()
-                .header(header::CONTENT_TYPE, "application/jsonl")
+                .header(header::CONTENT_TYPE, ct)
+                .header("x-content-type-options", "nosniff")
                 .header(header::CACHE_CONTROL, "no-store")
-                .header(header::CONTENT_DISPOSITION, "attachment; filename=\"file.jsonl\"")
+                .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{dl_name}\""))
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| err_resp("openai", 500, "Antwort fehlgeschlagen"))
         }

@@ -76,11 +76,15 @@ impl Default for Flow {
     }
 }
 
-/// /auth/oidc/{slug}/start (oder Legacy) → Code hinterlegen → Callback. `start_path` z. B. "/auth/oidc/firma-a/start".
+/// /auth/oidc/{slug}/start (oder /link per POST+CSRF bei o.link) → Code hinterlegen → Callback.
 pub async fn oidc_flow(env: &Env, c: &C, slug: &str, prefix: &str, start_path: &str, email: &str, o: Flow) -> R {
-    let mut q: Vec<(&str, &str)> = vec![("next", o.nxt.as_str())];
-    if o.link { q.push(("link", "1")); }
-    let r = c.get_q(start_path, &q).await;
+    let r = if o.link {
+        let link_path = start_path.strip_suffix("/start").map(|p| format!("{p}/link")).unwrap_or_else(|| format!("/auth/oidc/{slug}/link"));
+        post(c, &link_path, &[("next", o.nxt.as_str())], Some("/settings/account")).await
+    } else {
+        let q: Vec<(&str, &str)> = vec![("next", o.nxt.as_str())];
+        c.get_q(start_path, &q).await
+    };
     assert_eq!(r.status, 303, "Start {start_path}: {} {}", r.loc(), r.err());
     let loc = r.loc();
     assert!(loc.starts_with(&format!("{}/{prefix}/authorize?", env.up)), "{loc}");

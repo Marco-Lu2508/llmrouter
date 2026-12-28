@@ -66,7 +66,7 @@ pub async fn page(req: ReqInfo) -> Response {
     page_args.push(&off);
     let rows = if strict {
         db::q(
-            &format!("SELECT x.*, COALESCE(d.name,'') dept_name, '' email, CASE WHEN x.status>=400 THEN {RESCUED} END rescued_by FROM usage x LEFT JOIN departments d ON d.id=x.department_id WHERE {w} ORDER BY x.ts DESC, x.id DESC LIMIT ? OFFSET ?"),
+            &format!("SELECT x.*, NULL user_id, NULL key_id, COALESCE(d.name,'') dept_name, '' email, CASE WHEN x.status>=400 THEN {RESCUED} END rescued_by FROM usage x LEFT JOIN departments d ON d.id=x.department_id WHERE {w} ORDER BY x.ts DESC, x.id DESC LIMIT ? OFFSET ?"),
             &page_args,
         )
     } else {
@@ -108,13 +108,17 @@ pub async fn page(req: ReqInfo) -> Response {
             let mut v = serde_json::to_value(r).unwrap_or(serde_json::Value::Null);
             if let Some(o) = v.as_object_mut() {
                 let _ = o.insert("_author".into(), json!(author));
-                let _ = o.insert("_initial".into(), json!(initial_color(r.opt_i64("user_id").unwrap_or(0))));
+                let _ = o.insert("_initial".into(), json!(if strict { 0 } else { initial_color(r.opt_i64("user_id").unwrap_or(0)) }));
+                if strict {
+                    o.remove("user_id");
+                    o.remove("key_id");
+                }
             }
             v
         })
         .collect();
 
-    let users = db::q("SELECT id, email FROM users ORDER BY email", &[]);
+    let users = if strict { Vec::new() } else { db::q("SELECT id, email FROM users ORDER BY email", &[]) };
     let models = db::q("SELECT DISTINCT model FROM usage ORDER BY model", &[]);
     let provs = db::q("SELECT DISTINCT provider FROM usage WHERE provider IS NOT NULL ORDER BY provider", &[]);
     let c = ctx(vec![

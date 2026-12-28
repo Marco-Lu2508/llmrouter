@@ -109,8 +109,8 @@ fn py_float(v: Option<&Value>) -> Result<f64, &'static str> {
     }
     match v {
         Some(Value::Bool(_)) => Ok(1.0),
-        Some(Value::Number(n)) => Ok(n.as_f64().unwrap_or(0.0)),
-        Some(Value::String(s)) => s.trim().parse::<f64>().map_err(|_| "ValueError"),
+        Some(Value::Number(n)) => n.as_f64().filter(|f| f.is_finite()).ok_or("ValueError"),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|f| f.is_finite()).ok_or("ValueError"),
         _ => Err("TypeError"),
     }
 }

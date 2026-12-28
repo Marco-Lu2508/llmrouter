@@ -391,17 +391,20 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         }
     }
 
-    // Query-String unverändert anhängen
-    let mut url = srv.str("url").to_string();
-    if let Some(q) = parts.uri.query().filter(|q| !q.is_empty()) {
-        let sep = if url.contains('?') { '&' } else { '?' };
-        url.push(sep);
-        url.push_str(q);
+    // Client-Query-Strings niemals blind an die Admin-konfigurierte Upstream-URL anhängen (HPP-Schutz!).
+    let url = srv.str("url").to_string();
+    let Ok(parsed_url) = url::Url::parse(&url) else {
+        log(uid, &name, &log_method, 502, t0);
+        return rpc_err(502, "MCP-Server-URL ist ungültig");
+    };
+    if let Err(why) = crate::net::public::check_url(&parsed_url) {
+        log(uid, &name, &log_method, 403, t0);
+        return rpc_err(403, &format!("MCP-Server-Ziel blockiert ({why})"));
     }
 
     // SSRF- & DNS-Rebinding-Schutz: öffentliche Ziele über GuardResolver (blockiert Link-Local/Metadata/Private-IPs außer LR_FETCH_ALLOW_HOSTS).
     let mcp_client = crate::net::public::client();
-    let mut rb = mcp_client.request(method.clone(), &url).timeout(std::time::Duration::from_secs(60));
+    let mut rb = mcp_client.request(method.clone(), parsed_url.as_str()).timeout(std::time::Duration::from_secs(60));
     for (k, v) in upstream_headers(&srv, Some(&parts.headers), fwd_sid.as_deref()) {
         rb = rb.header(k.as_str(), v.as_str());
     }
