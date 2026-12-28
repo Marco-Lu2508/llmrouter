@@ -21,7 +21,17 @@ pub fn authenticate(rq: &Rq, fmt: &str) -> Result<(Row, Row), Rsp> {
 
 /// Wie `authenticate`, aber mit expliziter Eingangsklasse statt Pfad-Erkennung.
 pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool) -> Result<(Row, Row), Rsp> {
+    let ip = crate::ext::security_ext::current_ip().unwrap_or_default();
     let Some((key, user)) = core::key::lookup_key(&raw_key(rq)) else {
+        // Weiches Fehlversuchs-Limit pro IP (60 / 60 s): gültige Keys werden nie gebremst,
+        // Scanner mit falschen Keys bekommen 429 statt unbegrenzter 401-DB-Last.
+        if !ip.is_empty() {
+            let bucket = format!("api_auth:{}", crate::ui::session::rate_key_ip(&ip));
+            if crate::ui::throttled(&bucket, 60, 60.0) {
+                return Err(err(fmt, 429, "Zu viele ungültige API-Key-Versuche – kurz warten", Some("rate_limit_exceeded")));
+            }
+            crate::ui::hit(&bucket);
+        }
         return Err(err(fmt, 401, "Ungültiger API-Key", Some("invalid_api_key")));
     };
     core::gate::gate(&key, &user, u, None, track_rpm).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;

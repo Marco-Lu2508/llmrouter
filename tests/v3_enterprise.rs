@@ -683,4 +683,40 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     db::ex("INSERT INTO team_members(team_id, user_id, role, added_at) VALUES(?, ?, 'member', ?)", &[&tid_t, &u2, &db::now()]);
     let p_team = db::ex("INSERT INTO projects(owner_user_id, team_id, name, budget_monthly, created_at) VALUES(?, ?, 'team-shared-v2916', 10.0, ?)", &[&user_id, &tid_t, &db::now()]);
     assert_eq!(llmrouter::ext::v3::finops::check_project_access(u2, false, "team-shared-v2916", "openai/gpt-5").unwrap(), Some(p_team));
+
+    // v2.9.17:
+    // 1) POST /signup prüft registration_open SOFORT vor Feldvalidierung / Argon2id!
+    db::set_setting("registration_open", "0");
+    let no_redir = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let su = no_redir
+        .post(app.url("/signup"))
+        .form(&[("email", "not-an-email"), ("password", "x"), ("password2", "y")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(su.status().as_u16(), 303);
+    let loc = su.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(loc.contains("geschlossen"), "expected closed signup redirect, got {loc}");
+    // 2) WebSocket-Upgrade /v1/responses ohne Key → 401 statt 101!
+    let ws_key_hdr = base64::engine::general_purpose::STANDARD.encode(b"test-ws-key-0001");
+    let ws_r = cl
+        .get(app.url("/v1/responses"))
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", ws_key_hdr)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ws_r.status().as_u16(), 401);
+    // 3) API-Key-Auth Fehlversuchs-Rate-Limit pro IP: nach 60 × 401 folgt 429!
+    let mut got_429 = false;
+    for _ in 0..65 {
+        let rr = cl.post(app.url("/v1/chat/completions")).bearer_auth("sk-lr-invalid-scan").json(&json!({})).send().await.unwrap();
+        if rr.status().as_u16() == 429 {
+            got_429 = true;
+            break;
+        }
+    }
+    assert!(got_429, "expected 429 rate limit on repeated invalid API keys");
 }

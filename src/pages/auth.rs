@@ -27,6 +27,10 @@ enum Outcome {
 
 /// `pages.signup(request, email, password, password2, name)` – vom ext-Gate (teams) nach seinen Prüfungen aufgerufen.
 pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
+    // Geschlossene Registrierung SOFORT prüfen (noch vor Feldvalidierung & Argon2id-Hashing!).
+    if has_admin() && db::get_setting("registration_open") != "1" {
+        return go("/signup", None, Some("Registrierung ist geschlossen"));
+    }
     let (Some(email), Some(password), Some(password2)) = (f.get("email"), f.get("password"), f.get("password2")) else {
         let miss = ["email", "password", "password2"].into_iter().find(|k| f.get(k).is_none()).unwrap_or("email");
         return unprocessable(miss);

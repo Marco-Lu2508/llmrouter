@@ -106,7 +106,12 @@ pub async fn live_model(req: ReqInfo, Path(slug): Path<String>) -> Response {
         .iter()
         .map(|r| {
             let st = core::stats::route_stats(r.route_id);
-            json!({"route_id": r.route_id, "provider": r.pname, "tps": st.tps, "tps_now": st.tps_now, "latency_ms": st.latency_json(), "uptime": st.uptime, "requests": st.requests})
+            let mut obj = json!({"provider": r.pname, "tps": st.tps, "tps_now": st.tps_now, "latency_ms": st.latency_json(), "uptime": st.uptime, "requests": st.requests});
+            // Interne route_id nur für Admins (wie bei OpenRouter bleiben tok/s, Latenz & Uptime öffentlich).
+            if is_admin {
+                obj["route_id"] = json!(r.route_id);
+            }
+            obj
         })
         .collect();
     let mut recent = filter_model(snap.get("recent").unwrap_or(&J::Null), &mslug);

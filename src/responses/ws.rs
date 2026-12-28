@@ -749,8 +749,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
             }
         }
     }
-    let mut conn_guard: Option<WsConnGuard> = None;
-    let sess = match auth {
+    let (sess, conn_guard) = match auth {
         Some((key, user)) => {
             use axum::response::IntoResponse;
             if let Some(allow) = key.opt_str("ip_allowlist").filter(|s| !s.trim().is_empty())
@@ -773,8 +772,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
                 }
                 *m.entry(uid).or_insert(0) += 1;
             }
-            conn_guard = Some(WsConnGuard(uid));
-            Sess {
+            let s = Sess {
                 key: key.clone(),
                 user: user.clone(),
                 host,
@@ -787,38 +785,32 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
                 pending: None,
                 slot: None,
                 stop: None,
-            }
+            };
+            (s, WsConnGuard(uid))
         }
         None => {
-            // Kein gültiger Key: Verbindung öffnen, Fehler-Event senden und schließen (wie Realtime).
-            Sess {
-                key: Row::new(),
-                user: Row::new(),
-                host,
-                sub_geo,
-                no_fallback: crate::proxy::prepare::no_fallback_of(&req.headers),
-                geo_wish: crate::proxy::prepare::geo_wish_of(&req.headers),
-                beta,
-                open: HashSet::new(),
-                current: None,
-                pending: None,
-                slot: None,
-                stop: Some("Ungültiger API-Key".into()),
+            // Auth vor Upgrade: fehlender/ungültiger Key wird mit 401 abgelehnt (kein unauthentifiziertes 101-Upgrade-DoS!).
+            use axum::response::IntoResponse;
+            let rk = crate::ui::session::rate_key_ip(&client_ip);
+            let bucket = format!("ws_auth:{rk}");
+            if crate::ui::throttled(&bucket, 60, 60.0) {
+                return (
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({"error": {"message": "Zu viele ungültige API-Key-Versuche – kurz warten", "type": "rate_limit_exceeded"}})),
+                ).into_response();
             }
+            crate::ui::hit(&bucket);
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": {"message": "Ungültiger API-Key", "type": "invalid_api_key"}})),
+            ).into_response();
         }
     };
-    let bad_key = sess.stop.is_some();
     // Endpoint-Regeln + Client-IP auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
     let ep = crate::core::endpoints::current();
     ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| {
         crate::ext::security_ext::CLIENT_IP.scope(client_ip, crate::core::endpoints::scope(ep, async move {
             let _conn_guard = conn_guard;
-            if bad_key {
-                let (tx, _rx) = sock.split();
-                let tx: ClTx = tokio::sync::Mutex::new(tx);
-                reject(&tx, "Ungültiger API-Key", "invalid_api_key", 1008).await;
-                return;
-            }
             session(st, sock, sess).await;
         }))
     })
