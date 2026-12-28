@@ -131,7 +131,8 @@ async fn find_upstream(app: &AppState, o: &OrphanJob) -> Option<String> {
         if r.status().as_u16() >= 400 {
             return None;
         }
-        let Ok(d) = r.json::<Value>().await else { return None };
+        let Ok(raw) = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await else { return None };
+        let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return None };
         let data = d.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
         for b in &data {
             let meta_ok = b.get("metadata").and_then(|m| m.get("lr_submit_token")).and_then(Value::as_str) == Some(o.token.as_str());

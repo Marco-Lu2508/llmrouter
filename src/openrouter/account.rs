@@ -23,7 +23,7 @@ pub async fn check_key(client: &reqwest::Client, key: &str) -> (Option<Row>, Opt
     if st != 200 {
         return (None, Some(format!("OpenRouter /key antwortet mit HTTP {st}")));
     }
-    let v: Value = match r.json().await {
+    let v: Value = match crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await.and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
         Ok(v) => v,
         Err(_) => return (None, Some("OpenRouter /key liefert kein JSON".into())),
     };
@@ -41,7 +41,7 @@ pub async fn credits(client: &reqwest::Client, key: &str) -> Option<Row> {
     if r.status().as_u16() != 200 {
         return None;
     }
-    let v: Value = r.json().await.ok()?;
+    let v: Value = crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok())?;
     let d = v.get("data").cloned().unwrap_or(Value::Null);
     let mut out = Row::new();
     out.insert("total".into(), d.get("total_credits").cloned().unwrap_or(Value::Null));

@@ -128,7 +128,7 @@ async fn google_ids(client: &reqwest::Client, p: &Row) -> Option<HashSet<String>
         }
         let r = client.get(url).header("x-goog-api-key", key.as_str()).timeout(Duration::from_secs(30)).send().await;
         let j: Option<Value> = match r {
-            Ok(r) if r.status().as_u16() == 200 => r.json().await.ok(),
+            Ok(r) if r.status().as_u16() == 200 => crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok()),
             _ => None,
         };
         let j = j.filter(Value::is_object)?;

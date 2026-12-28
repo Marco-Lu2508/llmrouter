@@ -229,7 +229,11 @@ async fn exchange(doc: &Map<String, Value>, idp: &Idp, code: &str, verifier: &st
     }
     let resp = rq.send().await.map_err(|_| OidcError("Token-Tausch fehlgeschlagen (Anbieter nicht erreichbar oder ungültige Antwort)".into()))?;
     let status = resp.status().as_u16();
-    let body: Value = resp.json().await.map_err(|_| OidcError("Token-Tausch fehlgeschlagen (Anbieter nicht erreichbar oder ungültige Antwort)".into()))?;
+    let raw = crate::proxy::util::read_limited(resp, 4 * 1024 * 1024)
+        .await
+        .map_err(|_| OidcError("Token-Tausch fehlgeschlagen (Anbieter nicht erreichbar oder ungültige Antwort)".into()))?;
+    let body: Value = serde_json::from_slice(&raw)
+        .map_err(|_| OidcError("Token-Tausch fehlgeschlagen (Anbieter nicht erreichbar oder ungültige Antwort)".into()))?;
     let id_token = body.get("id_token").and_then(Value::as_str).unwrap_or("");
     if status != 200 || !body.is_object() || id_token.is_empty() {
         let raw = body.get("error").and_then(Value::as_str).unwrap_or("");
@@ -344,10 +348,14 @@ async fn callback_inner(req: &ReqInfo, slug_expected: &str, q: &CallbackQ) -> Re
                 clear_cookie(&mut r);
                 r
             } else {
-                let mut r = crate::pages::set_session(
-                    ui::redirect(&ui::safe_next(Some(&nxt)), axum::http::StatusCode::SEE_OTHER),
-                    &user,
-                );
+                let mut r = if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(req, &user, &ui::safe_next(Some(&nxt))) {
+                    ch
+                } else {
+                    crate::pages::set_session(
+                        ui::redirect(&ui::safe_next(Some(&nxt)), axum::http::StatusCode::SEE_OTHER),
+                        &user,
+                    )
+                };
                 clear_cookie(&mut r);
                 r
             }

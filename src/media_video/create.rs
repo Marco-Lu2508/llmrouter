@@ -98,7 +98,7 @@ pub async fn create_video_body(st: &AppState, rq: &Rq, (key, user): Auth, body: 
     if rs.is_empty() {
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
-    let est = est_video(&rs[0], &body);
+    let est = rs.iter().map(|r| est_video(r, &body)).fold(0.0f64, f64::max);
     let (ok, why, _guard) = reserve(&user, &key, est);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");

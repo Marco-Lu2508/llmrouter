@@ -322,10 +322,10 @@ pub async fn call(c: NativeCall<'_>) -> Native {
 
 async fn finish_json(c: &NativeCall<'_>, resp: reqwest::Response, log: Row, local_id: String, t0: f64) -> Native {
     let (route, slug) = (c.route, c.slug);
-    let raw = match resp.bytes().await {
+    let raw = match crate::proxy::util::read_limited(resp, 64 * 1024 * 1024).await {
         Ok(b) => b,
-        Err(ex) => {
-            let m = format!("{}: {}", route.pname, err_name(&ex));
+        Err(m0) => {
+            let m = format!("{}: {}", route.pname, m0);
             core::live::live_end(&local_id, row(&[("status", json!(502))]));
             let mut kw = log;
             kw.insert("gen_id".into(), json!(local_id));

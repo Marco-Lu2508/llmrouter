@@ -121,7 +121,7 @@ pub async fn fetch_upstream_models(state: &AppState, p: &Row) -> (Vec<Value>, Op
         Err(ex) => return (Vec::new(), Some(format!("HTTPError: {ex}"))),
     };
     let status = r.status().as_u16();
-    let text = r.text().await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await.unwrap_or_default()).into_owned();
     if status >= 400 {
         let head: String = text.chars().take(300).collect();
         return (Vec::new(), Some(format!("HTTP {status}: {head}")));

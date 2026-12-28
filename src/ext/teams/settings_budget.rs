@@ -109,6 +109,12 @@ async fn key_toggle(req: ReqInfo, Path((tid, kid)): Path<(i64, i64)>, body: Byte
             if k.bool("admin_disabled") {
                 return go(&back, None, Some("Dieser Key wurde von einem Admin gesperrt"));
             }
+            if k.bool("org_disabled") {
+                return go(&back, None, Some("Dieser Key wurde von deiner Organisation gesperrt"));
+            }
+            if k.i64("user_id") == u.i64("id") && !crate::core::geo::key_create_allowed(&u).0 {
+                return go(&back, None, Some("Key-Selbstbedienung ist gesperrt – Reaktivierung nur durch einen Admin"));
+            }
             if check::member_role(tid, k.i64("user_id")).is_none() {
                 return go(&back, None, Some("Der Besitzer ist kein Mitglied mehr – Key bleibt gesperrt"));
             }

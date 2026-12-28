@@ -62,7 +62,7 @@ pub async fn probe(client: &reqwest::Client, route: &Route) -> Option<Vec<String
     }
     let r = req.send().await.ok()?;
     let status = r.status().as_u16();
-    let text = r.text().await.ok()?;
+    let text = String::from_utf8_lossy(&crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.ok()?).into_owned();
     if status < 400 {
         return None;
     }

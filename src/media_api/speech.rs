@@ -91,7 +91,8 @@ pub async fn speech_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
     if rs.is_empty() {
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
-    let (ok, why, _guard) = reserve(&user, &key, est_speech(&rs[0], &body, None));
+    let est_max = rs.iter().map(|r| est_speech(r, &body, None)).fold(0.0f64, f64::max);
+    let (ok, why, _guard) = reserve(&user, &key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");
     }

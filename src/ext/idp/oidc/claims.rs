@@ -106,7 +106,8 @@ async fn graph_groups(idp: &Idp, access: &str) -> Result<Vec<String>, OidcError>
     if resp.status().as_u16() != 200 {
         return Err(OidcError(format!("Microsoft Graph antwortete mit HTTP {}", resp.status().as_u16())));
     }
-    let v: Value = resp.json().await.map_err(|_| OidcError("Microsoft Graph: ungültige Antwort".into()))?;
+    let raw = crate::proxy::util::read_limited(resp, 4 * 1024 * 1024).await.map_err(|_| OidcError("Microsoft Graph: Antwort zu groß oder fehlerhaft".into()))?;
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| OidcError("Microsoft Graph: ungültige Antwort".into()))?;
     let mut out: Vec<String> = vec![];
     if let Some(arr) = v.get("value").and_then(Value::as_array) {
         for x in arr.iter().take(600) {
@@ -145,7 +146,8 @@ async fn graph_dn(idp: &Idp, access: &str) -> Option<String> {
         crate::db::audit("idp_graph_error", json!({"idp": idp.id, "err": format!("Graph-DN HTTP {}", resp.status().as_u16())}), None::<i64>);
         return None;
     }
-    let v: Value = resp.json().await.ok()?;
+    let raw = crate::proxy::util::read_limited(resp, 1024 * 1024).await.ok()?;
+    let v: Value = serde_json::from_slice(&raw).ok()?;
     v.get("onPremisesDistinguishedName").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= 1000).map(str::to_string)
 }
 
@@ -157,7 +159,8 @@ pub async fn userinfo(doc: &Map<String, Value>, access: Option<&str>, want_sub: 
     let r = disc::http_client().get(ep).header("authorization", format!("Bearer {tok}")).header("accept", "application/json").send().await;
     let Ok(r) = r else { return Map::new() };
     if r.status().as_u16() != 200 { return Map::new(); }
-    let Ok(Value::Object(m)) = r.json::<Value>().await else { return Map::new() };
+    let Ok(raw) = crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await else { return Map::new() };
+    let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&raw) else { return Map::new() };
     match m.get("sub").and_then(Value::as_str) {
         Some(s) if s == want_sub => m,
         _ => Map::new(),

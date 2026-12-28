@@ -267,7 +267,7 @@ async fn mint(sa: &Value) -> Result<(String, f64), String> {
     let client = token_client()?;
     let r = client.post(&uri).header("content-type", "application/x-www-form-urlencoded").body(form).send().await.map_err(|e| format!("Token-Abruf: {e}"))?;
     let st = r.status().as_u16();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v: Value = crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let tok = v.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty());
     match (st, tok) {
         (200, Some(t)) => Ok((t.to_string(), v.get("expires_in").and_then(Value::as_f64).unwrap_or(3600.0))),

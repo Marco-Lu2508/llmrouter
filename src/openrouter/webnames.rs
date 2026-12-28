@@ -35,7 +35,7 @@ async fn get_follow(client: &reqwest::Client, url: &str) -> Option<(u16, String)
             continue;
         }
         let code = st.as_u16();
-        let body = r.text().await.ok()?;
+        let body = String::from_utf8_lossy(&crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.ok()?).into_owned();
         return Some((code, body));
     }
     None

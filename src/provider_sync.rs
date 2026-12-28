@@ -150,7 +150,7 @@ async fn fetch_list(client: &reqwest::Client, p: &Row) -> Option<Vec<Value>> {
     if r.status().as_u16() != 200 {
         return None;
     }
-    match r.json::<Value>().await.ok()? {
+    match crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())? {
         Value::Array(a) => Some(a),
         _ => None,
     }

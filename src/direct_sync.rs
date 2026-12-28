@@ -173,7 +173,8 @@ async fn endpoint(client: &reqwest::Client, slug: &str, tags: &[String]) -> Opti
     let url = format!("{}/api/v1/models/{}/endpoints", crate::openrouter::site(), slug);
     let resp = client.get(&url).timeout(Duration::from_secs(30)).send().await.ok()?;
     let eps: Vec<Value> = if resp.status().as_u16() == 200 {
-        let d: Value = resp.json().await.ok()?;
+        let raw = crate::proxy::util::read_limited(resp, 16 * 1024 * 1024).await.ok()?;
+        let d: Value = serde_json::from_slice(&raw).ok()?;
         d.get("data")
             .and_then(|x| x.get("endpoints"))
             .and_then(Value::as_array)

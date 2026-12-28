@@ -181,15 +181,13 @@ pub async fn check_input(
                     return s.to_string();
                 }
                 let (out, f) = scan(s, &msk);
-                if !f.is_empty() {
-                    for (k, n) in f {
-                        *total.entry(k).or_insert(0) += n;
-                    }
-                    return out;
+                for (k, n) in f {
+                    *total.entry(k).or_insert(0) += n;
                 }
-                // Evasion-Schutz: wenn erst die normalisierte Form trifft, normalisiert maskieren.
-                let norm = super::pii::normalize_for_scan(s);
-                if norm != s {
+                // Evasion-Schutz: IMMER auch normalisiert nachscannen, damit eine harmlose Decoy-PII
+                // (z. B. a@b.de) verschleierte Secrets (Zero-Width/Fullwidth) in derselben Nachricht nicht durchlässt.
+                let norm = super::pii::normalize_for_scan(&out);
+                if norm != out {
                     let (nout, nf) = scan(&norm, &msk);
                     if !nf.is_empty() {
                         for (k, n) in nf {

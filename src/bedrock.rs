@@ -396,7 +396,8 @@ pub async fn price_tables_via(client: &reqwest::Client, region: &str, map: UrlMa
     for offer in OFFERS {
         let ri_url = format!("{PRICING}/offers/v1.0/aws/{offer}/current/region_index.json");
         let Ok(resp) = client.get(map(&ri_url)).timeout(Duration::from_secs(30)).send().await else { continue };
-        let Ok(ri) = resp.json::<Value>().await else { continue };
+        let Ok(raw) = crate::proxy::util::read_limited(resp, 16 * 1024 * 1024).await else { continue };
+        let Ok(ri) = serde_json::from_slice::<Value>(&raw) else { continue };
         let Some(url) = ri
             .get("regions")
             .and_then(|r| r.get(region))
@@ -409,7 +410,8 @@ pub async fn price_tables_via(client: &reqwest::Client, region: &str, map: UrlMa
         let Ok(resp) = client.get(map(&format!("{PRICING}{url}"))).timeout(Duration::from_secs(120)).send().await else {
             continue;
         };
-        let Ok(doc) = resp.json::<Value>().await else { continue };
+        let Ok(raw) = crate::proxy::util::read_limited(resp, 16 * 1024 * 1024).await else { continue };
+        let Ok(doc) = serde_json::from_slice::<Value>(&raw) else { continue };
         for (k, v) in parse_price_file(&doc) {
             table.entry(k).or_insert(v);
         }
@@ -521,8 +523,8 @@ pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url:
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => return (vec![], Some(format!("RequestError: {e}"))),
     };
-    let (sp, tp) = (rp.status().as_u16(), rp.text().await.unwrap_or_default());
-    let (sf, tf) = (rf.status().as_u16(), rf.text().await.unwrap_or_default());
+    let (sp, tp) = (rp.status().as_u16(), String::from_utf8_lossy(&crate::proxy::util::read_limited(rp, 16 * 1024 * 1024).await.unwrap_or_default()).into_owned());
+    let (sf, tf) = (rf.status().as_u16(), String::from_utf8_lossy(&crate::proxy::util::read_limited(rf, 16 * 1024 * 1024).await.unwrap_or_default()).into_owned());
     if sp >= 400 || sf >= 400 {
         let (s, t) = if sp >= 400 { (sp, tp) } else { (sf, tf) };
         return (vec![], Some(format!("HTTP {s}: {}", t.chars().take(300).collect::<String>())));

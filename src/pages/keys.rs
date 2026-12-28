@@ -310,9 +310,15 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                 // allowed_models im Lock nicht lockern (leeren = alle erlaubt oder neue Modelle hinzufügen verboten).
                 || models_relaxed(k.opt_str("allowed_models"), o.allowed_models.as_deref())
                 // no_fallback im Lock nicht abschalten.
-                || (k.opt_i64("no_fallback").unwrap_or(0) != 0 && !o.no_fallback);
+                || (k.opt_i64("no_fallback").unwrap_or(0) != 0 && !o.no_fallback)
+                // required_geo im Lock nicht lockern oder entfernen.
+                || {
+                    let cur_geo = k.opt_str("required_geo").unwrap_or("").trim().to_lowercase();
+                    let want_geo = o.required_geo.as_deref().unwrap_or("").trim().to_lowercase();
+                    !cur_geo.is_empty() && cur_geo != want_geo
+                };
             if better {
-                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
+                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, Geo-Bindung, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
             }
         }
     }

@@ -501,9 +501,11 @@ async fn on_client_text(
                 let _ = tx.lock().await.send(Message::Text(err_text("Limit erreicht – Verbindung wird beendet", "rate_limit_exceeded").into())).await;
                 return;
             }
-            // Wunsch/No-Fallback des Handshakes in den Turn-Body stempeln (prepare_turn wertet sie aus).
+            // Client-_lr_*-Felder entfernen, dann Host/Wunsch/No-Fallback serverseitig stempeln.
             let mut ev2 = ev.clone();
             if let Some(o) = ev2.as_object_mut() {
+                o.retain(|k, _| !k.starts_with("_lr"));
+                o.insert("_lr_host".into(), json!(&sess.host));
                 if let Some(w) = &sess.geo_wish {
                     o.insert("_lr_geo_wish".into(), json!(w));
                 }

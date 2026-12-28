@@ -90,7 +90,8 @@ async fn upload_upstream(state: &AppState, route: &Route, router_id: &str, purpo
     }
     let resp = rb.send().await.map_err(|e| format!("Upload nicht erreichbar: {e}"))?;
     let status = resp.status().as_u16();
-    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    let raw = crate::proxy::util::read_limited(resp, 4 * 1024 * 1024).await.unwrap_or_default();
+    let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     if status >= 400 {
         let msg = crate::translate::resp::upstream_error_message(&serde_json::to_vec(&v).unwrap_or_default());
         return Err(crate::proxy::util::redact_cut(&msg, 400));

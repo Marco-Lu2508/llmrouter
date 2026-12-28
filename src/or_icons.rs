@@ -32,10 +32,14 @@ static RX: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NON_ALNUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^a-z0-9]+").expect("regex"));
 /// Event-Attribute (`on…=`) in SVGs – Teil der Allowlist-Prüfung in `svg_ok`.
-static ON_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\son[a-z0-9]+\s*=").expect("regex"));
-/// href-/src-Werte eines SVG (für die Allowlist-Prüfung).
+static ON_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[\s/'\x22]on[a-z0-9]+\s*=").expect("regex"));
+/// Verbotene SVG-Tagnamen inkl. optionalem XML-Namespace-Präfix (`<x:script`, `<svg:foreignObject`).
+static BAD_TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<\s*/?\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|object|embed|form|input|button|math|animate|set|handler|listener|discard|a)(?:[\s/>]|$)").expect("regex")
+});
+/// href-/src-Werte eines SVG (quoted oder unquoted, für die Allowlist-Prüfung).
 static HREF_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)(?:xlink:href|href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("regex"));
+    LazyLock::new(|| Regex::new(r#"(?i)(?:[a-z0-9_.-]+:)?(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))"#).expect("regex"));
 
 /// Erlaubt nur harmlose SVGs (Allowlist statt Sperrliste): keine Skript-/Animations-/Fremdobjekt-Tags,
 /// keine Event-Attribute, href/src nur als Fragment (`#…`) oder `data:image/(png|jpeg|gif|webp)`.
@@ -46,14 +50,7 @@ pub fn svg_ok(b: &[u8]) -> bool {
     if !lower.contains("<svg") {
         return false;
     }
-    for tag in [
-        "<script", "<foreignobject", "<iframe", "<object", "<embed", "<form", "<input", "<button", "<math", "<animate", "<set", "<handler", "<listener", "<discard", "<a ",
-    ] {
-        if lower.contains(tag) {
-            return false;
-        }
-    }
-    if lower.contains("<a>") || lower.contains("<a\t") || lower.contains("<a\n") || lower.contains("<a\r") {
+    if BAD_TAG.is_match(text) {
         return false;
     }
     if ON_ATTR.is_match(&lower) {
@@ -63,7 +60,7 @@ pub fn svg_ok(b: &[u8]) -> bool {
         return false;
     }
     for cap in HREF_RE.captures_iter(text) {
-        let raw = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+        let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)).map(|m| m.as_str()).unwrap_or("");
         let v = html_escape::decode_html_entities(raw).trim().to_lowercase();
         let ok = v.starts_with('#')
             || v.starts_with("data:image/png")
@@ -240,7 +237,8 @@ pub async fn refresh(client: &reqwest::Client) -> Refresh {
         let Ok(r) = get(client, &url).await else { continue };
         let mut hit: Option<(String, bool)> = None;
         if r.status().as_u16() == 200 {
-            let Ok(text) = r.text().await else { continue };
+            let Ok(raw) = crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await else { continue };
+            let text = String::from_utf8_lossy(&raw).into_owned();
             for cap in RX.captures_iter(&text) {
                 let alt = html_escape::decode_html_entities(&cap[2]).trim().to_lowercase();
                 if NON_ALNUM.replace_all(&alt, "") == want {
@@ -308,6 +306,9 @@ mod unit {
             br#"<svg><image href="data:image/svg+xml,<svg onload=alert(1)>"/></svg>"#,
             br#"<svg><use href="https://evil.example/x.svg#y"/></svg>"#,
             br#"<svg><set attributeName="x" to="y"/></svg>"#,
+            br#"<svg><x:script xmlns:x="http://www.w3.org/2000/svg">alert(1)</x:script></svg>"#,
+            br#"<svg><image href=https://evil.example/x.png/></svg>"#,
+            br#"<svg/onload=alert(1)></svg>"#,
         ];
         for bad in bads {
             assert!(!svg_ok(bad), "muss abgelehnt werden: {}", String::from_utf8_lossy(bad));

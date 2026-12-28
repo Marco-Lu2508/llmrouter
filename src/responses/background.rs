@@ -156,7 +156,8 @@ pub async fn fetch_upstream(state: &AppState, route: &Route, rid: &str) -> Optio
     if !resp.status().is_success() {
         return None;
     }
-    resp.json::<Value>().await.ok().filter(Value::is_object)
+    let raw = crate::proxy::util::read_limited(resp, 64 * 1024 * 1024).await.ok()?;
+    serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object)
 }
 
 /// Upstream-DELETE auf eine Response (N2: über die Job-Route, nicht hartkodiert openai).
@@ -170,7 +171,8 @@ pub async fn delete_upstream(state: &AppState, route: &Route, rid: &str) -> Opti
     if !resp.status().is_success() {
         return None;
     }
-    resp.json::<Value>().await.ok().filter(Value::is_object)
+    let raw = crate::proxy::util::read_limited(resp, 64 * 1024 * 1024).await.ok()?;
+    serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object)
 }
 
 /// Status in der Job-Tabelle fortschreiben (ohne Buchung).

@@ -104,7 +104,8 @@ async fn token_inner(c: &Creds, scope: &str, map: UrlMap<'_>, force: bool) -> Re
         .await
         .map_err(|e| format!("Token-Abruf: {e}"))?;
     let st = r.status().as_u16();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let raw = crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await.unwrap_or_default();
+    let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let tok = v.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty());
     match (st, tok) {
         (200, Some(t)) => {

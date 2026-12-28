@@ -46,6 +46,12 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
         if is_expired(key) {
             return Err(deny(401, crate::brand::msg("API-Key abgelaufen"), "key_expired"));
         }
+        if let Some(ip) = crate::ext::security_ext::current_ip() {
+            let raw = key.opt_str("ip_allowlist").unwrap_or("");
+            if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
+                return Err(deny(403, "IP-Adresse nicht in der Allowlist dieses API-Keys".into(), "ip_not_allowed"));
+            }
+        }
         return Ok(());
     }
     if key.bool("admin_disabled") {

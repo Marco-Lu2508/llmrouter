@@ -105,7 +105,7 @@ async fn fetch_detail(
     }
     let rb = with_headers(client.get(format!("{base}/models/{name}")), headers).timeout(Duration::from_secs(30));
     match rb.send().await {
-        Ok(r) if r.status().as_u16() == 200 => match r.json::<Value>().await {
+        Ok(r) if r.status().as_u16() == 200 => match crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
             Ok(j) => Detail::Fresh(j),
             Err(_) => Detail::Failed,
         },

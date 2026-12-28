@@ -291,24 +291,52 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             Err(_) => return rpc_err(413, "Request zu groß"),
         };
         log_method = rpc_method(&raw);
-        if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw)
-            && let Some(params) = j.get("params").cloned()
-        {
+        if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw) {
             let host = crate::proxy::prepare::request_host_of(&parts.headers);
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
-            let mut probe = serde_json::json!({"input": params, "_lr_host": host});
-            if let Some(w) = &wish {
-                probe["_lr_geo_wish"] = serde_json::json!(w);
-            }
-            let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
-            if let Some(ge) = ge {
-                return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
-            }
-            if let Some(new_p) = checked.get("input") {
-                j["params"] = new_p.clone();
-                if let Ok(v) = serde_json::to_vec(&j) {
-                    raw = v;
+            let mut changed = false;
+            match &mut j {
+                serde_json::Value::Object(obj) => {
+                    if let Some(params) = obj.get("params").cloned() {
+                        let mut probe = serde_json::json!({"input": params, "_lr_host": host});
+                        if let Some(w) = &wish {
+                            probe["_lr_geo_wish"] = serde_json::json!(w);
+                        }
+                        let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
+                        if let Some(ge) = ge {
+                            return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+                        }
+                        if let Some(new_p) = checked.get("input") {
+                            obj.insert("params".into(), new_p.clone());
+                            changed = true;
+                        }
+                    }
                 }
+                serde_json::Value::Array(items) => {
+                    for item in items.iter_mut() {
+                        let Some(obj) = item.as_object_mut() else {
+                            return rpc_err(400, "Ungültiges JSON-RPC-Batch-Element");
+                        };
+                        if let Some(params) = obj.get("params").cloned() {
+                            let mut probe = serde_json::json!({"input": params, "_lr_host": host});
+                            if let Some(w) = &wish {
+                                probe["_lr_geo_wish"] = serde_json::json!(w);
+                            }
+                            let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
+                            if let Some(ge) = ge {
+                                return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+                            }
+                            if let Some(new_p) = checked.get("input") {
+                                obj.insert("params".into(), new_p.clone());
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if changed && let Ok(v) = serde_json::to_vec(&j) {
+                raw = v;
             }
         }
     }

@@ -227,7 +227,7 @@ pub async fn get_json(client: &reqwest::Client, url: &str) -> Option<Value> {
         };
         let st = r.status().as_u16();
         if st == 200 {
-            return r.json::<Value>().await.ok();
+            return crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         }
         if st == 429 || st >= 500 {
             tokio::time::sleep(Duration::from_secs(2 + attempt * 3)).await;

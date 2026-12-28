@@ -231,6 +231,11 @@ fn stream_video(up: reqwest::Response, vid: &str) -> Response {
     let fname = if safe_vid.is_empty() { "video" } else { &safe_vid };
     let clen = up.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_string);
     const VIDEO_LIMIT: usize = 2_000_000_000;
+    if let Some(l) = &clen
+        && l.trim().parse::<u64>().is_ok_and(|n| n > VIDEO_LIMIT as u64)
+    {
+        return err(502, "Video-Download überschreitet das Größenlimit");
+    }
     let mut total = 0usize;
     let capped = futures::stream::unfold(up.bytes_stream(), move |mut s| async move {
         match s.next().await {

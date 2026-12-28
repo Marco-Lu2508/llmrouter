@@ -198,7 +198,8 @@ pub async fn generate_images_wish(
     if rs.is_empty() {
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
-    let (ok, why, _guard) = reserve(user, key, est_image(&rs[0], &body));
+    let est_max = rs.iter().map(|r| est_image(r, &body)).fold(0.0f64, f64::max);
+    let (ok, why, _guard) = reserve(user, key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");
     }
@@ -261,7 +262,27 @@ pub async fn generate_images_wish(
         }
     };
     // R3-6: url/media_type aus der Upstream-Antwort validieren, bevor abgerechnet/ausgegeben wird.
-    let imgs = sanitize_images(imgs);
+    let mut imgs = sanitize_images(imgs);
+    // Wenn der Client (z. B. Medien-Playground unter strenger img-src CSP) b64_json anfordert,
+    // externe URLs SSRF-sicher serverseitig nachladen und inline als b64_json ausliefern.
+    if bget(&body, "response_format").as_str() == Some("b64_json") {
+        use base64::Engine;
+        for x in &mut imgs {
+            if truthy(bget(x, "b64_json")) {
+                continue;
+            }
+            let Some(u_str) = bget(x, "url").as_str().map(str::to_string) else { continue };
+            let Ok(u) = url::Url::parse(&u_str) else { continue };
+            if let Some((bytes, ct)) = crate::net::public::fetch_limited(&u, &[], 20 * 1024 * 1024).await
+                && let Some(mt) = md::reply::image_media_type(&ct)
+                && let Some(o) = x.as_object_mut()
+            {
+                o.insert("b64_json".into(), json!(base64::engine::general_purpose::STANDARD.encode(&bytes)));
+                o.insert("media_type".into(), json!(mt));
+                o.remove("url");
+            }
+        }
+    }
     let mut est_body = body.clone();
     if let Some(o) = est_body.as_object_mut() {
         o.insert("n".into(), json!(imgs.len().max(1)));

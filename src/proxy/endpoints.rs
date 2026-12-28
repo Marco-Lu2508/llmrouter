@@ -207,7 +207,8 @@ async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
             }
             if let Ok(resp) = rb.send().await
                 && resp.status().as_u16() < 400
-                && let Ok(j) = resp.json::<Value>().await
+                && let Ok(bytes) = super::util::read_limited(resp, 4 * 1024 * 1024).await
+                && let Ok(j) = serde_json::from_slice::<Value>(&bytes)
             {
                 return json_response(200, &j, &[]);
             }

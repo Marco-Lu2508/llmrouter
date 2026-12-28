@@ -240,10 +240,10 @@ pub async fn run_video(vid: &str, routes: &[Row], body: &Value, client: &reqwest
             }
         };
         let status = r.status().as_u16();
-        let d: Value = match r.bytes().await {
+        let d: Value = match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
             Ok(b) => serde_json::from_slice(&b).unwrap_or(json!({})),
             Err(e) => {
-                last_err = format!("{}: {}", plabel(route), exc_name(&e));
+                last_err = format!("{}: {}", plabel(route), e);
                 continue;
             }
         };

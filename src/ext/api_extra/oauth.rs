@@ -258,36 +258,57 @@ async fn oauth_exchange(req: Request) -> Response {
         return bad("code fehlt");
     }
     cleanup();
-    let Some(row) = db::q1("SELECT * FROM oauth_codes WHERE code=?", &[&code_id(&code)]) else {
+    let cid = code_id(&code);
+    let cbucket = format!("oauth:code:{cid}");
+    if crate::ui::throttled(&cbucket, 10, 900.0) {
+        return crate::pages::json_resp(429, &json!({"error": {"message": "Zu viele Fehlversuche für diesen Code"}}));
+    }
+    let Some(row) = db::q1("SELECT * FROM oauth_codes WHERE code=?", &[&cid]) else {
         crate::ui::hit(&bucket);
         return bad("Code unbekannt");
     };
     if row.opt_f64("used_at").is_some() {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("Code wurde schon eingelöst");
     }
     if db::now() - row.f64("created_at") > CODE_TTL {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("Code abgelaufen (10 Minuten gültig) – Anmeldung in der App neu starten");
     }
     let Some(kid) = row.opt_i64("key_id").filter(|k| *k != 0) else {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("Der Key zu diesem Code wurde inzwischen gelöscht");
     };
     // PKCE ist Pflicht (R1-5): ohne gespeicherte S256-Challenge kein Tausch
     let method = row.opt_str("method").map(str::to_string);
     let Some(chal) = row.opt_str("challenge").map(str::to_string).filter(|c| !c.is_empty()) else {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("code_challenge fehlt – PKCE (S256) ist Pflicht");
     };
     if method.as_deref() != Some("S256") {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("code_challenge_method muss S256 sein");
     }
     if let Some(mi) = meth_in.as_deref().filter(|m| !m.is_empty())
         && Some(mi) != method.as_deref()
     {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad(&format!("code_challenge_method passt nicht (erwartet {})", method.clone().unwrap_or_default()));
     }
     let Some(v) = verifier.as_deref().filter(|v| !v.is_empty()) else {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("code_verifier fehlt");
     };
     if !constant_eq(s256(v).as_bytes(), chal.as_bytes()) {
+        crate::ui::hit(&bucket);
+        crate::ui::hit(&cbucket);
         return bad("code_verifier passt nicht zur code_challenge");
     }
     let raw = decrypt(row.opt_str("key_enc"));

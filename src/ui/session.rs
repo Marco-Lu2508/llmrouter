@@ -75,6 +75,7 @@ fn is_account_bucket(bucket: &str) -> bool {
         || bucket.starts_with("pwchange:")
         || bucket.starts_with("ldap:user:")
         || bucket.starts_with("2fa-disable:")
+        || bucket.starts_with("2fa-setup:")
         || bucket.starts_with("redeem:")
 }
 

@@ -31,7 +31,7 @@ pub async fn openai_style_ids(client: &reqwest::Client, p: &Row, headers: &[(Str
     if r.status().as_u16() != 200 {
         return None;
     }
-    let j: Value = r.json().await.ok()?;
+    let j: Value = crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok())?;
     let data = j.as_object()?.get("data").filter(|v| super::py::truthy(v));
     let arr = data.and_then(Value::as_array).cloned().unwrap_or_default();
     Some(arr.iter().filter(|i| i.is_object()).map(|i| py_str(i.get("id").unwrap_or(&Value::Null))).collect())

@@ -210,6 +210,26 @@ fn candidates_host(user: Option<&Row>, host: &str) -> Vec<Cand> {
     candidates_host_key(user, None, host, None)
 }
 
+fn parse_allowed_models(raw: Option<&str>) -> Vec<String> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    if let Ok(list) = serde_json::from_str::<Vec<String>>(s) {
+        return list.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    }
+    if s.starts_with('[') {
+        return serde_json::from_str::<Value>(s)
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
+            .filter(|x| !x.is_empty())
+            .collect();
+    }
+    s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+}
+
 /// Wie `candidates_host`, mit Key (P2-9): Key-Pflicht & `allowed_models` + `X-LR-Geo` filtern wie der Live-Pfad.
 fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str, wish: Option<&str>) -> Vec<Cand> {
     let key = user.map(|u| u.i64("id")).unwrap_or(0);
@@ -220,10 +240,7 @@ fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str, wi
         return v.clone();
     }
     let permitted = permitted_filter(user);
-    let key_allowed: Vec<String> = api_key
-        .and_then(|k| k.opt_str("allowed_models"))
-        .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
-        .unwrap_or_default();
+    let key_allowed = parse_allowed_models(api_key.and_then(|k| k.opt_str("allowed_models")));
     let eff_duties = crate::proxy::prepare::effective_with_host_duties(user, api_key, wish, host);
     let mut out: Vec<Cand> = Vec::new();
     for m in db::q("SELECT * FROM models WHERE enabled=1 AND aa_intel IS NOT NULL AND aa_intel>0", &[]) {
@@ -362,4 +379,22 @@ pub fn choose_key(body: &Value, user: Option<&Row>, api_key: Option<&Row>, endpo
 pub fn is_auto_model(m: &str) -> bool {
     let m = m.trim().to_lowercase();
     AUTO.contains(&m.as_str()) || m.strip_suffix("/auto").is_some_and(|p| p == crate::brand::slug() || p == crate::brand::PRODUCT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_models_json_and_csv() {
+        assert_eq!(parse_allowed_models(None), Vec::<String>::new());
+        assert_eq!(parse_allowed_models(Some("")), Vec::<String>::new());
+        assert_eq!(
+            parse_allowed_models(Some(r#"["openai/gpt-5","anthropic/claude-4"]"#)),
+            vec!["openai/gpt-5", "anthropic/claude-4"]
+        );
+        assert_eq!(parse_allowed_models(Some(r#"["openai/*"]"#)), vec!["openai/*"]);
+        assert_eq!(parse_allowed_models(Some("openai/gpt-5, anthropic/claude-4")), vec!["openai/gpt-5", "anthropic/claude-4"]);
+        assert_eq!(parse_allowed_models(Some("[]")), Vec::<String>::new());
+    }
 }

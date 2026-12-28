@@ -455,20 +455,30 @@
       if (free.length) { const li = D.createElement("li"); li.className = "free"; const b = D.createElement("b"); b.textContent = free.join(", "); li.append(b, " " + (window.LR_TR ? LR_TR("keine", "no") : "keine") + " " + lab + (window.LR_TR ? LR_TR("-Zeiten", " windows") : "-Zeiten")); ls.appendChild(li); }
     }
   });
-  // Key-Formular: Ablaufdatum + Zeitzonen-Offset
-  D.querySelectorAll("[data-keyform]").forEach((fm) => {
-    const tzn = fm.querySelector("[data-tzname]"); if (tzn) tzn.value = tz;
-    const sel = fm.querySelector("[data-exp-select]"), dt = fm.querySelector("[data-exp-date]");
-    if (!sel || !dt) return;
-    const min = new Date(Date.now() + 86400000).toISOString().slice(0, 10); dt.min = min;
-    sel.addEventListener("change", () => { dt.hidden = sel.value !== "date"; if (!dt.hidden) dt.focus(); });
-    fm.addEventListener("submit", (e) => {
-      if (sel.value !== "date") return;
-      if (!dt.value) { e.preventDefault(); dt.focus(); dt.reportValidity && dt.setCustomValidity(window.LR_TR ? LR_TR("Bitte Datum wählen", "Please pick a date") : "Bitte Datum wählen"); dt.reportValidity(); return; }
-      const o = D.createElement("option"); o.value = dt.value; sel.appendChild(o); sel.value = dt.value;
+  // Key-Formular: Ablaufdatum + Zeitzonen-Offset (auch nach Live-Swap neu binden)
+  function initKeyforms(root) {
+    const scope = root && root.querySelectorAll ? root : D;
+    const forms = scope.matches && scope.matches("[data-keyform]") ? [scope] : [...scope.querySelectorAll("[data-keyform]")];
+    const d = new Date(Date.now() + 86400000);
+    const minLocal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    forms.forEach((fm) => {
+      if (fm.dataset.kfBound) return;
+      fm.dataset.kfBound = "1";
+      const tzn = fm.querySelector("[data-tzname]"); if (tzn) tzn.value = tz;
+      const sel = fm.querySelector("[data-exp-select]"), dt = fm.querySelector("[data-exp-date]");
+      if (!sel || !dt) return;
+      dt.min = minLocal;
+      sel.addEventListener("change", () => { dt.hidden = sel.value !== "date"; if (!dt.hidden) dt.focus(); });
+      fm.addEventListener("submit", (e) => {
+        if (sel.value !== "date") return;
+        if (!dt.value) { e.preventDefault(); dt.focus(); dt.reportValidity && dt.setCustomValidity(window.LR_TR ? LR_TR("Bitte Datum wählen", "Please pick a date") : "Bitte Datum wählen"); dt.reportValidity(); return; }
+        const o = D.createElement("option"); o.value = dt.value; sel.appendChild(o); sel.value = dt.value;
+      });
+      dt.addEventListener("input", () => dt.setCustomValidity(""));
     });
-    dt.addEventListener("input", () => dt.setCustomValidity(""));
-  });
+  }
+  window.lrInitKeyforms = initKeyforms;
+  initKeyforms(D);
 })();
 
 // ---- Modal-Dialoge (<dialog>) öffnen/schließen ---------------------------------
@@ -520,6 +530,7 @@
       fresh.classList.add("lv-upd");
       setTimeout(() => fresh.classList.remove("lv-upd"), 900);
       if (window.lrLocaltime) window.lrLocaltime(fresh);
+      if (window.lrInitKeyforms) window.lrInitKeyforms(fresh);
     }
     if (window.lrActCharts) window.lrActCharts();
     return true;

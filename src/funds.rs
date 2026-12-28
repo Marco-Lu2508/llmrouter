@@ -136,7 +136,7 @@ async fn get_text(client: &reqwest::Client, url: &str, key: &str) -> Result<(u16
         .await
         .map_err(|e| err_name(&e))?;
     let status = r.status().as_u16();
-    let text = r.text().await.map_err(|e| err_name(&e))?;
+    let text = String::from_utf8_lossy(&crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await.map_err(|_| "read_limited")?).into_owned();
     Ok((status, text))
 }
 

@@ -319,10 +319,12 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
         rb = rb.header("content-type", &ct).body(send_raw);
     } else if media_type == "multipart/form-data" {
         // Sauberes Multipart-Parsing ohne 2-MB-Default-Limit (fail-closed bei jedem Parse-Fehler).
+        // DefaultBodyLimit::disable() muss als Tower-Layer wirken (wie in media_api/form.rs),
+        // weil Multipart intern nach dem privaten DefaultBodyLimitKind sucht.
         use axum::extract::FromRequest;
-        let mut mp_req = Request::from_parts(parts, axum::body::Body::from(raw.clone()));
-        mp_req.extensions_mut().insert(axum::extract::DefaultBodyLimit::disable());
-        let mut mp = match axum::extract::Multipart::from_request(mp_req, &()).await {
+        let mp_req = Request::from_parts(parts, axum::body::Body::from(raw.clone()));
+        let mk = tower::service_fn(|r: Request| async move { axum::extract::Multipart::from_request(r, &()).await });
+        let mut mp = match tower::ServiceExt::oneshot(tower::Layer::layer(&axum::extract::DefaultBodyLimit::disable(), mk), mp_req).await {
             Ok(m) => m,
             Err(_) => return err(400, "Ungültiger multipart/form-data-Request"),
         };

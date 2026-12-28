@@ -524,9 +524,12 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             JsonIn { in_fmt, endpoint, route, body, slug: &slug, gen_id: &gen_id, user_id: user.i64("id"), raw: &raw, gemini_tier, tier: tier_s, via_resp, t0, lat },
             log,
         );
-        // Dienende Geo als Header (Cache-Speicher nutzt sie statt einer Vorhersage).
+        // Dienende Geo (+ Zusatz-Geo) als Header (Cache-Speicher nutzt sie statt einer Vorhersage).
         if let Some(g) = &serving_geo {
             out.set_header("x-llmrouter-geo", g);
+        }
+        if let Some(ga) = route.pgeo_also.as_deref().filter(|s| !s.trim().is_empty()) {
+            out.set_header("x-llmrouter-geo-also", ga);
         }
         return out;
     }

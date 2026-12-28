@@ -34,7 +34,8 @@ pub async fn poll_native(app: &AppState, b: &Row, j: &Row) {
         if r.status().as_u16() >= 400 {
             return;
         }
-        let Ok(d) = r.json::<Value>().await else { return };
+        let Ok(raw) = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await else { return };
+        let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return };
         if d.get("processing_status").and_then(Value::as_str) != Some("ended") {
             db::ex("UPDATE batch_jobs SET status='in_progress' WHERE id=?", &[&j.i64("id")]);
             return;
@@ -48,7 +49,8 @@ pub async fn poll_native(app: &AppState, b: &Row, j: &Row) {
         if rr.status().as_u16() >= 400 {
             return;
         }
-        let Ok(text) = rr.text().await else { return };
+        let Ok(raw) = crate::proxy::util::read_limited(rr, 64 * 1024 * 1024).await else { return };
+        let text = String::from_utf8_lossy(&raw).into_owned();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
             if !o.is_object() {
@@ -70,7 +72,8 @@ pub async fn poll_native(app: &AppState, b: &Row, j: &Row) {
         if r.status().as_u16() >= 400 {
             return;
         }
-        let Ok(d) = r.json::<Value>().await else { return };
+        let Ok(raw) = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await else { return };
+        let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return };
         let st = d.get("status").and_then(Value::as_str).unwrap_or("").to_string();
         if !matches!(st.as_str(), "completed" | "failed" | "expired" | "cancelled") {
             db::ex("UPDATE batch_jobs SET status='in_progress' WHERE id=?", &[&j.i64("id")]);
@@ -88,7 +91,8 @@ pub async fn poll_native(app: &AppState, b: &Row, j: &Row) {
             if fr.status().as_u16() >= 400 {
                 return;
             }
-            let Ok(text) = fr.text().await else { return };
+            let Ok(raw) = crate::proxy::util::read_limited(fr, 64 * 1024 * 1024).await else { return };
+            let text = String::from_utf8_lossy(&raw).into_owned();
             for line in text.lines().filter(|l| !l.trim().is_empty()) {
                 let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
                 if !o.is_object() {

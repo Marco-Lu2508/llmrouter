@@ -482,7 +482,7 @@ async fn conv_native_call(
             .collect(),
     );
     if !stream {
-        let raw = match resp.bytes().await {
+        let raw = match crate::proxy::util::read_limited(resp, 64 * 1024 * 1024).await {
             Ok(x) => x,
             Err(_) => {
                 core::live::live_end(&local_id, [("status", json!(502))].into_iter().map(|(k, v)| (k.to_string(), v)).collect());
@@ -882,9 +882,12 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
         let _ = &mut b;
         return b.body(Body::from(bytes)).unwrap_or_default();
     }
-    match r.json::<Value>().await {
-        Ok(j) => json_response(status, &j, &[]),
-        Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+    match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
+        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(j) => json_response(status, &j, &[]),
+            Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+        },
+        Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
     }
 }
 
@@ -963,13 +966,16 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
         }
         let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };
         let status = r.status().as_u16();
-        return match r.json::<Value>().await {
-            Ok(j) => {
-                // Terminal (cancelled) buchen – einmalig über Job-Claim.
-                let _ = background::book_terminal(&job, &j);
-                json_response(status, &j, &[])
-            }
-            Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+        return match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
+            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+                Ok(j) => {
+                    // Terminal (cancelled) buchen – einmalig über Job-Claim.
+                    let _ = background::book_terminal(&job, &j);
+                    json_response(status, &j, &[])
+                }
+                Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+            },
+            Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
         };
     }
     if !owns(&user, &rid) {
@@ -988,9 +994,12 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
     }
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };
     let status = r.status().as_u16();
-    match r.json::<Value>().await {
-        Ok(j) => json_response(status, &j, &[]),
-        Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+    match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
+        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(j) => json_response(status, &j, &[]),
+            Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
+        },
+        Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
     }
 }
 
@@ -1091,7 +1100,8 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
             }
             if let Ok(x) = rb.send().await
                 && x.status().as_u16() < 400
-                && let Ok(j) = x.json::<Value>().await
+                && let Ok(bytes) = crate::proxy::util::read_limited(x, 4 * 1024 * 1024).await
+                && let Ok(j) = serde_json::from_slice::<Value>(&bytes)
             {
                 return json_response(200, &j, &[]);
             }

@@ -228,8 +228,16 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         } else {
             false
         };
-        if improves_limit || improves_exp || improves_active || improves_reset || improves_ip {
-            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
+        // required_geo im Lock nicht lockern oder leeren → 403.
+        let improves_geo = if b.contains_key("required_geo") {
+            let cur_geo = k.opt_str("required_geo").unwrap_or("").trim().to_lowercase();
+            let want_geo = b.get("required_geo").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+            !cur_geo.is_empty() && cur_geo != want_geo
+        } else {
+            false
+        };
+        if improves_limit || improves_exp || improves_active || improves_reset || improves_ip || improves_geo {
+            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, Geo-Bindung, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
         }
     }
     let mut sets: Vec<&str> = vec![];
@@ -348,6 +356,12 @@ pub async fn credits(req: Request) -> Response {
     };
     if key.opt_f64("expires_at").is_some_and(|e| db::now() >= e) {
         return err_typed(401, "API-Key abgelaufen", Some("key_expired"));
+    }
+    if let Some(ip) = crate::ext::security_ext::current_ip() {
+        let raw = key.opt_str("ip_allowlist").unwrap_or("");
+        if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
+            return err_typed(403, "IP-Adresse nicht in der Allowlist dieses API-Keys", Some("ip_not_allowed"));
+        }
     }
     axum::Json(json!({"data": credits_for(&user)})).into_response()
 }

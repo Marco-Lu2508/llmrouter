@@ -59,6 +59,7 @@
     if (cp) {
       e.preventDefault();
       const txt = cp.dataset.copyText || (() => { const sel = cp.getAttribute("data-copy"); const el = sel ? D.querySelector(sel) : cp.parentElement.querySelector("pre,code"); return el ? (el.value || el.innerText).trim() : cp.dataset.text; })();
+      if (txt === undefined || txt === null) return;
       try { await navigator.clipboard.writeText(txt); } catch { const ta = D.createElement("textarea"); ta.value = txt; D.body.appendChild(ta); ta.select(); D.execCommand("copy"); ta.remove(); }
       if (cp._copyOrig === undefined) cp._copyOrig = cp.innerHTML;
       clearTimeout(cp._copyTimer);

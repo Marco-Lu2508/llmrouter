@@ -133,7 +133,7 @@
     const { body, meta } = card(m.name);
     try {
       if (kind === 'image') {
-        const b = { model: m.slug, prompt: f.get('prompt') };
+        const b = { model: m.slug, prompt: f.get('prompt'), response_format: 'b64_json' };
         for (const k of ['aspect_ratio', 'resolution', 'quality', 'size']) if (f.get(k)) b[k] = f.get(k);
         if (!b.prompt) delete b.prompt;
         if (f.get('n')) b.n = Number(f.get('n'));

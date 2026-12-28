@@ -50,7 +50,8 @@ async fn poll_ds(st: &AppState, v: Row, task: &str) -> (Row, Option<Value>) {
     let r = st.client.get(md::dashscope::task_url(&route, task)).bearer_auth(key).timeout(std::time::Duration::from_secs(60)).send().await;
     let Ok(r) = r else { return (v, None) };
     let code = r.status().as_u16();
-    let Ok(d) = r.json::<Value>().await else { return (v, None) };
+    let Ok(raw) = crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await else { return (v, None) };
+    let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return (v, None) };
     if code >= 400 {
         if code == 404 {
             // Task-ID gilt 24 h – danach ist der Job beim Anbieter weg
@@ -107,7 +108,7 @@ pub async fn poll(st: &AppState, v: Row) -> (Row, Option<Value>) {
     if r.status().as_u16() >= 400 {
         return (v, None);
     }
-    let Ok(raw) = r.bytes().await else { return (v, None) };
+    let Ok(raw) = crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await else { return (v, None) };
     let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return (v, None) };
     let Some(dm) = d.as_object() else { return (v, None) };
     let mut stt = if truthy(bget(&d, "status")) { py_str(&d["status"]) } else { v.str("status").to_string() };

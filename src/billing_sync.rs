@@ -139,7 +139,8 @@ async fn or_total(client: &reqwest::Client, p: &Row) -> Option<f64> {
     if r.status().as_u16() != 200 {
         return None;
     }
-    let d: Value = r.json().await.ok()?;
+    let raw = crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await.ok()?;
+    let d: Value = serde_json::from_slice(&raw).ok()?;
     let usage = d.get("data").and_then(|x| x.get("usage"));
     Some(pyfloat(usage))
 }
@@ -175,7 +176,8 @@ async fn openai_day(client: &reqwest::Client, p: &Row, d0: i64, d1: i64) -> Resu
         .await
         .map_err(|e| format!("HTTPError: {e}"))?;
     let status = r.status().as_u16();
-    let text = r.text().await.unwrap_or_default();
+    let raw = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.map_err(|e| format!("HTTPError: {e}"))?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
     if status != 200 {
         let head: String = text.chars().take(200).collect();
         return Err(format!("RuntimeError: OpenAI /organization/costs {status}: {head}"));
@@ -343,7 +345,8 @@ async fn anthropic_day(client: &reqwest::Client, p: &Row, d0: i64, d1: i64) -> R
         .await
         .map_err(|e| format!("HTTPError: {e}"))?;
     let status = r.status().as_u16();
-    let text = r.text().await.unwrap_or_default();
+    let raw = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.map_err(|e| format!("HTTPError: {e}"))?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
     if status != 200 {
         let head: String = text.chars().take(200).collect();
         return Err(format!("RuntimeError: Anthropic /cost_report {status}: {head}"));

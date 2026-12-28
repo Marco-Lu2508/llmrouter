@@ -206,7 +206,7 @@ pub async fn update(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
     let at: Vec<&str> = fall(&f, "allowed_tiers").into_iter().filter(|v| matches!(*v, "flex" | "fast" | "ultrafast")).collect();
     let mut tiers = vec!["standard"];
     tiers.extend(at);
-    db::ex("UPDATE users SET allowed_tiers=? WHERE id=?", &[&pyjson::dumps(&json!(tiers)), &uid]);
+    let tiers_json = pyjson::dumps(&json!(tiers));
     let name = fstr(&f, "name").trim().to_string();
     let name = if name.is_empty() { x.str("name").to_string() } else { name };
     let note = fstr(&f, "note").trim().to_string();
@@ -242,6 +242,7 @@ pub async fn update(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
     } else {
         return err_go(&format!("/admin/users/{uid}"), &format!("Unbekannte Datenresidenz „{geo_raw}“"));
     };
+    db::ex("UPDATE users SET allowed_tiers=? WHERE id=?", &[&tiers_json, &uid]);
     db::ex(
         "UPDATE users SET name=?, monthly_fee=?, monthly_token_limit=?, monthly_cost_limit=?, allowed_models=?, blocked_models=?, exempt=?, \
          active=?, role=?, role_src=?, note=?, required_geo=? WHERE id=?",

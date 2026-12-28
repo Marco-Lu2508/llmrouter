@@ -28,6 +28,47 @@ pub fn is_anthropic_files(hdrs: &axum::http::HeaderMap) -> bool {
     has("anthropic-version") || has("anthropic-beta") || has("x-api-key")
 }
 
+static AN_INFLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, (i64, i64)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct AnUploadGuard {
+    uid: i64,
+    bytes: i64,
+}
+
+impl AnUploadGuard {
+    fn try_reserve(uid: i64, bytes: i64) -> Option<Self> {
+        let mut map = AN_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let used = db::q1(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM an_files WHERE user_id=? AND state='active'",
+            &[&uid],
+        );
+        let cur_cnt = used.as_ref().map(|r| r.i64("cnt")).unwrap_or(0);
+        let cur_bytes = used.as_ref().map(|r| r.i64("bytes")).unwrap_or(0);
+        let (in_cnt, in_bytes) = map.get(&uid).copied().unwrap_or((0, 0));
+        if cur_cnt.saturating_add(in_cnt) >= MAX_AN_FILES_PER_USER
+            || cur_bytes.saturating_add(in_bytes).saturating_add(bytes) > MAX_AN_BYTES_PER_USER
+        {
+            return None;
+        }
+        map.insert(uid, (in_cnt.saturating_add(1), in_bytes.saturating_add(bytes)));
+        Some(Self { uid, bytes })
+    }
+}
+
+impl Drop for AnUploadGuard {
+    fn drop(&mut self) {
+        let mut map = AN_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cnt, b)) = map.get_mut(&self.uid) {
+            *cnt = cnt.saturating_sub(1);
+            *b = b.saturating_sub(self.bytes);
+            if *cnt == 0 && *b == 0 {
+                map.remove(&self.uid);
+            }
+        }
+    }
+}
+
 const MAX_AN_FILES_PER_USER: i64 = 100;
 const MAX_AN_BYTES_PER_USER: i64 = 1_000_000_000;
 
@@ -190,15 +231,10 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
         Err(e) => return e,
     };
     let uid = user.i64("id");
-    let used = db::q1(
-        "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM an_files WHERE user_id=? AND state='active'",
-        &[&uid],
-    );
-    let cur_cnt = used.as_ref().map(|r| r.i64("cnt")).unwrap_or(0);
-    let cur_bytes = used.as_ref().map(|r| r.i64("bytes")).unwrap_or(0);
-    if cur_cnt >= MAX_AN_FILES_PER_USER || cur_bytes.saturating_add(content.len() as i64) > MAX_AN_BYTES_PER_USER {
-        return err_resp("anthropic", 429, "Datei-Kontingent erreicht (max. 100 Dateien / 1 GB pro Account)");
-    }
+    let _an_guard = match AnUploadGuard::try_reserve(uid, content.len() as i64) {
+        Some(g) => g,
+        None => return err_resp("anthropic", 429, "Datei-Kontingent erreicht (max. 100 Dateien / 1 GB pro Account)"),
+    };
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
     let Some(p) = direct_provider_for(Some(&user), Some(&key), &host, wish.as_deref()) else {

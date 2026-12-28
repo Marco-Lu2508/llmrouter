@@ -217,7 +217,7 @@ pub async fn load(state: &AppState) -> Arc<Cat> {
     }
     let url = CATALOG_URL.read().clone();
     let data: Vec<Value> = match state.client.get(&url).timeout(TIMEOUT).send().await {
-        Ok(r) if r.status().as_u16() < 400 => match r.json::<Value>().await {
+        Ok(r) if r.status().as_u16() < 400 => match crate::proxy::util::read_limited(r, 32 * 1024 * 1024).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
             Ok(v) => v.get("data").and_then(Value::as_array).cloned().unwrap_or_default(),
             Err(_) => Vec::new(),
         },

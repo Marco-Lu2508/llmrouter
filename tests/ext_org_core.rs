@@ -169,9 +169,11 @@ fn groups_to_department_role_and_dept_roles() {
     let sales = model::create("Vertrieb (Test)", None, None).expect("dept");
     add_map(Some(i.id), "grp-it", Some(it), None, 1);
     add_map(Some(i.id), "grp-dev", Some(dev), None, 5);
-    add_map(None, "grp-sales-lead", Some(sales), Some("dept_manager"), 0);
+    add_map(Some(i.id), "grp-sales-lead", Some(sales), Some("dept_manager"), 0);
+    // IdP-übergreifende Zuordnung (idp_id=None) darf kein dept_manager vergeben.
+    add_map(None, "grp-cross-lead", Some(it), Some("dept_manager"), 0);
     add_map(Some(i.id), "grp-llm-admins", None, Some("admin"), 0);
-    let u = provision(&i, &ext("s-g1", "g1@firma.de", &["grp-it", "grp-dev", "grp-sales-lead"]), Purpose::Login).expect("g1");
+    let u = provision(&i, &ext("s-g1", "g1@firma.de", &["grp-it", "grp-dev", "grp-sales-lead", "grp-cross-lead"]), Purpose::Login).expect("g1");
     assert_eq!(u.opt_i64("department_id"), Some(dev), "höchste Priorität gewinnt");
     assert_eq!(u.str("dept_src"), i.source());
     let roles = db::q("SELECT department_id, role, source FROM dept_roles WHERE user_id=?", &[&u.i64("id")]);

@@ -126,6 +126,22 @@ pub async fn transcriptions_body(st: &AppState, rq: &Rq, (key, user): Auth, body
     let mut secs = audio_seconds(&raw, Some(&fmt));
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let mut body = body;
+    if let Some(p) = body.get("prompt").cloned().filter(|v| !v.is_null()) {
+        let mut probe = serde_json::json!({"input": p, "_lr_host": &host});
+        if let Some(w) = &wish {
+            probe["_lr_geo_wish"] = serde_json::json!(w);
+        }
+        let (checked, ge) = crate::proxy::hooks::check_input(st, &user, &key, probe, "openai", "transcription").await;
+        if let Some(ge) = ge {
+            return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
+        }
+        if let Some(new_p) = checked.get("input")
+            && let Some(o) = body.as_object_mut()
+        {
+            o.insert("prompt".into(), new_p.clone());
+        }
+    }
     let (model, routes) = match model_routes_host_wish(&key, &user, bget(&body, "model"), "transcription", Some(&host), wish.as_deref()) {
         Ok(m) => m,
         Err(e) => return e,
@@ -135,7 +151,8 @@ pub async fn transcriptions_body(st: &AppState, rq: &Rq, (key, user): Auth, body
     if rs.is_empty() {
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
-    let (ok, why, _guard) = reserve(&user, &key, est_stt(&rs[0], secs));
+    let est_max = rs.iter().map(|r| est_stt(r, secs)).fold(0.0f64, f64::max);
+    let (ok, why, _guard) = reserve(&user, &key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");
     }

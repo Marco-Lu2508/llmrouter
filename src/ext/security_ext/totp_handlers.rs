@@ -297,6 +297,10 @@ pub async fn start_handler(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
      };
     let uid = u.i64("id");
+    // 2FA ist an lokale Passwort-Logins gebunden (kein Self-Lockout für passwortlose SSO-/LDAP-Konten).
+    if !security::has_password_hash(u.str("pw_hash")) {
+        return go("/settings/account", None, Some("Zwei-Faktor-Anmeldung ist nur für Konten mit lokalem Passwort verfügbar (SSO/LDAP regelt das beim Anbieter)"));
+    }
     // Aktives 2FA darf nicht ohne Passwort + Code zurückgesetzt werden (kein Bypass per /2fa/start).
     if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|r| r.bool("enabled")) {
         return go("/settings/account", None, Some("Zwei-Faktor ist bereits aktiv – zum Ändern erst deaktivieren"));
@@ -318,9 +322,10 @@ pub async fn start_handler(req: ReqInfo, body: Bytes) -> Response {
             return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
         }
     }
-    let email = u.str("email").to_string();
-    let otp = format!("otpauth://totp/LLMRouter:{}?secret={b32}&issuer=LLMRouter", email);
-    let mut ctx = Row::new();
+    let email_q = ui::quote(u.str("email"));
+    let issuer_q = ui::quote(&crate::brand::site_name());
+    let otp = format!("otpauth://totp/{issuer_q}:{email_q}?secret={b32}&issuer={issuer_q}");
+    let mut ctx = crate::pages::settings::account_ctx(&req, &u, &_s);
     ctx.insert("totp_otpauth".into(), json!(otp));
     ctx.insert("totp_secret".into(), json!(b32));
     ctx.insert("totp_enabled".into(), json!(false));
@@ -336,6 +341,9 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
     };
     let uid = u.i64("id");
+    if !security::has_password_hash(u.str("pw_hash")) {
+        return go("/settings/account", None, Some("Zwei-Faktor-Anmeldung ist nur für Konten mit lokalem Passwort verfügbar"));
+    }
     let bucket = format!("2fa-setup:{uid}");
     if throttled(&bucket, 10, 900.0) {
         return go("/settings/account", None, Some("Zu viele Fehlversuche – später nochmal"));
@@ -365,12 +373,10 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
     }
     super::sessions::revoke_others(uid, &super::sessions::jti_of(&s));
     db::audit("totp_enable", json!({}), Some(uid));
-    let mut ctx = Row::new();
+    let mut ctx = crate::pages::settings::account_ctx(&req, &u, &s);
     ctx.insert("totp_backup_codes".into(), json!(plains.clone()));
     ctx.insert("totp_enabled".into(), json!(true));
     ctx.insert("totp_backup_count".into(), json!(plains.len() as i64));
-    ctx.insert("has_password".into(), json!(security::has_password_hash(u.str("pw_hash"))));
-    ctx.insert("active_sessions".into(), json!([]));
     ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx)
 }
 

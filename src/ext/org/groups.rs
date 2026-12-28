@@ -84,13 +84,13 @@ pub fn apply_groups(uid: i64, idp: &Idp, groups: &[String], dept_attr: Option<&s
         }
     }
 
-    // 3) Abteilungsrollen (nur Zeilen mit source=dieser IdP werden entfernt)
+    // 3) Abteilungsrollen (nur Zeilen mit source=dieser IdP werden entfernt; dept_manager nur aus Zuordnungen dieses IdP)
     let want: BTreeSet<(i64, String)> = matched
         .iter()
         .filter_map(|m| {
             let d = m.opt_i64("department_id")?;
             match role_of(m) {
-                "dept_manager" => Some((d, "manager".to_string())),
+                "dept_manager" if own(&m) => Some((d, "manager".to_string())),
                 "dept_viewer" => Some((d, "viewer".to_string())),
                 _ => None,
             }
@@ -133,9 +133,25 @@ pub fn apply_groups(uid: i64, idp: &Idp, groups: &[String], dept_attr: Option<&s
         }
     }
     let mut teams_changed = false;
-    for r in db::q("SELECT team_id FROM team_members WHERE user_id=? AND source=?", &[&uid, &src]) {
+    for r in db::q("SELECT team_id, role FROM team_members WHERE user_id=? AND source=?", &[&uid, &src]) {
         let t = r.i64("team_id");
-        if !want_t.contains_key(&t) {
+        if let Some(want_role) = want_t.get(&t) {
+            let cur_role = r.str("role");
+            if cur_role != want_role {
+                let last_owner = cur_role == "owner"
+                    && want_role != "owner"
+                    && db::q1("SELECT COUNT(*) n FROM team_members WHERE team_id=? AND role='owner'", &[&t])
+                        .map(|c| c.i64("n"))
+                        .unwrap_or(0) <= 1;
+                if !last_owner {
+                    db::ex(
+                        "UPDATE team_members SET role=? WHERE team_id=? AND user_id=? AND source=?",
+                        &[want_role, &t, &uid, &src],
+                    );
+                    teams_changed = true;
+                }
+            }
+        } else {
             db::ex("DELETE FROM team_members WHERE team_id=? AND user_id=? AND source=?", &[&t, &uid, &src]);
             teams_changed = true;
         }

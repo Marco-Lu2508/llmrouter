@@ -366,9 +366,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             // Tatsächlich dienende Geo aus der Antwort (attempt/reply setzen x-llmrouter-geo) –
             // nie die vorhergesagte erste Route (P1-2).
             let serving_geo: Option<String> = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone());
+            let serving_geo_also: Option<String> = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo-also")).map(|(_, v)| v.clone());
             let mut r_owned = r.clone();
-            r_owned.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("x-llmrouter-geo"));
-            return cache_store(state, rq, r_owned, rc, ks, emb, in_fmt, key, user, want_stream, &mslug, serving_geo.as_deref()).await;
+            r_owned.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("x-llmrouter-geo") && !k.eq_ignore_ascii_case("x-llmrouter-geo-also"));
+            return cache_store(state, rq, r_owned, rc, ks, emb, in_fmt, key, user, want_stream, &mslug, serving_geo.as_deref(), serving_geo_also.as_deref()).await;
         }
         if matches!(resp, Rsp::Stream(_)) || resp.status() < 400 || i == cands.len() - 1 || !model_fallback_ok(&resp) {
             return resp;
@@ -462,6 +463,7 @@ async fn cache_store(
     stream: bool,
     slug: &str,
     route_geo: Option<&str>,
+    route_geo_also: Option<&str>,
 ) -> Rsp {
     let data = resp.body.clone();
     if rc.write {
@@ -469,9 +471,17 @@ async fn cache_store(
             emb = embed(state, rq, key, user, &ks.2).await;
         }
         let model = data.get("model").filter(|v| truthy(Some(v))).map(pystr).unwrap_or_else(|| slug.to_string());
+        let mut to_store = data.clone();
+        if let Some(o) = to_store.as_object_mut() {
+            if let Some(ga) = route_geo_also.filter(|s| !s.trim().is_empty()) {
+                o.insert("_lr_geo_also".into(), Value::String(ga.to_string()));
+            } else {
+                o.remove("_lr_geo_also");
+            }
+        }
         rcache::put(
             rcache::Entry { k: &ks.0, scope: &ks.1, user_id: user.i64("id"), slug: &model, in_fmt, ttl: rc.ttl, emb: emb.as_deref(), route_geo },
-            &data,
+            &to_store,
         );
     }
     let mut hdr: Vec<(String, String)> = resp.headers.iter().filter(|(k, _)| k.to_lowercase().starts_with("x-")).cloned().collect();

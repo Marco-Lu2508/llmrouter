@@ -163,7 +163,12 @@ function inline(s) {
     const h = safeHref(u); return h ? p + put(aTag(h) + u + '</a>') + tail : m;
   });
   s = emph(s);
-  return s.replace(/\u0000(\d+)\u0001/g, (_, i) => slots[+i]);
+  for (let pass = 0; pass < 3 && /\u0000\d+\u0001/.test(s); pass++) {
+    const next = s.replace(/\u0000(\d+)\u0001/g, (m, i) => (slots[+i] !== undefined ? slots[+i] : m));
+    if (next === s) break;
+    s = next;
+  }
+  return s;
 }
 const LIST_RE = /^(\s*)([-*+]|(\d{1,9})[.)])(\s+)(.*)$/;
 const FENCE_RE = /^(\s{0,3})(`{3,}|~{3,})\s*([\w+#.-]*)[^`]*$/;
@@ -188,7 +193,7 @@ function table(L, i) {
   const td = (tag, r) => head.map((_, k) => `<${tag}${al[k] || ''}>${inline(r[k] || '')}</${tag}>`).join('');
   return [`<div class="mdtbl"><table><thead><tr>${td('th', head)}</tr></thead><tbody>${body.map((r) => `<tr>${td('td', r)}</tr>`).join('')}</tbody></table></div>`, i];
 }
-function list(L, i) {
+function list(L, i, depth = 0) {
   const m0 = L[i].match(LIST_RE), base = m0[1].length, ordered = !!m0[3], items = [];
   let loose = false;
   while (i < L.length) {
@@ -214,9 +219,10 @@ function list(L, i) {
   }
   const start = ordered && +m0[3] !== 1 ? ` start="${+m0[3]}"` : '';
   const tag = ordered ? 'ol' : 'ul';
-  return [`<${tag}${start}>${items.map((b) => `<li>${blocks(b, !loose)}</li>`).join('')}</${tag}>`, i];
+  return [`<${tag}${start}>${items.map((b) => `<li>${blocks(b, !loose, depth + 1)}</li>`).join('')}</${tag}>`, i];
 }
-function blocks(L, tight) {
+function blocks(L, tight, depth = 0) {
+  if (depth > 16) return L.map((ln) => `<p>${inline(ln)}</p>`).join('');
   const out = []; let i = 0;
   while (i < L.length) {
     const ln = L[i];
@@ -231,8 +237,8 @@ function blocks(L, tight) {
     const h = ln.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (h) { const n = Math.min(5, h[1].length + 2); out.push(`<h${n} class="mdh">${inline(h[2])}</h${n}>`); i++; continue; }
     if (isHr(ln)) { out.push('<hr>'); i++; continue; }
-    if (/^\s{0,3}&gt;/.test(ln)) { const q = []; while (i < L.length && /^\s{0,3}&gt;/.test(L[i])) q.push(L[i++].replace(/^\s{0,3}&gt;\s?/, '')); out.push(`<blockquote>${blocks(q)}</blockquote>`); continue; }
-    if (LIST_RE.test(ln) && ln.match(LIST_RE)[5].trim()) { const [hh, ni] = list(L, i); out.push(hh); i = ni; continue; }
+    if (/^\s{0,3}&gt;/.test(ln)) { const q = []; while (i < L.length && /^\s{0,3}&gt;/.test(L[i])) q.push(L[i++].replace(/^\s{0,3}&gt;\s?/, '')); out.push(`<blockquote>${blocks(q, false, depth + 1)}</blockquote>`); continue; }
+    if (LIST_RE.test(ln) && ln.match(LIST_RE)[5].trim()) { const [hh, ni] = list(L, i, depth); out.push(hh); i = ni; continue; }
     if (!ln.trim()) { i++; continue; }
     const para = [ln.trim()]; i++;
     while (i < L.length && L[i].trim() && !startsBlock(L, i)) para.push(L[i++].trim());

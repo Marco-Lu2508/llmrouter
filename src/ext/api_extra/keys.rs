@@ -87,6 +87,12 @@ pub fn mgmt_auth(rq: &Rq) -> Result<(Row, Row), Response> {
             Some("forbidden"),
         ));
     }
+    if let Some(ip) = crate::ext::security_ext::current_ip() {
+        let raw = key.opt_str("ip_allowlist").unwrap_or("");
+        if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
+            return Err(err_typed(403, "IP-Adresse nicht in der Allowlist dieses API-Keys", Some("ip_not_allowed")));
+        }
+    }
     // M4: Team- und Org-Sperren (inkl. Stale-Login) wie auf dem Inferenz-Weg.
     let (ok, st, why) = crate::ext::teams::check(&key, &user);
     if !ok {

@@ -237,7 +237,8 @@ pub async fn price_table_via(client: &reqwest::Client, region: &str, map: UrlMap
         if resp.status().as_u16() >= 400 {
             break;
         }
-        let Ok(doc) = resp.json::<Value>().await else { break };
+        let Ok(raw) = crate::proxy::util::read_limited(resp, 16 * 1024 * 1024).await else { break };
+        let Ok(doc) = serde_json::from_slice::<Value>(&raw) else { break };
         if let Some(items) = doc.get("Items").and_then(Value::as_array) {
             ingest(&mut table, items);
         }

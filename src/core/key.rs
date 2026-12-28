@@ -24,7 +24,7 @@ pub fn key_period_start(reset: &str, now: Option<f64>) -> f64 {
         _ => return 0.0,
     };
     naive
-        .and_then(|n| crate::config::tz().from_local_datetime(&n).single())
+        .and_then(|n| crate::config::tz().from_local_datetime(&n).earliest())
         .map(|x| x.timestamp() as f64)
         .unwrap_or(0.0)
 }

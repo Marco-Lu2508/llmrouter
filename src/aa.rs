@@ -256,7 +256,10 @@ pub async fn fetch(client: &reqwest::Client) -> (usize, Option<String>) {
         if st >= 400 {
             return (0, Some(format!("HTTP {st}")));
         }
-        let Ok(j) = r.json::<Value>().await else {
+        let Ok(raw) = crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await else {
+            return (0, Some("Antwort zu groß oder fehlerhaft".into()));
+        };
+        let Ok(j) = serde_json::from_slice::<Value>(&raw) else {
             return (0, Some("Antwort ist kein JSON".into()));
         };
         let Some(chunk) = j.get("data").and_then(Value::as_array) else {

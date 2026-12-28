@@ -12,7 +12,8 @@ pub async fn fx_loop(state: AppState) {
     loop {
         let r = state.client.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml").timeout(Duration::from_secs(20)).send().await;
         if let Ok(resp) = r
-            && let Ok(text) = resp.text().await
+            && let Ok(raw) = crate::proxy::util::read_limited(resp, 8 * 1024 * 1024).await
+            && let Ok(text) = String::from_utf8(raw)
                 && let Some(m) = re.captures(&text)
                     && let Ok(v) = m[1].parse::<f64>()
                         && v > 0.5 && v < 2.0 {

@@ -34,7 +34,8 @@ pub async fn poll_openrouter(app: &AppState, b: &Row, j: &Row) {
     if code >= 400 {
         return;
     }
-    let Ok(d) = r.json::<Value>().await else { return };
+    let Ok(raw) = crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await else { return };
+    let Ok(d) = serde_json::from_slice::<Value>(&raw) else { return };
     let st = d.get("status").and_then(Value::as_str).unwrap_or("").to_string();
     if !matches!(st.as_str(), "completed" | "failed" | "expired" | "cancelled") {
         let s = if j.str("status") == "canceling" { "canceling" } else { "in_progress" };

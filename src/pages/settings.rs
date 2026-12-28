@@ -355,60 +355,67 @@ pub async fn account_page(req: ReqInfo) -> Response {
 /// zusätzlich 2FA-Status und Session-Liste und wird in `security_ext::router` vorgezogen verdrahtet
 /// (dort steht dieselbe Route — Axum nimmt die erste registrierte, daher hier nur die Erweiterung
 /// über den Kontext; die Route in `pages` bleibt für den POST-Save zuständig).
+/// Baut den vollständigen Kontext für `settings/account.html` (auch nach 2FA-Start/-Confirm wiederverwendet).
+pub fn account_ctx(req: &ReqInfo, u: &Row, s: &crate::security::Session) -> Row {
+    let uid = u.i64("id");
+    let has_pw = crate::security::has_password_hash(u.str("pw_hash"));
+    let from_idp = u.str("auth_source").starts_with("idp:");
+    let n_ids = db::q1("SELECT COUNT(*) n FROM user_identities WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
+    let mut identities: Vec<J> = vec![];
+    for r in db::q(
+        "SELECT ui.idp_id, ui.email, ui.last_login_at, i.label FROM user_identities ui LEFT JOIN idps i ON i.id=ui.idp_id WHERE ui.user_id=? ORDER BY i.label COLLATE NOCASE",
+        &[&uid],
+    ) {
+        let can_unlink = !from_idp && (has_pw || n_ids > 1);
+        identities.push(json!({
+            "idp_id": r.i64("idp_id"),
+            "label": r.opt_str("label").unwrap_or("Anbieter"),
+            "email": r.opt_str("email"),
+            "last_login_at": r.opt_f64("last_login_at"),
+            "can_unlink": can_unlink,
+        }));
+    }
+    let linked: std::collections::HashSet<i64> = identities.iter().filter_map(|j| j.get("idp_id").and_then(|v| v.as_i64())).collect();
+    let linkable: Vec<J> = crate::ext::idp::list(true)
+        .iter()
+        .filter(|i| !linked.contains(&i.id))
+        .map(|i| json!({"slug": i.slug, "label": i.label, "kind": i.kind}))
+        .collect();
+    let mut ctx = Row::new();
+    ctx.insert("identities".into(), J::Array(identities));
+    ctx.insert("linkable".into(), J::Array(linkable));
+    let mut blocked_hint: Vec<String> = Vec::new();
+    if let Some(rules) = crate::core::models::user_rules(Some(u)) {
+        blocked_hint.extend(rules.user_block.iter().cloned());
+        for (_id, _name, _allow, block) in &rules.depts {
+            for b in block {
+                if !blocked_hint.contains(b) { blocked_hint.push(b.clone()); }
+            }
+        }
+    }
+    ctx.insert("blocked_hint".into(), J::Array(blocked_hint.into_iter().map(J::from).collect()));
+    // feat-security: 2FA-Status + aktive Sessions
+    let totp_row = db::q1("SELECT enabled, backup_hashes FROM user_totp WHERE user_id=?", &[&uid]);
+    let totp_enabled = totp_row.as_ref().is_some_and(|r| r.bool("enabled"));
+    let backup_count: i64 = totp_row
+        .as_ref()
+        .and_then(|r| serde_json::from_str::<Vec<String>>(r.str("backup_hashes")).ok())
+        .map(|v| v.len() as i64)
+        .unwrap_or(0);
+    ctx.insert("totp_enabled".into(), J::Bool(totp_enabled));
+    ctx.insert("totp_backup_count".into(), J::Number(backup_count.into()));
+    ctx.insert("has_password".into(), J::Bool(has_pw));
+    let sess = crate::ext::security_ext::sessions::ctx_sessions(req, uid, s);
+    ctx.insert("active_sessions".into(), J::Array(sess));
+    ctx
+}
+
+/// Wie `account_page`, nur ergänzt um `totp_enabled`, `totp_backup_count` und `active_sessions`.
 pub async fn account_page_with_security(req: ReqInfo) -> Response {
     match need_user(&req, false, None) {
         Err(e) => e,
         Ok((u, s)) => {
-            let uid = u.i64("id");
-            let has_pw = crate::security::has_password_hash(u.str("pw_hash"));
-            let from_idp = u.str("auth_source").starts_with("idp:");
-            let n_ids = db::q1("SELECT COUNT(*) n FROM user_identities WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
-            let mut identities: Vec<J> = vec![];
-            for r in db::q(
-                "SELECT ui.idp_id, ui.email, ui.last_login_at, i.label FROM user_identities ui LEFT JOIN idps i ON i.id=ui.idp_id WHERE ui.user_id=? ORDER BY i.label COLLATE NOCASE",
-                &[&uid],
-            ) {
-                let can_unlink = !from_idp && (has_pw || n_ids > 1);
-                identities.push(json!({
-                    "idp_id": r.i64("idp_id"),
-                    "label": r.opt_str("label").unwrap_or("Anbieter"),
-                    "email": r.opt_str("email"),
-                    "last_login_at": r.opt_f64("last_login_at"),
-                    "can_unlink": can_unlink,
-                }));
-            }
-            let linked: std::collections::HashSet<i64> = identities.iter().filter_map(|j| j.get("idp_id").and_then(|v| v.as_i64())).collect();
-            let linkable: Vec<J> = crate::ext::idp::list(true)
-                .iter()
-                .filter(|i| !linked.contains(&i.id))
-                .map(|i| json!({"slug": i.slug, "label": i.label, "kind": i.kind}))
-                .collect();
-            let mut ctx = Row::new();
-            ctx.insert("identities".into(), J::Array(identities));
-            ctx.insert("linkable".into(), J::Array(linkable));
-            let mut blocked_hint: Vec<String> = Vec::new();
-            if let Some(rules) = crate::core::models::user_rules(Some(&u)) {
-                blocked_hint.extend(rules.user_block.iter().cloned());
-                for (_id, _name, _allow, block) in &rules.depts {
-                    for b in block {
-                        if !blocked_hint.contains(b) { blocked_hint.push(b.clone()); }
-                    }
-                }
-            }
-            ctx.insert("blocked_hint".into(), J::Array(blocked_hint.into_iter().map(J::from).collect()));
-            // feat-security: 2FA-Status + aktive Sessions
-            let totp_row = db::q1("SELECT enabled, backup_hashes FROM user_totp WHERE user_id=?", &[&uid]);
-            let totp_enabled = totp_row.as_ref().is_some_and(|r| r.bool("enabled"));
-            let backup_count: i64 = totp_row
-                .as_ref()
-                .and_then(|r| serde_json::from_str::<Vec<String>>(r.str("backup_hashes")).ok())
-                .map(|v| v.len() as i64)
-                .unwrap_or(0);
-            ctx.insert("totp_enabled".into(), J::Bool(totp_enabled));
-            ctx.insert("totp_backup_count".into(), J::Number(backup_count.into()));
-            ctx.insert("has_password".into(), J::Bool(has_pw));
-            let sess = crate::ext::security_ext::sessions::ctx_sessions(&req, uid, &s);
-            ctx.insert("active_sessions".into(), J::Array(sess));
+            let ctx = account_ctx(&req, &u, &s);
             ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx)
         }
     }
@@ -478,6 +485,7 @@ pub async fn settings_password(req: ReqInfo, body: Bytes) -> Response {
     }
     let h = hash_password_async(new.to_string()).await;
     db::ex("UPDATE users SET pw_hash=? WHERE id=?", &[&h, &uid]);
+    db::ex("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", &[&db::now(), &uid]);
     db::audit("password_change", json!({}), Some(uid));
     let Some(nu) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else {
         return go("/settings/account", None, None);

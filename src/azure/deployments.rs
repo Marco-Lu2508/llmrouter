@@ -118,7 +118,7 @@ pub async fn list_deployments_via(
         Err(e) => return (vec![], Some(format!("RequestError: {e}"))),
     };
     let status = resp.status().as_u16();
-    let text = resp.text().await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&crate::proxy::util::read_limited(resp, 8 * 1024 * 1024).await.unwrap_or_default()).into_owned();
     if status >= 400 {
         return (vec![], Some(format!("HTTP {status}: {}", text.chars().take(300).collect::<String>())));
     }

@@ -71,7 +71,7 @@ async fn fetch_page(client: &reqwest::Client, key: Option<&str>, b: &str, tok: O
     }
     let r = rb.send().await.map_err(|e| Fail::Net(net_name(&e).to_string()))?;
     let status = r.status().as_u16();
-    let text = r.text().await.map_err(|e| Fail::Net(net_name(&e).to_string()))?;
+    let text = String::from_utf8_lossy(&crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.map_err(Fail::Net)?).into_owned();
     if status >= 400 {
         return Err(Fail::Http { status, text: text.chars().take(200).collect() });
     }
@@ -196,7 +196,7 @@ pub async fn profile_arn_via(client: &reqwest::Client, key: Option<&str>, base: 
         return None;
     }
     let region = region_of_base(base);
-    let d: Value = r.json().await.ok()?;
+    let d: Value = crate::proxy::util::read_limited(r, 8 * 1024 * 1024).await.ok().and_then(|b| serde_json::from_slice(&b).ok())?;
     let ps: Vec<&Value> = d
         .get("profiles")
         .and_then(|v| v.as_array())
