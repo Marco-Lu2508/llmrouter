@@ -125,12 +125,61 @@
           <option value="{{ p }}"{% if cfg.search_provider == p %} selected{% endif %}>{{ p }}</option>
           {% endfor %}
         </select>
-        <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen.', 'Used by POST /v1/search.') }}</p>
+        <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen. API-Keys unterstützen vault:Pfad#Feld.', 'Used by POST /v1/search. API keys support vault:path#field.') }}</p>
+      </div>
+
+      <div class="set-f">
+        <label for="ent-sg">{{ tr('Search-Datenresidenz', 'Search residency') }}</label>
+        <select id="ent-sg" name="search_geo">
+          <option value="">{{ tr('global (Standard)', 'global (default)') }}</option>
+          <option value="eu"{% if cfg.search_geo == "eu" %} selected{% endif %}>eu</option>
+          <option value="local"{% if cfg.search_geo == "local" %} selected{% endif %}>local</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section class="set-sec card">
+    <div class="set-head">
+      <h2>{{ tr('SAML 2.0, Passkeys & Vault', 'SAML 2.0, passkeys & Vault') }}</h2>
+      <p>{{ tr('SP-Metadata abrufbar unter /auth/saml/metadata · SLO unter POST /auth/saml/slo · Passkeys unter /api/v1/passkeys.',
+               'SP metadata at /auth/saml/metadata · SLO at POST /auth/saml/slo · Passkeys at /api/v1/passkeys.') }}</p>
+    </div>
+
+    <div class="set-grid">
+      <div class="set-f">
+        <label for="ent-saml-sp">{{ tr('SAML SP Entity ID', 'SAML SP entity ID') }}</label>
+        <input id="ent-saml-sp" type="text" name="saml_sp_entity_id" value="{{ cfg.saml_sp_entity_id }}" placeholder="https://router.example.org/auth/saml/metadata">
+      </div>
+      <div class="set-f">
+        <label for="ent-saml-acs">{{ tr('SAML ACS URL', 'SAML ACS URL') }}</label>
+        <input id="ent-saml-acs" type="url" name="saml_acs_url" value="{{ cfg.saml_acs_url }}" placeholder="https://router.example.org/auth/saml/acs">
+      </div>
+      <div class="set-f">
+        <label for="ent-saml-sso">{{ tr('SAML IdP SSO URL', 'SAML IdP SSO URL') }}</label>
+        <input id="ent-saml-sso" type="url" name="saml_sso_url" value="{{ cfg.saml_sso_url }}" placeholder="https://idp.example.org/saml/sso">
+      </div>
+      <div class="set-f">
+        <label for="ent-saml-idp">{{ tr('SAML IdP Entity ID', 'SAML IdP entity ID') }}</label>
+        <input id="ent-saml-idp" type="text" name="saml_idp_entity_id" value="{{ cfg.saml_idp_entity_id }}">
+      </div>
+      <div class="set-f">
+        <label for="ent-rp">{{ tr('WebAuthn RP ID', 'WebAuthn RP ID') }}</label>
+        <input id="ent-rp" type="text" name="webauthn_rp_id" value="{{ cfg.webauthn_rp_id }}" placeholder="router.example.org">
+      </div>
+      <div class="set-f">
+        <label for="ent-orig">{{ tr('WebAuthn Origin', 'WebAuthn origin') }}</label>
+        <input id="ent-orig" type="url" name="webauthn_origin" value="{{ cfg.webauthn_origin }}" placeholder="https://router.example.org">
+      </div>
+      <div class="set-f">
+        <label for="ent-vault">{{ tr('HashiCorp Vault URL', 'HashiCorp Vault URL') }}</label>
+        <input id="ent-vault" type="url" name="vault_addr" value="{{ cfg.vault_addr }}" placeholder="https://vault.example.org">
       </div>
     </div>
   </section>
 
   <div class="savebar">
+    <a class="btn" href="/auth/saml/metadata">{{ tr('SAML SP-Metadata', 'SAML SP metadata') }}</a>
     <a class="btn" href="/api/v1/admin/export/usage?days=30">{{ tr('Usage-JSONL exportieren', 'Export usage JSONL') }}</a>
     <a class="btn" href="/.well-known/jwks.json">JWKS</a>
     <span class="savebar-gap"></span>

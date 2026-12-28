@@ -897,4 +897,19 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let hm = axum::http::HeaderMap::new();
     db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('ctx-parity-2925', \"geo == 'eu' && tag == 'prod' && prompt_chars > 99999\", 'block', 50, 1, ?)", &[&db::now()]);
     assert!(llmrouter::ext::v3::enforce_request_policies(&admin_u, &adm_ek_lu, &hm, &json!({"input": "hi"}), "openai/gpt-5", 0.0).is_ok());
+
+    // v2.9.26:
+    // 1) SAML SP-Metadata-XML (escaped) & SLO
+    db::set_setting("saml_sp_entity_id", "https://sp.example.org/saml");
+    db::set_setting("saml_acs_url", "https://sp.example.org/auth/saml/acs");
+    let md_r = cl.get(app.url("/auth/saml/metadata")).send().await.unwrap();
+    assert_eq!(md_r.status().as_u16(), 200);
+    let md_txt = md_r.text().await.unwrap();
+    assert!(md_txt.contains("md:EntityDescriptor") && md_txt.contains("https://sp.example.org/auth/saml/acs"));
+    let slo_r = cl.post(app.url("/auth/saml/slo")).send().await.unwrap();
+    assert_eq!(slo_r.status().as_u16(), 200);
+    assert_eq!(slo_r.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
+    // 2) Passkey-Registrierung & Liste verlangen Session (unauth Client abgelehnt)
+    let pk_list = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap().get(app.url("/api/v1/passkeys")).send().await.unwrap();
+    assert!(matches!(pk_list.status().as_u16(), 401 | 303), "got {}", pk_list.status());
 }

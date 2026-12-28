@@ -53,6 +53,14 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "log_retention_days": db::get_setting("log_retention_days"),
             "required_params": db::get_setting("required_params"),
             "search_provider": db::get_setting("search_provider"),
+            "search_geo": db::get_setting("search_geo"),
+            "saml_sp_entity_id": db::get_setting("saml_sp_entity_id"),
+            "saml_acs_url": db::get_setting("saml_acs_url"),
+            "saml_sso_url": db::get_setting("saml_sso_url"),
+            "saml_idp_entity_id": db::get_setting("saml_idp_entity_id"),
+            "webauthn_rp_id": db::get_setting("webauthn_rp_id"),
+            "webauthn_origin": db::get_setting("webauthn_origin"),
+            "vault_addr": db::get_setting("vault_addr"),
         }),
     );
     ctx
@@ -105,6 +113,15 @@ pub async fn save(req: Request) -> Response {
     let sp = pairs.get("search_provider").map(|x| x.trim()).unwrap_or("");
     if matches!(sp, "" | "tavily" | "brave" | "exa" | "perplexity" | "firecrawl") {
         db::set_setting("search_provider", sp);
+    }
+    let sg = pairs.get("search_geo").map(|x| x.trim()).unwrap_or("");
+    if matches!(sg, "" | "global" | "eu" | "local") {
+        db::set_setting("search_geo", sg);
+    }
+    for k in ["saml_sp_entity_id", "saml_acs_url", "saml_sso_url", "saml_idp_entity_id", "webauthn_rp_id", "webauthn_origin", "vault_addr"] {
+        if let Some(v) = pairs.get(k) {
+            db::set_setting(k, v.trim());
+        }
     }
     db::audit("enterprise_settings_save", "v3 switches updated", Some(u.i64("id")));
     crate::web::pagecache::clear();

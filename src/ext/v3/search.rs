@@ -74,7 +74,11 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     let query = checked.get("input").and_then(Value::as_str).unwrap_or(&query_raw).to_string();
 
     let provider = db::get_setting("search_provider");
-    let raw_key = security::decrypt(Some(&db::get_setting("search_api_key_enc")));
+    let raw_key_stored = security::decrypt(Some(&db::get_setting("search_api_key_enc")));
+    let raw_key = match super::secrets::resolve_optional(&raw_key_stored).await {
+        Ok(k) => k,
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": format!("Vault-Secret-Fehler: {e}")}}))).into_response(),
+    };
     let base_url = db::get_setting("search_base_url");
     if provider.is_empty() || raw_key.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Kein Search-Provider konfiguriert (Admin → Enterprise)"}}))).into_response();

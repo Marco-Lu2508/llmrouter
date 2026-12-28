@@ -836,3 +836,53 @@ pub async fn acs_handler(req: Request) -> Response {
     let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();
     crate::pages::set_session(resp, &user)
 }
+
+/// GET /auth/saml/metadata — SP-Metadata-XML für den IdP (z. B. Keycloak/Okta/Entra).
+pub async fn metadata_handler() -> Response {
+    let sp_entity = db::get_setting("saml_sp_entity_id");
+    let acs_url = db::get_setting("saml_acs_url");
+    if sp_entity.trim().is_empty() || acs_url.trim().is_empty() {
+        return (StatusCode::NOT_FOUND, "SAML SP ist nicht konfiguriert").into_response();
+    }
+    let esc_sp = html_escape::encode_double_quoted_attribute(sp_entity.trim());
+    let esc_acs = html_escape::encode_double_quoted_attribute(acs_url.trim());
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{esc_sp}">
+  <md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat>
+    <md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{esc_acs}" index="0" isDefault="true"/>
+  </md:SPSSODescriptor>
+</md:EntityDescriptor>
+"#
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/samlmetadata+xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+            (header::HeaderName::from_static("x-content-type-options"), "nosniff"),
+        ],
+        xml,
+    )
+        .into_response()
+}
+
+/// POST /auth/saml/slo — Single Logout: widerruft die aktive Session & löscht das Session-Cookie.
+pub async fn slo_handler(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let cname = crate::config::cookie_name(crate::ui::COOKIE);
+    if let Some(raw_cookie) = info.cookie(&cname).or_else(|| info.cookie(crate::ui::COOKIE))
+        && let Some(s) = crate::security::read_session(Some(&raw_cookie))
+    {
+        crate::ui::session::revoke(&s);
+    }
+    let resp = (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"ok": true, "logged_out": true})),
+    )
+        .into_response();
+    crate::pages::delete_session(resp)
+}

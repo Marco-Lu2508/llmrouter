@@ -373,8 +373,13 @@ pub fn router() -> Router<AppState> {
         .route("/internal/cluster/sync", post(cluster::sync_handler))
         .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
         .route("/auth/passkey/verify", post(passkeys::verify_handler))
+        .route("/api/v1/passkeys", get(passkeys::list_handler))
+        .route("/api/v1/passkeys/register", post(passkeys::register_handler))
+        .route("/api/v1/passkeys/{id}", delete(passkeys::delete_handler))
         .route("/auth/saml/login", get(saml::login_handler))
         .route("/auth/saml/acs", post(saml::acs_handler))
+        .route("/auth/saml/metadata", get(saml::metadata_handler))
+        .route("/auth/saml/slo", post(saml::slo_handler))
 }
 
 /// Request-übergreifender v3-Abrechnungskontext (wandert per `endpoints::scope`/`bind` auch in

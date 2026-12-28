@@ -234,3 +234,86 @@ pub async fn verify_handler(req: Request) -> Response {
         }
     }
 }
+
+/// GET /api/v1/passkeys — eigene registrierte Passkeys auflisten (Session erforderlich).
+pub async fn list_handler(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let (u, _) = match crate::ui::need_user(&info, true, None) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let rows = db::q(
+        "SELECT id, label, credential_id, sign_count, created_at FROM user_passkeys WHERE user_id=? ORDER BY id DESC",
+        &[&u.i64("id")],
+    );
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.i64("id"),
+                "label": r.str("label"),
+                "credential_id": r.str("credential_id"),
+                "sign_count": r.i64("sign_count"),
+                "created_at": r.f64("created_at"),
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"passkeys": items}))).into_response()
+}
+
+/// POST /api/v1/passkeys/register — neuen Passkey für den eingeloggten Nutzer registrieren (CSRF + Validierung).
+pub async fn register_handler(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let csrf_hdr = info.header("x-csrf-token").map(str::to_string);
+    let bytes = match axum::body::to_bytes(body, 16 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let v: Value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(x) if x.is_object() => x,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response(),
+    };
+    let csrf = csrf_hdr.as_deref().or_else(|| v.get("csrf").and_then(Value::as_str));
+    let (u, _) = match crate::ui::need_user(&info, true, csrf) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let cred_id = v.get("credential_id").and_then(Value::as_str).unwrap_or("").trim();
+    let pub_b64 = v.get("public_key_b64").and_then(Value::as_str).unwrap_or("").trim();
+    let label: String = v.get("label").and_then(Value::as_str).unwrap_or("Passkey").trim().chars().take(64).collect();
+    if cred_id.is_empty() || cred_id.len() > 512 || URL_SAFE_NO_PAD.decode(cred_id.trim_end_matches('=')).is_err() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "ungültige credential_id"}))).into_response();
+    }
+    let pk_bytes = match URL_SAFE_NO_PAD.decode(pub_b64.trim_end_matches('=')) {
+        Ok(b) if b.len() == 65 && b[0] == 0x04 => b,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": "public_key_b64 muss unkomprimierter EC-P256-Key (65 Bytes, Base64URL) sein"}))).into_response(),
+    };
+    let pk_hex = hex::encode(pk_bytes);
+    let id = db::ex(
+        "INSERT INTO user_passkeys(user_id, credential_id, public_key_hex, sign_count, label, created_at) VALUES(?,?,?,0,?,?)",
+        &[&u.i64("id"), &cred_id, &pk_hex, &label, &db::now()],
+    );
+    if id == 0 {
+        return (StatusCode::CONFLICT, Json(json!({"error": "credential_id bereits registriert"}))).into_response();
+    }
+    db::audit("passkey_register", json!({"id": id, "label": label}), Some(u.i64("id")));
+    (StatusCode::CREATED, Json(json!({"ok": true, "id": id, "label": label}))).into_response()
+}
+
+/// DELETE /api/v1/passkeys/{id} — eigenen Passkey löschen (CSRF + Owner-Check).
+pub async fn delete_handler(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let (u, _) = match crate::ui::need_user(&info, true, info.header("x-csrf-token")) {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM user_passkeys WHERE id=? AND user_id=?", &[&id, &u.i64("id")]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "Passkey nicht gefunden"}))).into_response();
+    }
+    db::audit("passkey_delete", json!({"id": id}), Some(u.i64("id")));
+    (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+}
