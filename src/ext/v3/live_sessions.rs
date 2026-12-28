@@ -31,7 +31,8 @@ pub async fn create_session(req: Request) -> Response {
     if model.is_empty() || model.len() > 120 || !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':')) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiger model-Name"}}))).into_response();
     }
-    if user.str("role") != "admin" {
+    let is_admin = !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin";
+    if !is_admin {
         let ok_user = crate::core::models::permitted_filter(Some(&user))(model);
         let ok_key = super::ephemeral::key_models_of(&key).is_none_or(|km| km.iter().any(|p| crate::autorouter::glob_match(p, model)));
         if !ok_user || !ok_key {
@@ -46,7 +47,7 @@ pub async fn create_session(req: Request) -> Response {
         let active_cnt: i64 = tx
             .query_row("SELECT COUNT(*) FROM live_sessions WHERE user_id=? AND state='active'", [user.i64("id")], |r| r.get(0))
             .unwrap_or(0);
-        if active_cnt >= 20 && user.str("role") != "admin" {
+        if active_cnt >= 20 && !is_admin {
             return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 20 aktive Live-Sessions pro Nutzer"));
         }
         tx.execute(

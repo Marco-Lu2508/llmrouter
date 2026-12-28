@@ -158,7 +158,8 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     if duties.is_restricted() && !geo_ok {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "A2A-Agent verletzt Datenresidenz-Pflicht"}}))).into_response();
     }
-    let mut probe = json!({"input": parsed_in, "_lr_host": host});
+    // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays (z. B. JSON-RPC-Batches) vollständig scannt!
+    let mut probe = json!({"input": {"_wrap": parsed_in}, "_lr_host": host});
     if let Some(w) = &wish {
         probe["_lr_geo_wish"] = json!(w);
     }
@@ -167,7 +168,7 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
         return (StatusCode::from_u16(ge.status as u16).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"error": {"message": ge.message}}))).into_response();
     }
     // JSON-Struktur erhalten (maskierte Felder wieder sauber als JSON serialisieren)!
-    let fwd_body = checked.get("input").and_then(|v| serde_json::to_vec(v).ok()).unwrap_or_else(|| raw_in.to_vec());
+    let fwd_body = checked.pointer("/input/_wrap").and_then(|v| serde_json::to_vec(v).ok()).unwrap_or_else(|| raw_in.to_vec());
     let Ok(u) = url::Url::parse(agent.str("endpoint_url")) else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-URL ungültig"}}))).into_response();
     };

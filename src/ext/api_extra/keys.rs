@@ -80,6 +80,9 @@ pub fn mgmt_auth(rq: &Rq) -> Result<(Row, Row), Response> {
     if key.opt_f64("expires_at").is_some_and(|e| db::now() >= e) {
         return Err(err_typed(401, "API-Key abgelaufen", Some("key_expired")));
     }
+    if key.bool("admin_disabled") || key.bool("org_disabled") || key.bool("team_disabled") {
+        return Err(err_typed(403, "API-Key ist gesperrt", Some("key_disabled")));
+    }
     if !key.bool("is_mgmt") {
         return Err(err_typed(
             403,

@@ -591,4 +591,53 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let mut sd_other = llmrouter::ext::v3::pii_vault::StreamDetokenizer::new(user_id + 99, "conv-stream", db::now());
     assert!(!sd_other.is_active());
     assert_eq!(sd_other.push("<EMAIL_1>"), "<EMAIL_1>");
+
+    // v2.9.15: SAML Comment-Truncation (CVE-2017-11427) + fehlende Pflicht-Attribute/Transforms + Mehrfach-NameID
+    let comment_xml = r###"<Response><Assertion ID="c1"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>admin@example.org<!--x-->.evil.com</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    assert!(llmrouter::ext::v3::saml::verify_assertion(comment_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+    // Fehlender enveloped-signature Transform → abgelehnt!
+    let no_env_xml = r###"<Response><Assertion ID="c2"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c2"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(no_env_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig enveloped-signature Transform ist Pflicht");
+    // strict_text lehnt Kommentar in SignatureValue / DigestValue ab (noch vor Krypto!)
+    let sig_cmt_xml = r###"<Response><Assertion ID="c3"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AA<!--x-->AA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(sig_cmt_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig SignatureValue ungültig");
+    // 2) Erschöpfter Key (spent >= limit_cost) darf NICHT rotiert werden (niemals limit_cost = 0.0 -> "unbegrenzt"!)
+    let ex_kid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,10.0,'never')",
+        &[&user_id, &"exhausted", &"sk-lr-exh", &llmrouter::security::hash_key("sk-lr-exhausted-test"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, status) VALUES('g-exh', ?, '2026-12', ?, ?, 10.05, 200)", &[&db::now(), &user_id, &ex_kid]);
+    assert!(llmrouter::ext::v3::key_rotation::rotate_key(ex_kid, user_id, 3600.0).is_err());
+    // 3) Limitierte Key-Rotation schaltet alten Key sofort ab (keine parallele Grace-Period!)
+    let lim_kid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_tokens, limit_reset) VALUES(?,?,?,?,1,?,?,10.0,1000,'never')",
+        &[&user_id, &"limrot", &"sk-lr-lmr", &llmrouter::security::hash_key("sk-lr-limrot-test"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, prompt_tokens, completion_tokens, status) VALUES('g-lmr', ?, '2026-12', ?, ?, 3.0, 200, 100, 200)", &[&db::now(), &user_id, &lim_kid]);
+    let rot2 = llmrouter::ext::v3::key_rotation::rotate_key(lim_kid, user_id, 86400.0).unwrap();
+    assert_eq!(db::q1("SELECT active FROM api_keys WHERE id=?", &[&lim_kid]).unwrap().i64("active"), 0);
+    let r2_row = db::q1("SELECT limit_cost, limit_tokens FROM api_keys WHERE id=?", &[&rot2.new_key_id]).unwrap();
+    assert!((r2_row.f64("limit_cost") - 7.0).abs() < 0.001);
+    assert_eq!(r2_row.i64("limit_tokens"), 700);
+    // 4) check_project_access gibt exakt die autorisierte project_id zurück (Cross-Tenant-Schutz!)
+    let u2 = db::ex("INSERT INTO users(email, name, password_hash, role, active, created_at) VALUES('u2-ct@example.org','U2','x','user',1,?)", &[&db::now()]);
+    let p_a = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'shared-name', 1.0, ?)", &[&user_id, &db::now()]);
+    let p_b = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'shared-name', 100.0, ?)", &[&u2, &db::now()]);
+    assert_eq!(llmrouter::ext::v3::finops::check_project_access(user_id, false, "shared-name", "openai/gpt-5").unwrap(), Some(p_a));
+    assert_eq!(llmrouter::ext::v3::finops::check_project_access(u2, false, "shared-name", "openai/gpt-5").unwrap(), Some(p_b));
+    // 5) JSON-Array-Wrap in walk::texts scannt auch Objekte ohne role/text/type!
+    let batch_arr = json!([{"jsonrpc": "2.0", "method": "run", "params": {"iban": "DE89370400440532013000"}}]);
+    let unwrapped_texts = llmrouter::ext::gw_guard::walk::texts(&json!({"input": batch_arr}));
+    let wrapped_texts = llmrouter::ext::gw_guard::walk::texts(&json!({"input": {"_wrap": batch_arr}}));
+    assert!(unwrapped_texts.is_empty());
+    assert!(wrapped_texts.iter().any(|s| s.contains("DE89370400440532013000")));
+    // 6) SAML InclusiveNamespaces auf Kind-Elementen + raw_attr_prefix
+    let inc_child_xml = r###"<root xmlns:a="urn:same" xmlns:b="urn:same" xmlns:inc="urn:inc"><outer><inner b:k="v"/></outer></root>"###;
+    let inc_doc = roxmltree::Document::parse(inc_child_xml).unwrap();
+    let outer = inc_doc.descendants().find(|n| n.tag_name().name() == "outer").unwrap();
+    let mut iset = std::collections::BTreeSet::new();
+    iset.insert("inc".to_string());
+    let got_nested = String::from_utf8(llmrouter::ext::v3::saml::canonicalize_node(inc_child_xml, outer, true, false, &iset, None)).unwrap();
+    assert!(got_nested.contains(r###"b:k="v""###), "got {got_nested}");
+    assert!(got_nested.contains(r###"xmlns:inc="urn:inc""###), "got {got_nested}");
 }

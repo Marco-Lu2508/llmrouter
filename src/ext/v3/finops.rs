@@ -258,11 +258,12 @@ pub async fn create_project(req: Request) -> Response {
     (StatusCode::CREATED, Json(json!({"id": id, "name": name, "team_id": team_id, "budget_monthly": budget}))).into_response()
 }
 
-/// Prüft optionales `x-lr-project`-Header gegen `projects.allowed_models` und `budget_monthly`.
-pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, model_slug: &str) -> Result<(), (u16, String)> {
+/// Prüft optionales `x-lr-project`-Header gegen `projects.allowed_models` und `budget_monthly`
+/// und gibt die exakt autorisierte `project_id` zurück (verhindert Cross-Tenant-Namenskollisionen).
+pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, model_slug: &str) -> Result<Option<i64>, (u16, String)> {
     let pr = project_ref.trim();
     if pr.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let row = if let Ok(id) = pr.parse::<i64>() {
         db::q1("SELECT * FROM projects WHERE id=?", &[&id])
@@ -274,6 +275,7 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
     let Some(p) = row else {
         return Err((404, format!("Projekt '{pr}' nicht gefunden")));
     };
+    let pid = p.i64("id");
     if !is_admin && p.i64("owner_user_id") != user_id {
         let tid = p.opt_i64("team_id").unwrap_or(-1);
         if tid <= 0 || db::q1("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?", &[&tid, &user_id]).is_none() {
@@ -290,7 +292,6 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
     }
     if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b > 0.0) {
         let month = chrono::Utc::now().format("%Y-%m").to_string();
-        let pid = p.i64("id");
         let spent = db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&pid, &month])
             .map(|r| r.f64("spent"))
             .unwrap_or(0.0);
@@ -298,7 +299,7 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
             return Err((402, format!("Projekt-Monatsbudget für '{pr}' erreicht ({spent:.4}/{budget:.2} USD)")));
         }
     }
-    Ok(())
+    Ok(Some(pid))
 }
 
 /// Verbucht Kosten atomar auf einem Projekt (`project_spend`, deckt alle Team-Mitglieder!).

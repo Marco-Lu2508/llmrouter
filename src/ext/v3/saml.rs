@@ -76,6 +76,59 @@ fn direct_children<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Vec<Node<'a, 'b>> 
     node.children().filter(|n| n.is_element() && n.tag_name().name() == name).collect()
 }
 
+/// Liest einen strikt eindeutigen Textwert: erlaubt **genau 1 Text-Kindknoten** und lehnt
+/// Kommentare, Element-Kinder und Processing Instructions ab (Schutz vor CVE-2017-11427!).
+fn strict_text(node: Node<'_, '_>, label: &'static str) -> Result<String, &'static str> {
+    let mut text: Option<&str> = None;
+    for child in node.children() {
+        if child.is_text() {
+            if text.is_some() {
+                return Err(label);
+            }
+            text = child.text();
+        } else {
+            // XML-Kommentare, Elemente oder PIs innerhalb von NameID/Audience/Digest/Sig sind verboten!
+            return Err(label);
+        }
+    }
+    let val = text.map(str::trim).unwrap_or("");
+    if val.is_empty() {
+        return Err(label);
+    }
+    Ok(val.to_string())
+}
+
+/// Parst das explizite Präfix eines Attributs direkt aus dem Roh-XML-Start-Tag (vermeidet
+/// Verwechslungen, wenn zwei Präfixe dieselbe Namespace-URI binden).
+fn raw_attr_prefix<'a>(xml: &'a str, node: Node<'a, '_>, local_name: &str, ns_uri: &str) -> Option<&'a str> {
+    let slice = &xml[node.range()];
+    let tag_end = slice.find('>')?;
+    let start_tag = &slice[..tag_end];
+    let mut rest = start_tag;
+    while let Some(eq) = rest.find('=') {
+        let before = rest[..eq].trim_end();
+        let name_start = before.rfind(|c: char| c.is_whitespace() || c == '<').map(|i| i + 1).unwrap_or(0);
+        let qn = &before[name_start..];
+        if let Some((p, loc)) = qn.split_once(':')
+            && loc == local_name
+            && node.lookup_namespace_uri(Some(p)) == Some(ns_uri)
+        {
+            return Some(p);
+        }
+        rest = &rest[eq + 1..];
+        let trimmed = rest.trim_start();
+        if let Some(q) = trimmed.chars().next() && (q == '"' || q == '\'') {
+            let after_q = &trimmed[1..];
+            if let Some(close) = after_q.find(q) {
+                rest = &after_q[close + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    None
+}
+
 fn xml_escape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -195,7 +248,7 @@ pub fn canonicalize_node(xml: &str, root: Node<'_, '_>, exclusive: bool, with_co
     let mut out = String::new();
     let mode = C14nMode { exclusive, with_comments, inclusive_prefixes: inclusive_prefixes.clone() };
     let initial_ns = BTreeMap::new();
-    render_element(xml, root, &mode, &initial_ns, skip_id, true, &mut out);
+    render_element(xml, root, &mode, &initial_ns, skip_id, &mut out);
     out.into_bytes()
 }
 
@@ -205,7 +258,6 @@ fn render_element(
     mode: &C14nMode,
     rendered_ns: &BTreeMap<String, String>,
     skip_id: Option<NodeId>,
-    is_subset_root: bool,
     out: &mut String,
 ) {
     if Some(node.id()) == skip_id {
@@ -231,17 +283,17 @@ fn render_element(
         for attr in node.attributes() {
             if let Some(ns_uri) = attr.namespace()
                 && ns_uri != XML_NS_URI
-                && let Some(p) = node.lookup_prefix(ns_uri)
+                && let Some(p) = raw_attr_prefix(xml, node, attr.name(), ns_uri)
+                    .or_else(|| node.lookup_prefix(ns_uri))
                 && !p.is_empty()
             {
                 needed.insert(p.to_string());
             }
         }
-        if is_subset_root {
-            for p in &mode.inclusive_prefixes {
-                if in_scope.contains_key(p) || (p.is_empty() && rendered_ns.contains_key("")) {
-                    needed.insert(p.clone());
-                }
+        // W3C Exc-C14N: InclusiveNamespaces PrefixList gilt auf JEDEM Element im Node-Set (nicht nur Root)!
+        for p in &mode.inclusive_prefixes {
+            if in_scope.contains_key(p) || (p.is_empty() && rendered_ns.contains_key("")) {
+                needed.insert(p.clone());
             }
         }
         for p in needed {
@@ -306,7 +358,7 @@ fn render_element(
         let aqname = if ns_uri == XML_NS_URI {
             format!("xml:{}", attr.name())
         } else if !ns_uri.is_empty() {
-            match node.lookup_prefix(ns_uri) {
+            match raw_attr_prefix(xml, node, attr.name(), ns_uri).or_else(|| node.lookup_prefix(ns_uri)) {
                 Some(p) if !p.is_empty() => format!("{p}:{}", attr.name()),
                 _ => attr.name().to_string(),
             }
@@ -330,7 +382,7 @@ fn render_element(
             continue;
         }
         if child.is_element() {
-            render_element(xml, child, mode, &next_rendered, skip_id, false, out);
+            render_element(xml, child, mode, &next_rendered, skip_id, out);
         } else if child.is_text() {
             if let Some(t) = child.text() {
                 out.push_str(&xml_escape_text(t));
@@ -466,7 +518,10 @@ pub fn verify_assertion(
 
     let signed_info = direct_child(sig_node, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
     let sig_val_node = direct_child(sig_node, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
-    let sig_clean: String = sig_val_node.text().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+    let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
 
     // CanonicalizationMethod für <SignedInfo> (Default: Exclusive C14N ohne Kommentare)
@@ -492,16 +547,21 @@ pub fn verify_assertion(
         return Err("XMLDSig Reference URI stimmt nicht mit Assertion ID überein");
     }
 
-    // Transforms prüfen: nur enveloped-signature + erlaubtes C14N zulassen!
+    // Transforms prüfen: enveloped-signature ist PFLICHT, dazu nur erlaubtes C14N!
     let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
+    let mut saw_enveloped = false;
     if let Some(transforms) = direct_child(ref_node, "Transforms") {
         for tr in direct_children(transforms, "Transform") {
             let alg = tr.attribute("Algorithm").unwrap_or("");
             if alg == TRANSFORM_ENVELOPED {
+                saw_enveloped = true;
                 continue;
             }
             ref_c14n = c14n_mode_from_alg(alg, tr)?;
         }
+    }
+    if !saw_enveloped {
+        return Err("XMLDSig enveloped-signature Transform ist Pflicht");
     }
 
     let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
@@ -509,8 +569,11 @@ pub fn verify_assertion(
     if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
         return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
     }
-    let digest_txt = direct_child(ref_node, "DigestValue").and_then(|n| n.text()).ok_or("XMLDSig DigestValue fehlt")?;
-    let digest_clean: String = digest_txt.chars().filter(|c| !c.is_whitespace()).collect();
+    let digest_node = direct_child(ref_node, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
 
     // 1) RSA-SHA256-Signatur über das kanonisierte <SignedInfo>-Element (W3C Exc-C14N / C14N 1.0) prüfen.
@@ -526,35 +589,47 @@ pub fn verify_assertion(
         return Err("XMLDSig DigestValue stimmt nicht überein");
     }
 
-    // XSW-Abwehr 4: Subject/NameID/Recipient/InResponseTo/Conditions/Audience NUR über direkte Kind-Pfade!
-    let subject = direct_child(assertion, "Subject").ok_or("SAML Subject fehlt")?;
-    let resp_irt = doc.root_element().attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let mut scd_irt: Option<String> = None;
-    if let Some(sc) = direct_child(subject, "SubjectConfirmation")
-        && let Some(scd) = direct_child(sc, "SubjectConfirmationData")
-    {
-        if !expected_acs_url.is_empty()
-            && let Some(rec) = scd.attribute("Recipient")
-            && rec != expected_acs_url
-        {
+    // XSW-Abwehr 4: Eindeutige direkte Kind-Elemente (genau 1 Subject, 1 Conditions, 1 NameID, 1 SCD)!
+    let subjects = direct_children(assertion, "Subject");
+    if subjects.len() != 1 {
+        return Err("SAML Assertion muss genau ein Subject enthalten");
+    }
+    let subject = subjects[0];
+    let scs = direct_children(subject, "SubjectConfirmation");
+    if scs.len() != 1 {
+        return Err("SAML Subject muss genau ein SubjectConfirmation enthalten");
+    }
+    let scds = direct_children(scs[0], "SubjectConfirmationData");
+    if scds.len() != 1 {
+        return Err("SAML SubjectConfirmation muss genau ein SubjectConfirmationData enthalten");
+    }
+    let scd = scds[0];
+
+    // SubjectConfirmationData/@NotOnOrAfter ist Pflicht (Fail-Closed).
+    let scd_noa = scd.attribute("NotOnOrAfter").ok_or("SAML SubjectConfirmationData/@NotOnOrAfter fehlt")?;
+    let scd_noa_dt = DateTime::parse_from_rfc3339(scd_noa).map_err(|_| "SAML SubjectConfirmationData/@NotOnOrAfter ungültig")?;
+    if now_ts - 60.0 >= scd_noa_dt.timestamp() as f64 {
+        return Err("SAML SubjectConfirmationData abgelaufen");
+    }
+    if !expected_acs_url.is_empty() {
+        let rec = scd.attribute("Recipient").ok_or("SAML Recipient fehlt")?;
+        if rec != expected_acs_url {
             return Err("SAML Recipient stimmt nicht überein");
         }
-        scd_irt = scd.attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(dest) = doc.root_element().attribute("Destination")
+            && dest != expected_acs_url
+        {
+            return Err("SAML Destination stimmt nicht überein");
+        }
     }
-    if !expected_acs_url.is_empty()
-        && let Some(dest) = doc.root_element().attribute("Destination")
-        && dest != expected_acs_url
-    {
-        return Err("SAML Destination stimmt nicht überein");
-    }
-    let in_response_to = match (resp_irt, scd_irt) {
-        (Some(a), Some(b)) if a != b => return Err("SAML InResponseTo widersprüchlich"),
-        (Some(a), _) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    };
+    // InResponseTo AUSSCHLIESSLICH aus der signierten SubjectConfirmationData übernehmen!
+    let in_response_to = scd.attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
 
-    let conds = direct_child(assertion, "Conditions").ok_or("SAML Conditions fehlt")?;
+    let conds_list = direct_children(assertion, "Conditions");
+    if conds_list.len() != 1 {
+        return Err("SAML Assertion muss genau ein Conditions-Element enthalten");
+    }
+    let conds = conds_list[0];
     if let Some(nb) = conds.attribute("NotBefore") {
         let dt = DateTime::parse_from_rfc3339(nb).map_err(|_| "SAML NotBefore ungültig")?;
         if now_ts + 60.0 < dt.timestamp() as f64 {
@@ -568,22 +643,24 @@ pub fn verify_assertion(
         return Err("SAML-Assertion abgelaufen (NotOnOrAfter)");
     }
 
-    let aud_restr = direct_child(conds, "AudienceRestriction").ok_or("SAML AudienceRestriction fehlt")?;
-    let audience = direct_child(aud_restr, "Audience")
-        .and_then(|n| n.text())
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
+    let aud_restrs = direct_children(conds, "AudienceRestriction");
+    if aud_restrs.len() != 1 {
+        return Err("SAML Conditions muss genau eine AudienceRestriction enthalten");
+    }
+    let audiences = direct_children(aud_restrs[0], "Audience");
+    if audiences.len() != 1 {
+        return Err("SAML AudienceRestriction muss genau eine Audience enthalten");
+    }
+    let audience = strict_text(audiences[0], "SAML Audience ungültig (Kommentare/Elemente verboten)")?;
     if expected_audience.is_empty() || audience != expected_audience {
         return Err("SAML Audience stimmt nicht überein");
     }
 
-    let name_id = direct_child(subject, "NameID")
-        .and_then(|n| n.text())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("SAML NameID fehlt")?
-        .to_string();
+    let name_ids = direct_children(subject, "NameID");
+    if name_ids.len() != 1 {
+        return Err("SAML Subject muss genau eine NameID enthalten");
+    }
+    let name_id = strict_text(name_ids[0], "SAML NameID ungültig (Kommentare/Elemente verboten)")?;
 
     Ok(VerifiedAssertion {
         assertion_id,
@@ -594,8 +671,13 @@ pub fn verify_assertion(
     })
 }
 
-/// GET /auth/saml/login — startet SP-initiiertes SAML-2.0-SSO (DEFLATE + Base64 `AuthnRequest` + `InResponseTo`-Tracking).
-pub async fn login_handler() -> Response {
+/// GET /auth/saml/login — startet SP-initiiertes SAML-2.0-SSO (rate-limitiert, DEFLATE + Base64 `AuthnRequest`).
+pub async fn login_handler(req: Request) -> Response {
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&crate::ui::ReqInfo::from_parts(&req.into_parts().0)));
+    let bucket = format!("saml_login:{ip}");
+    if crate::ui::throttled(&bucket, 20, 300.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
     let sso_url = db::get_setting("saml_idp_sso_url");
     let sp_entity_id = db::get_setting("saml_sp_entity_id");
     let acs_url = db::get_setting("saml_acs_url");
@@ -606,6 +688,7 @@ pub async fn login_handler() -> Response {
         )
             .into_response();
     }
+    crate::ui::hit(&bucket);
     match build_authn_request_redirect(sso_url.trim(), sp_entity_id.trim(), acs_url.trim(), db::now()) {
         Ok((_id, redirect_url)) => {
             let mut resp = Redirect::temporary(&redirect_url).into_response();

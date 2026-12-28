@@ -448,9 +448,14 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
     let (k, user) = match crate::ext::api_extra::keys::mgmt_auth(&rq) {
         Ok(a) => a,
         Err(resp) => {
-            // Erlaube auch explizite Admin-API-Keys (solange nicht Ephemeral!).
+            // Erlaube auch explizite, ungesperrte Admin-API-Keys (solange nicht Ephemeral!).
             match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
-                Ok((ak, au)) if !ephemeral::is_ephemeral_key_row(&ak) && crate::db::RowExt::str(&au, "role") == "admin" => (ak, au),
+                Ok((ak, au))
+                    if !ephemeral::is_ephemeral_key_row(&ak)
+                        && !crate::db::RowExt::bool(&ak, "admin_disabled")
+                        && !crate::db::RowExt::bool(&ak, "org_disabled")
+                        && !crate::db::RowExt::bool(&ak, "team_disabled")
+                        && crate::db::RowExt::str(&au, "role") == "admin" => (ak, au),
                 _ => return resp,
             }
         }

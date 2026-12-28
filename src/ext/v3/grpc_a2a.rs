@@ -100,8 +100,9 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             if duties.unknown || duties.conflict || (duties.is_restricted() && !geo_ok) {
                 return grpc_response("7", b"{\"error\":\"data_residency_violation\"}");
             }
+            // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays vollständig scannt!
             let body_raw = v.get("payload").cloned().unwrap_or_else(|| json!({}));
-            let mut probe = json!({"input": body_raw, "_lr_host": host});
+            let mut probe = json!({"input": {"_wrap": body_raw}, "_lr_host": host});
             if let Some(w) = &wish {
                 probe["_lr_geo_wish"] = json!(w);
             }
@@ -109,7 +110,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             if let Some(ge) = ge {
                 return grpc_response("3", serde_json::json!({"error": ge.message}).to_string().as_bytes());
             }
-            let body_out = checked.get("input").cloned().unwrap_or_else(|| json!({}));
+            let body_out = checked.pointer("/input/_wrap").cloned().unwrap_or_else(|| json!({}));
             let Ok(u) = url::Url::parse(crate::db::RowExt::str(&agent, "endpoint_url")) else {
                 return grpc_response("13", b"{\"error\":\"invalid_agent_url\"}");
             };

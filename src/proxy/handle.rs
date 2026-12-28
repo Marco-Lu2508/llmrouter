@@ -408,22 +408,18 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // v3: Projekt-Allowlist (`x-lr-project`), Tag-/Pro-Modell-Budgets (inkl. active_boost),
         //     CEL-Routing-Blockregeln, Channel-Health & SLA-Filterung (`X-LR-Max-Cost`, `X-LR-Max-TTFT-Ms`).
         let proj_ref = rq.header("x-lr-project");
-        let proj_id = if !proj_ref.is_empty() {
-            if let Err((st_c, msg)) = crate::ext::v3::finops::check_project_access(
-                user.i64("id"),
-                !crate::ext::v3::ephemeral::is_ephemeral_key_row(key) && user.str("role") == "admin",
-                proj_ref,
-                pr.model.str("slug"),
-            ) {
+        let proj_id = match crate::ext::v3::finops::check_project_access(
+            user.i64("id"),
+            !crate::ext::v3::ephemeral::is_ephemeral_key_row(key) && user.str("role") == "admin",
+            proj_ref,
+            pr.model.str("slug"),
+        ) {
+            Ok(Some(pid)) => pid,
+            Ok(None) => 0,
+            Err((st_c, msg)) => {
                 core::release(ticket);
                 return err(in_fmt, st_c, &msg, Some("policy_block"));
             }
-            proj_ref.parse::<i64>().ok().or_else(|| {
-                crate::db::q1("SELECT id FROM projects WHERE name=? ORDER BY id DESC LIMIT 1", &[&proj_ref])
-                    .map(|r| crate::db::RowExt::i64(&r, "id"))
-            }).unwrap_or(0)
-        } else {
-            0
         };
         let req_tags = crate::ext::v3::finops::extract_tags(&rq.headers, &pr.body);
         let boost = crate::ext::v3::finops::active_boost(&format!("user:{}", user.i64("id")), now())
@@ -602,7 +598,82 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 let kh_s = key.str("key_hash").to_string();
                 let tags_s = req_tags.clone();
                 let pid_s = proj_id;
+                let is_anthropic_stream = in_fmt == "anthropic";
+
+                // Drop-Guard: bucht Ephemeral-max_cost, tag_budgets & project_spend auch bei Client-Disconnect
+                // oder Guardrail-Abbruch (nicht erst nach Ende der while-Schleife!).
+                struct V3StreamBillGuard {
+                    gen_id: Option<String>,
+                    key_hash: String,
+                    tags: Vec<String>,
+                    project_id: i64,
+                }
+                impl Drop for V3StreamBillGuard {
+                    fn drop(&mut self) {
+                        let Some(g) = self.gen_id.take() else { return };
+                        let kh = std::mem::take(&mut self.key_hash);
+                        let tags = std::mem::take(&mut self.tags);
+                        let pid = self.project_id;
+                        let job = move || {
+                            // Kurz warten, falls stream.rs::Guard::drop parallel noch via spawn_blocking schreibt.
+                            let mut row_opt = None;
+                            for _ in 0..10 {
+                                if let Some(r) = crate::db::q1("SELECT cost, route_id FROM usage WHERE gen_id=? ORDER BY id DESC LIMIT 1", &[&g]) {
+                                    row_opt = Some(r);
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(15));
+                            }
+                            if let Some(row) = row_opt {
+                                use crate::db::RowExt;
+                                let c = row.f64("cost");
+                                let rid = row.opt_i64("route_id").unwrap_or(0);
+                                let now_end = now();
+                                if rid > 0 {
+                                    crate::ext::v3::channel_health::record(rid, true, 3, 60.0, now_end);
+                                }
+                                if c > 0.0 {
+                                    crate::ext::v3::ephemeral::record_cost(&kh, c);
+                                    if !tags.is_empty() {
+                                        crate::ext::v3::finops::record_tag_spend(&tags, c, now_end);
+                                    }
+                                    if pid > 0 {
+                                        crate::ext::v3::finops::record_project_spend(pid, c);
+                                    }
+                                }
+                            }
+                        };
+                        match tokio::runtime::Handle::try_current() {
+                            Ok(h) => {
+                                h.spawn_blocking(job);
+                            }
+                            Err(_) => job(),
+                        }
+                    }
+                }
+                let format_flush = |dk: &str, rest: String| -> String {
+                    if let Some(idx_s) = dk.strip_prefix("tc:") {
+                        let idx = idx_s.parse::<i64>().unwrap_or(0);
+                        format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": idx, "function": {"arguments": rest}}]}}]}))
+                    } else if dk == "/choices/0/delta/reasoning_content" {
+                        format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"reasoning_content": rest}}]}))
+                    } else if dk == "/delta/text" {
+                        format!("event: content_block_delta\ndata: {}\n\n", json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}}))
+                    } else if dk == "/delta/thinking" {
+                        format!("event: content_block_delta\ndata: {}\n\n", json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": rest}}))
+                    } else if dk == "/delta/partial_json" {
+                        format!("event: content_block_delta\ndata: {}\n\n", json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": rest}}))
+                    } else {
+                        format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": rest}}]}))
+                    }
+                };
                 let wrapped = async_stream::stream! {
+                    let _v3_bill_guard = V3StreamBillGuard {
+                        gen_id: gid_s,
+                        key_hash: kh_s,
+                        tags: tags_s,
+                        project_id: pid_s,
+                    };
                     let mut ds = sbody.into_data_stream();
                     let mut sse_buf = String::new();
                     const MAX_SSE_BUF: usize = 256 * 1024;
@@ -613,7 +684,12 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                     sse_buf.push_str(&String::from_utf8_lossy(&bytes));
                                     if sse_buf.len() > MAX_SSE_BUF {
                                         crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse buffer limit exceeded".into());
-                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked: line too large\"}}\n\ndata: [DONE]\n\n"));
+                                        let err_frame = if is_anthropic_stream {
+                                            &b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"stream blocked: line too large\"}}\n\n"[..]
+                                        } else {
+                                            &b"data: {\"error\":{\"message\":\"stream blocked: line too large\"}}\n\ndata: [DONE]\n\n"[..]
+                                        };
+                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::copy_from_slice(err_frame));
                                         break;
                                     }
                                     let mut blocked = false;
@@ -680,16 +756,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                                 for (dk, dt) in detoks.iter_mut() {
                                                     let rest = dt.flush();
                                                     if !rest.is_empty() {
-                                                        let tail_ev = if dk == "/choices/0/delta/reasoning_content" {
-                                                            json!({"choices": [{"index": 0, "delta": {"reasoning_content": rest}}]})
-                                                        } else if dk == "/delta/text" {
-                                                            json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}})
-                                                        } else {
-                                                            json!({"choices": [{"index": 0, "delta": {"content": rest}}]})
-                                                        };
-                                                        out_chunk.push_str("data: ");
-                                                        out_chunk.push_str(&tail_ev.to_string());
-                                                        out_chunk.push_str("\n\n");
+                                                        out_chunk.push_str(&format_flush(dk, rest));
                                                     }
                                                 }
                                             }
@@ -700,7 +767,12 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                         }
                                     }
                                     if blocked {
-                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"));
+                                        let err_frame = if is_anthropic_stream {
+                                            &b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"stream blocked by output guardrail\"}}\n\n"[..]
+                                        } else {
+                                            &b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"[..]
+                                        };
+                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::copy_from_slice(err_frame));
                                         break;
                                     }
                                     if detok_on {
@@ -722,35 +794,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                         for (dk, dt) in detoks.iter_mut() {
                             let rest = dt.flush();
                             if !rest.is_empty() {
-                                let tail_ev = if dk == "/choices/0/delta/reasoning_content" {
-                                    json!({"choices": [{"index": 0, "delta": {"reasoning_content": rest}}]})
-                                } else if dk == "/delta/text" {
-                                    json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}})
-                                } else {
-                                    json!({"choices": [{"index": 0, "delta": {"content": rest}}]})
-                                };
-                                yield Ok(axum::body::Bytes::from(format!("data: {tail_ev}\n\n")));
-                            }
-                        }
-                    }
-                    // Streaming-Kosten nach Stream-Ende aus `usage` verbuchen (Ephemeral max_cost, Tag- & Projekt-Budgets!).
-                    if let Some(g) = gid_s.as_deref()
-                        && let Some(row) = crate::db::q1("SELECT cost, route_id FROM usage WHERE gen_id=? ORDER BY id DESC LIMIT 1", &[&g])
-                    {
-                        use crate::db::RowExt;
-                        let c = row.f64("cost");
-                        let rid = row.opt_i64("route_id").unwrap_or(0);
-                        let now_end = now();
-                        if rid > 0 {
-                            crate::ext::v3::channel_health::record(rid, true, 3, 60.0, now_end);
-                        }
-                        if c > 0.0 {
-                            crate::ext::v3::ephemeral::record_cost(&kh_s, c);
-                            if !tags_s.is_empty() {
-                                crate::ext::v3::finops::record_tag_spend(&tags_s, c, now_end);
-                            }
-                            if pid_s > 0 {
-                                crate::ext::v3::finops::record_project_spend(pid_s, c);
+                                yield Ok(axum::body::Bytes::from(format_flush(dk, rest)));
                             }
                         }
                     }
