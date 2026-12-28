@@ -770,14 +770,24 @@ pub async fn acs_handler(req: Request) -> Response {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
     };
-    let saml_b64 = url::form_urlencoded::parse(&raw)
+    let form_pairs: Vec<(String, String)> = url::form_urlencoded::parse(&raw)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let saml_b64 = form_pairs
+        .iter()
         .find(|(k, _)| k == "SAMLResponse")
-        .map(|(_, v)| v.into_owned())
+        .map(|(_, v)| v.clone())
         .unwrap_or_else(|| String::from_utf8_lossy(&raw).into_owned());
-    let xml = match base64::engine::general_purpose::STANDARD.decode(saml_b64.trim().as_bytes()) {
+    let saml_clean: String = saml_b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let xml = match base64::engine::general_purpose::STANDARD.decode(saml_clean.as_bytes()) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(_) => saml_b64,
     };
+    let relay_next = form_pairs
+        .iter()
+        .find(|(k, _)| k == "RelayState")
+        .map(|(_, v)| crate::ui::safe_next(Some(v.as_str())))
+        .unwrap_or_else(|| "/".to_string());
     let now = db::now();
     let assertion = match verify_assertion(&xml, &der, aud.trim(), acs_url.trim(), now) {
         Ok(a) => a,
@@ -825,11 +835,13 @@ pub async fn acs_handler(req: Request) -> Response {
     };
     // 2FA respektieren: wie bei OIDC/LDAP sauber über maybe_challenge() führen!
     let dummy_req = crate::ui::ReqInfo::from_parts(&parts);
-    if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&dummy_req, &user, "/") {
+    if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&dummy_req, &user, &relay_next) {
         return ch;
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
-    let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();
+    let mut resp = Redirect::to(&relay_next).into_response();
+    *resp.status_mut() = StatusCode::SEE_OTHER;
+    resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     crate::pages::set_session(resp, &user)
 }
 
@@ -1025,7 +1037,8 @@ pub async fn slo_handler(req: Request) -> Response {
         let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_b64.trim().as_bytes()) else {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAML Public-Key ungültig"}))).into_response();
         };
-        let xml = match base64::engine::general_purpose::STANDARD.decode(saml_in.trim().as_bytes()) {
+        let saml_clean: String = saml_in.chars().filter(|c| !c.is_whitespace()).collect();
+        let xml = match base64::engine::general_purpose::STANDARD.decode(saml_clean.as_bytes()) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(_) => saml_in,
         };

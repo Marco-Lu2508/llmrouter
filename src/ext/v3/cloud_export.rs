@@ -25,6 +25,27 @@ fn sha256_hex(data: &[u8]) -> String {
     hex::encode(h.finalize())
 }
 
+fn sigv4_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn canonical_query_string(u: &url::Url) -> String {
+    let mut pairs: Vec<(String, String)> = u
+        .query_pairs()
+        .map(|(k, v)| (sigv4_encode(&k), sigv4_encode(&v)))
+        .collect();
+    pairs.sort();
+    pairs.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
+}
+
 /// Berechnet die vollständigen AWS-SigV4-Header (`Authorization`, `x-amz-date`, `x-amz-content-sha256`)
 /// für einen `PUT`-Upload zu S3 / R2 / MinIO.
 pub fn s3_sigv4_headers(
@@ -42,7 +63,7 @@ pub fn s3_sigv4_headers(
         None => host.to_string(),
     };
     let canonical_uri = if u.path().is_empty() { "/" } else { u.path() };
-    let canonical_query = u.query().unwrap_or("");
+    let canonical_query = canonical_query_string(&u);
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = now.format("%Y%m%d").to_string();
     let payload_hash = sha256_hex(payload);

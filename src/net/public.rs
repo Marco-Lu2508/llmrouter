@@ -113,7 +113,8 @@ pub fn check_url(u: &url::Url) -> Result<(), String> {
         return Err(format!("Schema {} nicht erlaubt", u.scheme()));
     }
     if !freed {
-        if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+        let host_no_dot = host.trim_end_matches('.');
+        if host_no_dot.eq_ignore_ascii_case("localhost") || host_no_dot.ends_with(".localhost") {
             return Err("localhost nicht erlaubt".into());
         }
         // IPv6-Hosts kommen aus host_str() mit [klammern] – für den IP-Parse abstreifen.

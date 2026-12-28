@@ -35,13 +35,31 @@ pub const API_PREFIXES: [&str; 12] = [
 pub const FORM_MAX: u64 = 1_000_000;
 pub const MEDIA_MAX: u64 = 60_000_000;
 
+/// Exaktes Präfix-Matching für `API_PREFIXES`: verhindert, dass `/v1-docs` oder `/health-ui`
+/// versehentlich unter `/v1` oder `/health` fallen.
+fn is_api_path(path: &str) -> bool {
+    API_PREFIXES.iter().any(|p| {
+        if p.ends_with('/') || p.ends_with('.') {
+            path.starts_with(p)
+        } else {
+            path == *p || path.starts_with(&format!("{p}/"))
+        }
+    })
+}
+
 /// GET /health
 /// GET /ca.crt – eigene CA der Instanz (`LR_CA_CERT`), sonst 404.
 pub async fn ca_cert() -> axum::response::Response {
     use axum::response::IntoResponse;
     match crate::brand::ca_pem() {
         Some(pem) => {
-            let name = crate::brand::ca_name().unwrap_or_else(|| "ca.crt".into());
+            let raw_name = crate::brand::ca_name().unwrap_or_else(|| "ca.crt".into());
+            let clean: String = raw_name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .take(64)
+                .collect();
+            let name = if clean.is_empty() { "ca.crt".to_string() } else { clean };
             (
                 [
                     (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert".to_string()),
@@ -201,7 +219,7 @@ pub async fn login_wall(req: Request, next: Next) -> Response {
         return next.run(req).await;
     }
     let path = req.uri().path().to_string();
-    let open = API_PREFIXES.iter().any(|p| path.starts_with(p))
+    let open = is_api_path(&path)
         || ["/static/", "/auth/", "/scim/", "/lang/"].iter().any(|p| path.starts_with(p))
         || matches!(path.as_str(), "/login" | "/login/2fa" | "/signup" | "/logout" | "/ca.crt" | "/metrics" | "/.well-known/jwks.json" | "/favicon.ico" | "/robots.txt");
     if open || !matches!(*req.method(), Method::GET | Method::HEAD) {
@@ -258,7 +276,7 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
         }
     }
     let m = req.method().clone();
-    if matches!(m, Method::POST | Method::PUT | Method::PATCH | Method::DELETE) && !API_PREFIXES.iter().any(|p| path.starts_with(p)) {
+    if matches!(m, Method::POST | Method::PUT | Method::PATCH | Method::DELETE) && !is_api_path(path) {
         // Browser-Formulare/JSON der UI: Größe begrenzen + Origin muss die eigene sein (zweite CSRF-Schicht,
         // deckt auch Login/Signup ab, die noch keinen Session-Token haben)
         let hv = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();

@@ -6,16 +6,12 @@
 //! - `authenticatorData`: `rpIdHash == SHA-256(rp_id)`, `UP`-Flag (`0x01`), monotoner `sign_count`-Check
 //! - echte kryptografische Signaturprüfung via `ring` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`)
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
-
 use axum::Json;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use parking_lot::Mutex;
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
 use serde_json::{Value, json};
@@ -27,9 +23,7 @@ use crate::security;
 const CHALLENGE_TTL_S: f64 = 120.0;
 const MAX_CHALLENGES: usize = 20_000;
 
-static CHALLENGES: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes, SQLite-persistent + RAM).
+/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes, SQLite-persistent).
 pub fn issue_challenge(rp_id: &str, now: f64) -> String {
     let mut bytes = [0u8; 32];
     SystemRandom::new().fill(&mut bytes).expect("csprng");
@@ -44,20 +38,11 @@ pub fn issue_challenge(rp_id: &str, now: f64) -> String {
         );
     }
     db::ex("INSERT OR REPLACE INTO passkey_challenges(challenge, rp_id, expires_at) VALUES(?,?,?)", &[&ch, &rp_id, &exp]);
-    let mut map = CHALLENGES.lock();
-    map.retain(|_, (_, e)| *e > now);
-    if map.len() >= MAX_CHALLENGES
-        && let Some(oldest) = map.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
-    {
-        map.remove(&oldest);
-    }
-    map.insert(ch.clone(), (rp_id.to_string(), exp));
     ch
 }
 
 /// Konsumiert eine Challenge atomar in SQLite (Replay & Multi-Node-sicher).
 pub fn consume_challenge(challenge: &str, expected_rp_id: &str, now: f64) -> bool {
-    CHALLENGES.lock().remove(challenge);
     db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
     let Some(row) = db::q1("SELECT rp_id, expires_at FROM passkey_challenges WHERE challenge=?", &[&challenge]) else {
         return false;
@@ -251,25 +236,126 @@ fn reg_challenge_scope(user_id: i64, rp_id: &str) -> String {
     format!("reg:{user_id}:{rp_id}")
 }
 
-/// Verifiziert `clientDataJSON` und `authenticatorData` einer `webauthn.create`-Registrierung.
-#[allow(clippy::too_many_arguments)]
+/// Minimaler, strikter CBOR-Parser für COSE_Key (RFC 8152) in WebAuthn `authenticatorData`.
+/// Unterstützt ES256 (`kty=2, alg=-7, crv=1, x(32), y(32)`) und Ed25519 (`kty=1, alg=-8, crv=6, x(32)`).
+fn cbor_read_len(data: &[u8], pos: &mut usize, add: u8) -> Result<usize, &'static str> {
+    let val = match add {
+        0..=23 => add as u64,
+        24 => {
+            let b = *data.get(*pos).ok_or("COSE_Key abgeschnitten")?;
+            *pos += 1;
+            b as u64
+        }
+        25 => {
+            let s = data.get(*pos..*pos + 2).ok_or("COSE_Key abgeschnitten")?;
+            *pos += 2;
+            u16::from_be_bytes([s[0], s[1]]) as u64
+        }
+        26 => {
+            let s = data.get(*pos..*pos + 4).ok_or("COSE_Key abgeschnitten")?;
+            *pos += 4;
+            u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as u64
+        }
+        _ => return Err("COSE_Key Längenangabe nicht unterstützt"),
+    };
+    usize::try_from(val).map_err(|_| "COSE_Key Länge zu groß")
+}
+
+fn cbor_read_int(data: &[u8], pos: &mut usize) -> Result<i64, &'static str> {
+    let head = *data.get(*pos).ok_or("COSE_Key abgeschnitten")?;
+    *pos += 1;
+    let major = head >> 5;
+    let add = head & 0x1f;
+    let mag = cbor_read_len(data, pos, add)? as i64;
+    match major {
+        0 => Ok(mag),
+        1 => Ok(-1 - mag),
+        _ => Err("COSE_Key erwartet Integer"),
+    }
+}
+
+fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
+    let mut pos = 0usize;
+    let head = *data.get(pos).ok_or("COSE_Key fehlt")?;
+    pos += 1;
+    if (head >> 5) != 5 {
+        return Err("COSE_Key muss CBOR-Map sein");
+    }
+    let count = cbor_read_len(data, &mut pos, head & 0x1f)?;
+    if count == 0 || count > 16 {
+        return Err("COSE_Key Map-Größe ungültig");
+    }
+    let mut kty: Option<i64> = None;
+    let mut alg: Option<i64> = None;
+    let mut crv: Option<i64> = None;
+    let mut x: Option<Vec<u8>> = None;
+    let mut y: Option<Vec<u8>> = None;
+    for _ in 0..count {
+        let key = cbor_read_int(data, &mut pos)?;
+        let vh = *data.get(pos).ok_or("COSE_Key Wert fehlt")?;
+        let vm = vh >> 5;
+        let va = vh & 0x1f;
+        match vm {
+            0 | 1 => {
+                let v = cbor_read_int(data, &mut pos)?;
+                match key {
+                    1 => kty = Some(v),
+                    3 => alg = Some(v),
+                    -1 => crv = Some(v),
+                    _ => {}
+                }
+            }
+            2 => {
+                pos += 1;
+                let blen = cbor_read_len(data, &mut pos, va)?;
+                let b = data.get(pos..pos + blen).ok_or("COSE_Key Byte-String abgeschnitten")?;
+                pos += blen;
+                match key {
+                    -2 => x = Some(b.to_vec()),
+                    -3 => y = Some(b.to_vec()),
+                    _ => {}
+                }
+            }
+            _ => return Err("COSE_Key enthält nicht unterstützten Werttyp"),
+        }
+    }
+    match (kty, alg, crv) {
+        (Some(2), Some(-7), Some(1)) => {
+            let (Some(xb), Some(yb)) = (x, y) else {
+                return Err("COSE_Key ES256: x/y Koordinate fehlt");
+            };
+            if xb.len() != 32 || yb.len() != 32 {
+                return Err("COSE_Key ES256: x/y müssen 32 Bytes lang sein");
+            }
+            let mut pk = Vec::with_capacity(65);
+            pk.push(0x04);
+            pk.extend_from_slice(&xb);
+            pk.extend_from_slice(&yb);
+            Ok((-7, pk))
+        }
+        (Some(1), Some(-8), Some(6)) => {
+            let Some(xb) = x else {
+                return Err("COSE_Key Ed25519: x fehlt");
+            };
+            if xb.len() != 32 {
+                return Err("COSE_Key Ed25519: x muss 32 Bytes lang sein");
+            }
+            Ok((-8, xb))
+        }
+        _ => Err("COSE_Key Algorithmus/Kurve nicht unterstützt (nur ES256/-7 oder Ed25519/-8)"),
+    }
+}
+
+/// Verifiziert `clientDataJSON` und `authenticatorData` einer `webauthn.create`-Registrierung
+/// und gibt `(alg, raw_public_key_bytes)` **direkt aus dem COSE_Key in `authenticatorData`** zurück!
 pub fn verify_registration(
     rp_id: &str,
     expected_origin: &str,
     expected_challenge: &str,
     cred_id_bytes: &[u8],
-    alg: i64,
-    pub_key_bytes: &[u8],
     client_data_json: &[u8],
     auth_data: &[u8],
-) -> Result<(), &'static str> {
-    match alg {
-        -7 if pub_key_bytes.len() == 65 && pub_key_bytes[0] == 0x04 => {}
-        -8 if pub_key_bytes.len() == 32 => {}
-        -7 => return Err("ES256 Public Key muss 65 Bytes (unkomprimiert, 0x04...) sein"),
-        -8 => return Err("Ed25519 Public Key muss 32 Bytes sein"),
-        _ => return Err("Nicht unterstützter Passkey-Algorithmus (nur -7 ES256 oder -8 Ed25519)"),
-    }
+) -> Result<(i64, Vec<u8>), &'static str> {
     if auth_data.len() < 37 {
         return Err("authenticatorData zu kurz");
     }
@@ -301,21 +387,23 @@ pub fn verify_registration(
     if db::get_setting("webauthn_require_uv") != "0" && (flags & 0x04) == 0 {
         return Err("User-Verification-Flag (UV) fehlt");
     }
-    // Ist attestedCredentialData (AT-Flag 0x40) vorhanden, muss die eingebettete credential_id exakt passen!
-    if (flags & 0x40) != 0 {
-        if auth_data.len() < 55 {
-            return Err("authenticatorData AT-Block zu kurz");
-        }
-        let cid_len = u16::from_be_bytes([auth_data[53], auth_data[54]]) as usize;
-        if auth_data.len() < 55 + cid_len {
-            return Err("authenticatorData credential_id abgeschnitten");
-        }
-        let embedded = &auth_data[55..55 + cid_len];
-        if !security::compare_digest(embedded, cred_id_bytes) {
-            return Err("credential_id stimmt nicht mit authenticatorData überein");
-        }
+    // W3C WebAuthn §7.1: AT-Flag (0x40, attestedCredentialData) ist bei der Registrierung PFLICHT!
+    if (flags & 0x40) == 0 {
+        return Err("Attested-Credential-Data-Flag (AT) fehlt");
     }
-    Ok(())
+    if auth_data.len() < 55 {
+        return Err("authenticatorData AT-Block zu kurz");
+    }
+    let cid_len = u16::from_be_bytes([auth_data[53], auth_data[54]]) as usize;
+    let cose_start = 55usize.checked_add(cid_len).ok_or("authenticatorData Länge ungültig")?;
+    if auth_data.len() <= cose_start {
+        return Err("authenticatorData COSE_Key fehlt");
+    }
+    let embedded = &auth_data[55..cose_start];
+    if !security::compare_digest(embedded, cred_id_bytes) {
+        return Err("credential_id stimmt nicht mit authenticatorData überein");
+    }
+    parse_cose_pubkey(&auth_data[cose_start..])
 }
 
 /// GET /settings/account/passkeys — eigene registrierte Passkeys auflisten (Session erforderlich).
@@ -421,11 +509,12 @@ pub async fn register_handler(req: Request) -> Response {
             }
             let sb32 = security::decrypt(Some(row.str("secret_enc")));
             let secret = crate::ext::security_ext::totp::base32_decode(&sb32).unwrap_or_default();
-            if let Some(step) = crate::ext::security_ext::totp::verify_step(&secret, code, db::now() as i64)
-                && step > row.i64("last_step")
-            {
-                db::ex("UPDATE user_totp SET last_step=? WHERE user_id=?", &[&step, &uid]);
-                return true;
+            if let Some(step) = crate::ext::security_ext::totp::verify_step(&secret, code, db::now() as i64) {
+                let updated = db::ex_count(
+                    "UPDATE user_totp SET last_step=? WHERE user_id=? AND last_step < ?",
+                    &[&step, &uid, &step],
+                );
+                return updated == 1;
             }
             false
         });
@@ -449,24 +538,31 @@ pub async fn register_handler(req: Request) -> Response {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "WebAuthn-Challenge ungültig oder abgelaufen"}))).into_response();
     }
     let cred_id = v.get("credential_id").and_then(Value::as_str).unwrap_or("").trim();
-    let pub_b64 = v.get("public_key_b64").and_then(Value::as_str).unwrap_or("").trim();
-    let alg = v.get("alg").and_then(Value::as_i64).unwrap_or(-7);
     let Some(cred_id_bytes) = (!cred_id.is_empty() && cred_id.len() <= 512)
         .then(|| URL_SAFE_NO_PAD.decode(cred_id.trim_end_matches('=')).ok())
         .flatten()
     else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "ungültige credential_id"}))).into_response();
     };
-    let Some(pk_bytes) = URL_SAFE_NO_PAD.decode(pub_b64.trim_end_matches('=')).ok() else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "public_key_b64 muss Base64URL sein"}))).into_response();
-    };
     let b64u = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.trim_end_matches('=').as_bytes()).ok());
     let (Some(cd), Some(ad)) = (b64u("client_data_json"), b64u("authenticator_data")) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "client_data_json und authenticator_data (Base64URL) erforderlich"}))).into_response();
     };
-    if let Err(msg) = verify_registration(rp, &expected_origin, challenge, &cred_id_bytes, alg, &pk_bytes, &cd, &ad) {
-        crate::ui::hit(&bucket);
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response();
+    let (alg, pk_bytes) = match verify_registration(rp, &expected_origin, challenge, &cred_id_bytes, &cd, &ad) {
+        Ok(x) => x,
+        Err(msg) => {
+            crate::ui::hit(&bucket);
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response();
+        }
+    };
+    // Optional: falls der Client public_key_b64 mitliefert, muss er exakt zum COSE_Key passen.
+    if let Some(opt_pk_s) = v.get("public_key_b64").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        let Ok(opt_pk) = URL_SAFE_NO_PAD.decode(opt_pk_s.trim().trim_end_matches('=').as_bytes()) else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "public_key_b64 ungültig"}))).into_response();
+        };
+        if !security::compare_digest(&opt_pk, &pk_bytes) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "public_key_b64 stimmt nicht mit COSE_Key in authenticatorData überein"}))).into_response();
+        }
     }
     // verify_handler dekodiert `public_key_b64` mit Standard-Base64!
     let pk_std = base64::engine::general_purpose::STANDARD.encode(&pk_bytes);

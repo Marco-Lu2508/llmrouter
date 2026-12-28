@@ -177,8 +177,30 @@ function startsBlock(L, i) {
   if (FENCE_RE.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || isHr(l) || /^\s{0,3}&gt;/.test(l) || isTable(L, i)) return true;
   const m = l.match(LIST_RE); return !!(m && m[5].trim() && (!m[3] || +m[3] === 1));
 }
+function safeLogo(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    const n = doc.body.firstElementChild;
+    if (!n || n.tagName !== 'SPAN') return '';
+    const cls = (n.getAttribute('class') || '').replace(/[^\w\s-]/g, '');
+    const st = (n.getAttribute('style') || '').replace(/[^a-zA-Z0-9\s:#%.,()-;]/g, '');
+    if (/url\s*\(|expression\s*\(|@import/i.test(st)) return '';
+    const img = n.firstElementChild;
+    if (img && img.tagName === 'IMG') {
+      const src = img.getAttribute('src') || '';
+      if (!src.startsWith('/static/logos/') || src.includes('..')) return '';
+      const w = Math.max(8, Math.min(128, parseInt(img.getAttribute('width') || '18', 10) || 18));
+      const h = Math.max(8, Math.min(128, parseInt(img.getAttribute('height') || String(w), 10) || w));
+      return `<span class="${esc(cls)}" style="${esc(st)}" aria-hidden="true"><img src="${esc(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
+    }
+    return `<span class="${esc(cls)}" style="${esc(st)}" aria-hidden="true">${esc((n.textContent || '').slice(0, 4))}</span>`;
+  } catch { return ''; }
+}
 function codeBlock(lang, code) {
-  return `<div class="codeblk"><div class="codeh"><span>${lang || 'code'}</span><button type="button" class="cbtn" data-copycode>${IC.copy || ''} ${T('Kopieren', 'Copy')}</button></div><pre><code${lang ? ` class="lang-${lang}"` : ''}>${code}</code></pre></div>`;
+  const safeLang = esc(lang || 'code');
+  const clsLang = (lang || '').toLowerCase().replace(/\+\+/g, 'pp').replace(/#/g, 'sharp').replace(/[^a-z0-9_-]/g, '');
+  return `<div class="codeblk"><div class="codeh"><span>${safeLang}</span><button type="button" class="cbtn" data-copycode>${IC.copy || ''} ${T('Kopieren', 'Copy')}</button></div><pre><code${clsLang ? ` class="lang-${clsLang}"` : ''}>${code}</code></pre></div>`;
 }
 function cells(l) {
   return l.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '\u0002').split('|').map((c) => c.replace(/\u0002/g, '|').trim());
@@ -363,7 +385,7 @@ function toast(text) { const el = $('undo'); el.hidden = false; el.innerHTML = `
 // ---- Kopfzeile: Modelle und Einstellungen ----
 function drawBar() {
   const r = cur();
-  $('chips').innerHTML = r.models.map((m) => `<span class="mchip">${INFO[m].logo}<a href="/${esc(m)}" class="small" target="_blank" rel="noopener" title="${esc(m)}">${esc(INFO[m].name)}</a><button type="button" aria-label="${T('Entfernen', 'Remove')}: ${esc(INFO[m].name)}" title="${T('Entfernen', 'Remove')}" data-rm="${esc(m)}">${IC.x || '✕'}</button></span>`).join('');
+  $('chips').innerHTML = r.models.map((m) => `<span class="mchip">${safeLogo(INFO[m].logo)}<a href="/${esc(m)}" class="small" target="_blank" rel="noopener" title="${esc(m)}">${esc(INFO[m].name)}</a><button type="button" aria-label="${T('Entfernen', 'Remove')}: ${esc(INFO[m].name)}" title="${T('Entfernen', 'Remove')}" data-rm="${esc(m)}">${IC.x || '✕'}</button></span>`).join('');
   $('sys').value = r.system || ''; $('temp').value = r.temperature || ''; $('maxt').value = r.max_tokens || '';
   const ro = reasoningOpts(r), sel = $('reff');
   sel.innerHTML = (ro.length ? ro : [['', T('kein Reasoning', 'no reasoning')]]).map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
@@ -489,7 +511,7 @@ function drawCols() {
   }
   cols.className = 'chatcols' + (r.models.length === 1 ? ' one' : '');
   if (!r.models.length) { cols.innerHTML = `<div class="empty-chat"><p class="mut">${T('Keine Modelle in diesem Chat – füge oben eins hinzu.', 'No models in this chat – add one above.')}</p></div>`; return; }
-  cols.innerHTML = r.models.map((m) => `<div class="chatcol" data-m="${esc(m)}"><div class="colh">${INFO[m].logo}<b class="ell">${esc(INFO[m].name)}</b><span class="grow"></span><span class="livechip" data-live></span></div><div data-msgs>${colInner(r, m)}</div></div>`).join('');
+  cols.innerHTML = r.models.map((m) => `<div class="chatcol" data-m="${esc(m)}"><div class="colh">${safeLogo(INFO[m].logo)}<b class="ell">${esc(INFO[m].name)}</b><span class="grow"></span><span class="livechip" data-live></span></div><div data-msgs>${colInner(r, m)}</div></div>`).join('');
   cols.querySelectorAll('.chatcol').forEach((c) => {
     const p = prev.get(c.dataset.m), force = pin === true || (pin && pin.has(c.dataset.m));
     c.scrollTop = !force && same && p && !p.bottom ? p.top : c.scrollHeight;

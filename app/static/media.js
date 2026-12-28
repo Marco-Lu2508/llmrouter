@@ -102,7 +102,12 @@
   const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(f); });
 
   async function api(path, opts) {
-    const r = await fetch('/api/media/' + path, Object.assign({ headers: {} }, opts));
+    const method = ((opts && opts.method) || 'GET').toUpperCase();
+    const hdrs = Object.assign({}, opts && opts.headers);
+    if (method !== 'GET' && method !== 'HEAD' && !hdrs['x-csrf-token'] && typeof window.lrCSRF === 'function') {
+      hdrs['x-csrf-token'] = window.lrCSRF();
+    }
+    const r = await fetch('/api/media/' + path, Object.assign({}, opts, { headers: hdrs }));
     if (!r.ok) {
       let msg = r.status + '';
       try { const j = await r.json(); msg = (j.error && j.error.message) || JSON.stringify(j); } catch (_) { /* Text */ }

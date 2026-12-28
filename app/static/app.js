@@ -115,6 +115,26 @@
   };
   const box = D.getElementById("hsugg"), inp = D.getElementById("gsearch");
   const cmdk = D.getElementById("cmdk"), cmdkIn = D.getElementById("cmdk-input"), cmdkList = D.getElementById("cmdk-list");
+  const safeLogo = (raw) => {
+    if (!raw || typeof raw !== "string") return "";
+    try {
+      const doc = new DOMParser().parseFromString(raw, "text/html");
+      const n = doc.body.firstElementChild;
+      if (!n || n.tagName !== "SPAN") return "";
+      const cls = (n.getAttribute("class") || "").replace(/[^\w\s-]/g, "");
+      const st = (n.getAttribute("style") || "").replace(/[^a-zA-Z0-9\s:#%.,()-;]/g, "");
+      if (/url\s*\(|expression\s*\(|@import/i.test(st)) return "";
+      const img = n.firstElementChild;
+      if (img && img.tagName === "IMG") {
+        const src = img.getAttribute("src") || "";
+        if (!src.startsWith("/static/logos/") || src.includes("..")) return "";
+        const w = Math.max(8, Math.min(128, parseInt(img.getAttribute("width") || "18", 10) || 18));
+        const h = Math.max(8, Math.min(128, parseInt(img.getAttribute("height") || String(w), 10) || w));
+        return `<span class="${E(cls)}" style="${E(st)}" aria-hidden="true"><img src="${E(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
+      }
+      return `<span class="${E(cls)}" style="${E(st)}" aria-hidden="true">${E((n.textContent || "").slice(0, 4))}</span>`;
+    } catch { return ""; }
+  };
   if (inp && box && !cmdk) {
     let idx = 0, items = [];
     const draw = async () => {
@@ -124,7 +144,7 @@
       const ms = (await loadModels().catch(() => [])).filter((m) => wantEmb || m.kind !== "embed");
       items = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 8);
       idx = 0;
-      box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
+      box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
         + `<div class="grp">${window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten"}</div><a href="/models?q=${encodeURIComponent(inp.value)}">${window.LR_TR ? LR_TR("Alle Modelle durchsuchen …", "Browse all models …") : "Alle Modelle durchsuchen …"}</a><a href="/rankings">Rankings</a><a href="/chat">Chat</a>`;
       box.classList.add("open");
     };
@@ -176,7 +196,7 @@
       if (!cItems.length) { cmdkList.innerHTML = `<div class="cmdk-empty">${window.LR_TR ? LR_TR("Keine Treffer", "No matches") : "Keine Treffer"}</div>`; return; }
       const grp = (label) => `<div class="cmdk-grp">${label}</div>`;
       let html = "";
-      if (models.length) html += grp(window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${m.logo}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
+      if (models.length) html += grp(window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
       if (pages.length) html += grp(window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="grow" style="font-weight:500">${E(label)}</span><span class="xs mut">${window.LR_TR ? LR_TR("Seite", "Page") : "Seite"}</span></a>`; }).join("");
       cmdkList.innerHTML = html;
       cmdkList.querySelectorAll("a[data-i]").forEach((a) => {

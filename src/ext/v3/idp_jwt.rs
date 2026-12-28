@@ -30,10 +30,13 @@ pub fn validate_claims(claims: &Value, expected_iss: &str, expected_aud: &str, n
     if !exp.is_finite() || now >= exp {
         return Err("JWT abgelaufen".into());
     }
-    if let Some(nbf) = claims.get("nbf").and_then(Value::as_f64)
-        && now + 30.0 < nbf
-    {
-        return Err("JWT noch nicht gültig (nbf)".into());
+    if let Some(nbf_v) = claims.get("nbf") {
+        let Some(nbf) = nbf_v.as_f64().filter(|x| x.is_finite()) else {
+            return Err("JWT nbf Claim ungültig".into());
+        };
+        if now + 30.0 < nbf {
+            return Err("JWT noch nicht gültig (nbf)".into());
+        }
     }
     if !expected_iss.is_empty() && claims.get("iss").and_then(Value::as_str) != Some(expected_iss) {
         return Err("JWT iss stimmt nicht überein".into());
@@ -160,10 +163,11 @@ pub fn resolve_user_from_claims(claims: &Value, expected_iss: &str, expected_aud
     if !exp.is_finite() || now >= exp {
         return None;
     }
-    if let Some(nbf) = claims.get("nbf").and_then(Value::as_f64)
-        && now + 30.0 < nbf
-    {
-        return None;
+    if let Some(nbf_v) = claims.get("nbf") {
+        let nbf = nbf_v.as_f64().filter(|x| x.is_finite())?;
+        if now + 30.0 < nbf {
+            return None;
+        }
     }
     if expected_iss.trim().is_empty() || expected_aud.trim().is_empty() {
         return None;

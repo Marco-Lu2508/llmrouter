@@ -386,15 +386,18 @@
         if (first || force) { drawPerf(d.perf); first = false; }
         for (const p of d.providers) {
           const row = D.querySelector(`tr[data-route="${+p.route_id}"]`); if (!row) continue;
+          const nowEl = row.querySelector("[data-f=now]"); if (!nowEl) continue;
           const rt = (g) => (g.tps_now != null ? g.tps_now : g.tps) || 0;
           const live = d.active.filter((g) => g.provider === p.provider && rt(g));
           const tot = live.reduce((a, g) => a + rt(g), 0);
-          row.querySelector("[data-f=now]").innerHTML = live.length ? `<span class="dot live"></span> ${tr("gerade", "now")} ${live.length > 1 ? `${live.length}× · ${tr("zusammen", "combined")} ${lrFmt.tps(tot)} <span class="mut">(Ø ${lrFmt.tps(tot / live.length)})</span>` : lrFmt.tps(tot)}` : p.tps_now ? `15 ${tr("Min", "min")}: ${lrFmt.tps(p.tps_now)}` : "";
+          nowEl.innerHTML = live.length ? `<span class="dot live"></span> ${tr("gerade", "now")} ${live.length > 1 ? `${live.length}× · ${tr("zusammen", "combined")} ${lrFmt.tps(tot)} <span class="mut">(Ø ${lrFmt.tps(tot / live.length)})</span>` : lrFmt.tps(tot)}` : p.tps_now ? `15 ${tr("Min", "min")}: ${lrFmt.tps(p.tps_now)}` : "";
         }
         const sm = d.summary || { n: d.active.length, tps: 0 };
-        $("#liveNow").innerHTML = d.active.length ? `<span class="dot live"></span> ${sm.n} ${sm.n === 1 ? tr("schreibt", "writing") : tr("schreiben", "writing")} ${tr("gerade", "now")}${sm.tps ? (sm.n > 1 ? ` · ${tr("zusammen", "combined")} ${lrFmt.tps(sm.tps)} (Ø ${lrFmt.tps(sm.tps / sm.n)})` : " · " + lrFmt.tps(sm.tps)) : ""}` : "";
+        const liveNowEl = $("#liveNow");
+        if (liveNowEl) liveNowEl.innerHTML = d.active.length ? `<span class="dot live"></span> ${sm.n} ${sm.n === 1 ? tr("schreibt", "writing") : tr("schreiben", "writing")} ${tr("gerade", "now")}${sm.tps ? (sm.n > 1 ? ` · ${tr("zusammen", "combined")} ${lrFmt.tps(sm.tps)} (Ø ${lrFmt.tps(sm.tps / sm.n)})` : " · " + lrFmt.tps(sm.tps)) : ""}` : "";
         const all = [...d.active, ...d.recent].slice(0, 10);
-        $("#liveRows").innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString(locNum)}s</td></tr>`).join("") : `<tr><td colspan="6" class="mut">${tr("Gerade schreibt niemand mit diesem Modell.", "Nobody is writing with this model right now.")}</td></tr>`;
+        const liveRowsEl = $("#liveRows");
+        if (liveRowsEl) liveRowsEl.innerHTML = all.length ? all.map((g) => `<tr><td>${stCell(g)}</td><td>${esc(g.provider)}</td><td class="num r">${lrFmt.int(g.tokens)}</td><td class="num r">${lrFmt.tps(g.active && g.tps_now != null ? g.tps_now : g.tps)}</td><td class="num r">${lrFmt.ms(g.ttft_ms)}</td><td class="num r">${(+g.age_s).toLocaleString(locNum)}s</td></tr>`).join("") : `<tr><td colspan="6" class="mut">${tr("Gerade schreibt niemand mit diesem Modell.", "Nobody is writing with this model right now.")}</td></tr>`;
         schedTick(d.active.length ? 1000 : 4000);
       } catch (e) { if (mySeq === tickSeq) schedTick(6000); }
     }

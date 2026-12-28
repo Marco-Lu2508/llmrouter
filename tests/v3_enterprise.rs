@@ -998,20 +998,43 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .unwrap();
     assert_eq!(ch_r.status().as_u16(), 200);
     let reg_ch = ch_r.json::<Value>().await.unwrap()["challenge"].as_str().unwrap().to_string();
-    let mut reg_ad = vec![0u8; 37];
-    {
-        use sha2::{Digest, Sha256};
-        reg_ad[..32].copy_from_slice(&Sha256::digest(b"router.example.org"));
-    }
-    reg_ad[32] = 0x05; // UP + UV
-    let reg_cd = json!({"type": "webauthn.create", "challenge": reg_ch, "origin": "https://router.example.org"}).to_string();
     let rng = ring::rand::SystemRandom::new();
     let ed_pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
     let ed_kp = ring::signature::Ed25519KeyPair::from_pkcs8(ed_pkcs8.as_ref()).unwrap();
     use base64::Engine;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-    let cred_id_b64 = URL_SAFE_NO_PAD.encode(b"cred-v2927-test-1");
+    let cred_id_raw = b"cred-v2927-test-1";
+    let cred_id_b64 = URL_SAFE_NO_PAD.encode(cred_id_raw);
     let pk_url_b64 = URL_SAFE_NO_PAD.encode(ed_kp.public_key().as_ref());
+    // authenticatorData mit AT-Flag (0x45 = UP | UV | AT), AAGUID, cred_id und CBOR COSE_Key (OKP/Ed25519)
+    let mut reg_ad = vec![0u8; 37];
+    {
+        use sha2::{Digest, Sha256};
+        reg_ad[..32].copy_from_slice(&Sha256::digest(b"router.example.org"));
+    }
+    reg_ad[32] = 0x45; // UP + UV + AT
+    reg_ad.extend_from_slice(&[0u8; 16]); // AAGUID
+    reg_ad.extend_from_slice(&(cred_id_raw.len() as u16).to_be_bytes());
+    reg_ad.extend_from_slice(cred_id_raw);
+    // CBOR map(4): {1: 1 (OKP), 3: -8 (EdDSA), -1: 6 (Ed25519), -2: bstr(32)}
+    reg_ad.extend_from_slice(&[0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20]);
+    reg_ad.extend_from_slice(ed_kp.public_key().as_ref());
+    let reg_cd = json!({"type": "webauthn.create", "challenge": reg_ch, "origin": "https://router.example.org"}).to_string();
+    // Ohne AT-Flag → abgelehnt!
+    let mut ad_no_at = reg_ad[..37].to_vec();
+    ad_no_at[32] = 0x05;
+    assert_eq!(
+        llmrouter::ext::v3::passkeys::verify_registration(
+            "router.example.org",
+            "https://router.example.org",
+            &reg_ch,
+            cred_id_raw,
+            reg_cd.as_bytes(),
+            &ad_no_at,
+        )
+        .unwrap_err(),
+        "Attested-Credential-Data-Flag (AT) fehlt"
+    );
     // Ohne Passwort → 403!
     let bad_reg = no_red
         .post(app.url("/settings/account/passkeys/register"))
@@ -1020,7 +1043,6 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .json(&json!({
             "credential_id": cred_id_b64,
             "public_key_b64": pk_url_b64,
-            "alg": -8,
             "challenge": reg_ch,
             "client_data_json": URL_SAFE_NO_PAD.encode(reg_cd.as_bytes()),
             "authenticator_data": URL_SAFE_NO_PAD.encode(&reg_ad),
@@ -1029,15 +1051,13 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .await
         .unwrap();
     assert_eq!(bad_reg.status().as_u16(), 403);
-    // Mit Passwort → 201 Created, Standard-Base64 in DB, listbar und löschbar!
+    // Mit Passwort + COSE_Key im AT-Block → 201 Created, Standard-Base64 in DB, listbar und löschbar!
     let ok_reg = no_red
         .post(app.url("/settings/account/passkeys/register"))
         .header("cookie", &pk_cookie)
         .header("x-csrf-token", &pk_csrf)
         .json(&json!({
             "credential_id": cred_id_b64,
-            "public_key_b64": pk_url_b64,
-            "alg": -8,
             "challenge": reg_ch,
             "current_password": pk_pw,
             "client_data_json": URL_SAFE_NO_PAD.encode(reg_cd.as_bytes()),
@@ -1119,4 +1139,85 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .unwrap();
     assert_eq!(ok_url_r.status().as_u16(), 200);
     assert_eq!(db::get_setting("saml_idp_sso_url"), "https://idp.example.org/saml/sso");
+
+    // v2.9.29 Regressionstests:
+    // 1) localhost. (Trailing Dot) wird in net::public::check_url blockiert!
+    assert!(llmrouter::net::public::check_url(&url::Url::parse("https://localhost./foo").unwrap()).is_err());
+    assert!(llmrouter::net::public::check_url(&url::Url::parse("https://sub.localhost./foo").unwrap()).is_err());
+    // 2) Nicht-numerisches nbf-Claim in IdP-JWT wird fail-closed abgelehnt!
+    assert!(llmrouter::ext::v3::idp_jwt::validate_claims(
+        &json!({"email": "a@b.c", "email_verified": true, "exp": db::now() + 60.0, "nbf": "9999999999"}),
+        "",
+        "",
+        db::now()
+    ).is_err());
+    // 3) AWS SigV4 sortiert & URI-kodiert Query-Parameter kanonisch!
+    let ts_now = chrono::DateTime::parse_from_rfc3339("2026-12-28T20:00:00Z").unwrap().with_timezone(&chrono::Utc);
+    let h1 = llmrouter::ext::v3::cloud_export::s3_sigv4_headers("https://s3.example.org/b/k?b=hello%20world&a=1", "eu-central-1", "AK", "SK", b"x", ts_now).unwrap();
+    let h2 = llmrouter::ext::v3::cloud_export::s3_sigv4_headers("https://s3.example.org/b/k?a=1&b=hello+world", "eu-central-1", "AK", "SK", b"x", ts_now).unwrap();
+    assert_eq!(h1, h2);
+    // 4) Payment-Webhook: Präfix webhook:, Uppercase-HMAC, 404 bei unbekanntem User, Timestamp-Replay-Schutz
+    db::set_setting("payment_webhook_secret_enc", &llmrouter::security::encrypt("wh-sec-2929"));
+    let sign_hex = |sec: &str, data: &[u8]| -> String {
+        use hmac::{Hmac, KeyInit, Mac};
+        use sha2::Sha256;
+        let mut m = Hmac::<Sha256>::new_from_slice(sec.as_bytes()).unwrap();
+        m.update(data);
+        hex::encode(m.finalize().into_bytes())
+    };
+    let wh_body = json!({"event_id": "evt-2929-u", "user_id": 999999, "amount_usd": 5.0}).to_string();
+    let wh_sig_up = sign_hex("wh-sec-2929", wh_body.as_bytes()).to_ascii_uppercase();
+    let wh_404 = cl
+        .post(app.url("/api/v1/webhooks/payment"))
+        .header("x-lr-signature", format!("sha256={wh_sig_up}"))
+        .header("content-type", "application/json")
+        .body(wh_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wh_404.status().as_u16(), 404);
+    let wh_ok_body = json!({"event_id": "evt-2929-ok", "user_id": pk_uid, "amount_usd": 2.5}).to_string();
+    let stale_ts = (db::now() - 600.0) as i64;
+    let stale_sig = sign_hex("wh-sec-2929", format!("{stale_ts}.{wh_ok_body}").as_bytes());
+    let wh_stale = cl
+        .post(app.url("/api/v1/webhooks/payment"))
+        .header("x-lr-timestamp", stale_ts.to_string())
+        .header("x-lr-signature", stale_sig)
+        .header("content-type", "application/json")
+        .body(wh_ok_body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wh_stale.status().as_u16(), 401);
+    let ok_sig = sign_hex("wh-sec-2929", wh_ok_body.as_bytes());
+    let wh_ok = cl
+        .post(app.url("/api/v1/webhooks/payment"))
+        .header("x-lr-signature", ok_sig)
+        .header("content-type", "application/json")
+        .body(wh_ok_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wh_ok.status().as_u16(), 200);
+    assert!(db::q1("SELECT 1 FROM payment_events WHERE event_id='webhook:evt-2929-ok'", &[]).is_some());
+    // 5) SEPA camt.053: zwei verschiedene Überweisungen mit EndToEndId=NOTPROVIDED werden BEIDE gebucht!
+    db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-2929"));
+    let sepa_xml = format!(
+        r#"<Document><BkToCstmrStmt><Stmt>
+        <Ntry><Amt Ccy="USD">3.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><AcctSvcrRef>BANK-REF-1</AcctSvcrRef><NtryDtls><TxDtls><Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-{pk_uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
+        <Ntry><Amt Ccy="USD">4.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><AcctSvcrRef>BANK-REF-2</AcctSvcrRef><NtryDtls><TxDtls><Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-{pk_uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
+        </Stmt></BkToCstmrStmt></Document>"#
+    );
+    let sepa_sig_up = sign_hex("sepa-sec-2929", sepa_xml.as_bytes()).to_ascii_uppercase();
+    let sepa_r = cl
+        .post(app.url("/api/v1/webhooks/sepa"))
+        .header("x-lr-signature", sepa_sig_up)
+        .body(sepa_xml)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sepa_r.status().as_u16(), 200);
+    let sj: Value = sepa_r.json().await.unwrap();
+    assert_eq!(sj["entries"], 2);
+    assert!((sj["credited"].as_f64().unwrap() - 7.0).abs() < 0.001);
 }

@@ -190,6 +190,9 @@ pub async fn paypal_webhook(req: Request) -> Response {
     let Ok(resp) = client.post(target).timeout(std::time::Duration::from_secs(15)).bearer_auth(&token).json(&verify_body).send().await else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify unreachable"}))).into_response();
     };
+    if !resp.status().is_success() {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify returned non-2xx"}))).into_response();
+    }
     let Ok(vb) = read_limited(resp, 64 * 1024).await else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify bad response"}))).into_response();
     };
@@ -219,6 +222,7 @@ pub async fn sepa_webhook(req: Request) -> Response {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
     }
     let sig = parts.headers.get("x-lr-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let ts_hdr = parts.headers.get("x-lr-timestamp").and_then(|v| v.to_str().ok()).map(str::to_string);
     let raw = match axum::body::to_bytes(body, 256 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
@@ -227,9 +231,23 @@ pub async fn sepa_webhook(req: Request) -> Response {
         Ok(m) => m,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "hmac error"}))).into_response(),
     };
+    if let Some(ts_raw) = ts_hdr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let Ok(ts) = ts_raw.parse::<f64>() else {
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sepa timestamp"}))).into_response();
+        };
+        if !ts.is_finite() || (db::now() - ts).abs() > 300.0 {
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "sepa timestamp expired"}))).into_response();
+        }
+        mac.update(ts_raw.as_bytes());
+        mac.update(b".");
+    }
     mac.update(&raw);
     let expected = hex::encode(mac.finalize().into_bytes());
-    let provided = sig.trim().strip_prefix("sha256=").unwrap_or(sig.trim());
+    let provided = sig
+        .trim()
+        .strip_prefix("sha256=")
+        .unwrap_or(sig.trim())
+        .to_ascii_lowercase();
     if !security::compare_digest(expected.as_bytes(), provided.as_bytes()) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sepa signature"}))).into_response();
     }
@@ -309,11 +327,38 @@ pub async fn sepa_webhook(req: Request) -> Response {
                 .map(str::trim)
                 .unwrap_or("");
             let uid: i64 = ustrd.strip_prefix("LR-UID-").and_then(|n| n.parse().ok()).unwrap_or(0);
-            if e2e.is_empty() || uid <= 0 {
+            // "NOTPROVIDED" ist der SEPA-Standard-Platzhalter für fehlende E2E-IDs und darf
+            // niemals als globale Idempotenz-ID dienen (würde ab der 2. Zahlung echte Eingänge verwerfen!).
+            let event_key = if !e2e.is_empty() && !e2e.eq_ignore_ascii_case("NOTPROVIDED") {
+                e2e
+            } else if let Some(aref) = child_named(ntry, "AcctSvcrRef")
+                .or_else(|| child_named(ntry, "NtryRef"))
+                .and_then(|n| n.text())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NOTPROVIDED"))
+            {
+                aref.to_string()
+            } else {
+                use sha2::{Digest, Sha256};
+                let bdt = child_named(ntry, "BookgDt")
+                    .and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm")))
+                    .and_then(|n| n.text())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let vdt = child_named(ntry, "ValDt")
+                    .and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm")))
+                    .and_then(|n| n.text())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let mut h = Sha256::new();
+                h.update(format!("{bdt}|{vdt}|{ccy}|{raw_amt:.4}|{ustrd}").as_bytes());
+                format!("h-{}", hex::encode(&h.finalize()[..16]))
+            };
+            if event_key.is_empty() || uid <= 0 {
                 ignored += 1;
                 continue;
             }
-            match credit_idempotent(&e2e, uid, usd_amt, "sepa") {
+            match credit_idempotent(&event_key, uid, usd_amt, "sepa") {
                 Ok(true) => {
                     credited += usd_amt;
                     count += 1;
