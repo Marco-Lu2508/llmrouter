@@ -344,5 +344,7 @@ pub fn now() -> f64 {
 
 pub fn audit(action: &str, detail: impl AuditDetail, user_id: Option<i64>) {
     let d = detail.into_detail();
-    ex("INSERT INTO audit(ts, user_id, action, detail) VALUES(?, ?, ?, ?)", &[&now(), &user_id, &action, &d]);
+    let ts = now();
+    let id = ex("INSERT INTO audit(ts, user_id, action, detail) VALUES(?, ?, ?, ?)", &[&ts, &user_id, &action, &d]);
+    crate::ext::v3::audit_chain::append(id, ts, user_id, action, &d);
 }

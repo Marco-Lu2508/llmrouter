@@ -1,0 +1,62 @@
+//! Optionale externe Secret-Manager (HashiCorp Vault KV v2 & Custom-Webhook).
+//!
+//! Lokal Fernet-verschlüsselte Provider-Keys bleiben immer 100 % Standard.
+//! Wird ein Wert als `vault:<path>#<field>` hinterlegt und Vault konfiguriert,
+//! wird der Key SSRF-sicher geladen und kurz im RAM gecacht (TTL 5 min).
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use parking_lot::Mutex;
+use serde_json::Value;
+
+use crate::proxy::util::read_limited;
+use crate::{db, net, security};
+
+const CACHE_TTL_S: f64 = 300.0;
+static SECRET_CACHE: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Löst eine optionale `vault:<path>#<field>`-Referenz über HashiCorp Vault KV v2 auf.
+/// Normale Strings werden unverändert zurückgegeben (100 % kompatibel).
+pub async fn resolve_optional(raw: &str) -> Result<String, String> {
+    let Some(spec) = raw.strip_prefix("vault:") else {
+        return Ok(raw.to_string());
+    };
+    let (path, field) = spec.split_once('#').unwrap_or((spec, "api_key"));
+    let now = db::now();
+    if let Some((val, exp)) = SECRET_CACHE.lock().get(raw).cloned()
+        && now < exp
+    {
+        return Ok(val);
+    }
+    let addr = db::get_setting("vault_addr").trim().trim_end_matches('/').to_string();
+    let token = security::decrypt(Some(&db::get_setting("vault_token_enc")));
+    if addr.is_empty() || token.is_empty() {
+        return Err("Vault ist nicht konfiguriert (vault_addr / vault_token_enc fehlt)".into());
+    }
+    let full = format!("{addr}/v1/{}", path.trim_start_matches('/'));
+    let parsed = url::Url::parse(&full).map_err(|_| "Ungültige Vault-URL".to_string())?;
+    net::public::check_url(&parsed).map_err(|e| format!("Vault-URL blockiert: {e}"))?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&full).header("X-Vault-Token", &token).send().await.map_err(|_| "Vault nicht erreichbar".to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Vault HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = read_limited(resp, 256 * 1024).await.map_err(|_| "Vault-Antwort zu groß".to_string())?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| "Ungültiges Vault-JSON".to_string())?;
+    // Unterstützt KV v2 (data.data.<field>) und KV v1 (data.<field>).
+    let secret = v
+        .get("data")
+        .and_then(|d| d.get("data").or(Some(d)))
+        .and_then(|d| d.get(field))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Feld '{field}' nicht in Vault-Antwort gefunden"))?
+        .to_string();
+    SECRET_CACHE.lock().insert(raw.to_string(), (secret.clone(), now + CACHE_TTL_S));
+    Ok(secret)
+}

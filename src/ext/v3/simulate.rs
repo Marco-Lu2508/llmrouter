@@ -1,0 +1,138 @@
+//! Deterministischer Routing-, Kosten- & Policy-Simulator (`POST /v1/simulate`).
+//!
+//! Führt die echte Kandidaten-, Geo-Duties-, ZDR-, Modell- und SLA-Prüfung ohne
+//! Upstream-Call aus und zeigt Schritt für Schritt, welche Route gewinnt oder rausfliegt.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+
+use crate::autorouter::glob_match;
+use crate::core::gate::Use;
+use crate::core::models;
+use crate::db::{self, RowExt};
+use crate::proxy::handle::authenticate_use;
+use crate::proxy::prepare::{effective_with_host_duties, geo_filter_duties, geo_wish_of, request_host_of};
+use crate::proxy::util::Rq;
+
+use super::cel::{self, Val};
+
+/// POST /v1/simulate
+pub async fn simulate_handler(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let bytes = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+    };
+    let v: Value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => v,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response(),
+    };
+
+    let model_in = v.get("model").and_then(Value::as_str).unwrap_or("").trim();
+    if model_in.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Feld 'model' fehlt"}}))).into_response();
+    }
+    let Some((mrow, _)) = models::resolve_model(model_in) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": format!("Modell '{model_in}' nicht gefunden")}}))).into_response();
+    };
+    let slug = mrow.str("slug").to_string();
+    let mut trace = Vec::new();
+
+    if let Err(d) = models::model_rule(Some(&user), &slug) {
+        trace.push(json!({"step": "model_rule", "ok": false, "reason": d.message}));
+        return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
+    }
+    trace.push(json!({"step": "model_rule", "ok": true}));
+
+    if let Some(km) = super::ephemeral::key_models_of(&key)
+        && !km.iter().any(|p| glob_match(p, &slug))
+    {
+        trace.push(json!({"step": "key_allowed_models", "ok": false, "reason": "Key darf dieses Modell nicht nutzen"}));
+        return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
+    }
+    trace.push(json!({"step": "key_allowed_models", "ok": true}));
+
+    let host = request_host_of(&parts.headers);
+    let wish_hdr = geo_wish_of(&parts.headers);
+    let wish_body = v.get("geo").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let wish = wish_body.or(wish_hdr.as_deref());
+    let duties = effective_with_host_duties(Some(&user), Some(&key), wish, &host);
+    trace.push(json!({"step": "geo_duties", "ok": !duties.unknown && !duties.conflict, "canon": duties.canon(), "unknown": duties.unknown, "conflict": duties.conflict}));
+    if duties.unknown || duties.conflict {
+        return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
+    }
+
+    let raw_routes = crate::core::routing::routes_for(mrow.i64("id"), None, Some(&user));
+    let raw_count = raw_routes.len();
+    let (routes, why) = geo_filter_duties(raw_routes, &duties, None);
+    trace.push(json!({"step": "geo_filter", "ok": !routes.is_empty(), "before": raw_count, "after": routes.len(), "reason": why}));
+
+    let sla = match super::sla::parse(&parts.headers) {
+        Ok(s) => s,
+        Err(msg) => {
+            trace.push(json!({"step": "sla", "ok": false, "reason": msg}));
+            return (StatusCode::BAD_REQUEST, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
+        }
+    };
+
+    // Aktive CEL-Routing-Regeln auswerten (nur lesend).
+    let prompt_chars = v.get("messages").map(|m| m.to_string().len() as f64).unwrap_or(0.0);
+    let mut ctx = HashMap::new();
+    ctx.insert("model".into(), Val::Str(slug.clone()));
+    ctx.insert("geo".into(), Val::Str(duties.canon().to_string()));
+    ctx.insert("tag".into(), Val::Str(v.get("tag").and_then(Value::as_str).unwrap_or("").to_string()));
+    ctx.insert("prompt_chars".into(), Val::Num(prompt_chars));
+    let mut cel_hits = Vec::new();
+    for rule in db::q("SELECT id, name, expr, action, action_value FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
+        match cel::eval_bool(rule.str("expr"), &ctx) {
+            Ok(true) => cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "action": rule.str("action"), "value": rule.str("action_value")})),
+            Ok(false) => {}
+            Err(e) => cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "error": e})),
+        }
+    }
+    trace.push(json!({"step": "cel_rules", "matches": cel_hits}));
+
+    let in_tok = v.get("input_tokens").and_then(Value::as_f64).unwrap_or((prompt_chars / 4.0).max(1.0));
+    let out_tok = v.get("output_tokens").and_then(Value::as_f64).unwrap_or(256.0);
+    let candidates: Vec<Value> = routes
+        .iter()
+        .map(|r| {
+            let pin = r.price_in;
+            let pout = r.price_out;
+            let est = (in_tok * pin + out_tok * pout) / 1_000_000.0;
+            json!({
+                "route_id": r.route_id,
+                "provider": r.pname,
+                "region": r.pregion.as_deref().unwrap_or(""),
+                "price_in": pin,
+                "price_out": pout,
+                "est_cost_usd": est,
+                "within_max_cost": sla.max_cost.is_none_or(|m| est <= m),
+            })
+        })
+        .collect();
+
+    let allowed = !candidates.is_empty() && !cel_hits.iter().any(|h| h.get("action").and_then(Value::as_str) == Some("deny"));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "model": slug,
+            "allowed": allowed,
+            "dry_run": true,
+            "estimated_tokens": {"input": in_tok, "output": out_tok},
+            "candidates": candidates,
+            "trace": trace,
+        })),
+    )
+        .into_response()
+}

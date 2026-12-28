@@ -1,0 +1,283 @@
+//! FinOps, Multi-Tenant-Hierarchie & Governance:
+//! - Projects unterhalb von Teams (`/api/v1/projects`)
+//! - Access Groups (`/api/v1/access-groups`)
+//! - Tag-basierte Budgets (`X-LR-Tags` / `metadata.tags`)
+//! - Pro-Modell-Budgets & Pro-Modell-RPM (`model_budgets`)
+//! - Temporäre Budget-Erhöhungen (`temp_budget_boosts`, automatischer Ablauf)
+//! - Programmatische Spend-Reports (`/api/v1/reports/spend`)
+//! - User-Gruppen mit Preis-Multiplikatoren (`user_groups`)
+//! - Enforced Required Params (`required_params_check`)
+
+use axum::Json;
+use axum::extract::{Query, Request};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::core::gate::Use;
+use crate::db::{self, RowExt};
+use crate::proxy::handle::authenticate_use;
+use crate::proxy::util::Rq;
+
+/// Extrahiert Request-Tags aus `X-LR-Tags` und `metadata.tags` (max. 16 Tags, je <= 48 Zeichen).
+pub fn extract_tags(headers: &HeaderMap, body: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |raw: &str| {
+        let t = raw.trim().to_ascii_lowercase();
+        if !t.is_empty()
+            && t.len() <= 48
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':' || c == '.')
+            && !out.contains(&t)
+            && out.len() < 16
+        {
+            out.push(t);
+        }
+    };
+    if let Some(h) = headers.get("x-lr-tags").and_then(|v| v.to_str().ok()) {
+        for part in h.split(',') {
+            push(part);
+        }
+    }
+    if let Some(arr) = body.get("metadata").and_then(|m| m.get("tags")).and_then(Value::as_array) {
+        for x in arr {
+            if let Some(s) = x.as_str() {
+                push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Prüft erzwungene Pflicht-Parameter (`required_params` Setting, z. B. `"user,metadata.cost_center,x-lr-tags"`).
+pub fn check_required_params(headers: &HeaderMap, body: &Value) -> Result<(), String> {
+    let cfg = db::get_setting("required_params");
+    if cfg.trim().is_empty() {
+        return Ok(());
+    }
+    for raw in cfg.split(',') {
+        let p = raw.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if p.eq_ignore_ascii_case("x-lr-tags") {
+            if extract_tags(headers, body).is_empty() {
+                return Err("Pflicht-Parameter 'X-LR-Tags' / metadata.tags fehlt".into());
+            }
+            continue;
+        }
+        if let Some(rest) = p.strip_prefix("metadata.") {
+            let ok = body
+                .get("metadata")
+                .and_then(|m| m.get(rest))
+                .is_some_and(|v| match v {
+                    Value::String(s) => !s.trim().is_empty(),
+                    Value::Null => false,
+                    _ => true,
+                });
+            if !ok {
+                return Err(format!("Pflicht-Parameter 'metadata.{rest}' fehlt"));
+            }
+            continue;
+        }
+        let ok = body.get(p).is_some_and(|v| match v {
+            Value::String(s) => !s.trim().is_empty(),
+            Value::Null => false,
+            _ => true,
+        });
+        if !ok {
+            return Err(format!("Pflicht-Parameter '{p}' fehlt"));
+        }
+    }
+    Ok(())
+}
+
+/// Liefert den aktuellen temporären Budget-Bonus (noch nicht abgelaufen) für `scope` (z. B. `key:7` oder `user:1`).
+pub fn active_boost(scope: &str, now: f64) -> f64 {
+    db::q1(
+        "SELECT COALESCE(SUM(extra_cost), 0) AS s FROM temp_budget_boosts WHERE scope=? AND expires_at > ?",
+        &[&scope, &now],
+    )
+    .map(|r| r.f64("s").max(0.0))
+    .unwrap_or(0.0)
+}
+
+/// Prüft Tag- und Pro-Modell-Budgets (Tagesfenster UTC).
+pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, now: f64) -> Result<(), (u16, String)> {
+    let day_start = now - (now % 86400.0);
+    // Pro-Modell-Budget für diesen Key.
+    if let Some(b) = db::q1(
+        "SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug=?",
+        &[&key_id, &model_slug],
+    ) {
+        let lim = b.f64("max_daily_cost");
+        if lim > 0.0 {
+            let spent = db::q1(
+                "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
+                &[&key_id, &model_slug, &day_start],
+            )
+            .map(|r| r.f64("s"))
+            .unwrap_or(0.0);
+            if spent + est_cost > lim {
+                return Err((402, format!("Pro-Modell-Tagesbudget für '{model_slug}' erreicht ({spent:.4}/{lim:.2} USD)")));
+            }
+        }
+    }
+    // Tag-Budgets.
+    for tag in tags {
+        if let Some(tb) = db::q1("SELECT max_daily_cost, spent_today, day_ts FROM tag_budgets WHERE tag=?", &[tag]) {
+            let lim = tb.f64("max_daily_cost");
+            if lim > 0.0 {
+                let spent = if tb.f64("day_ts") >= day_start { tb.f64("spent_today") } else { 0.0 };
+                if spent + est_cost > lim {
+                    return Err((402, format!("Tag-Tagesbudget für '{tag}' erreicht ({spent:.4}/{lim:.2} USD)")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verbucht Tag-Ausgaben nach abgeschlossenem Request.
+pub fn record_tag_spend(tags: &[String], cost: f64, now: f64) {
+    if !cost.is_finite() || cost <= 0.0 {
+        return;
+    }
+    let day_start = now - (now % 86400.0);
+    for tag in tags {
+        db::ex(
+            "UPDATE tag_budgets SET spent_today = CASE WHEN day_ts >= ? THEN spent_today + ? ELSE ? END, day_ts = ? WHERE tag=?",
+            &[&day_start, &cost, &cost, &day_start, tag],
+        );
+    }
+}
+
+/// Preis-Multiplikator einer User-Gruppe (`default` = 1.0).
+pub fn group_ratio(group_name: &str) -> f64 {
+    if group_name.trim().is_empty() {
+        return 1.0;
+    }
+    db::q1("SELECT ratio FROM user_groups WHERE name=?", &[&group_name])
+        .map(|r| r.f64("ratio"))
+        .filter(|x| x.is_finite() && *x > 0.0 && *x <= 100.0)
+        .unwrap_or(1.0)
+}
+
+/// GET /api/v1/projects — listet eigene Projekte (Admin sieht alle).
+pub async fn list_projects(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let rows = if user.str("role") == "admin" {
+        db::q("SELECT id, team_id, name, budget_monthly, allowed_models, created_at FROM projects ORDER BY id DESC", &[])
+    } else {
+        db::q(
+            "SELECT p.id, p.team_id, p.name, p.budget_monthly, p.allowed_models, p.created_at \
+             FROM projects p WHERE p.owner_user_id=? ORDER BY p.id DESC",
+            &[&user.i64("id")],
+        )
+    };
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.i64("id"),
+                "team_id": r.opt_i64("team_id"),
+                "name": r.str("name"),
+                "budget_monthly": r.opt_f64("budget_monthly"),
+                "allowed_models": r.opt_str("allowed_models").unwrap_or(""),
+                "created_at": r.f64("created_at"),
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"data": data}))).into_response()
+}
+
+/// POST /api/v1/projects — legt ein neues Projekt an.
+pub async fn create_project(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let bytes = match axum::body::to_bytes(body, 32 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+    };
+    let v: Value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => v,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response(),
+    };
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    if name.is_empty() || name.len() > 80 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "name muss 1..=80 Zeichen lang sein"}}))).into_response();
+    }
+    let team_id = v.get("team_id").and_then(Value::as_i64);
+    if let Some(tid) = team_id
+        && user.str("role") != "admin"
+        && db::q1("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?", &[&tid, &user.i64("id")]).is_none()
+    {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Kein Zugriff auf dieses Team"}}))).into_response();
+    }
+    let budget = v.get("budget_monthly").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0);
+    let models = v
+        .get("allowed_models")
+        .map(|m| m.to_string())
+        .unwrap_or_default();
+    let id = db::ex(
+        "INSERT INTO projects(team_id, owner_user_id, name, budget_monthly, allowed_models, created_at) VALUES(?,?,?,?,?,?)",
+        &[&team_id, &user.i64("id"), &name, &budget, &models, &db::now()],
+    );
+    if id <= 0 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Projekt konnte nicht angelegt werden"}}))).into_response();
+    }
+    (StatusCode::CREATED, Json(json!({"id": id, "name": name, "team_id": team_id, "budget_monthly": budget}))).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SpendQuery {
+    pub group_by: Option<String>,
+    pub days: Option<f64>,
+}
+
+/// GET /api/v1/reports/spend?group_by=model|key&days=30 — aggregierter FinOps-Spend-Report.
+pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let days = q.days.unwrap_or(30.0).clamp(1.0, 366.0);
+    let since = db::now() - days * 86400.0;
+    let is_admin = user.str("role") == "admin";
+    let uid = user.i64("id");
+    let group_by = q.group_by.as_deref().unwrap_or("model");
+    let sql = match (group_by, is_admin) {
+        ("key", true) => "SELECT COALESCE(k.name, 'key:' || u.key_id) AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.ts >= ? GROUP BY u.key_id ORDER BY cost DESC LIMIT 200",
+        ("key", false) => "SELECT COALESCE(k.name, 'key:' || u.key_id) AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.ts >= ? AND u.user_id=? GROUP BY u.key_id ORDER BY cost DESC LIMIT 200",
+        (_, true) => "SELECT COALESCE(u.model, 'unknown') AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u WHERE u.ts >= ? GROUP BY u.model ORDER BY cost DESC LIMIT 200",
+        (_, false) => "SELECT COALESCE(u.model, 'unknown') AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u WHERE u.ts >= ? AND u.user_id=? GROUP BY u.model ORDER BY cost DESC LIMIT 200",
+    };
+    let rows = if is_admin { db::q(sql, &[&since]) } else { db::q(sql, &[&since, &uid]) };
+    let mut total_cost = 0.0;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let c = r.f64("cost");
+            total_cost += c;
+            json!({
+                "group": r.str("grp"),
+                "requests": r.i64("reqs"),
+                "cost_usd": c,
+                "tokens_in": r.i64("tok_in"),
+                "tokens_out": r.i64("tok_out"),
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"group_by": group_by, "days": days, "total_cost_usd": total_cost, "items": items}))).into_response()
+}

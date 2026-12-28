@@ -190,7 +190,7 @@ pub async fn login_wall(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let open = API_PREFIXES.iter().any(|p| path.starts_with(p))
         || ["/static/", "/auth/", "/scim/", "/lang/"].iter().any(|p| path.starts_with(p))
-        || matches!(path.as_str(), "/login" | "/login/2fa" | "/signup" | "/logout" | "/ca.crt" | "/metrics" | "/favicon.ico" | "/robots.txt");
+        || matches!(path.as_str(), "/login" | "/login/2fa" | "/signup" | "/logout" | "/ca.crt" | "/metrics" | "/.well-known/jwks.json" | "/favicon.ico" | "/robots.txt");
     if open || !matches!(*req.method(), Method::GET | Method::HEAD) {
         return next.run(req).await; // POSTs prüfen die Handler selbst (need_user)
     }

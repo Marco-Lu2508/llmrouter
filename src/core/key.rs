@@ -162,6 +162,9 @@ pub fn lookup_key(raw: &str) -> Option<(Row, Row)> {
     if raw.is_empty() {
         return None;
     }
+    if crate::ext::v3::ephemeral::is_ephemeral_raw(raw) {
+        return crate::ext::v3::ephemeral::lookup_row(raw);
+    }
     let h = hash_key(raw);
     let c = db::conn().ok()?;
     let k = db::q1_on(&c, "SELECT * FROM api_keys WHERE key_hash=?", &[&h]).ok()??;

@@ -1,0 +1,159 @@
+//! A2A Agent Gateway (`/api/agents`, `/a2a/{id}/rpc`).
+//!
+//! Registriert externe/interne A2A-Agents über ihre Agent-Card-URL (SSRF-sicher via
+//! `net::public::fetch_limited`), speichert per-Key `agent_grants` und proxied JSON-RPC
+//! inkl. `read_limited`-Schutz.
+
+use axum::Json;
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+
+use crate::core::gate::Use;
+use crate::db::{self, RowExt};
+use crate::proxy::handle::authenticate_use;
+use crate::proxy::util::{Rq, read_limited};
+use crate::{net, security};
+
+const MAX_AGENT_CARD_BYTES: usize = 512 * 1024;
+const MAX_AGENT_RESP_BYTES: usize = 8 * 1024 * 1024;
+
+/// GET /api/agents — listet registrierte A2A-Agents.
+pub async fn list_agents(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let rows = if user.str("role") == "admin" {
+        db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents ORDER BY slug", &[])
+    } else {
+        db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents WHERE enabled=1 ORDER BY slug", &[])
+    };
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.i64("id"),
+                "slug": r.str("slug"),
+                "name": r.str("name"),
+                "endpoint_url": r.str("endpoint_url"),
+                "enabled": r.i64("enabled") == 1,
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"data": data}))).into_response()
+}
+
+/// POST /api/agents — Admin registriert einen Agent (inkl. optionalem SSRF-sicheren Card-Fetch).
+pub async fn register_agent(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    if user.str("role") != "admin" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    }
+    let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+    };
+    let v: Value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => v,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response(),
+    };
+    let slug = v.get("slug").and_then(Value::as_str).unwrap_or("").trim();
+    let endpoint_url = v.get("endpoint_url").and_then(Value::as_str).unwrap_or("").trim();
+    if slug.is_empty() || slug.len() > 64 || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiger slug"}}))).into_response();
+    }
+    let Ok(u) = url::Url::parse(endpoint_url) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige endpoint_url"}}))).into_response();
+    };
+    if net::public::check_url(&u).is_err() {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "endpoint_url durch SSRF-Schutz blockiert"}}))).into_response();
+    }
+    let mut card_json = "{}".to_string();
+    if let Some(card_url) = v.get("agent_card_url").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        let Ok(cu) = url::Url::parse(card_url) else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige agent_card_url"}}))).into_response();
+        };
+        if let Some((raw_card, _ct)) = net::public::fetch_limited(&cu, &[], MAX_AGENT_CARD_BYTES).await
+            && serde_json::from_slice::<Value>(&raw_card).is_ok()
+        {
+            card_json = String::from_utf8_lossy(&raw_card).into_owned();
+        } else {
+            return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-Card konnte nicht sicher geladen werden"}}))).into_response();
+        }
+    }
+    let name = v.get("name").and_then(Value::as_str).unwrap_or(slug).chars().take(120).collect::<String>();
+    let auth_enc = v
+        .get("auth_header")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(security::encrypt)
+        .unwrap_or_default();
+    let id = db::ex(
+        "INSERT INTO a2a_agents(slug, name, endpoint_url, auth_header_enc, card_json, enabled, created_at) VALUES(?,?,?,?,?,1,?)",
+        &[&slug, &name, &endpoint_url, &auth_enc, &card_json, &db::now()],
+    );
+    if id <= 0 {
+        return (StatusCode::CONFLICT, Json(json!({"error": {"message": "Agent-Slug existiert bereits"}}))).into_response();
+    }
+    (StatusCode::CREATED, Json(json!({"id": id, "slug": slug, "name": name}))).into_response()
+}
+
+/// POST /a2a/{slug}/rpc — JSON-RPC-Proxy zu einem freigegebenen A2A-Agent.
+pub async fn rpc_proxy(Path(slug): Path<String>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let Some(agent) = db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Agent nicht gefunden"}}))).into_response();
+    };
+    if user.str("role") != "admin"
+        && db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none()
+    {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key besitzt keine Freigabe für diesen Agent"}}))).into_response();
+    }
+    let raw_in = match axum::body::to_bytes(body, 2 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+    };
+    let Ok(u) = url::Url::parse(agent.str("endpoint_url")) else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-URL ungültig"}}))).into_response();
+    };
+    if net::public::check_url(&u).is_err() {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Agent-Ziel durch SSRF-Schutz blockiert"}}))).into_response();
+    }
+    let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(60)).build() {
+        Ok(c) => c,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "HTTP-Client-Fehler"}}))).into_response(),
+    };
+    let mut rb = client.post(agent.str("endpoint_url")).header("content-type", "application/json").body(raw_in.to_vec());
+    let auth = security::decrypt(agent.opt_str("auth_header_enc"));
+    if let Some((hn, hv)) = auth.split_once(':') {
+        rb = rb.header(hn.trim(), hv.trim());
+    }
+    let t0 = std::time::Instant::now();
+    let Ok(resp) = rb.send().await else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "A2A-Upstream nicht erreichbar"}}))).into_response();
+    };
+    let code = resp.status().as_u16();
+    let Ok(bytes) = read_limited(resp, MAX_AGENT_RESP_BYTES).await else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "A2A-Antwort zu groß"}}))).into_response();
+    };
+    let ms = t0.elapsed().as_millis() as i64;
+    db::ex(
+        "INSERT INTO a2a_logs(ts, agent_id, user_id, key_id, status, ms) VALUES(?,?,?,?,?,?)",
+        &[&db::now(), &agent.i64("id"), &user.i64("id"), &key.i64("id"), &(code as i64), &ms],
+    );
+    (StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY), [("content-type", "application/json")], bytes).into_response()
+}

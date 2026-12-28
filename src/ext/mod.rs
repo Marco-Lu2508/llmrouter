@@ -13,6 +13,7 @@ pub mod observe;
 pub mod org;
 pub mod security_ext;
 pub mod teams;
+pub mod v3;
 
 use rusqlite::Connection;
 
@@ -20,7 +21,7 @@ type Migrations = &'static [(&'static str, &'static str, &'static str)];
 type Docs = &'static [(&'static str, &'static str, &'static str, &'static str)];
 
 /// (Schema, Migrationen) je Modul in MODULES-Reihenfolge.
-fn schemas() -> [(&'static str, Migrations); 6] {
+fn schemas() -> [(&'static str, Migrations); 7] {
     [
         (api_extra::SCHEMA, api_extra::MIGRATIONS),
         (observe::SCHEMA, observe::MIGRATIONS),
@@ -28,6 +29,7 @@ fn schemas() -> [(&'static str, Migrations); 6] {
         (idp::SCHEMA, idp::MIGRATIONS),
         (org::SCHEMA, org::MIGRATIONS),
         (gateway_extra::SCHEMA, gateway_extra::MIGRATIONS),
+        (v3::SCHEMA, v3::MIGRATIONS),
     ]
 }
 
@@ -56,6 +58,7 @@ pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
         org::router(),
         gateway_extra::router(),
         security_ext::router(),
+        v3::router(),
     ]
 }
 

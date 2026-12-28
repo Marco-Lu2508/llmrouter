@@ -162,6 +162,42 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
     // ent-fees: Gebührenträchtige Anthropic-Server-Tools werden jetzt aus der Antwort gezählt.
     // Die Routen-Prüfung (belegte Sätze je Familie) macht build_upstream (ant_reject_reasons) —
     // hier kein pauschaler 400 mehr, sonst käme kein Request mit diesen Tools je durch.
+    // v3-Eingangsprüfungen: Fail-Closed SLA-Header, Required Params, Ephemeral Sub-Key-Limit & Loop-Breaker.
+    if let Err(msg) = crate::ext::v3::sla::parse(&rq.headers) {
+        return err(in_fmt, 400, &msg, Some("invalid_request_error"));
+    }
+    if let Err(msg) = crate::ext::v3::finops::check_required_params(&rq.headers, &body) {
+        return err(in_fmt, 400, &msg, Some("invalid_request_error"));
+    }
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key)
+        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
+    {
+        return err(in_fmt, st, &msg, None);
+    }
+    let lb_pol = crate::ext::v3::loop_breaker::Policy::from_settings();
+    if lb_pol.enabled {
+        let fp = crate::ext::v3::loop_breaker::request_fingerprint(&body);
+        if let Err(code) = crate::ext::v3::loop_breaker::check_before(key.i64("id"), &fp, 0.0, &lb_pol, now()) {
+            return err(in_fmt, 429, code, Some(code));
+        }
+    }
+    // Versioniertes serverseitiges Prompt-Template (`prompt: {id, version?, variables?}`) auflösen.
+    if let Some(pspec) = body.get("prompt").filter(|v| v.is_object()).cloned()
+        && endpoint == "chat"
+    {
+        match crate::ext::v3::prompts::resolve_for_user(user.i64("id"), &pspec) {
+            Ok(rendered) => {
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("prompt");
+                    let msgs = o.entry("messages").or_insert_with(|| json!([]));
+                    if let Some(arr) = msgs.as_array_mut() {
+                        arr.insert(0, json!({"role": "system", "content": rendered}));
+                    }
+                }
+            }
+            Err(msg) => return err(in_fmt, 400, &msg, Some("invalid_request_error")),
+        }
+    }
     let mut dropped: Vec<String> = Vec::new();
     if endpoint == "chat" {
         let (b, d, why) = drop_hosted_tools(&body, in_fmt);
