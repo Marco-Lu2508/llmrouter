@@ -44,9 +44,33 @@ pub fn parse_secure_cookies(v: Option<&str>) -> Result<bool, String> {
     }
 }
 
-/// Schwaches Master-Secret erkennen (R6-4): zu wenige verschiedene Zeichen oder Wiederholung.
+/// Shannon-Entropie in Bit pro Zeichen.
+fn shannon_entropy(s: &str) -> f64 {
+    let mut counts: HashMap<char, usize> = HashMap::new();
+    let mut total = 0usize;
+    for ch in s.chars() {
+        *counts.entry(ch).or_insert(0) += 1;
+        total += 1;
+    }
+    if total == 0 {
+        return 0.0;
+    }
+    let n = total as f64;
+    counts.values().fold(0.0, |acc, &c| {
+        let p = c as f64 / n;
+        acc - p * p.log2()
+    })
+}
+
+/// Schwaches Master-Secret erkennen (R6-4).
+/// Reine Hex-Keys mit >= 64 Zeichen (z. B. `openssl rand -hex 32`) nutzen nur das 16er-Alphabet
+/// und bestehen ab >= 12 verschiedenen Zeichen und >= 3,5 Bit/Zeichen Shannon-Entropie.
+/// Alle anderen Keys brauchen mindestens 16 verschiedene Zeichen.
 pub fn secret_weak(s: &str) -> bool {
     let distinct: std::collections::HashSet<char> = s.chars().collect();
+    if s.len() >= 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return distinct.len() < 12 || shannon_entropy(s) < 3.5;
+    }
     distinct.len() < 16
 }
 
@@ -74,10 +98,10 @@ impl Config {
             std::env::var("LR_SECRET_KEY").unwrap_or_default()
         };
         if secret.chars().count() < 32 {
-            return Err("LR_SECRET_KEY fehlt oder ist kürzer als 32 Zeichen".into());
+            return Err("LR_SECRET_KEY fehlt oder ist kürzer als 32 Zeichen (Empfehlung: openssl rand -base64 48)".into());
         }
         if !cfg!(debug_assertions) && secret_weak(&secret) {
-            return Err("LR_SECRET_KEY ist zu schwach (mindestens 16 verschiedene Zeichen nötig)".into());
+            return Err("LR_SECRET_KEY ist zu schwach (Empfehlung: openssl rand -base64 48; reines Hex braucht >= 64 Zeichen mit >= 12 verschiedenen Zeichen und >= 3,5 Bit/Zeichen Entropie, sonst >= 16 verschiedene Zeichen)".into());
         }
         let secure_cookies = parse_secure_cookies(std::env::var("LR_SECURE_COOKIES").ok().as_deref())?;
         let tz = std::env::var("TZ").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Europe/Berlin".into());
@@ -146,7 +170,24 @@ mod tests {
 
     #[test]
     fn secret_weak_detected() {
+        // Wiederholte / triviale Keys bleiben abgelehnt
         assert!(secret_weak(&"x".repeat(40)));
+        assert!(secret_weak(&"a".repeat(64)));
+        assert!(secret_weak(&"0123".repeat(16)));
+        // Zu kurz für die Hex-Sonderregel (63 Zeichen, 15 verschiedene)
+        assert!(secret_weak("0123456789abcde0123456789abcde0123456789abcde0123456789abcde012"));
+        // 64 Hex-Zeichen, zwar >= 12 verschiedene, aber zu geringe Entropie (< 3,5 bit/Zeichen)
+        assert!(secret_weak(&format!("{}{}", "0".repeat(51), "123456789abcd")));
+        // Echte `openssl rand -hex 32`-artige Keys mit nur 14 oder 15 verschiedenen Hex-Zeichen
+        let hex_14 = "0123456789abcd0123456789abcd0123456789abcd0123456789abcd01234567";
+        assert_eq!(hex_14.len(), 64);
+        assert_eq!(hex_14.chars().collect::<std::collections::HashSet<_>>().len(), 14);
+        assert!(!secret_weak(hex_14));
+        let hex_15 = "0123456789abcde0123456789abcde0123456789abcde0123456789abcde0123";
+        assert_eq!(hex_15.len(), 64);
+        assert_eq!(hex_15.chars().collect::<std::collections::HashSet<_>>().len(), 15);
+        assert!(!secret_weak(hex_15));
+        // Allgemeines starkes Secret (base64/mixed)
         assert!(!secret_weak("aB3$xY9!qW7#eR2&tZ5%uI8oP1*"));
     }
 }

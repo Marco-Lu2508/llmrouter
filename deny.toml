@@ -1,0 +1,44 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/). Run: cargo deny --locked check
+# CI: .github/workflows/supply-chain.yml.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # `chrono` und `chrono-tz` sind unmaintained (INFO, keine Sicherheitslücke, kein Patch verfügbar).
+    # Eine Umstellung auf `jiff` oder `time` betrifft Zeitzonen-/DST-Abrechnung und wäre eine eigene Änderung.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (INFO only, no vulnerability); migration to jiff/time is tracked separately" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained (INFO only, no vulnerability); migration to jiff is tracked separately" },
+]
+
+[licenses]
+version = 2
+# Licences of crates included in release binaries. Copyleft licences (GPL, LGPL, AGPL) are deliberately omitted.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MIT-0",
+    "CDLA-Permissive-2.0",
+    # symphonia (audio decoding for transcription routes): MPL-2.0 file-level copyleft.
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

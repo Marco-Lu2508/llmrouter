@@ -99,7 +99,9 @@ pub fn hash_key(key: &str) -> String {
     hmac_hex(key.as_bytes())
 }
 
-/// RFC 5869 HKDF-SHA256 Subkey-Ableitung mit explizitem Zweck-Label (`enc`, `session`, `2fa_pending`, …).
+/// RFC 5869 HKDF-SHA256 Subkey-Ableitung mit explizitem Zweck-Label (`2fa_pending`, …).
+/// TODO: Bestehende `enc`/Session-/API-Key-HMACs bleiben bewusst unangetastet, um volle
+/// Abwärtskompatibilität mit vorhandenen verschlüsselten DB-Einträgen und aktiven Sessions zu wahren.
 pub fn hkdf_derive(label: &[u8]) -> [u8; 32] {
     let secret = crate::config::get().secret.as_bytes();
     // Extract: PRK = HMAC-SHA256(salt="lr-hkdf-v1", IKM=secret)

@@ -222,6 +222,68 @@ async fn totp_setup_confirm_login_replay_und_backup() {
     assert!(loc(&r).contains("/settings") || loc(&r) == "/" || !loc(&r).contains("/login/2fa"), "nach Disable kein 2FA-Redirect mehr: {}", loc(&r));
 }
 
+#[tokio::test]
+async fn totp_pending_cookie_parallel_replay_blocked() {
+    init_env();
+    let app = common::TestApp::spawn().await;
+    let email = "totp-jti-race@example.org";
+    mkuser(email, "user");
+    let uid = uid(email);
+    let c = login_client(&app, email).await;
+    let page = get_text(&c, &app, "/settings/account").await;
+    let tk = csrf(&page);
+    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", &tk)]).send().await.expect("2fa start");
+    let secret_b32 = extract_secret(&r.text().await.unwrap_or_default());
+    let secret_bytes = totp::base32_decode(&secret_b32).expect("Base32");
+    let good = totp::code_at(&secret_bytes, db::now() as i64);
+    let r = c.post(app.url("/settings/account/2fa/confirm")).form(&[("csrf", &tk), ("code", &good)]).send().await.expect("confirm");
+    let backups = extract_backup_codes(&r.text().await.unwrap_or_default());
+    assert_eq!(backups.len(), 8);
+    assert_eq!(db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).map(|r| r.i64("enabled")), Some(1));
+
+    // Ein Login erzeugt genau ein 2fa2-Pending-Cookie
+    let c_login = app.new_client(false);
+    let r = c_login.post(app.url("/login")).form(&[("email", email), ("password", PW)]).send().await.expect("login");
+    assert!(loc(&r).contains("/login/2fa"));
+    let pending_kv = r
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|s| s.split(';').next().filter(|kv| kv.starts_with("lr-2fa=") || kv.starts_with("__Host-lr_2fa=")))
+        .expect("2fa2-Cookie im Set-Cookie")
+        .to_string();
+
+    // Zwei parallele POST /login/2fa mit demselben Pending-Cookie und gültigen (verschiedenen) Backup-Codes
+    let ca = app.new_client(false);
+    let cb = app.new_client(false);
+    let url = app.url("/login/2fa");
+    let (ra, rb) = tokio::join!(
+        ca.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[0])]).send(),
+        cb.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[1])]).send(),
+    );
+    let ra = ra.expect("req a");
+    let rb = rb.expect("req b");
+    let has_sess = |resp: &reqwest::Response| {
+        resp.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).any(|s| {
+            let kv = s.split(';').next().unwrap_or("");
+            (kv.starts_with("lr_s=") || kv.starts_with("__Host-lr_s=")) && !kv.ends_with("=\"\"") && !kv.ends_with('=')
+        })
+    };
+    let wins = usize::from(has_sess(&ra)) + usize::from(has_sess(&rb));
+    assert_eq!(
+        wins, 1,
+        "genau ein Request darf das 2fa2-Cookie einlösen (a: {} {}, b: {} {})",
+        st(&ra), loc(&ra), st(&rb), loc(&rb)
+    );
+
+    // Ein weiterer Versuch mit demselben Cookie und einem dritten unverbrauchten Backup-Code muss scheitern
+    let cc = app.new_client(false);
+    let rc = cc.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[2])]).send().await.expect("req c");
+    assert!(!has_sess(&rc), "bereits verbrauchtes 2fa2-Cookie darf keine Session mehr ausstellen");
+    assert!(loc(&rc).starts_with("/login"), "erwartet Redirect auf /login, bekam {}", loc(&rc));
+}
+
 /// Secret aus der Setup-Anzeige ziehen: längster Base32-Block (32 Zeichen) im HTML.
 fn extract_secret(html: &str) -> String {
     let mut best = String::new();

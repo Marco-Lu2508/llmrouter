@@ -1,0 +1,8 @@
+# cargo-audit configuration (CI: .github/workflows/supply-chain.yml).
+# Only ignore informational unmaintained advisories that have no vulnerability and no patched release.
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0543", # chrono: unmaintained (no vulnerability; migration to jiff/time is a separate change)
+    "RUSTSEC-2026-0555", # chrono-tz: unmaintained (no vulnerability; migration to jiff is a separate change)
+]

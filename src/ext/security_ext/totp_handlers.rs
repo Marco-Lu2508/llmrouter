@@ -25,8 +25,26 @@ const PENDING_TTL: i64 = 300;
 
 // --- Pending-Cookie (signiert per HKDF-Subkey, kurzlebig, Base64url-nxt, pw_version + Einmal-JTI) --------------------------------------
 
+/// Obergrenze für im RAM vorgehaltene verbrauchte Pending-Cookie-JTIs (Schutz vor RAM-Wachstum bei Flut).
+const MAX_PENDING_JTIS: usize = 50_000;
+
+/// Kurzlebige In-Process-Sperre gegen parallele Wiederverwendung desselben `2fa2`-Cookies.
+/// Den dauerhaften Replay-Schutz über Prozessneustarts hinweg trägt die `IMMEDIATE`-DB-Transaktion
+/// für TOTP (`last_step`) und Backup-Codes (`backup_hashes`).
 static USED_2FA_JTIS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn prune_pending_jtis(used: &mut std::collections::HashMap<String, i64>, now: i64) {
+    used.retain(|_, t| *t >= now);
+    if used.len() >= MAX_PENDING_JTIS {
+        let mut by_exp: Vec<(String, i64)> = used.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        by_exp.sort_by_key(|(_, exp)| *exp);
+        let drop_n = (used.len() - MAX_PENDING_JTIS + 1).max(MAX_PENDING_JTIS / 4);
+        for (k, _) in by_exp.into_iter().take(drop_n) {
+            used.remove(&k);
+        }
+    }
+}
 
 fn pending_key() -> [u8; 32] {
     security::hkdf_derive(b"lr-2fa-pending-v2")
@@ -73,7 +91,7 @@ fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)>
     }
     {
         let mut used = USED_2FA_JTIS.lock().unwrap_or_else(|e| e.into_inner());
-        used.retain(|_, t| *t >= now);
+        prune_pending_jtis(&mut used, now);
         if used.contains_key(&jti) {
             return None;
         }
@@ -101,11 +119,20 @@ fn read_pending(req: &ReqInfo) -> Option<(i64, String)> {
     read_pending_raw(req).map(|(uid, nxt, _, _, _)| (uid, nxt))
 }
 
-fn consume_pending_jti(jti: &str, exp: i64) {
+/// Prüft und verbraucht `jti` atomar unter einem einzigen Lock (`true` = erstmalig verbraucht,
+/// `false` = bereits verwendet).
+fn try_consume_pending_jti(jti: &str, exp: i64) -> bool {
+    use std::collections::hash_map::Entry;
     let mut used = USED_2FA_JTIS.lock().unwrap_or_else(|e| e.into_inner());
     let now = db::now() as i64;
-    used.retain(|_, t| *t >= now);
-    used.insert(jti.to_string(), exp);
+    prune_pending_jtis(&mut used, now);
+    match used.entry(jti.to_string()) {
+        Entry::Occupied(_) => false,
+        Entry::Vacant(v) => {
+            v.insert(exp);
+            true
+        }
+    }
 }
 
 fn set_pending_cookie(mut resp: Response, uid: i64, nxt: &str, pwv: &str) -> Response {
@@ -227,7 +254,9 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     })();
     match outcome {
         Ok(true) => {
-            consume_pending_jti(&pending_jti, pending_exp);
+            if !try_consume_pending_jti(&pending_jti, pending_exp) {
+                return go("/login", None, Some("Anmeldung wurde bereits abgeschlossen – bitte neu anmelden"));
+            }
             return finish_login(&req, uid, &nxt);
         }
         Ok(false) => {}
