@@ -227,13 +227,20 @@ pub fn reserve(user: &Row, body: &Value, route: Option<&Route>, key: Option<&Row
 /// Route (H1), damit ein Fallback auf eine teure Route die Reservierung nicht sprengt.
 /// Die Betreiber-Regel bleibt: der erste Request startet, solange das Limit noch nicht
 /// erreicht ist (die Schätzprüfung greift nur bei parallelen Requests).
+fn fin_pos(x: f64) -> f64 {
+    if x.is_finite() { x.max(0.0) } else { 0.0 }
+}
+
 pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, key: Option<&Row>) -> (bool, String, Option<Ticket>) {
     if n_count(body) > 16 {
         return (false, "n/best_of darf höchstens 16 sein".into(), None);
     }
     let uid = user.i64("id");
     let is_admin = user.str("role") == "admin";
-    let (cost, toks) = est_request_candidates(body, routes);
+    let (raw_cost, raw_toks) = est_request_candidates(body, routes);
+    // SOFORT vor allen Limit-Checks & TEAM/DEPT-Reservierungen bereinigen (schließt NaN-Bypass & +Inf-Permanent-DoS!).
+    let cost = fin_pos(raw_cost);
+    let toks = raw_toks.max(0);
     // DB-Verbrauch vor dem Lock lesen (einmal), dann unter einem Lock prüfen + reservieren.
     let has_key_lim = key.is_some_and(|k| k.opt_f64("limit_cost").is_some_and(|x| x != 0.0) || k.opt_i64("limit_tokens").is_some_and(|x| x != 0));
     let ku = if has_key_lim { key.map(key_usage) } else { None };
@@ -349,14 +356,12 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
             de.1 += toks.max(0);
         }
     }
-    let cost = if cost.is_finite() { cost.max(0.0) } else { 0.0 };
     let e = g.entry(uid).or_default();
     e.n += 1;
-    e.cost += cost;
-    e.tok += toks.max(0);
+    e.cost = fin_pos(e.cost) + cost;
+    e.tok = e.tok.max(0) + toks;
     drop(g);
     let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let toks = toks.max(0);
     let tkey = (uid, cost.to_bits(), toks);
     TICKET_IDS.lock().entry(tkey).or_default().push_back(seq);
     if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
@@ -513,18 +518,21 @@ where
 
 /// Medien-Reservierung eintragen (nach erfolgreicher Limit-Prüfung in `media_api::bill::reserve`).
 pub fn media_reserve(uid: i64, est_cost: f64) -> MediaGuard {
+    let add = fin_pos(est_cost);
     {
         let mut g = MEDIA_INFLIGHT.lock();
-        *g.entry(uid).or_insert(0.0) += est_cost.max(0.0);
+        let e = g.entry(uid).or_insert(0.0);
+        *e = fin_pos(*e) + add;
     }
-    MediaGuard(uid, est_cost.max(0.0), None, Vec::new())
+    MediaGuard(uid, add, None, Vec::new())
 }
 
 /// Freigabe einer Medien-Reservierung (Idempotenz über `take` – doppeltes release zählt nicht).
 pub fn media_release(uid: i64, est_cost: f64) {
+    let sub = fin_pos(est_cost);
     let mut g = MEDIA_INFLIGHT.lock();
     if let Some(v) = g.get_mut(&uid) {
-        *v = (*v - est_cost.max(0.0)).max(0.0);
+        *v = (fin_pos(*v) - sub).max(0.0);
         if *v <= 0.0 {
             g.remove(&uid);
         }
@@ -567,11 +575,13 @@ pub fn dept_inflight(did: i64) -> (f64, i64) {
 }
 
 fn dept_release(ancs: &[i64], est_cost: f64, est_tok: i64) {
+    let sub_c = fin_pos(est_cost);
+    let sub_t = est_tok.max(0);
     let mut g = DEPT_INFLIGHT.lock();
     for did in ancs {
         if let Some(e) = g.get_mut(did) {
-            e.0 = (e.0 - est_cost.max(0.0)).max(0.0);
-            e.1 = (e.1 - est_tok.max(0)).max(0);
+            e.0 = (fin_pos(e.0) - sub_c).max(0.0);
+            e.1 = (e.1 - sub_t).max(0);
             if e.0 <= 0.0 && e.1 <= 0 {
                 g.remove(did);
             }
@@ -584,17 +594,21 @@ pub fn team_inflight(tid: i64) -> (f64, i64) {
 }
 
 pub fn team_reserve(tid: i64, est_cost: f64, est_tok: i64) {
+    let add_c = fin_pos(est_cost);
+    let add_t = est_tok.max(0);
     let mut g = TEAM_INFLIGHT.lock();
     let e = g.entry(tid).or_insert((0.0, 0));
-    e.0 += est_cost.max(0.0);
-    e.1 += est_tok.max(0);
+    e.0 = fin_pos(e.0) + add_c;
+    e.1 = e.1.max(0) + add_t;
 }
 
 pub fn team_release(tid: i64, est_cost: f64, est_tok: i64) {
+    let sub_c = fin_pos(est_cost);
+    let sub_t = est_tok.max(0);
     let mut g = TEAM_INFLIGHT.lock();
     if let Some(e) = g.get_mut(&tid) {
-        e.0 = (e.0 - est_cost.max(0.0)).max(0.0);
-        e.1 = (e.1 - est_tok.max(0)).max(0);
+        e.0 = (fin_pos(e.0) - sub_c).max(0.0);
+        e.1 = (e.1 - sub_t).max(0);
         if e.0 <= 0.0 && e.1 <= 0 {
             g.remove(&tid);
         }

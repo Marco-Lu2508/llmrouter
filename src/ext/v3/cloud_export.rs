@@ -62,7 +62,19 @@ pub fn s3_sigv4_headers(
         Some(p) => format!("{host}:{p}"),
         None => host.to_string(),
     };
-    let canonical_uri = if u.path().is_empty() { "/" } else { u.path() };
+    let canonical_uri = if u.path().is_empty() {
+        "/".to_string()
+    } else {
+        u.path()
+            .split('/')
+            .map(|seg| {
+                // Bestehendes %XX nicht doppelt kodieren: erst dekodieren, dann RFC 3986 kodieren.
+                let dec = percent_encoding::percent_decode_str(seg).decode_utf8_lossy();
+                sigv4_encode(&dec)
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
     let canonical_query = canonical_query_string(&u);
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = now.format("%Y%m%d").to_string();

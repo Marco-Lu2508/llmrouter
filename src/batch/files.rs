@@ -164,7 +164,8 @@ fn safe_download_name(fname: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(120)
         .collect();
-    if clean.is_empty() { "file.bin".into() } else { clean }
+    let trimmed = clean.trim_start_matches('.');
+    if trimmed.is_empty() { "file.bin".into() } else { trimmed.to_string() }
 }
 
 /// GET /v1/files/{fid}/content – Rohinhalt mit passendem MIME-Typ und sanitisiertem Dateinamen.

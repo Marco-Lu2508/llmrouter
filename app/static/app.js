@@ -122,7 +122,7 @@
       const n = doc.body.firstElementChild;
       if (!n || n.tagName !== "SPAN") return "";
       const cls = (n.getAttribute("class") || "").replace(/[^\w\s-]/g, "");
-      const st = (n.getAttribute("style") || "").replace(/[^a-zA-Z0-9\s:#%.,()-;]/g, "");
+      const st = (n.getAttribute("style") || "").replace(/[^a-zA-Z0-9\s:#%.,()\-;]/g, "");
       if (/url\s*\(|expression\s*\(|@import/i.test(st)) return "";
       const img = n.firstElementChild;
       if (img && img.tagName === "IMG") {
@@ -226,6 +226,14 @@
     D.addEventListener("keydown", (e) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); cmdk.hidden ? openCmdk() : closeCmdk(); }
       if (e.key === "Escape" && !cmdk.hidden) { e.preventDefault(); closeCmdk(); }
+    });
+    D.querySelectorAll("[data-cmdk-open]").forEach((btn) => btn.addEventListener("click", openCmdk));
+    // Mobile Public-Navigation (.pub-mob-menu) bei Klick außerhalb oder Escape schließen.
+    D.addEventListener("click", (e) => {
+      D.querySelectorAll(".pub-mob-menu[open]").forEach((m) => { if (!m.contains(e.target)) m.open = false; });
+    });
+    D.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") D.querySelectorAll(".pub-mob-menu[open]").forEach((m) => { m.open = false; });
     });
     // Klick oder Enter/Space auf die globale Suche öffnet die Palette; Tab-Fokus allein nicht.
     const hs = D.querySelector(".hsearch");

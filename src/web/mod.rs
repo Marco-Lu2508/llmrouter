@@ -59,7 +59,8 @@ pub async fn ca_cert() -> axum::response::Response {
                 .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
                 .take(64)
                 .collect();
-            let name = if clean.is_empty() { "ca.crt".to_string() } else { clean };
+            let trimmed = clean.trim_start_matches('.');
+            let name = if trimmed.is_empty() { "ca.crt".to_string() } else { trimmed.to_string() };
             (
                 [
                     (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert".to_string()),

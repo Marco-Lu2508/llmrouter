@@ -274,6 +274,70 @@ fn cbor_read_int(data: &[u8], pos: &mut usize) -> Result<i64, &'static str> {
     }
 }
 
+fn cbor_skip(data: &[u8], pos: &mut usize, depth: usize) -> Result<(), &'static str> {
+    if depth > 8 {
+        return Err("COSE_Key Verschachtelung zu tief");
+    }
+    let head = *data.get(*pos).ok_or("COSE_Key abgeschnitten")?;
+    *pos += 1;
+    let major = head >> 5;
+    let add = head & 0x1f;
+    match major {
+        0 | 1 => {
+            let _ = cbor_read_len(data, pos, add)?;
+        }
+        2 | 3 => {
+            let n = cbor_read_len(data, pos, add)?;
+            let end = pos.checked_add(n).ok_or("COSE_Key Länge ungültig")?;
+            if end > data.len() {
+                return Err("COSE_Key String abgeschnitten");
+            }
+            *pos = end;
+        }
+        4 => {
+            let n = cbor_read_len(data, pos, add)?;
+            if n > 32 {
+                return Err("COSE_Key Array zu groß");
+            }
+            for _ in 0..n {
+                cbor_skip(data, pos, depth + 1)?;
+            }
+        }
+        5 => {
+            let n = cbor_read_len(data, pos, add)?;
+            if n > 32 {
+                return Err("COSE_Key Map zu groß");
+            }
+            for _ in 0..n {
+                cbor_skip(data, pos, depth + 1)?;
+                cbor_skip(data, pos, depth + 1)?;
+            }
+        }
+        6 => {
+            let _ = cbor_read_len(data, pos, add)?;
+            cbor_skip(data, pos, depth + 1)?;
+        }
+        7 => match add {
+            0..=23 => {}
+            24 => {
+                *pos = pos.checked_add(1).filter(|&p| p <= data.len()).ok_or("COSE_Key abgeschnitten")?;
+            }
+            25 => {
+                *pos = pos.checked_add(2).filter(|&p| p <= data.len()).ok_or("COSE_Key abgeschnitten")?;
+            }
+            26 => {
+                *pos = pos.checked_add(4).filter(|&p| p <= data.len()).ok_or("COSE_Key abgeschnitten")?;
+            }
+            27 => {
+                *pos = pos.checked_add(8).filter(|&p| p <= data.len()).ok_or("COSE_Key abgeschnitten")?;
+            }
+            _ => return Err("COSE_Key Simple-Value nicht unterstützt"),
+        },
+        _ => return Err("COSE_Key ungültiger Typ"),
+    }
+    Ok(())
+}
+
 fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
     let mut pos = 0usize;
     let head = *data.get(pos).ok_or("COSE_Key fehlt")?;
@@ -295,28 +359,25 @@ fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
         let vh = *data.get(pos).ok_or("COSE_Key Wert fehlt")?;
         let vm = vh >> 5;
         let va = vh & 0x1f;
-        match vm {
-            0 | 1 => {
-                let v = cbor_read_int(data, &mut pos)?;
-                match key {
-                    1 => kty = Some(v),
-                    3 => alg = Some(v),
-                    -1 => crv = Some(v),
-                    _ => {}
-                }
-            }
-            2 => {
+        match (key, vm) {
+            (1, 0 | 1) => kty = Some(cbor_read_int(data, &mut pos)?),
+            (3, 0 | 1) => alg = Some(cbor_read_int(data, &mut pos)?),
+            (-1, 0 | 1) => crv = Some(cbor_read_int(data, &mut pos)?),
+            (-2, 2) => {
                 pos += 1;
                 let blen = cbor_read_len(data, &mut pos, va)?;
                 let b = data.get(pos..pos + blen).ok_or("COSE_Key Byte-String abgeschnitten")?;
                 pos += blen;
-                match key {
-                    -2 => x = Some(b.to_vec()),
-                    -3 => y = Some(b.to_vec()),
-                    _ => {}
-                }
+                x = Some(b.to_vec());
             }
-            _ => return Err("COSE_Key enthält nicht unterstützten Werttyp"),
+            (-3, 2) => {
+                pos += 1;
+                let blen = cbor_read_len(data, &mut pos, va)?;
+                let b = data.get(pos..pos + blen).ok_or("COSE_Key Byte-String abgeschnitten")?;
+                pos += blen;
+                y = Some(b.to_vec());
+            }
+            _ => cbor_skip(data, &mut pos, 0)?,
         }
     }
     match (kty, alg, crv) {
@@ -502,10 +563,14 @@ pub async fn register_handler(req: Request) -> Response {
     if totp_on {
         let code = v.get("totp_code").and_then(Value::as_str).unwrap_or("").trim();
         let ok_2fa = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|row| {
-            let hashes: Vec<String> = serde_json::from_str(row.str("backup_hashes")).unwrap_or_default();
+            let old_bh = row.str("backup_hashes").to_string();
+            let hashes: Vec<String> = serde_json::from_str(&old_bh).unwrap_or_default();
             if let Some(rest) = crate::ext::security_ext::totp::consume_backup(code, &hashes) {
-                db::ex("UPDATE user_totp SET backup_hashes=? WHERE user_id=?", &[&json!(rest).to_string(), &uid]);
-                return true;
+                let new_bh = json!(rest).to_string();
+                return db::ex_count(
+                    "UPDATE user_totp SET backup_hashes=? WHERE user_id=? AND backup_hashes=?",
+                    &[&new_bh, &uid, &old_bh],
+                ) == 1;
             }
             let sb32 = security::decrypt(Some(row.str("secret_enc")));
             let secret = crate::ext::security_ext::totp::base32_decode(&sb32).unwrap_or_default();

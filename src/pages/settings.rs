@@ -345,12 +345,37 @@ pub async fn account_page(req: ReqInfo) -> Response {
                 }
             }
             ctx.insert("blocked_hint".into(), J::Array(blocked_hint.into_iter().map(J::from).collect()));
-            ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx)
+            with_oidc_form_action(ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx))
         }
     }
 }
 
-/// GET /settings/account — mit Security-Sektionen (2FA + aktive Sessions, feat-security).
+/// CSP-Erweiterung auf `/settings/account`: erlaubt OIDC-`form-action`-Redirects nach `POST /auth/oidc/{slug}/link`.
+fn with_oidc_form_action(mut resp: Response) -> Response {
+    let mut origins: Vec<String> = Vec::new();
+    for r in db::q("SELECT config FROM idps WHERE kind='oidc' AND enabled=1", &[]) {
+        if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(r.str("config")) {
+            for k in ["authorization_endpoint", "issuer"] {
+                if let Some(raw) = cfg.get(k).and_then(serde_json::Value::as_str)
+                    && let Ok(u) = url::Url::parse(raw.trim())
+                {
+                    let orig = u.origin().ascii_serialization();
+                    if (orig.starts_with("https://") || orig.starts_with("http://")) && !origins.contains(&orig) {
+                        origins.push(orig);
+                    }
+                }
+            }
+        }
+    }
+    if !origins.is_empty() {
+        let extra = origins.join(" ");
+        let csp = crate::web::CSP.replace("form-action 'self'", &format!("form-action 'self' {extra}"));
+        if let Ok(v) = axum::http::HeaderValue::from_str(&csp) {
+            resp.headers_mut().insert(axum::http::header::CONTENT_SECURITY_POLICY, v);
+        }
+    }
+    resp
+}
 /// Die Basis-Route in `pages::router` zeigt auf `account_page`; diese erweiterte Variante lädt
 /// zusätzlich 2FA-Status und Session-Liste und wird in `security_ext::router` vorgezogen verdrahtet
 /// (dort steht dieselbe Route — Axum nimmt die erste registrierte, daher hier nur die Erweiterung
@@ -416,7 +441,7 @@ pub async fn account_page_with_security(req: ReqInfo) -> Response {
         Err(e) => e,
         Ok((u, s)) => {
             let ctx = account_ctx(&req, &u, &s);
-            ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx)
+            with_oidc_form_action(ui::render(&req, "settings/account.html", Some(&u), Some(&s), 200, ctx))
         }
     }
 }

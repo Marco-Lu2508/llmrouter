@@ -365,16 +365,22 @@ async fn upgrade(ws: WebSocketUpgrade, req: ReqInfo, path_translate: bool) -> Re
     let res = check(&req, &subs, path_translate);
     // R5-3: Client-Frames hart auf die Upstream-Grenze (32 MB) deckeln statt axum-Defaults
     ws.max_message_size(32 << 20).max_frame_size(32 << 20).protocols(["realtime"]).on_upgrade({
-        // Endpoint-Regeln, Client-IP & v3::ReqCtx (inkl. ephemeral_key_hash!) auch in der Sitzung!
+        // Endpoint-Regeln, Client-IP & vollständigen v3::ReqCtx (ephemeral_key_hash, tags, project_id!) auch in der Sitzung!
         let ep = crate::core::endpoints::current();
         let cip = crate::ui::client_ip(&req);
+        let ctx_snap = crate::ext::v3::current_ctx_arc().map(|c| c.lock().clone());
         let eph_kh = res.as_ref().ok().filter(|c| crate::ext::v3::ephemeral::is_ephemeral_key_row(&c.key)).map(|c| c.key.str("key_hash").to_string());
         move |sock| {
             crate::core::endpoints::scope(ep, crate::ext::security_ext::CLIENT_IP.scope(cip, async move {
-                if let Some(kh) = eph_kh
-                    && let Some(arc) = crate::ext::v3::current_ctx_arc()
-                {
-                    arc.lock().ephemeral_key_hash = Some(kh);
+                if let Some(arc) = crate::ext::v3::current_ctx_arc() {
+                    let mut g = arc.lock();
+                    if let Some(snap) = ctx_snap {
+                        g.tags = snap.tags;
+                        g.project_id = snap.project_id;
+                    }
+                    if let Some(kh) = eph_kh {
+                        g.ephemeral_key_hash = Some(kh);
+                    }
                 }
                 session::run(sock, res, beta).await;
             }))

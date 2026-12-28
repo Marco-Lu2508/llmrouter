@@ -39,9 +39,9 @@
       <details class="pub-mob-menu">
         <summary class="top-icon-btn" aria-label="{{ tr('Menü öffnen', 'Open menu') }}">{{ icon('menu','s16') }}</summary>
         <div class="pub-mob-dd" role="menu">
-          <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">{{ tr('Modelle', 'Models') }}</a>
-          <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}">Rankings</a>
-          <a href="/docs" class="{{ 'on' if path.startswith('/docs') }}">{{ tr('Doku', 'Docs') }}</a>
+          <a role="menuitem" href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">{{ tr('Modelle', 'Models') }}</a>
+          <a role="menuitem" href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}">Rankings</a>
+          <a role="menuitem" href="/docs" class="{{ 'on' if path.startswith('/docs') }}">{{ tr('Doku', 'Docs') }}</a>
         </div>
       </details>
       {% endif %}
@@ -56,6 +56,7 @@
     </div>
 
     <nav class="main top-right" aria-label="{{ tr('Werkzeuge & Account', 'Utilities & account') }}">
+      <button type="button" class="top-icon-btn mob-search-btn" data-cmdk-open title="{{ tr('Suche öffnen', 'Open search') }}" aria-label="{{ tr('Suche öffnen', 'Open search') }}">{{ icon('search','s16') }}</button>
       <a class="lang-toggle" data-lang-toggle href="/lang/{{ 'de' if is_en else 'en' }}?next={{ (path ~ ('?' ~ query_string if query_string else ''))|urlencode }}" title="{{ tr('Switch to English', 'Auf Deutsch wechseln') }}" aria-label="{{ tr('Switch to English', 'Auf Deutsch wechseln') }}">{{ 'EN' if is_en else 'DE' }}</a>
       <button type="button" class="top-icon-btn" data-theme-toggle aria-pressed="false" title="{{ tr('Hell / Dunkel umschalten', 'Toggle light / dark theme') }}" aria-label="{{ tr('Hell / Dunkel', 'Light / Dark') }}">{{ icon('moon','s16') }}</button>
       {% if me %}

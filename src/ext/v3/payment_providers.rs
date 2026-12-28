@@ -333,6 +333,7 @@ pub async fn sepa_webhook(req: Request) -> Response {
                 e2e
             } else if let Some(aref) = child_named(ntry, "AcctSvcrRef")
                 .or_else(|| child_named(ntry, "NtryRef"))
+                .or_else(|| tx_dtls.and_then(|t| child_named(t, "Refs")).and_then(|r| child_named(r, "TxId").or_else(|| child_named(r, "InstrId")).or_else(|| child_named(r, "MsgId"))))
                 .and_then(|n| n.text())
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NOTPROVIDED"))
@@ -350,8 +351,9 @@ pub async fn sepa_webhook(req: Request) -> Response {
                     .and_then(|n| n.text())
                     .map(str::trim)
                     .unwrap_or("");
+                let addtl = child_named(ntry, "AddtlNtryInf").and_then(|n| n.text()).map(str::trim).unwrap_or("");
                 let mut h = Sha256::new();
-                h.update(format!("{bdt}|{vdt}|{ccy}|{raw_amt:.4}|{ustrd}").as_bytes());
+                h.update(format!("{bdt}|{vdt}|{ccy}|{raw_amt:.4}|{ustrd}|{addtl}|{count}|{ignored}").as_bytes());
                 format!("h-{}", hex::encode(&h.finalize()[..16]))
             };
             if event_key.is_empty() || uid <= 0 {

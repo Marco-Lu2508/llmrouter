@@ -290,6 +290,94 @@ impl Shared {
     }
 }
 
+/// Prüft eingehende Realtime-Client-Nachrichten gegen aktive PII-/Blocked-Term-/Längen-Guardrails.
+fn check_c2u_guardrails(user: &Row, key: &Row, raw: &str) -> Result<Option<String>, String> {
+    if crate::ext::gw_guard::store::rows().is_empty() {
+        return Ok(None);
+    }
+    let cfg = crate::ext::gw_guard::config::effective(Some(user), Some(key));
+    if !crate::ext::gw_guard::config::active(&cfg) {
+        return Ok(None);
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(raw) else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    let mut total_chars = 0usize;
+    let mut block_kinds: Vec<String> = Vec::new();
+    let mut mask_kinds: Vec<String> = Vec::new();
+    for (k, act) in &cfg.pii {
+        if act == "block" {
+            block_kinds.push(k.clone());
+        } else if act == "mask" {
+            mask_kinds.push(k.clone());
+        }
+    }
+    let block_refs: Vec<&str> = block_kinds.iter().map(String::as_str).collect();
+    let mask_refs: Vec<&str> = mask_kinds.iter().map(String::as_str).collect();
+    let terms_low: Vec<String> = cfg.blocked_terms.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect();
+
+    fn walk_text(
+        val: &mut Value,
+        total_chars: &mut usize,
+        max_chars: Option<i64>,
+        terms: &[String],
+        block_kinds: &[&str],
+        mask_kinds: &[&str],
+        changed: &mut bool,
+    ) -> Result<(), String> {
+        match val {
+            Value::Object(m) => {
+                for (k, x) in m.iter_mut() {
+                    if matches!(k.as_str(), "text" | "instructions" | "transcript")
+                        && let Some(s) = x.as_str().map(str::to_string)
+                    {
+                        *total_chars += s.chars().count();
+                        if let Some(mx) = max_chars && *total_chars as i64 > mx {
+                            return Err(format!("Guardrail: Eingabe zu lang ({total_chars} > {mx} Zeichen)."));
+                        }
+                        let low = s.to_lowercase();
+                        for t in terms {
+                            if low.contains(t) {
+                                return Err("Guardrail: Nachricht enthält einen gesperrten Begriff.".into());
+                            }
+                        }
+                        if !block_kinds.is_empty() {
+                            let (_, hits) = crate::ext::gw_guard::pii::scan(&s, block_kinds);
+                            if !hits.is_empty() {
+                                return Err("Guardrail: Nachricht enthält blockierte sensible Daten (PII).".into());
+                            }
+                        }
+                        if !mask_kinds.is_empty() {
+                            let (masked, hits) = crate::ext::gw_guard::pii::scan(&s, mask_kinds);
+                            if !hits.is_empty() {
+                                *x = Value::String(masked);
+                                *changed = true;
+                            }
+                        }
+                    } else {
+                        walk_text(x, total_chars, max_chars, terms, block_kinds, mask_kinds, changed)?;
+                    }
+                }
+            }
+            Value::Array(a) => {
+                for x in a.iter_mut() {
+                    walk_text(x, total_chars, max_chars, terms, block_kinds, mask_kinds, changed)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    walk_text(&mut v, &mut total_chars, cfg.max_input_chars, &terms_low, &block_refs, &mask_refs, &mut changed)?;
+    if changed {
+        Ok(serde_json::to_string(&v).ok())
+    } else {
+        Ok(None)
+    }
+}
+
 /// Fehlerevent senden und mit Code schließen (Grund höchstens 120 Byte).
 async fn reject(tx: &ClTx, msg: &str, code: &str, close: u16) {
     let mut reason = String::new();
@@ -339,10 +427,21 @@ async fn c2u(rx: &mut SplitStream<WebSocket>, cl_tx: &ClTx, up_tx: &mut UpTx, sh
                     && cl_tx.lock().await.send(Message::Text(err_event(&w, "llmrouter_feature_disabled").into())).await.is_err() {
                         return "client";
                     }
-                if let Some(o) = out
-                    && up_tx.send(TMsg::Text(o.into())).await.is_err() {
+                if let Some(o) = out {
+                    let final_out = match check_c2u_guardrails(&sh.user, &sh.key, &o) {
+                        Ok(Some(masked)) => masked,
+                        Ok(None) => o,
+                        Err(msg) => {
+                            if cl_tx.lock().await.send(Message::Text(err_event(&msg, "content_filter").into())).await.is_err() {
+                                return "client";
+                            }
+                            continue;
+                        }
+                    };
+                    if up_tx.send(TMsg::Text(final_out.into())).await.is_err() {
                         return "client";
                     }
+                }
             }
             Some(Ok(Message::Binary(b))) => {
                 if up_tx.send(TMsg::Binary(b)).await.is_err() {
@@ -384,11 +483,33 @@ fn dec(c: &Checked) -> String {
 
 async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     let base_raw = c.rt.str("base_url");
-    if let Ok(bu) = url::Url::parse(base_raw)
-        && let Err(_why) = crate::net::public::check_url(&bu)
-    {
+    let bu = url::Url::parse(base_raw).map_err(|_| ("InvalidURL".to_string(), None))?;
+    if crate::net::public::check_url(&bu).is_err() {
         return Err(("BlockedURL".to_string(), Some(403)));
     }
+    let host = bu.host_str().ok_or(("InvalidURL".to_string(), None))?;
+    let lookup_host_s = host.trim_start_matches('[').trim_end_matches(']');
+    let port = bu.port_or_known_default().unwrap_or(if bu.scheme() == "https" { 443 } else { 80 });
+    // DNS-Rebinding-Schutz: einmalig auflösen, jede IP prüfen und direkt zur geprüften SocketAddr verbinden!
+    let addrs: Vec<std::net::SocketAddr> = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::net::lookup_host((lookup_host_s, port)),
+    )
+    .await
+    .map_err(|_| ("TimeoutError".to_string(), None))?
+    .map_err(|_| ("OSError".to_string(), None))?
+    .collect();
+    if addrs.is_empty() {
+        return Err(("OSError".to_string(), None));
+    }
+    if !crate::net::public::allow_private() && !crate::net::public::host_allowed(host) {
+        for a in &addrs {
+            if crate::net::public::ip_blocked(a.ip()) {
+                return Err(("BlockedURL".to_string(), Some(403)));
+            }
+        }
+    }
+    let safe_addr = addrs[0];
     let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
     let mut req = url.as_str().into_client_request().map_err(|_| ("InvalidURL".to_string(), None))?;
     if let Ok(v) = format!("Bearer {}", dec(c)).parse() {
@@ -398,7 +519,16 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
         req.headers_mut().insert("OpenAI-Beta", "realtime=v1".parse().map_err(|_| ("InvalidHeader".to_string(), None))?);
     }
     let cfg = WebSocketConfig::default().max_message_size(Some(32 << 20)).max_frame_size(Some(32 << 20));
-    match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async_with_config(req, Some(cfg), false)).await {
+    let tcp = tokio::time::timeout(Duration::from_secs(15), tokio::net::TcpStream::connect(safe_addr))
+        .await
+        .map_err(|_| ("TimeoutError".to_string(), None))?
+        .map_err(|_| ("OSError".to_string(), None))?;
+    match tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio_tungstenite::client_async_tls_with_config(req, tcp, Some(cfg), None),
+    )
+    .await
+    {
         Err(_) => Err(("TimeoutError".into(), None)),
         Ok(Ok((ws, _))) => Ok(ws),
         Ok(Err(WsErr::Http(r))) => Err(("InvalidStatus".into(), Some(r.status().as_u16()))),

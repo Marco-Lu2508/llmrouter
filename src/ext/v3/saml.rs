@@ -757,7 +757,8 @@ pub async fn acs_handler(req: Request) -> Response {
     if pub_b64.trim().is_empty() || aud.trim().is_empty() || acs_url.trim().is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key, SP Entity ID oder ACS-URL nicht konfiguriert"}))).into_response();
     }
-    let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_b64.trim().as_bytes()) else {
+    let pub_clean: String = pub_b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_clean.as_bytes()) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAML Public-Key ungültig"}))).into_response();
     };
     let (parts, body) = req.into_parts();
@@ -1034,7 +1035,8 @@ pub async fn slo_handler(req: Request) -> Response {
         if pub_b64.trim().is_empty() {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key nicht konfiguriert"}))).into_response();
         }
-        let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_b64.trim().as_bytes()) else {
+        let pub_clean: String = pub_b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_clean.as_bytes()) else {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAML Public-Key ungültig"}))).into_response();
         };
         let saml_clean: String = saml_in.chars().filter(|c| !c.is_whitespace()).collect();
