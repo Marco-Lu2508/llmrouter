@@ -270,7 +270,10 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
     } else if is_admin {
         db::q1("SELECT * FROM projects WHERE name=?", &[&pr])
     } else {
-        db::q1("SELECT * FROM projects WHERE name=? AND owner_user_id=?", &[&pr, &user_id])
+        db::q1(
+            "SELECT * FROM projects WHERE name=? AND (owner_user_id=? OR team_id IN (SELECT team_id FROM team_members WHERE user_id=?)) ORDER BY CASE WHEN owner_user_id=? THEN 0 ELSE 1 END, id DESC LIMIT 1",
+            &[&pr, &user_id, &user_id, &user_id],
+        )
     };
     let Some(p) = row else {
         return Err((404, format!("Projekt '{pr}' nicht gefunden")));

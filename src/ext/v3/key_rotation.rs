@@ -26,6 +26,17 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let new_hash = security::hash_key(&new_raw);
     let prefix = format!("{}…{}", new_raw.chars().take(13).collect::<String>(), &new_raw[new_raw.len().saturating_sub(4)..]);
 
+    // User + Abteilungs-/Setting-Key-Limit VOR der Transaktion laden (kein r2d2-Pool-Deadlock!).
+    let user_row = db::q1("SELECT * FROM users WHERE id=?", &[&user_id]).ok_or("Nutzer nicht gefunden")?;
+    let (allowed, why, dept_max) = crate::core::geo::key_create_allowed(&user_row);
+    if !allowed && user_row.get("role").and_then(serde_json::Value::as_str) != Some("admin") {
+        return Err(why);
+    }
+    let effective_max = match dept_max {
+        Some(m) => m.min(crate::ext::api_extra::MAX_KEYS),
+        None => crate::ext::api_extra::MAX_KEYS,
+    };
+
     let mut conn = db::conn().map_err(|e| e.to_string())?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     let old = tx
@@ -62,48 +73,34 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     if old.7.is_some_and(|e| e.is_finite() && now >= e) {
         return Err("Abgelaufene Keys dürfen nicht rotiert werden".into());
     }
-    // MAX_KEYS + engeres Abteilungs-/Setting-Limit max_keys_per_user prüfen!
-    let user_row = db::q1("SELECT * FROM users WHERE id=?", &[&user_id]).ok_or("Nutzer nicht gefunden")?;
-    let (allowed, why, dept_max) = crate::core::geo::key_create_allowed(&user_row);
-    if !allowed && user_row.get("role").and_then(serde_json::Value::as_str) != Some("admin") {
-        return Err(why);
-    }
-    let effective_max = match dept_max {
-        Some(m) => m.min(crate::ext::api_extra::MAX_KEYS),
-        None => crate::ext::api_extra::MAX_KEYS,
-    };
-    let active_keys: i64 = tx
-        .query_row("SELECT COUNT(*) FROM api_keys WHERE user_id=? AND active=1 AND (expires_at IS NULL OR expires_at > ?)", rusqlite::params![user_id, now], |r| r.get(0))
-        .unwrap_or(0);
-    if active_keys >= effective_max {
-        return Err(format!("Maximal {effective_max} aktive Keys pro Nutzer erlaubt"));
-    }
-    // Budget-Reset & 0.0-Bug verhindern: in core/key.rs bedeutet limit_cost = 0.0 "unbegrenzt"!
-    // Erschöpfte Keys werden strikt abgelehnt; niemals 0.0 schreiben.
+
+    // Echter Periodenstart über core::key::key_period_start (inkl. daily/weekly/monthly/never!).
     let reset = old.2.as_deref().unwrap_or("never");
-    let since = if reset == "daily" {
-        now - (now % 86400.0)
-    } else if reset == "monthly" {
-        now - 30.0 * 86400.0
-    } else {
-        0.0
-    };
+    let is_periodic = matches!(reset, "daily" | "weekly" | "monthly");
+    let since = crate::core::key::key_period_start(reset, Some(now));
     let mut has_finite_limit = false;
-    let carried_limit: Option<f64> = match old.1 {
+    let mut carry_cost = 0.0f64;
+    let mut carry_tokens = 0i64;
+
+    let new_limit_cost: Option<f64> = match old.1 {
         Some(lim) if lim > 0.0 => {
             has_finite_limit = true;
             let spent: f64 = tx
                 .query_row("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND ts >= ?", rusqlite::params![key_id, since], |r| r.get(0))
                 .unwrap_or(0.0);
-            let rem = lim - spent;
-            if rem <= 0.0 {
+            if spent >= lim {
                 return Err("Key-Kostenlimit ist erschöpft; Rotation abgelehnt".into());
             }
-            Some(rem)
+            if is_periodic {
+                carry_cost = spent;
+                Some(lim) // volles Perioden-Limit behalten!
+            } else {
+                Some(lim - spent) // never: Restbetrag > 0.0
+            }
         }
         other => other,
     };
-    let carried_tokens: Option<i64> = match old.14 {
+    let new_limit_tokens: Option<i64> = match old.14 {
         Some(lim_tok) if lim_tok > 0 => {
             has_finite_limit = true;
             let spent_tok: i64 = tx
@@ -113,14 +110,27 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
                     |r| r.get(0),
                 )
                 .unwrap_or(0);
-            let rem_tok = lim_tok - spent_tok;
-            if rem_tok <= 0 {
+            if spent_tok >= lim_tok {
                 return Err("Key-Tokenlimit ist erschöpft; Rotation abgelehnt".into());
             }
-            Some(rem_tok)
+            if is_periodic {
+                carry_tokens = spent_tok;
+                Some(lim_tok) // volles Perioden-Limit behalten!
+            } else {
+                Some(lim_tok - spent_tok) // never: Restbetrag > 0
+            }
         }
         other => other,
     };
+
+    // Bei has_finite_limit wird der alte Key sofort in derselben TX deaktiviert → effektive Zahl nach Rotation ist active_keys!
+    let active_keys: i64 = tx
+        .query_row("SELECT COUNT(*) FROM api_keys WHERE user_id=? AND active=1 AND (expires_at IS NULL OR expires_at > ?)", rusqlite::params![user_id, now], |r| r.get(0))
+        .unwrap_or(0);
+    let projected_keys = if has_finite_limit { active_keys } else { active_keys + 1 };
+    if projected_keys > effective_max {
+        return Err(format!("Maximal {effective_max} aktive Keys pro Nutzer erlaubt"));
+    }
 
     tx.execute(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, \
@@ -129,12 +139,24 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
          VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?)",
         rusqlite::params![
             user_id, old.0, prefix, new_hash, now, now,
-            carried_limit, old.2, old.3, old.4, old.5, old.6, old.7,
-            old.11, old.12, old.13, carried_tokens, old.15
+            new_limit_cost, old.2, old.3, old.4, old.5, old.6, old.7,
+            old.11, old.12, old.13, new_limit_tokens, old.15
         ],
     )
     .map_err(|e| e.to_string())?;
     let new_key_id = tx.last_insert_rowid();
+
+    // Bei periodischen Keys den bisherigen Perioden-Verbrauch als Ausgleichszeile auf den neuen Key buchen!
+    if is_periodic && (carry_cost > 0.0 || carry_tokens > 0) {
+        let month = chrono::Utc::now().format("%Y-%m").to_string();
+        let carry_gid = format!("rot-carry-{key_id}-{new_key_id}");
+        tx.execute(
+            "INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, prompt_tokens, completion_tokens, status, route_note) \
+             VALUES(?,?,?,?,?,?,?,0,200,'key rotation period carry')",
+            rusqlite::params![carry_gid, now, month, user_id, new_key_id, carry_cost, carry_tokens],
+        )
+        .map_err(|e| e.to_string())?;
+    }
 
     // Bei limitierten Keys keine parallele Grace-Period (sonst Budget-Verdopplung!) — alten Key sofort abschalten.
     let (old_active, eff_grace_until, old_exp) = if has_finite_limit {

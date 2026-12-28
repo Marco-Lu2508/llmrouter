@@ -341,24 +341,94 @@ pub fn router() -> Router<AppState> {
         .route("/auth/saml/acs", post(saml::acs_handler))
 }
 
-/// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker, Ephemeral-Sub-Key-Kosten & Tag-Budgets).
+/// Request-übergreifender v3-Abrechnungskontext (wandert per `endpoints::scope`/`bind` auch in
+/// `spawn_blocking`, `Guard::drop`, WebSockets & alle Nicht-Chat-Endpunkte!).
+#[derive(Clone, Default)]
+pub struct ReqCtx {
+    pub ephemeral_key_hash: Option<String>,
+    pub tags: Vec<String>,
+    pub project_id: i64,
+}
+
+tokio::task_local! {
+    static V3_CTX: std::sync::Arc<parking_lot::Mutex<ReqCtx>>;
+}
+
+/// Führt einen Future mit eigenem v3-Request-Kontext aus (in `endpoints::scope`).
+pub async fn scope_ctx<F: std::future::Future>(f: F) -> F::Output {
+    V3_CTX.scope(std::sync::Arc::new(parking_lot::Mutex::new(ReqCtx::default())), f).await
+}
+
+/// Synchroner v3-Request-Kontext (in `endpoints::sync_scope`).
+pub fn sync_scope_ctx<R>(f: impl FnOnce() -> R) -> R {
+    V3_CTX.sync_scope(std::sync::Arc::new(parking_lot::Mutex::new(ReqCtx::default())), f)
+}
+
+/// Liefert das aktuelle `Arc<Mutex<ReqCtx>>` zum Binden an `spawn_blocking`.
+pub fn current_ctx_arc() -> Option<std::sync::Arc<parking_lot::Mutex<ReqCtx>>> {
+    V3_CTX.try_with(Clone::clone).ok()
+}
+
+/// Führt eine Closure im gebundenen v3-Request-Kontext aus.
+pub fn run_with_ctx<R>(ctx: Option<std::sync::Arc<parking_lot::Mutex<ReqCtx>>>, f: impl FnOnce() -> R) -> R {
+    match ctx {
+        Some(c) => V3_CTX.sync_scope(c, f),
+        None => f(),
+    }
+}
+
+/// Setzt den Ephemeral-Key-Hash für den laufenden Request (aus `core::gate::gate()`).
+pub fn set_ephemeral_key(key_hash: &str) {
+    if !key_hash.is_empty()
+        && let Some(c) = current_ctx_arc()
+    {
+        c.lock().ephemeral_key_hash = Some(key_hash.to_string());
+    }
+}
+
+/// Setzt Tags & autorisierte `project_id` für den laufenden Request (aus `proxy/handle.rs`).
+pub fn set_tags_and_project(tags: &[String], project_id: i64) {
+    if let Some(c) = current_ctx_arc() {
+        let mut g = c.lock();
+        g.tags = tags.to_vec();
+        g.project_id = project_id;
+    }
+}
+
+/// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker, Channel-Health,
+/// Ephemeral-Sub-Key-Kosten, Tag-Budgets & Projekt-Budgets) — greift synchron für
+/// **alle** Endpunkte (Chat, Streams inkl. Disconnect, Responses, Images, Audio, Videos, Containers, Realtime).
 pub fn on_usage(kw: &serde_json::Value) {
+    let now = crate::db::now();
+    if let Some(rid) = kw.get("route_id").and_then(serde_json::Value::as_i64) && rid > 0 {
+        let st = kw.get("status").and_then(serde_json::Value::as_i64).unwrap_or(200);
+        channel_health::record(rid, st < 500, 3, 60.0, now);
+    }
     let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
     if !cost.is_finite() || cost <= 0.0 {
         return;
     }
-    let now = crate::db::now();
     if let Some(kid) = kw.get("key_id").and_then(serde_json::Value::as_i64) {
         loop_breaker::record_spend(kid, cost, now);
     }
-    if let Some(kh) = kw.get("key_hash").and_then(serde_json::Value::as_str) {
+    let ctx_snap = current_ctx_arc().map(|c| c.lock().clone()).unwrap_or_default();
+    if let Some(kh) = kw.get("key_hash").and_then(serde_json::Value::as_str).or(ctx_snap.ephemeral_key_hash.as_deref())
+        && !kh.is_empty()
+    {
         ephemeral::record_cost(kh, cost);
     }
-    if let Some(tags) = kw.get("tags").and_then(serde_json::Value::as_array) {
-        let tags_vec: Vec<String> = tags.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect();
-        if !tags_vec.is_empty() {
-            finops::record_tag_spend(&tags_vec, cost, now);
-        }
+    let tags_vec: Vec<String> = kw
+        .get("tags")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or(ctx_snap.tags);
+    if !tags_vec.is_empty() {
+        finops::record_tag_spend(&tags_vec, cost, now);
+    }
+    let pid = kw.get("project_id").and_then(serde_json::Value::as_i64).unwrap_or(ctx_snap.project_id);
+    if pid > 0 {
+        finops::record_project_spend(pid, cost);
     }
 }
 

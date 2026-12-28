@@ -620,7 +620,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!((r2_row.f64("limit_cost") - 7.0).abs() < 0.001);
     assert_eq!(r2_row.i64("limit_tokens"), 700);
     // 4) check_project_access gibt exakt die autorisierte project_id zurück (Cross-Tenant-Schutz!)
-    let u2 = db::ex("INSERT INTO users(email, name, password_hash, role, active, created_at) VALUES('u2-ct@example.org','U2','x','user',1,?)", &[&db::now()]);
+    let u2 = db::ex("INSERT INTO users(email, name, pw_hash, role, active, created_at) VALUES('u2-ct@example.org','U2','x','user',1,?)", &[&db::now()]);
     let p_a = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'shared-name', 1.0, ?)", &[&user_id, &db::now()]);
     let p_b = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'shared-name', 100.0, ?)", &[&u2, &db::now()]);
     assert_eq!(llmrouter::ext::v3::finops::check_project_access(user_id, false, "shared-name", "openai/gpt-5").unwrap(), Some(p_a));
@@ -640,4 +640,47 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let got_nested = String::from_utf8(llmrouter::ext::v3::saml::canonicalize_node(inc_child_xml, outer, true, false, &iset, None)).unwrap();
     assert!(got_nested.contains(r###"b:k="v""###), "got {got_nested}");
     assert!(got_nested.contains(r###"xmlns:inc="urn:inc""###), "got {got_nested}");
+
+    // v2.9.16:
+    // 1) Zentrales v3::on_usage über Task-Local (funktioniert für Nicht-Chat-Endpunkte & spawn_blocking!)
+    let ek_hash = llmrouter::security::hash_key("sk-lr-e-v2916-ctx");
+    db::ex(
+        "INSERT INTO ephemeral_keys(key_hash, parent_key_id, user_id, prefix, max_cost, used_cost, max_requests, used_requests, expires_at, created_at) VALUES(?, ?, ?, 'sk-lr-e-v2916', 1.0, 0.0, 10, 0, ?, ?)",
+        &[&ek_hash, &rot2.new_key_id, &user_id, &(db::now() + 3600.0), &db::now()],
+    );
+    let pid_ctx = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'ctx-proj', 50.0, ?)", &[&user_id, &db::now()]);
+    llmrouter::ext::v3::sync_scope_ctx(|| {
+        llmrouter::ext::v3::set_ephemeral_key(&ek_hash);
+        llmrouter::ext::v3::set_tags_and_project(&["v2916-tag".to_string()], pid_ctx);
+        let mut kw = llmrouter::db::Row::new();
+        kw.insert("gen_id".into(), json!("g-v2916-ctx"));
+        kw.insert("user_id".into(), json!(user_id));
+        kw.insert("key_id".into(), json!(rot2.new_key_id));
+        kw.insert("cost".into(), json!(0.25));
+        kw.insert("status".into(), json!(200));
+        llmrouter::core::record_usage(kw);
+    });
+    let ek_used = db::q1("SELECT used_cost FROM ephemeral_keys WHERE key_hash=?", &[&ek_hash]).unwrap().f64("used_cost");
+    assert!((ek_used - 0.25).abs() < 0.001, "ephemeral used_cost expected 0.25, got {ek_used}");
+    let proj_used = db::q1("SELECT spent FROM project_spend WHERE project_id=?", &[&pid_ctx]).unwrap().f64("spent");
+    assert!((proj_used - 0.25).abs() < 0.001, "project_spend expected 0.25, got {proj_used}");
+    // 2) Periodische Key-Rotation (daily/weekly): behält volles Perioden-Limit + bucht Carry-Zeile!
+    let wk_kid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,20.0,'weekly')",
+        &[&user_id, &"weekly-rot", &"sk-lr-wkr", &llmrouter::security::hash_key("sk-lr-weekly-rot"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, status) VALUES('g-wkr', ?, '2026-12', ?, ?, 5.0, 200)", &[&db::now(), &user_id, &wk_kid]);
+    let wrot = llmrouter::ext::v3::key_rotation::rotate_key(wk_kid, user_id, 60.0).unwrap();
+    let w_lim = db::q1("SELECT limit_cost FROM api_keys WHERE id=?", &[&wrot.new_key_id]).unwrap().f64("limit_cost");
+    assert!((w_lim - 20.0).abs() < 0.001, "weekly limit should stay 20.0, got {w_lim}");
+    let w_carry = db::q1("SELECT cost FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&wrot.new_key_id]).unwrap().f64("cost");
+    assert!((w_carry - 5.0).abs() < 0.001, "carry row expected 5.0, got {w_carry}");
+    // 3) SAML SubjectConfirmation/@Method muss bearer sein
+    let bad_sc_xml = r###"<Response><Assertion ID="sc1"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#sc1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:sender-vouches"><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_sc_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+    // 4) Team-Mitglied findet Projekt per Name (kein 404!)
+    let tid_t = db::ex("INSERT INTO teams(name, slug, created_at) VALUES('t-v2916', 't-v2916', ?)", &[&db::now()]);
+    db::ex("INSERT INTO team_members(team_id, user_id, role, added_at) VALUES(?, ?, 'member', ?)", &[&tid_t, &u2, &db::now()]);
+    let p_team = db::ex("INSERT INTO projects(owner_user_id, team_id, name, budget_monthly, created_at) VALUES(?, ?, 'team-shared-v2916', 10.0, ?)", &[&user_id, &tid_t, &db::now()]);
+    assert_eq!(llmrouter::ext::v3::finops::check_project_access(u2, false, "team-shared-v2916", "openai/gpt-5").unwrap(), Some(p_team));
 }

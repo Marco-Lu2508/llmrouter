@@ -106,10 +106,12 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
             return Err(deny(st, why, kind));
         }
         // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
-        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
-            && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
-        {
-            return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
+        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+            if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {
+                return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
+            }
+            // Key-Hash zentral im v3-Request-Kontext hinterlegen → greift für ALLE Endpunkte (auch Nicht-Chat!).
+            crate::ext::v3::set_ephemeral_key(key.str("key_hash"));
         }
     }
     Ok(())

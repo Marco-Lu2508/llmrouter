@@ -422,6 +422,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             }
         };
         let req_tags = crate::ext::v3::finops::extract_tags(&rq.headers, &pr.body);
+        crate::ext::v3::set_tags_and_project(&req_tags, proj_id);
         let boost = crate::ext::v3::finops::active_boost(&format!("user:{}", user.i64("id")), now())
             + crate::ext::v3::finops::active_boost(&format!("key:{}", key.i64("id")), now());
         if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, 0.0, boost, now()) {
@@ -539,18 +540,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                         (g.f64("cost"), g.opt_i64("route_id").unwrap_or(0))
                     })
                     .unwrap_or((0.0, 0));
-                if used_rid > 0 {
-                    crate::ext::v3::channel_health::record(used_rid, r_status < 500, 3, 60.0, now_after);
-                }
-                if real_cost > 0.0 {
-                    crate::ext::v3::ephemeral::record_cost(key.str("key_hash"), real_cost);
-                    if !req_tags.is_empty() {
-                        crate::ext::v3::finops::record_tag_spend(&req_tags, real_cost, now_after);
-                    }
-                    if proj_id > 0 {
-                        crate::ext::v3::finops::record_project_spend(proj_id, real_cost);
-                    }
-                }
+                // Hinweis: channel_health, ephemeral::record_cost, tag_budgets & project_spend werden
+                // seit v2.9.16 zentral & synchron in v3::on_usage() (über core::record_usage) verbucht!
                 if (crate::ext::v3::output_guard::enabled() || canary_tok.is_some())
                     && let Err(reason) = crate::ext::v3::output_guard::check_response_body(
                         &mut r.body,
@@ -594,63 +585,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 let detok_cid = vault_conv.clone().unwrap_or_default();
                 let detok_ts = now();
                 let parse_sse = guard_on || detok_on;
-                let gid_s = sparts.headers.get("x-generation-id").and_then(|v| v.to_str().ok()).map(str::to_string);
-                let kh_s = key.str("key_hash").to_string();
-                let tags_s = req_tags.clone();
-                let pid_s = proj_id;
                 let is_anthropic_stream = in_fmt == "anthropic";
-
-                // Drop-Guard: bucht Ephemeral-max_cost, tag_budgets & project_spend auch bei Client-Disconnect
-                // oder Guardrail-Abbruch (nicht erst nach Ende der while-Schleife!).
-                struct V3StreamBillGuard {
-                    gen_id: Option<String>,
-                    key_hash: String,
-                    tags: Vec<String>,
-                    project_id: i64,
-                }
-                impl Drop for V3StreamBillGuard {
-                    fn drop(&mut self) {
-                        let Some(g) = self.gen_id.take() else { return };
-                        let kh = std::mem::take(&mut self.key_hash);
-                        let tags = std::mem::take(&mut self.tags);
-                        let pid = self.project_id;
-                        let job = move || {
-                            // Kurz warten, falls stream.rs::Guard::drop parallel noch via spawn_blocking schreibt.
-                            let mut row_opt = None;
-                            for _ in 0..10 {
-                                if let Some(r) = crate::db::q1("SELECT cost, route_id FROM usage WHERE gen_id=? ORDER BY id DESC LIMIT 1", &[&g]) {
-                                    row_opt = Some(r);
-                                    break;
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(15));
-                            }
-                            if let Some(row) = row_opt {
-                                use crate::db::RowExt;
-                                let c = row.f64("cost");
-                                let rid = row.opt_i64("route_id").unwrap_or(0);
-                                let now_end = now();
-                                if rid > 0 {
-                                    crate::ext::v3::channel_health::record(rid, true, 3, 60.0, now_end);
-                                }
-                                if c > 0.0 {
-                                    crate::ext::v3::ephemeral::record_cost(&kh, c);
-                                    if !tags.is_empty() {
-                                        crate::ext::v3::finops::record_tag_spend(&tags, c, now_end);
-                                    }
-                                    if pid > 0 {
-                                        crate::ext::v3::finops::record_project_spend(pid, c);
-                                    }
-                                }
-                            }
-                        };
-                        match tokio::runtime::Handle::try_current() {
-                            Ok(h) => {
-                                h.spawn_blocking(job);
-                            }
-                            Err(_) => job(),
-                        }
-                    }
-                }
                 let format_flush = |dk: &str, rest: String| -> String {
                     if let Some(idx_s) = dk.strip_prefix("tc:") {
                         let idx = idx_s.parse::<i64>().unwrap_or(0);
@@ -667,21 +602,18 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                         format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": rest}}]}))
                     }
                 };
+                // Kosten-/Budget-/Health-Buchung läuft zentral synchron über v3::on_usage() in core::record_usage() —
+                // kein Sleep-Polling und kein Disconnect-Race mehr!
                 let wrapped = async_stream::stream! {
-                    let _v3_bill_guard = V3StreamBillGuard {
-                        gen_id: gid_s,
-                        key_hash: kh_s,
-                        tags: tags_s,
-                        project_id: pid_s,
-                    };
                     let mut ds = sbody.into_data_stream();
-                    let mut sse_buf = String::new();
+                    // Byte-Puffer, damit mehrbytige UTF-8-Zeichen (Umlaute/Emojis) an TCP-Chunk-Grenzen heil bleiben!
+                    let mut sse_buf: Vec<u8> = Vec::new();
                     const MAX_SSE_BUF: usize = 256 * 1024;
                     while let Some(item) = ds.next().await {
                         match item {
                             Ok(bytes) => {
                                 if parse_sse {
-                                    sse_buf.push_str(&String::from_utf8_lossy(&bytes));
+                                    sse_buf.extend_from_slice(&bytes);
                                     if sse_buf.len() > MAX_SSE_BUF {
                                         crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse buffer limit exceeded".into());
                                         let err_frame = if is_anthropic_stream {
@@ -694,12 +626,31 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                     }
                                     let mut blocked = false;
                                     let mut out_chunk = String::new();
-                                    while let Some(pos) = sse_buf.find('\n') {
-                                        let line_raw = sse_buf[..pos].trim_end_matches('\r').to_string();
-                                        sse_buf.drain(..=pos);
+                                    while let Some(pos) = sse_buf.iter().position(|&b| b == b'\n') {
+                                        let raw_line: Vec<u8> = sse_buf.drain(..=pos).collect();
+                                        let line_trim = raw_line.strip_suffix(b"\n").unwrap_or(&raw_line);
+                                        let line_trim = line_trim.strip_suffix(b"\r").unwrap_or(line_trim);
+                                        let line_raw = String::from_utf8_lossy(line_trim).into_owned();
+                                        // Bei Anthropic vor `event: message_stop` alle gepufferten De-Tokenizer-Reste flushen!
+                                        if detok_on && line_raw.trim() == "event: message_stop" {
+                                            for (dk, dt) in detoks.iter_mut() {
+                                                let rest = dt.flush();
+                                                if !rest.is_empty() {
+                                                    out_chunk.push_str(&format_flush(dk, rest));
+                                                }
+                                            }
+                                        }
                                         if let Some(data) = line_raw.strip_prefix("data:") {
                                             let d = data.trim();
                                             if d != "[DONE]" && let Ok(mut v) = serde_json::from_str::<Value>(d) {
+                                                if detok_on && v.get("type").and_then(Value::as_str) == Some("message_stop") {
+                                                    for (dk, dt) in detoks.iter_mut() {
+                                                        let rest = dt.flush();
+                                                        if !rest.is_empty() {
+                                                            out_chunk.push_str(&format_flush(dk, rest));
+                                                        }
+                                                    }
+                                                }
                                                 if guard_on {
                                                     let mut parts_txt: Vec<&str> = Vec::new();
                                                     for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {

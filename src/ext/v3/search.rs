@@ -125,7 +125,6 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         kw.insert("cost".into(), json!(SEARCH_COST_USD));
         kw.insert("api_format".into(), json!("search"));
         core::record_usage(kw);
-        super::ephemeral::record_cost(key.str("key_hash"), SEARCH_COST_USD);
     }
     let parsed_body: Value = serde_json::from_slice(&raw_body).unwrap_or_else(|_| json!({}));
     (StatusCode::from_u16(st_code).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"provider": provider, "results": parsed_body}))).into_response()

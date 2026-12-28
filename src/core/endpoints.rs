@@ -232,20 +232,21 @@ pub fn current() -> Option<Arc<Endpoint>> {
     CURRENT.try_with(Clone::clone).ok().flatten()
 }
 
-/// Future im Kontext eines Endpoints ausführen.
+/// Future im Kontext eines Endpoints (inkl. v3-Request-Abrechnungskontext) ausführen.
 pub async fn scope<F: std::future::Future>(ep: Option<Arc<Endpoint>>, f: F) -> F::Output {
-    CURRENT.scope(ep, f).await
+    CURRENT.scope(ep, crate::ext::v3::scope_ctx(f)).await
 }
 
 /// Synchronen Code im Kontext eines Endpoints ausführen.
 pub fn sync_scope<R>(ep: Option<Arc<Endpoint>>, f: impl FnOnce() -> R) -> R {
-    CURRENT.sync_scope(ep, f)
+    CURRENT.sync_scope(ep, || crate::ext::v3::sync_scope_ctx(f))
 }
 
-/// Closure an den aktuellen Endpoint binden (für `spawn_blocking`, wo Task-Locals fehlen).
+/// Closure an den aktuellen Endpoint UND v3-Request-Kontext binden (für `spawn_blocking`).
 pub fn bind<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let ep = current();
-    move || CURRENT.sync_scope(ep, f)
+    let v3_ctx = crate::ext::v3::current_ctx_arc();
+    move || CURRENT.sync_scope(ep, || crate::ext::v3::run_with_ctx(v3_ctx, f))
 }
 
 // --- Cache ----------------------------------------------------------------------------------------------------------

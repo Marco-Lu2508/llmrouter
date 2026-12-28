@@ -599,6 +599,9 @@ pub fn verify_assertion(
     if scs.len() != 1 {
         return Err("SAML Subject muss genau ein SubjectConfirmation enthalten");
     }
+    if scs[0].attribute("Method").unwrap_or("") != "urn:oasis:names:tc:SAML:2.0:cm:bearer" {
+        return Err("SAML SubjectConfirmation Method muss bearer sein");
+    }
     let scds = direct_children(scs[0], "SubjectConfirmationData");
     if scds.len() != 1 {
         return Err("SAML SubjectConfirmation muss genau ein SubjectConfirmationData enthalten");
@@ -705,8 +708,8 @@ pub async fn acs_handler(req: Request) -> Response {
     let aud = db::get_setting("saml_sp_entity_id");
     let acs_url = db::get_setting("saml_acs_url");
     let require_irt = db::get_setting("saml_require_in_response_to") == "1";
-    if pub_b64.trim().is_empty() || aud.trim().is_empty() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key oder SP Entity ID nicht konfiguriert"}))).into_response();
+    if pub_b64.trim().is_empty() || aud.trim().is_empty() || acs_url.trim().is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key, SP Entity ID oder ACS-URL nicht konfiguriert"}))).into_response();
     }
     let Ok(der) = base64::engine::general_purpose::STANDARD.decode(pub_b64.trim().as_bytes()) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAML Public-Key ungültig"}))).into_response();
