@@ -130,13 +130,15 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
                 use futures::StreamExt;
                 let upstream_body = resp.into_body();
                 let s = async_stream::stream! {
-                    let mut buf = String::new();
+                    let mut buf: Vec<u8> = Vec::new();
                     let mut ds = upstream_body.into_data_stream();
                     while let Some(Ok(chunk)) = ds.next().await {
-                        buf.push_str(&String::from_utf8_lossy(&chunk));
-                        while let Some(pos) = buf.find('\n') {
-                            let line = buf[..pos].trim_end_matches('\r').to_string();
-                            buf.drain(..=pos);
+                        buf.extend_from_slice(&chunk);
+                        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                            let raw_line: Vec<u8> = buf.drain(..=pos).collect();
+                            let lt = raw_line.strip_suffix(b"\n").unwrap_or(&raw_line);
+                            let lt = lt.strip_suffix(b"\r").unwrap_or(lt);
+                            let line = String::from_utf8_lossy(lt).into_owned();
                             if let Some(data) = line.strip_prefix("data:") {
                                 let d = data.trim();
                                 if d == "[DONE]" {

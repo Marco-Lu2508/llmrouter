@@ -177,7 +177,20 @@ pub async fn verify_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid assertion encoding"}))).into_response();
     };
-    let expected_origin = crate::ui::public_base(&info);
+    // Host-Header-Poisoning verhindern: Origin MUSS explizit konfiguriert sein (niemals Fallback auf Host-Header!).
+    let expected_origin = {
+        let wo = db::get_setting("webauthn_origin");
+        if !wo.trim().is_empty() {
+            wo.trim().trim_end_matches('/').to_string()
+        } else {
+            let pu = db::get_setting("public_url");
+            if !pu.trim().is_empty() {
+                pu.trim().trim_end_matches('/').to_string()
+            } else {
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "webauthn_origin oder public_url nicht konfiguriert"}))).into_response();
+            }
+        }
+    };
     match verify_assertion(rp_id, &expected_origin, challenge, cred.i64("alg"), &pk, cred.i64("sign_count") as u32, &cd, &ad, &sig) {
         Ok(new_count) => {
             let Some(user) = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&cred.i64("user_id")]) else {

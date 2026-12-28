@@ -48,13 +48,14 @@ pub fn validate_claims(claims: &Value, expected_iss: &str, expected_aud: &str, n
             return Err("JWT aud stimmt nicht überein".into());
         }
     }
-    claims
-        .get("email")
-        .or_else(|| claims.get("sub"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .ok_or_else(|| "JWT email/sub fehlt".into())
+    // email_verified Pflicht bei email-Claim; kein blinder sub-Fallback gegen users.email!
+    if let Some(em) = claims.get("email").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if claims.get("email_verified").and_then(Value::as_bool) != Some(true) {
+            return Err("JWT email_verified ist nicht true".into());
+        }
+        return Ok(em.to_string());
+    }
+    Err("JWT verifizierter email-Claim fehlt".into())
 }
 
 /// Verifiziert einen JWT (EdDSA oder RS256) gegen ein JWK-Set und gibt die Claims zurück.
@@ -77,6 +78,11 @@ pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
     let msg = format!("{h_b64}.{p_b64}");
     let keys = jwks.get("keys").and_then(Value::as_array).ok_or("JWKS keys fehlen")?;
     for k in keys {
+        if let Some(u) = k.get("use").and_then(Value::as_str)
+            && u != "sig"
+        {
+            continue;
+        }
         if let Some(want_kid) = kid
             && k.get("kid").and_then(Value::as_str) != Some(want_kid)
         {

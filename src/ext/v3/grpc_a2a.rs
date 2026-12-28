@@ -80,7 +80,10 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             let Some(agent) = crate::db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
                 return grpc_response("5", b"{\"error\":\"agent_not_found\"}");
             };
-            let is_admin = !super::ephemeral::is_ephemeral_key_row(&_k) && crate::db::RowExt::str(&user, "role") == "admin";
+            if super::ephemeral::is_ephemeral_key_row(&_k) {
+                return grpc_response("7", b"{\"error\":\"ephemeral_keys_cannot_invoke_a2a\"}");
+            }
+            let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
             let kid = crate::db::RowExt::i64(&_k, "id");
             if !is_admin && crate::db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&crate::db::RowExt::i64(&agent, "id"), &kid]).is_none() {
                 return grpc_response("7", b"{\"error\":\"permission_denied\"}");

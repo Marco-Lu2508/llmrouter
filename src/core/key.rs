@@ -38,10 +38,21 @@ pub fn key_usage(key: &Row) -> Row {
         &[&key.i64("id"), &since],
     )
     .unwrap_or_default();
+    // Perioden-Übertrag aus Key-Rotation (liegt getrennt in key_carry, damit User-Balance nie doppelt zählt!).
+    let (carry_c, carry_t) = db::q1(
+        "SELECT carry_cost, carry_tokens FROM key_carry WHERE key_id=? AND period_start>=?",
+        &[&key.i64("id"), &since],
+    )
+    .map(|cr| (cr.f64("carry_cost"), cr.i64("carry_tokens")))
+    .unwrap_or((0.0, 0));
     let mut o = Row::new();
     // Rohwert behalten: COALESCE(SUM(cost),0) liefert ohne Zeilen die Ganzzahl 0 (Python: 0, nicht 0.0)
-    o.insert("cost".into(), r.get("c").cloned().unwrap_or_else(|| Value::from(0)));
-    o.insert("tokens".into(), Value::from(r.i64("t")));
+    if carry_c > 0.0 {
+        o.insert("cost".into(), Value::from(r.f64("c") + carry_c));
+    } else {
+        o.insert("cost".into(), r.get("c").cloned().unwrap_or_else(|| Value::from(0)));
+    }
+    o.insert("tokens".into(), Value::from(r.i64("t") + carry_t));
     o.insert("requests".into(), Value::from(r.i64("n")));
     o.insert("since".into(), Value::from(since));
     o

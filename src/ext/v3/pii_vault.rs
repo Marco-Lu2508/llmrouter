@@ -124,7 +124,9 @@ pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, u
     (out2.into_owned(), count)
 }
 
-/// De-tokenisiert `<EMAIL_n>` / `<IBAN_n>` ausschließlich für denselben `(user_id, conv_id)`.
+static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(?:EMAIL|IBAN)_\d+>").expect("tok"));
+
+/// De-tokenisiert `<EMAIL_n>` / `<IBAN_n>` in einem einzigen Pass (keine kaskadierende Ersetzung!).
 pub fn detokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> String {
     let map = VAULT.lock();
     let Some(scope) = map.get(&(user_id, conv_id.to_string())) else {
@@ -133,13 +135,12 @@ pub fn detokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> String {
     if now - scope.updated_at > VAULT_TTL_S || scope.tok_to_orig.is_empty() {
         return text.to_string();
     }
-    let mut out = text.to_string();
-    for (tok, orig) in &scope.tok_to_orig {
-        if out.contains(tok) {
-            out = out.replace(tok, orig);
-        }
-    }
-    out
+    TOKEN_RE
+        .replace_all(text, |caps: &regex::Captures| {
+            let tok = &caps[0];
+            scope.tok_to_orig.get(tok).map(String::as_str).unwrap_or(tok).to_string()
+        })
+        .into_owned()
 }
 
 /// Löscht einen Vault-Scope (Tests / DSGVO-Reset).

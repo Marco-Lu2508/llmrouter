@@ -293,7 +293,7 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
     {
         return Err((403, format!("Modell '{model_slug}' ist im Projekt '{pr}' nicht erlaubt")));
     }
-    if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b > 0.0) {
+    if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b >= 0.0) {
         let month = chrono::Utc::now().format("%Y-%m").to_string();
         let spent = db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&pid, &month])
             .map(|r| r.f64("spent"))
@@ -337,6 +337,9 @@ pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response
     let is_admin = !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin";
     let uid = user.i64("id");
     let group_by = q.group_by.as_deref().unwrap_or("model");
+    if crate::core::features::hide_user_costs() && group_by == "key" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key-bezogene Kosten sind durch Datenschutz-Einstellung deaktiviert"}}))).into_response();
+    }
     let sql = match (group_by, is_admin) {
         ("key", true) => "SELECT COALESCE(k.name, 'key:' || u.key_id) AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.ts >= ? GROUP BY u.key_id ORDER BY cost DESC LIMIT 200",
         ("key", false) => "SELECT COALESCE(k.name, 'key:' || u.key_id) AS grp, COUNT(*) AS reqs, COALESCE(SUM(u.cost), 0) AS cost, COALESCE(SUM(u.prompt_tokens), 0) AS tok_in, COALESCE(SUM(u.completion_tokens), 0) AS tok_out FROM usage u LEFT JOIN api_keys k ON k.id=u.key_id WHERE u.ts >= ? AND u.user_id=? GROUP BY u.key_id ORDER BY cost DESC LIMIT 200",

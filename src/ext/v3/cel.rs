@@ -131,8 +131,10 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                 let mut closed = false;
                 while i < bytes.len() {
                     if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                        s.push(bytes[i + 1] as char);
-                        i += 2;
+                        // Vollständiges UTF-8-Zeichen nach '\' lesen (kein Char-Boundary-Panic bei z. B. "\ä"!).
+                        let ch = src[i + 1..].chars().next().ok_or("UTF-8-Fehler")?;
+                        s.push(ch);
+                        i += 1 + ch.len_utf8();
                     } else if bytes[i] == q {
                         i += 1;
                         closed = true;

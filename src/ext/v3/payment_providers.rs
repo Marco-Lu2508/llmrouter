@@ -8,14 +8,12 @@
 //! - PayPal über `net::public::client()` (`GuardResolver`, `.no_proxy()`, `Policy::none()`)
 //! - Atomare Idempotenz über `payment_events` + `payments` (`BEGIN IMMEDIATE`).
 
-use std::sync::LazyLock;
 
 use axum::Json;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use hmac::{Hmac, KeyInit, Mac};
-use regex::Regex;
 use rusqlite::TransactionBehavior;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -25,7 +23,6 @@ use crate::ui::ReqInfo;
 use crate::{db, net, security, ui};
 
 type HmacSha256 = Hmac<Sha256>;
-static AMT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<Amt(?:\s+Ccy="([A-Z]{3})")?\s*>([^<]+)</Amt>"#).expect("amt regex"));
 
 /// Verifiziert `Stripe-Signature: t=<unix>,v1=<hex>[,v1=<hex>]` (±300 s Replay-Fenster).
 pub fn verify_stripe_signature(secret: &str, sig_hdr: &str, body: &[u8], now: f64) -> bool {
@@ -210,15 +207,8 @@ pub async fn paypal_webhook(req: Request) -> Response {
     }
 }
 
-fn xml_tag(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let start = xml.find(&open)? + open.len();
-    let end = xml[start..].find(&close)?;
-    Some(xml[start..start + end].trim().to_string())
-}
-
-/// POST /api/v1/webhooks/sepa — ISO-20022/camt.053 XML (XXE-geschützt, `CRDT`-Pflicht, `<Amt Ccy="...">`, HMAC, Idempotenz).
+/// POST /api/v1/webhooks/sepa — ISO-20022/camt.053 XML via `roxmltree` (liest ausschließlich `<Stmt>/<Ntry>`,
+/// niemals Konto-Salden `<Bal><Amt>`; `CRDT`-Pflicht, strikte Währungsprüfung, HMAC, Idempotenz).
 pub async fn sepa_webhook(req: Request) -> Response {
     let secret = security::decrypt(Some(&db::get_setting("sepa_webhook_secret_enc")));
     if secret.is_empty() {
@@ -249,25 +239,73 @@ pub async fn sepa_webhook(req: Request) -> Response {
     if let Err(m) = super::ext_auth_guards::saml_xml_safe(xml) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response();
     }
-    // Nur Gutschriften (CRDT) buchen — niemals Lastschriften (DBIT)!
-    if xml_tag(xml, "CdtDbtInd").as_deref() != Some("CRDT") {
-        return (StatusCode::OK, Json(json!({"ok": true, "ignored": "not_credit"}))).into_response();
-    }
-    let e2e = xml_tag(xml, "EndToEndId").unwrap_or_default();
-    let uid: i64 = xml_tag(xml, "Ustrd").and_then(|s| s.strip_prefix("LR-UID-").and_then(|n| n.parse().ok())).unwrap_or(0);
-    let (ccy, amount) = match AMT_RE.captures(xml) {
-        Some(c) => (
-            c.get(1).map(|m| m.as_str()).unwrap_or(""),
-            c.get(2).and_then(|m| m.as_str().trim().parse::<f64>().ok()).unwrap_or(0.0),
-        ),
-        None => ("", 0.0),
+    let Ok(doc) = roxmltree::Document::parse(xml) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid camt.053 xml"}))).into_response();
     };
-    if !ccy.is_empty() && !ccy.eq_ignore_ascii_case("EUR") && !ccy.eq_ignore_ascii_case("USD") {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported SEPA currency"}))).into_response();
+    let eur_rate: f64 = db::get_setting("sepa_eur_to_usd_rate").parse::<f64>().ok().filter(|r| r.is_finite() && *r > 0.0).unwrap_or(0.0);
+    fn child_named<'a, 'b>(n: roxmltree::Node<'a, 'b>, name: &str) -> Option<roxmltree::Node<'a, 'b>> {
+        n.children().find(|c| c.is_element() && c.tag_name().name() == name)
     }
-    match credit_idempotent(&e2e, uid, amount, "sepa") {
-        Ok(true) => (StatusCode::OK, Json(json!({"ok": true, "credited": amount}))).into_response(),
-        Ok(false) => (StatusCode::OK, Json(json!({"ok": true, "duplicate": true}))).into_response(),
-        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+    let mut credited = 0.0f64;
+    let mut count = 0usize;
+    let mut duplicates = 0usize;
+    let mut ignored = 0usize;
+    for stmt in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Stmt") {
+        for ntry in stmt.children().filter(|n| n.is_element() && n.tag_name().name() == "Ntry") {
+            // Nur direkte Kind-Elemente dieser <Ntry> lesen (niemals Konto-Saldo <Bal><Amt>!).
+            let ind = child_named(ntry, "CdtDbtInd").and_then(|n| n.text()).map(str::trim).unwrap_or("");
+            if ind != "CRDT" {
+                ignored += 1;
+                continue;
+            }
+            let Some(amt_node) = child_named(ntry, "Amt") else {
+                ignored += 1;
+                continue;
+            };
+            let ccy = amt_node.attribute("Ccy").unwrap_or("").trim();
+            let raw_amt = amt_node.text().and_then(|t| t.trim().parse::<f64>().ok()).unwrap_or(0.0);
+            if !raw_amt.is_finite() || raw_amt <= 0.0 {
+                ignored += 1;
+                continue;
+            }
+            let usd_amt = if ccy.eq_ignore_ascii_case("USD") {
+                raw_amt
+            } else if ccy.eq_ignore_ascii_case("EUR") && eur_rate > 0.0 {
+                raw_amt * eur_rate
+            } else {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported or missing SEPA currency (set sepa_eur_to_usd_rate for EUR)"}))).into_response();
+            };
+            let tx_dtls = child_named(ntry, "NtryDtls").and_then(|d| child_named(d, "TxDtls"));
+            let e2e = tx_dtls
+                .and_then(|t| child_named(t, "Refs"))
+                .and_then(|r| child_named(r, "EndToEndId"))
+                .and_then(|n| n.text())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let ustrd = tx_dtls
+                .and_then(|t| child_named(t, "RmtInf"))
+                .and_then(|r| child_named(r, "Ustrd"))
+                .and_then(|n| n.text())
+                .map(str::trim)
+                .unwrap_or("");
+            let uid: i64 = ustrd.strip_prefix("LR-UID-").and_then(|n| n.parse().ok()).unwrap_or(0);
+            if e2e.is_empty() || uid <= 0 {
+                ignored += 1;
+                continue;
+            }
+            match credit_idempotent(&e2e, uid, usd_amt, "sepa") {
+                Ok(true) => {
+                    credited += usd_amt;
+                    count += 1;
+                }
+                Ok(false) => duplicates += 1,
+                Err(m) => return (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+            }
+        }
     }
+    if count == 0 && duplicates == 0 {
+        return (StatusCode::OK, Json(json!({"ok": true, "ignored": "not_credit", "ignored_entries": ignored}))).into_response();
+    }
+    (StatusCode::OK, Json(json!({"ok": true, "credited": credited, "entries": count, "duplicates": duplicates, "ignored_entries": ignored}))).into_response()
 }

@@ -102,8 +102,8 @@ pub async fn simulate_handler(req: Request) -> Response {
     }
     trace.push(json!({"step": "cel_rules", "matches": cel_hits}));
 
-    let in_tok = v.get("input_tokens").and_then(Value::as_f64).unwrap_or((prompt_chars / 4.0).max(1.0));
-    let out_tok = v.get("output_tokens").and_then(Value::as_f64).unwrap_or(256.0);
+    let in_tok = v.get("input_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or((prompt_chars / 4.0).max(1.0)).min(100_000_000.0);
+    let out_tok = v.get("output_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(256.0).min(100_000_000.0);
     let candidates: Vec<Value> = routes
         .iter()
         .map(|r| {

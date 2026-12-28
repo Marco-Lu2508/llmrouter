@@ -102,8 +102,22 @@ fn strict_text(node: Node<'_, '_>, label: &'static str) -> Result<String, &'stat
 /// Verwechslungen, wenn zwei Präfixe dieselbe Namespace-URI binden).
 fn raw_attr_prefix<'a>(xml: &'a str, node: Node<'a, '_>, local_name: &str, ns_uri: &str) -> Option<&'a str> {
     let slice = &xml[node.range()];
-    let tag_end = slice.find('>')?;
-    let start_tag = &slice[..tag_end];
+    // Start-Tag-Ende unter Beachtung von gequoteten Attributwerten (z. B. attr="a>b") finden!
+    let mut tag_end = None;
+    let mut in_q: Option<u8> = None;
+    for (idx, b) in slice.bytes().enumerate() {
+        match in_q {
+            Some(q) if b == q => in_q = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => in_q = Some(b),
+            None if b == b'>' => {
+                tag_end = Some(idx);
+                break;
+            }
+            None => {}
+        }
+    }
+    let start_tag = &slice[..tag_end?];
     let mut rest = start_tag;
     while let Some(eq) = rest.find('=') {
         let before = rest[..eq].trim_end();
@@ -401,7 +415,7 @@ fn render_element(
     out.push('>');
 }
 
-/// Prüft und verbraucht eine Assertion-ID atomar (Replay-Schutz).
+/// Prüft und verbraucht eine Assertion-ID atomar in SQLite + RAM (Replay-Schutz über Neustarts/Nodes).
 pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'static str> {
     let clean = id.trim();
     if clean.is_empty() {
@@ -412,38 +426,55 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
     if map.contains_key(clean) {
         return Err("SAML Replay erkannt (Assertion ID bereits verwendet)");
     }
+    let store_exp = exp_ts.max(now + 300.0);
+    // Persistenter Atom-Insert in SQLite (überlebt Container-Neustarts & parallele Worker).
+    db::ex("DELETE FROM saml_seen_assertions WHERE expires_at <= ?", &[&now]);
+    if let Ok(conn) = db::conn() {
+        match conn.execute(
+            "INSERT INTO saml_seen_assertions(assertion_id, expires_at) VALUES(?, ?)",
+            rusqlite::params![clean, store_exp],
+        ) {
+            Ok(_) => {}
+            Err(_) => return Err("SAML Replay erkannt (Assertion ID bereits verwendet)"),
+        }
+    }
     if map.len() >= MAX_SEEN_IDS
         && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
     {
         map.remove(&oldest);
     }
-    map.insert(clean.to_string(), exp_ts.max(now + 300.0));
+    map.insert(clean.to_string(), store_exp);
     Ok(())
 }
 
-/// Registriert eine neue SP-initiierte `AuthnRequest`-ID für `InResponseTo`-Prüfung.
+/// Registriert eine neue SP-initiierte `AuthnRequest`-ID persistent in SQLite + RAM.
 pub fn register_request_id(id: &str, now: f64) {
+    let exp = now + AUTHN_REQUEST_TTL_S;
+    db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
+    db::ex("INSERT OR REPLACE INTO saml_pending_requests(request_id, expires_at) VALUES(?, ?)", &[&id, &exp]);
     let mut map = PENDING_REQUEST_IDS.lock();
-    map.retain(|_, exp| *exp > now);
+    map.retain(|_, e| *e > now);
     if map.len() >= MAX_PENDING_IDS
         && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
     {
         map.remove(&oldest);
     }
-    map.insert(id.to_string(), now + AUTHN_REQUEST_TTL_S);
+    map.insert(id.to_string(), exp);
 }
 
-/// Prüft und verbraucht eine `InResponseTo`-ID atomar (einmalige Verwendung, TTL 300 s).
+/// Prüft und verbraucht eine `InResponseTo`-ID atomar in SQLite (einmalige Verwendung, TTL 300 s).
 pub fn consume_request_id(id: &str, now: f64) -> Result<(), &'static str> {
     let clean = id.trim();
     if clean.is_empty() {
         return Err("SAML InResponseTo fehlt");
     }
-    let mut map = PENDING_REQUEST_IDS.lock();
-    map.retain(|_, exp| *exp > now);
-    match map.remove(clean) {
-        Some(exp) if exp > now => Ok(()),
-        _ => Err("SAML InResponseTo unbekannt oder abgelaufen"),
+    db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
+    let removed = db::ex_count("DELETE FROM saml_pending_requests WHERE request_id=? AND expires_at > ?", &[&clean, &now]);
+    PENDING_REQUEST_IDS.lock().remove(clean);
+    if removed > 0 {
+        Ok(())
+    } else {
+        Err("SAML InResponseTo unbekannt oder abgelaufen")
     }
 }
 
@@ -707,7 +738,9 @@ pub async fn acs_handler(req: Request) -> Response {
     let pub_b64 = db::get_setting("saml_idp_pubkey_der_b64");
     let aud = db::get_setting("saml_sp_entity_id");
     let acs_url = db::get_setting("saml_acs_url");
-    let require_irt = db::get_setting("saml_require_in_response_to") == "1";
+    let expected_idp_iss = db::get_setting("saml_idp_entity_id");
+    // Login-CSRF-Schutz: InResponseTo ist standardmäßig PFLICHT (Opt-Out nur via "0").
+    let require_irt = db::get_setting("saml_require_in_response_to") != "0";
     if pub_b64.trim().is_empty() || aud.trim().is_empty() || acs_url.trim().is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key, SP Entity ID oder ACS-URL nicht konfiguriert"}))).into_response();
     }
@@ -740,6 +773,21 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
     };
+    // Optionales <Issuer>-Element gegen saml_idp_entity_id prüfen, wenn konfiguriert.
+    if !expected_idp_iss.trim().is_empty()
+        && let Ok(doc) = Document::parse(&xml)
+    {
+        let iss_ok = doc
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "Assertion")
+            .and_then(|a| direct_child(a, "Issuer"))
+            .and_then(|i| strict_text(i, "SAML Issuer ungültig").ok())
+            .is_some_and(|i| i == expected_idp_iss.trim());
+        if !iss_ok {
+            crate::ui::hit(&bucket);
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML Issuer stimmt nicht überein"}))).into_response();
+        }
+    }
     // InResponseTo: wenn vorhanden immer prüfen & einmalig verbrauchen; bei Pflicht-Setting muss es vorhanden sein!
     match assertion.in_response_to.as_deref() {
         Some(irt) => {

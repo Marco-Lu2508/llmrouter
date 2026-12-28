@@ -67,7 +67,28 @@ fn intersect_models(parent: Option<Vec<String>>, child: Option<Vec<String>>) -> 
             }
             let mut out = Vec::new();
             for m in c {
-                if p.iter().any(|pm| glob_match(pm, &m)) {
+                // Wildcard-Eskalation verhindern: enthält das Child-Pattern Wildcards ('*'/'?'),
+                // darf es nur dann akzeptiert werden, wenn ein Parent-Pattern exakt gleich ist
+                // oder auf einem '*' endet, dessen Präfix zum Child-Präfix passt!
+                let child_has_wc = m.contains('*') || m.contains('?');
+                let allowed = if child_has_wc {
+                    p.iter().any(|pm| {
+                        if pm == &m {
+                            return true;
+                        }
+                        if let Some(p_pref) = pm.strip_suffix('*')
+                            && !p_pref.contains('*')
+                            && !p_pref.contains('?')
+                        {
+                            let c_pref = m.split(['*', '?']).next().unwrap_or("");
+                            return c_pref.starts_with(p_pref);
+                        }
+                        false
+                    })
+                } else {
+                    p.iter().any(|pm| glob_match(pm, &m))
+                };
+                if allowed {
                     out.push(m);
                 } else {
                     return Err(format!("Modell '{m}' ist im Parent-Key nicht erlaubt"));

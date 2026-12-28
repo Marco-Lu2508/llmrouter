@@ -23,6 +23,17 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
         return Ok(raw.to_string());
     };
     let (path, field) = spec.split_once('#').unwrap_or((spec, "api_key"));
+    let clean_path = path.trim_start_matches('/');
+    // Path-Traversal-, Query- und Fragment-Injection verhindern (nutzt das privilegierte X-Vault-Token!).
+    if clean_path.is_empty()
+        || clean_path.contains("..")
+        || clean_path.contains('?')
+        || clean_path.contains('#')
+        || clean_path.contains('%')
+        || !clean_path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'))
+    {
+        return Err("Ungültiger Vault-Pfad (Path Traversal / Query verboten)".into());
+    }
     let now = db::now();
     if let Some((val, exp)) = SECRET_CACHE.lock().get(raw).cloned()
         && now < exp
@@ -34,8 +45,11 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
     if addr.is_empty() || token.is_empty() {
         return Err("Vault ist nicht konfiguriert (vault_addr / vault_token_enc fehlt)".into());
     }
-    let full = format!("{addr}/v1/{}", path.trim_start_matches('/'));
+    let full = format!("{addr}/v1/{clean_path}");
     let parsed = url::Url::parse(&full).map_err(|_| "Ungültige Vault-URL".to_string())?;
+    if !parsed.path().starts_with("/v1/") || parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("Vault-URL außerhalb /v1/ blockiert".into());
+    }
     net::public::check_url(&parsed).map_err(|e| format!("Vault-URL blockiert: {e}"))?;
     let client = crate::net::public::client();
     let resp = client.get(&full).timeout(std::time::Duration::from_secs(10)).header("X-Vault-Token", &token).send().await.map_err(|_| "Vault nicht erreichbar".to_string())?;

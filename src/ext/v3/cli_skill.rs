@@ -16,7 +16,6 @@ pub async fn manifest_handler(req: Request) -> Response {
         StatusCode::OK,
         Json(json!({
             "name": "llmrouter-skill",
-            "version": crate::config::VERSION,
             "base_url": base,
             "endpoints": {
                 "models": "/v1/models",

@@ -22,7 +22,13 @@ pub fn is_private_ip(ip_s: &str) -> bool {
 }
 
 fn is_admin_path(path: &str) -> bool {
-    path.starts_with("/admin") || path.starts_with("/api/v1/admin") || path.starts_with("/docs/admin")
+    path.starts_with("/admin")
+        || path.starts_with("/api/v1/admin")
+        || path.starts_with("/docs/admin")
+        || path.starts_with("/api/agents")
+        || path.starts_with("/internal/")
+        || path.starts_with("/metrics")
+        || path.starts_with("/scim/")
 }
 
 /// Globale Middleware für `admin_private_only=1` (läuft nach `client_ip_layer`).

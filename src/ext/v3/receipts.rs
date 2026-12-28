@@ -51,8 +51,22 @@ fn load_or_create() -> Result<CachedKey, String> {
         if enc.is_empty() {
             return Err("Receipt-Signing-Key konnte nicht verschlüsselt werden".into());
         }
-        db::set_setting(SETTING_KEY, &enc);
-        doc.as_ref().to_vec()
+        // INSERT OR IGNORE verhindert Überschreiben bei gleichzeitigem Kaltstart mehrerer Nodes.
+        let _ = db::ex(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)",
+            &[&SETTING_KEY, &enc],
+        );
+        let winner = db::get_setting(SETTING_KEY);
+        if !winner.is_empty() && winner != enc {
+            let dec = security::decrypt(Some(&winner));
+            if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(dec.as_bytes()) {
+                b
+            } else {
+                doc.as_ref().to_vec()
+            }
+        } else {
+            doc.as_ref().to_vec()
+        }
     };
     let kp = Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| "Ed25519-PKCS#8 ungültig".to_string())?;
     let mut pub_raw = [0u8; 32];

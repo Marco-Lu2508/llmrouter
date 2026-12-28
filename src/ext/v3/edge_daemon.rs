@@ -24,10 +24,24 @@ struct EdgeState {
 }
 
 async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response {
-    let method = req.method().clone();
-    let pq = req.uri().path_and_query().map(|x| x.as_str()).unwrap_or("/");
-    let target = format!("{}{pq}", st.upstream.trim_end_matches('/'));
     let (parts, body) = req.into_parts();
+    // DNS-Rebinding- & Browser-Cross-Origin-Schutz: sonst kann jede Webseite $LLMROUTER_API_KEY missbrauchen!
+    let host = parts.headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host_only = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(|c| c == '[' || c == ']');
+    if !matches!(host_only, "127.0.0.1" | "localhost" | "::1") {
+        return (StatusCode::FORBIDDEN, "edge: invalid host header").into_response();
+    }
+    if parts.headers.contains_key("origin") {
+        return (StatusCode::FORBIDDEN, "edge: browser origin rejected").into_response();
+    }
+    if let Some(sfs) = parts.headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && sfs != "none"
+    {
+        return (StatusCode::FORBIDDEN, "edge: cross-site request rejected").into_response();
+    }
+    let method = parts.method.clone();
+    let pq = parts.uri.path_and_query().map(|x| x.as_str()).unwrap_or("/");
+    let target = format!("{}{pq}", st.upstream.trim_end_matches('/'));
     let raw = match axum::body::to_bytes(body, MAX_EDGE_BODY).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "edge body too large").into_response(),
@@ -51,6 +65,15 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     };
     let status = resp.status().as_u16();
     let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
+    // SSE-Streams direkt durchstreamen statt komplett zu puffern!
+    if ct.contains("text/event-stream") {
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+            [("content-type", ct)],
+            axum::body::Body::from_stream(resp.bytes_stream()),
+        )
+            .into_response();
+    }
     let Ok(bytes) = read_limited(resp, MAX_EDGE_BODY).await else {
         return (StatusCode::BAD_GATEWAY, "edge response too large").into_response();
     };

@@ -330,15 +330,26 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
 pub fn credits_for(user: &Row) -> Value {
     let billed = "(status<400 OR completion_tokens>0)";
     let uid = user.i64("id");
-    let tot = db::q1(&format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed}"), &[&uid])
+    let tot_live = db::q1(&format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed}"), &[&uid])
         .map(|r| r.f64("c"))
         .unwrap_or(0.0);
-    let paid = db::q1(
+    let tot_arch = db::q1("SELECT COALESCE(SUM(cost),0) c FROM usage_archive_monthly WHERE user_id=?", &[&uid])
+        .map(|r| r.f64("c"))
+        .unwrap_or(0.0);
+    let tot = tot_live + tot_arch;
+    let paid_live = db::q1(
         &format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed} AND month IN (SELECT month FROM payments WHERE user_id=?)"),
         &[&uid, &uid],
     )
     .map(|r| r.f64("c"))
     .unwrap_or(0.0);
+    let paid_arch = db::q1(
+        "SELECT COALESCE(SUM(cost),0) c FROM usage_archive_monthly WHERE user_id=? AND month IN (SELECT month FROM payments WHERE user_id=?)",
+        &[&uid, &uid],
+    )
+    .map(|r| r.f64("c"))
+    .unwrap_or(0.0);
+    let paid = paid_live + paid_arch;
     let eur = db::q1("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE user_id=?", &[&uid]).map(|r| r.f64("s")).unwrap_or(0.0);
     let r = |x: f64, d: i32| {
         let m = 10f64.powi(d);

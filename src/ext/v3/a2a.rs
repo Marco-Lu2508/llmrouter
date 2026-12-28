@@ -127,7 +127,10 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     let Some(agent) = db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Agent nicht gefunden"}}))).into_response();
     };
-    if !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin" {
+    if super::ephemeral::is_ephemeral_key_row(&key) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys erben keine A2A-Agent-Freigaben"}}))).into_response();
+    }
+    if user.str("role") == "admin" {
         // Admin mit regulärem Key darf ohne Grant
     } else if db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none() {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key besitzt keine Freigabe für diesen Agent"}}))).into_response();

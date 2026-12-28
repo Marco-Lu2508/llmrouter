@@ -64,7 +64,16 @@ pub fn check_before(key_id: i64, fingerprint: &str, est_cost: f64, pol: &Policy,
     }
     let mut map = STATE.lock();
     if map.len() > MAX_KEYS_TRACKED {
-        map.clear();
+        // Nur älteste Einträge verdrängen statt alle aktiven Loop-Breaker-Sperren auf einmal zu löschen!
+        let mut ages: Vec<(f64, i64)> = map
+            .iter()
+            .map(|(k, v)| (v.fingerprints.back().map(|(t, _)| *t).unwrap_or(0.0), *k))
+            .collect();
+        ages.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let drop_n = map.len().saturating_sub(MAX_KEYS_TRACKED / 2);
+        for (_, k) in ages.into_iter().take(drop_n) {
+            map.remove(&k);
+        }
     }
     let st = map.entry(key_id).or_default();
 

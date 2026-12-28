@@ -146,17 +146,21 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     .map_err(|e| e.to_string())?;
     let new_key_id = tx.last_insert_rowid();
 
-    // Bei periodischen Keys den bisherigen Perioden-Verbrauch als Ausgleichszeile auf den neuen Key buchen!
+    // Perioden-Verbrauch getrennt in key_carry ablegen (NIEMALS als Fake-Zeile in usage → keine Doppelabbuchung!).
     if is_periodic && (carry_cost > 0.0 || carry_tokens > 0) {
-        let month = chrono::Utc::now().format("%Y-%m").to_string();
-        let carry_gid = format!("rot-carry-{key_id}-{new_key_id}");
         tx.execute(
-            "INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, prompt_tokens, completion_tokens, status, route_note) \
-             VALUES(?,?,?,?,?,?,?,0,200,'key rotation period carry')",
-            rusqlite::params![carry_gid, now, month, user_id, new_key_id, carry_cost, carry_tokens],
+            "INSERT INTO key_carry(key_id, period_start, carry_cost, carry_tokens) VALUES(?,?,?,?)",
+            rusqlite::params![new_key_id, since, carry_cost, carry_tokens],
         )
         .map_err(|e| e.to_string())?;
     }
+    // Pro-Modell-Budgets (model_budgets) atomar mitklonen (verhindert Budget-Reset per Rotation!).
+    tx.execute(
+        "INSERT OR REPLACE INTO model_budgets(key_id, model_slug, max_daily_cost) \
+         SELECT ?, model_slug, max_daily_cost FROM model_budgets WHERE key_id=?",
+        rusqlite::params![new_key_id, key_id],
+    )
+    .map_err(|e| e.to_string())?;
 
     // Bei limitierten Keys keine parallele Grace-Period (sonst Budget-Verdopplung!) — alten Key sofort abschalten.
     let (old_active, eff_grace_until, old_exp) = if has_finite_limit {

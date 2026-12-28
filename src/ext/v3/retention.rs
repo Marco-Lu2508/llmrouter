@@ -12,8 +12,8 @@ use crate::db::{self, RowExt};
 use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 
-/// Löscht abgelaufene `usage`-/`guardrail_events`-/`mcp_tool_logs`-Einträge älter als `retention_days`.
-/// Mindest-Retention: **35 Tage**, damit laufende Monats-Limits & Abrechnungen niemals zerstört werden!
+/// Archiviert abgelaufene `usage`-Zeilen atomar in `usage_archive_monthly`, bevor sie gelöscht werden
+/// (verhindert "Infinite Money"-Glitch bei der Bilanzberechnung!). Mindest-Retention: **35 Tage**.
 pub fn prune_old(now: f64) -> usize {
     let days: f64 = db::get_setting("log_retention_days").parse().unwrap_or(0.0);
     if !days.is_finite() || days < 35.0 {
@@ -21,7 +21,25 @@ pub fn prune_old(now: f64) -> usize {
     }
     let cutoff = now - days * 86400.0;
     let mut removed = 0usize;
-    removed += db::ex_count("DELETE FROM usage WHERE ts < ?", &[&cutoff]);
+    if let Ok(mut conn) = db::conn()
+        && let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    {
+        let _ = tx.execute(
+            "INSERT INTO usage_archive_monthly(user_id, key_id, month, cost, prompt_tokens, completion_tokens, requests) \
+             SELECT COALESCE(user_id, 0), COALESCE(key_id, 0), COALESCE(month, ''), \
+                    COALESCE(SUM(CASE WHEN (status<400 OR completion_tokens>0) THEN cost ELSE 0 END), 0), \
+                    COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), COUNT(*) \
+             FROM usage WHERE ts < ? GROUP BY COALESCE(user_id, 0), COALESCE(key_id, 0), COALESCE(month, '') \
+             ON CONFLICT(user_id, key_id, month) DO UPDATE SET \
+               cost = usage_archive_monthly.cost + excluded.cost, \
+               prompt_tokens = usage_archive_monthly.prompt_tokens + excluded.prompt_tokens, \
+               completion_tokens = usage_archive_monthly.completion_tokens + excluded.completion_tokens, \
+               requests = usage_archive_monthly.requests + excluded.requests",
+            [cutoff],
+        );
+        removed += tx.execute("DELETE FROM usage WHERE ts < ?", [cutoff]).unwrap_or(0);
+        let _ = tx.commit();
+    }
     removed += db::ex_count("DELETE FROM guardrail_events WHERE ts < ?", &[&cutoff]);
     removed += db::ex_count("DELETE FROM mcp_tool_logs WHERE ts < ?", &[&cutoff]);
     removed += db::ex_count("DELETE FROM a2a_logs WHERE ts < ?", &[&cutoff]);
@@ -56,21 +74,35 @@ pub async fn export_usage_jsonl(Query(q): Query<ExportQuery>, req: Request) -> R
          FROM usage WHERE ts >= ? ORDER BY id DESC LIMIT ?",
         &[&since, &limit],
     );
+    let hide_costs = crate::core::features::hide_user_costs();
     let mut out = String::new();
     for r in rows {
-        let line = json!({
-            "id": r.i64("id"),
-            "ts": r.f64("ts"),
-            "user_id": r.opt_i64("user_id"),
-            "key_id": r.opt_i64("key_id"),
-            "model": r.opt_str("model").unwrap_or(""),
-            "provider": r.opt_str("provider").unwrap_or(""),
-            "prompt_tokens": r.i64("prompt_tokens"),
-            "completion_tokens": r.i64("completion_tokens"),
-            "cost": r.f64("cost"),
-            "status": r.i64("status"),
-            "api_format": r.opt_str("api_format").unwrap_or(""),
-        });
+        let line = if hide_costs {
+            json!({
+                "id": r.i64("id"),
+                "ts": r.f64("ts"),
+                "model": r.opt_str("model").unwrap_or(""),
+                "provider": r.opt_str("provider").unwrap_or(""),
+                "prompt_tokens": r.i64("prompt_tokens"),
+                "completion_tokens": r.i64("completion_tokens"),
+                "status": r.i64("status"),
+                "api_format": r.opt_str("api_format").unwrap_or(""),
+            })
+        } else {
+            json!({
+                "id": r.i64("id"),
+                "ts": r.f64("ts"),
+                "user_id": r.opt_i64("user_id"),
+                "key_id": r.opt_i64("key_id"),
+                "model": r.opt_str("model").unwrap_or(""),
+                "provider": r.opt_str("provider").unwrap_or(""),
+                "prompt_tokens": r.i64("prompt_tokens"),
+                "completion_tokens": r.i64("completion_tokens"),
+                "cost": r.f64("cost"),
+                "status": r.i64("status"),
+                "api_format": r.opt_str("api_format").unwrap_or(""),
+            })
+        };
         out.push_str(&line.to_string());
         out.push('\n');
     }

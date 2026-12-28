@@ -297,6 +297,30 @@ CREATE TABLE IF NOT EXISTS project_spend(
   spent REAL NOT NULL DEFAULT 0,
   PRIMARY KEY(project_id, month)
 );
+CREATE TABLE IF NOT EXISTS key_carry(
+  key_id INTEGER PRIMARY KEY REFERENCES api_keys(id) ON DELETE CASCADE,
+  period_start REAL NOT NULL,
+  carry_cost REAL NOT NULL DEFAULT 0,
+  carry_tokens INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS usage_archive_monthly(
+  user_id INTEGER NOT NULL,
+  key_id INTEGER NOT NULL,
+  month TEXT NOT NULL,
+  cost REAL NOT NULL DEFAULT 0,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  requests INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, key_id, month)
+);
+CREATE TABLE IF NOT EXISTS saml_seen_assertions(
+  assertion_id TEXT PRIMARY KEY,
+  expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saml_pending_requests(
+  request_id TEXT PRIMARY KEY,
+  expires_at REAL NOT NULL
+);
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[];

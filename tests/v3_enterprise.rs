@@ -438,7 +438,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let rr = cl.post(app.url("/api/v1/webhooks/stripe")).header("stripe-signature", &rsig).body(srefund).send().await.unwrap();
     assert_eq!(rr.json::<Value>().await.unwrap()["ignored"], true);
 
-    let sepa_dbit = b"<CdtDbtInd>DBIT</CdtDbtInd><EndToEndId>e2e-dbit</EndToEndId><Amt Ccy=\"EUR\">10.00</Amt><Ustrd>LR-UID-1</Ustrd>";
+    let sepa_dbit = b"<Document><BkToCstmrStmt><Stmt><Ntry><CdtDbtInd>DBIT</CdtDbtInd><Amt Ccy=\"USD\">10.00</Amt><NtryDtls><TxDtls><Refs><EndToEndId>e2e-dbit</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>";
     let mut dmac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"sepa-sec-v298").unwrap();
     dmac.update(sepa_dbit);
     let dsig = format!("sha256={}", hex::encode(dmac.finalize().into_bytes()));
@@ -673,8 +673,9 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let wrot = llmrouter::ext::v3::key_rotation::rotate_key(wk_kid, user_id, 60.0).unwrap();
     let w_lim = db::q1("SELECT limit_cost FROM api_keys WHERE id=?", &[&wrot.new_key_id]).unwrap().f64("limit_cost");
     assert!((w_lim - 20.0).abs() < 0.001, "weekly limit should stay 20.0, got {w_lim}");
-    let w_carry = db::q1("SELECT cost FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&wrot.new_key_id]).unwrap().f64("cost");
-    assert!((w_carry - 5.0).abs() < 0.001, "carry row expected 5.0, got {w_carry}");
+    let w_carry = db::q1("SELECT carry_cost FROM key_carry WHERE key_id=?", &[&wrot.new_key_id]).unwrap().f64("carry_cost");
+    assert!((w_carry - 5.0).abs() < 0.001, "key_carry expected 5.0, got {w_carry}");
+    assert!(db::q1("SELECT 1 FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&wrot.new_key_id]).is_none(), "must NOT write fake usage row");
     // 3) SAML SubjectConfirmation/@Method muss bearer sein
     let bad_sc_xml = r###"<Response><Assertion ID="sc1"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#sc1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:sender-vouches"><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
     assert!(llmrouter::ext::v3::saml::verify_assertion(bad_sc_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
@@ -719,4 +720,57 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         }
     }
     assert!(got_429, "expected 429 rate limit on repeated invalid API keys");
+
+    // v2.9.18:
+    // 1) SEPA camt.053 mit Kontostand (<Bal><Amt>50000</Amt></Bal>) + 5.00 USD <Ntry>: NUR 5.00 gutschreiben!
+    db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-2918"));
+    let camt = r###"<Document><BkToCstmrStmt><Stmt><Bal><Amt Ccy="USD">50000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal><Ntry><Amt Ccy="USD">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><NtryDtls><TxDtls><Refs><EndToEndId>e2e-2918-bal</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let mut smac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
+    smac.update(camt.as_bytes());
+    let ssig = hex::encode(smac.finalize().into_bytes());
+    let sr = cl
+        .post(app.url("/api/v1/webhooks/sepa"))
+        .header("x-lr-signature", ssig)
+        .body(camt)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sr.status().as_u16(), 200);
+    let sj: Value = sr.json().await.unwrap();
+    assert!((sj["credited"].as_f64().unwrap() - 5.0).abs() < 0.001, "must credit 5.0, not balance 50000! got {sj}");
+    // 2) key_rotation schreibt Perioden-Übertrag in key_carry (NICHT in usage!) und klont model_budgets
+    let pkid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,20.0,'daily')",
+        &[&user_id, &"daily-carry", &"sk-lr-dc2", &llmrouter::security::hash_key("sk-lr-daily-carry-2918"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?, 'openai/gpt-5', 2.5)", &[&pkid]);
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, status) VALUES('g-dc2', ?, '2026-12', ?, ?, 4.0, 200)", &[&db::now(), &user_id, &pkid]);
+    let drot = llmrouter::ext::v3::key_rotation::rotate_key(pkid, user_id, 60.0).unwrap();
+    assert!(db::q1("SELECT 1 FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&drot.new_key_id]).is_none(), "must NOT insert fake usage row");
+    let kc = db::q1("SELECT carry_cost FROM key_carry WHERE key_id=?", &[&drot.new_key_id]).unwrap().f64("carry_cost");
+    assert!((kc - 4.0).abs() < 0.001);
+    let mb = db::q1("SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug='openai/gpt-5'", &[&drot.new_key_id]).unwrap().f64("max_daily_cost");
+    assert!((mb - 2.5).abs() < 0.001);
+    // 3) Vault Path-Traversal abgelehnt
+    assert!(llmrouter::ext::v3::secrets::resolve_optional("vault:../sys/auth#token").await.is_err());
+    assert!(llmrouter::ext::v3::secrets::resolve_optional("vault:secret/data/foo?version=1#k").await.is_err());
+    // 4) CEL Escape mit Multi-Byte-UTF-8 ("\ä") panict nicht!
+    let mut ctx = std::collections::HashMap::new();
+    ctx.insert("x".into(), llmrouter::ext::v3::cel::Val::Str("ä".into()));
+    assert_eq!(llmrouter::ext::v3::cel::eval_bool(r#"x == "\ä""#, &ctx), Ok(true));
+    // 5) IdP-JWT verlangt email_verified == true
+    assert!(llmrouter::ext::v3::idp_jwt::validate_claims(&json!({"email": "a@b.c", "email_verified": false, "exp": db::now() + 60.0}), "", "", db::now()).is_err());
+    assert!(llmrouter::ext::v3::idp_jwt::validate_claims(&json!({"email": "a@b.c", "email_verified": true, "exp": db::now() + 60.0}), "", "", db::now()).is_ok());
+    // 6) Projekt mit budget_monthly = 0.0 sperrt (kein $0.00-Paradoxon!)
+    let p_zero = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'zero-bgt', 0.0, ?)", &[&user_id, &db::now()]);
+    assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, &p_zero.to_string(), "openai/gpt-5").is_err());
+    // 7) cli/manifest leakt keine Versionsnummer
+    let cm: Value = cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().json().await.unwrap();
+    assert!(cm.get("version").is_none());
+    // 8) Retention archiviert vor DELETE in usage_archive_monthly
+    db::set_setting("log_retention_days", "35");
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, prompt_tokens, completion_tokens, status) VALUES('g-arch', ?, '2026-01', ?, ?, 3.5, 10, 20, 200)", &[&(db::now() - 40.0 * 86400.0), &user_id, &pkid]);
+    let _ = llmrouter::ext::v3::retention::prune_old(db::now());
+    let arch_c = db::q1("SELECT cost FROM usage_archive_monthly WHERE user_id=? AND key_id=? AND month='2026-01'", &[&user_id, &pkid]).unwrap().f64("cost");
+    assert!((arch_c - 3.5).abs() < 0.001);
 }
