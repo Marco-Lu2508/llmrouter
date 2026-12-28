@@ -92,6 +92,7 @@ async fn serve_conn(stream: tokio::net::TcpStream) {
 }
 
 async fn start_ws_server() -> u16 {
+    unsafe { std::env::set_var("LR_FETCH_ALLOW_HOSTS", "127.0.0.1"); }
     let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = l.local_addr().expect("addr").port();
     tokio::spawn(async move {
