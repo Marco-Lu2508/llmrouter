@@ -265,4 +265,37 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let exp = cl.get(app.url("/api/v1/admin/export/usage?days=7")).bearer_auth(&admin_key).send().await.unwrap();
     assert_eq!(exp.status().as_u16(), 200);
     assert_eq!(exp.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
+
+    // Welle-B-Prüfungen: Cascade, Shadow-Geo, IdP-JWT Fail-Closed, Cluster-Sync HMAC, XXE-Schutz,
+    // Fail-Closed Passkey/SAML, Email-Escaping, Live-Sessions, Edge-Profile, CLI-Manifest, Assistant.
+    use llmrouter::ext::v3::{access_groups, cascade, channel_health, cluster, email_brand, ext_auth_guards, i18n_ext, idp_jwt, shadow, subscriptions_api};
+    assert_eq!(cascade::evaluate("", false, false), cascade::Verdict::Escalate("empty_response"));
+    assert_eq!(cascade::evaluate("{\"ok\":true}", true, false), cascade::Verdict::Accept);
+    assert_eq!(cascade::tier_order("eu"), vec!["local", "eu"]);
+    assert!(shadow::geo_compatible("eu", "local"));
+    assert!(!shadow::geo_compatible("eu", "global"));
+    assert!(ext_auth_guards::saml_xml_safe("<!DOCTYPE foo SYSTEM 'http://evil'>").is_err());
+    assert!(ext_auth_guards::saml_xml_safe("<Response/>").is_ok());
+    assert_eq!(cl.post(app.url("/auth/passkey/verify")).send().await.unwrap().status().as_u16(), 501);
+    assert_eq!(cl.post(app.url("/auth/saml/acs")).send().await.unwrap().status().as_u16(), 501);
+    assert_eq!(email_brand::sanitize_header("Hi\r\nBcc: evil@example.org"), "HiBcc: evil@example.org");
+    assert!(!email_brand::render_html("<script>", "body", "invalid").contains("<script>"));
+    assert!(i18n_ext::is_supported("fr"));
+    assert!(idp_jwt::validate_claims(&json!({"exp": 1.0, "sub": "x"}), "", "", 100.0).is_err());
+    access_groups::upsert("devs", &["openai/gpt-5".into()], &["github".into()], &[]);
+    assert_eq!(access_groups::get("devs").unwrap().mcp_servers, vec!["github"]);
+    assert!(channel_health::record(777, false, 1, 60.0, 10.0));
+    assert!(channel_health::is_auto_disabled(777, 20.0));
+    assert!(subscriptions_api::assign_plan(user_id, "pro", 100.0, 30.0).is_ok());
+    // Cluster-Sync Replay-Schutz
+    assert!(!cluster::verify_sync("sec", "100", "sha256=dead", b"{}", 500.0));
+    // Live-Sessions, Edge-Profile, CLI-Manifest & Read-Only Assistant
+    let ls = cl.post(app.url("/v1/live/sessions")).bearer_auth(&admin_key).json(&json!({"model": "openai/gpt-realtime"})).send().await.unwrap();
+    assert_eq!(ls.status().as_u16(), 201);
+    let ls_id = ls.json::<Value>().await.unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(cl.get(app.url(&format!("/v1/live/sessions/{ls_id}"))).bearer_auth(&admin_key).send().await.unwrap().status().as_u16(), 200);
+    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 200);
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 200);
+    let ai = cl.post(app.url("/api/v1/admin/assistant")).bearer_auth(&admin_key).json(&json!({"question": "kosten"})).send().await.unwrap();
+    assert_eq!(ai.status().as_u16(), 200);
 }

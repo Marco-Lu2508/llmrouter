@@ -1,0 +1,63 @@
+//! GPT Live Sessions Verwaltung (`/v1/live/sessions`).
+//!
+//! Verwaltet Session-Erstellung, Sideband-Metadata und 30-Sekunden-Abrechnungsfenster
+//! strikt isoliert pro `user_id`.
+
+use axum::Json;
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+
+use crate::core::gate::Use;
+use crate::db::{self, RowExt};
+use crate::proxy::handle::authenticate_use;
+use crate::proxy::util::Rq;
+
+/// POST /v1/live/sessions
+pub async fn create_session(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let raw = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+    };
+    let v: Value = serde_json::from_slice::<Value>(&raw).unwrap_or(json!({}));
+    let model = v.get("model").and_then(Value::as_str).unwrap_or("openai/gpt-realtime").trim();
+    let sid = format!("ls_{}", uuid::Uuid::new_v4().simple());
+    let now = db::now();
+    db::ex(
+        "INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at) VALUES(?,?,?,?,'active',30,?,?)",
+        &[&sid, &user.i64("id"), &key.i64("id"), &model, &now, &now],
+    );
+    (StatusCode::CREATED, Json(json!({"id": sid, "model": model, "state": "active", "window_seconds": 30, "created_at": now}))).into_response()
+}
+
+/// GET /v1/live/sessions/{id}
+pub async fn get_session(Path(id): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let Some(r) = db::q1("SELECT * FROM live_sessions WHERE id=? AND user_id=?", &[&id, &user.i64("id")]) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Live-Session nicht gefunden"}}))).into_response();
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "id": r.str("id"),
+            "model": r.str("model"),
+            "state": r.str("state"),
+            "window_seconds": r.i64("window_seconds"),
+            "created_at": r.f64("created_at"),
+            "updated_at": r.f64("updated_at"),
+        })),
+    )
+        .into_response()
+}

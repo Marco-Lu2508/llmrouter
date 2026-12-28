@@ -1,0 +1,44 @@
+//! Subscriptions / Abo-Pläne (Upgrade/Downgrade & atomarer Kontingent-Reset).
+
+use rusqlite::TransactionBehavior;
+
+use crate::db;
+
+/// Weist einem User einen Abo-Plan atomar zu (`BEGIN IMMEDIATE`).
+pub fn assign_plan(user_id: i64, plan_name: &str, monthly_quota_usd: f64, period_days: f64) -> Result<f64, String> {
+    if !monthly_quota_usd.is_finite() || monthly_quota_usd < 0.0 || !period_days.is_finite() || !(1.0..=366.0).contains(&period_days) {
+        return Err("Ungültige Plan-Parameter".into());
+    }
+    let now = db::now();
+    let reset_at = now + period_days * 86_400.0;
+    let mut conn = db::conn().map_err(|e| e.to_string())?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO user_subscriptions(user_id, plan_name, quota_usd, used_usd, reset_at, updated_at) VALUES(?,?,?,0,?,?) \
+         ON CONFLICT(user_id) DO UPDATE SET plan_name=excluded.plan_name, quota_usd=excluded.quota_usd, reset_at=excluded.reset_at, updated_at=excluded.updated_at",
+        rusqlite::params![user_id, plan_name, monthly_quota_usd, reset_at, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(reset_at)
+}
+
+/// Setzt abgelaufene Abo-Perioden atomar zurück.
+pub fn reset_due(now: f64) -> usize {
+    let mut conn = match db::conn() {
+        Ok(c) => c,
+        Err(_) => return 0,
+    };
+    let tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+        Ok(t) => t,
+        Err(_) => return 0,
+    };
+    let n = tx
+        .execute(
+            "UPDATE user_subscriptions SET used_usd=0, reset_at=? WHERE reset_at <= ?",
+            rusqlite::params![now + 30.0 * 86_400.0, now],
+        )
+        .unwrap_or(0);
+    let _ = tx.commit();
+    n
+}

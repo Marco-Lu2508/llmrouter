@@ -283,7 +283,7 @@ async fn generation(req: Request) -> Response {
     };
     let g = |k: &str| r.get(k).cloned().unwrap_or(Value::Null);
     let created = chrono::DateTime::from_timestamp(r.f64("ts") as i64, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
-    let body = json!({"data": {
+    let mut data = json!({
         "id": g("gen_id"), "model": g("model"), "provider_name": g("provider"), "streamed": r.bool("stream"), "created_at": created,
         "tokens_prompt": g("prompt_tokens"), "tokens_completion": g("completion_tokens"), "total_cost": g("cost"),
         // Gebühren getrennt (ent-fees: Hosted-/Server-Tools als eigene Posten)
@@ -293,7 +293,16 @@ async fn generation(req: Request) -> Response {
         "latency": g("ttft_ms"), "generation_time": g("gen_ms"), "tokens_per_second": g("tps"), "finish_reason": g("finish_reason"),
         // Router: warum dieser Provider (price | cache | sort | order | fallback) + Schätzung ggü. dem günstigsten
         "router": {"reason": g("route_why"), "note": g("route_note"), "est_cost": g("est_route"),
-                   "cheapest_provider": g("best_provider"), "cheapest_est_cost": g("est_best")}}});
+                   "cheapest_provider": g("best_provider"), "cheapest_est_cost": g("est_best")}});
+    if req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "receipt=1" || p == "receipt=true"))
+        && let Some(gid) = r.opt_str("gen_id")
+        && let Some(uid) = r.opt_i64("user_id")
+        && let Some(rcpt) = crate::ext::v3::receipts::get_for_user(gid, uid)
+        && let Some(o) = data.as_object_mut()
+    {
+        o.insert("receipt".into(), rcpt);
+    }
+    let body = json!({"data": data});
     json_response(200, &body, &[])
 }
 

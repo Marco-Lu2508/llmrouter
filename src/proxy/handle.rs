@@ -384,11 +384,90 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         let call = Call { state, rq, in_fmt, endpoint, key, user, api_label };
         let ticket = pr.ticket;
+        // v3: Tag-/Pro-Modell-Budgets prüfen (Fail-Closed vor Upstream-Call).
+        let req_tags = crate::ext::v3::finops::extract_tags(&rq.headers, &pr.body);
+        if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, 0.0, now()) {
+            core::release(ticket);
+            return err(in_fmt, st_c, &msg, Some("budget_exceeded"));
+        }
+        // v3: Canary-Prompt-Injection-Schutz (optional, wenn aktiviert).
+        let canary_tok = if crate::db::get_setting("canary_firewall_on") == "1" && endpoint == "chat" {
+            let t = crate::ext::v3::canary::new_token();
+            crate::ext::v3::canary::inject_openai(&mut pr.body, &t);
+            Some(t)
+        } else {
+            None
+        };
+        // v3: Reversibler PII-Vault (optional, wenn aktiviert und Conversation-ID gesetzt).
+        let vault_conv = if crate::db::get_setting("pii_vault_on") == "1" && endpoint == "chat" {
+            let cid = rq.header("x-lr-conv-id");
+            if !cid.is_empty() {
+                if let Some(msgs) = pr.body.get_mut("messages").and_then(Value::as_array_mut) {
+                    for m in msgs.iter_mut() {
+                        if let Some(txt) = m.get("content").and_then(Value::as_str).map(str::to_string) {
+                            let (tok_txt, _) = crate::ext::v3::pii_vault::tokenize(user.i64("id"), cid, &txt, now());
+                            m["content"] = json!(tok_txt);
+                        }
+                    }
+                }
+                Some(cid.to_string())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // Geo wird NICHT hier vorhergesagt (erste Route ≠ dienende Route bei Fallback):
         // cache_store liest sie aus dem Header der tatsächlichen Antwort (attempt/reply/stream).
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
         let mut slot = core::limits::SlotGuard::new(ticket);
-        let resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
+        let mut resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
+        // v3: Loop-Breaker Ergebnis-Tracking + Output-Guardrails + PII-De-Tokenisierung + Signed Residency Receipt.
+        crate::ext::v3::loop_breaker::record_outcome(key.i64("id"), resp.status(), now());
+        if let Rsp::Json(ref mut r) = resp
+            && r.status < 400
+        {
+            if let Some(content) = r.body.pointer("/choices/0/message/content").and_then(Value::as_str).map(str::to_string) {
+                if crate::ext::v3::output_guard::enabled() || canary_tok.is_some() {
+                    match crate::ext::v3::output_guard::check_text(
+                        &content,
+                        canary_tok.as_deref(),
+                        &[],
+                        crate::ext::v3::output_guard::enabled(),
+                        crate::ext::v3::output_guard::block_pii(),
+                    ) {
+                        crate::ext::v3::output_guard::OutAction::Block(reason) => {
+                            if matches!(resp, Rsp::Stream(_)) {
+                                slot.disarm();
+                            }
+                            drop(slot);
+                            crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked: {reason}"));
+                            return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+                        }
+                        crate::ext::v3::output_guard::OutAction::Mask(masked) => {
+                            r.body["choices"][0]["message"]["content"] = json!(masked);
+                        }
+                        crate::ext::v3::output_guard::OutAction::Allow(_) => {}
+                    }
+                }
+                if let Some(cid) = &vault_conv {
+                    let cur = r.body["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+                    let restored = crate::ext::v3::pii_vault::detokenize(user.i64("id"), cid, &cur, now());
+                    r.body["choices"][0]["message"]["content"] = json!(restored);
+                }
+            }
+            // Ed25519 Signed Residency Receipt bei X-LR-Receipt: 1
+            if rq.header("x-lr-receipt") == "1" {
+                let gid = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-generation-id")).map(|(_, v)| v.clone()).unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
+                let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
+                let pt = r.body.pointer("/usage/prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
+                let ct = r.body.pointer("/usage/completion_tokens").and_then(Value::as_i64).unwrap_or(0);
+                let zdr = core::endpoints::current().is_some_and(|e| e.zdr);
+                if let Some(jws) = crate::ext::v3::receipts::issue_and_store(&gid, user.i64("id"), pr.model.str("slug"), &sgeo, &sgeo, zdr, pt, ct, 0.0) {
+                    r.headers.push(("x-lr-receipt".into(), jws));
+                }
+            }
+        }
         // Streams geben ihre Reservierung im Stream-Wächter frei (läuft nach diesem return weiter)
         if matches!(resp, Rsp::Stream(_)) {
             slot.disarm();

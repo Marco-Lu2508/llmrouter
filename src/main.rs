@@ -56,13 +56,14 @@ async fn serve() {
         }
     };
     tracing::info!("{} {} auf {addr}", llmrouter::brand::PRODUCT, config::VERSION);
+    let drain_s: u64 = std::env::var("LR_STOP_GRACE_SECONDS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(30).clamp(1, 300);
     let served = axum::serve(llmrouter::web::nodelay(listener), router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(stop_signal())
         .await;
     if let Err(e) = served {
         tracing::error!("serve: {e}");
     }
-    lifespan::shutdown_tasks(&state).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(drain_s), lifespan::shutdown_tasks(&state)).await;
 }
 
 /// SIGTERM bzw. Ctrl-C → graceful stop.

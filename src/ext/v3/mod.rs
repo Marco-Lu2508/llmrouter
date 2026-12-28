@@ -5,19 +5,35 @@
 //! Guardrail- und Protokoll-Module sind additiv und opt-in.
 
 pub mod a2a;
+pub mod access_groups;
+pub mod admin_ui;
 pub mod ai_hub;
 pub mod alerts;
 pub mod audit_chain;
+pub mod byok_teams;
 pub mod canary;
+pub mod cascade;
 pub mod cel;
+pub mod channel_health;
 pub mod channel_tools;
+pub mod cli_skill;
+pub mod cluster;
+pub mod dashboard_ai;
 pub mod decisions;
+pub mod edge_profile;
+pub mod email_brand;
 pub mod ephemeral;
+pub mod ext_auth_guards;
+pub mod ext_guardrails;
 pub mod finops;
 pub mod gemini_in;
+pub mod i18n_ext;
+pub mod idp_jwt;
 pub mod key_rotation;
+pub mod live_sessions;
 pub mod loop_breaker;
 pub mod mcp_next;
+pub mod oauth_mint;
 pub mod output_guard;
 pub mod pii_vault;
 pub mod prompts;
@@ -26,14 +42,18 @@ pub mod retention;
 pub mod route_controls;
 pub mod search;
 pub mod secrets;
+pub mod shadow;
 pub mod simulate;
 pub mod sla;
 pub mod subscriptions;
+pub mod subscriptions_api;
 
 use axum::Router;
 use axum::routing::{delete, get, post};
 
 use crate::state::AppState;
+
+pub const ADMIN_LINKS: &[(&str, &str, &str)] = &[("Enterprise", "/admin/enterprise", "shield")];
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS audit_chain(
@@ -193,6 +213,67 @@ CREATE TABLE IF NOT EXISTS payment_events(
   provider TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shadow_rules(
+  id INTEGER PRIMARY KEY,
+  source_model TEXT NOT NULL,
+  target_model TEXT NOT NULL,
+  target_geo TEXT NOT NULL DEFAULT '',
+  sample_pct REAL NOT NULL DEFAULT 0,
+  max_daily_cost REAL NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS shadow_results(
+  id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL,
+  primary_model TEXT NOT NULL,
+  shadow_model TEXT NOT NULL,
+  primary_ms INTEGER,
+  shadow_ms INTEGER,
+  primary_cost REAL,
+  shadow_cost REAL,
+  shadow_status INTEGER
+);
+CREATE TABLE IF NOT EXISTS external_guardrails(
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER,
+  engine TEXT NOT NULL,
+  url TEXT NOT NULL,
+  secret_enc TEXT NOT NULL DEFAULT '',
+  on_error TEXT NOT NULL DEFAULT 'block',
+  enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS team_provider_keys(
+  team_id INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  key_enc TEXT NOT NULL,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY(team_id, provider)
+);
+CREATE TABLE IF NOT EXISTS access_groups(
+  name TEXT PRIMARY KEY,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  mcp_json TEXT NOT NULL DEFAULT '[]',
+  agents_json TEXT NOT NULL DEFAULT '[]',
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_sessions(
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  key_id INTEGER,
+  model TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active',
+  window_seconds INTEGER NOT NULL DEFAULT 30,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_subscriptions(
+  user_id INTEGER PRIMARY KEY,
+  plan_name TEXT NOT NULL,
+  quota_usd REAL NOT NULL DEFAULT 0,
+  used_usd REAL NOT NULL DEFAULT 0,
+  reset_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[];
@@ -200,11 +281,14 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[];
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(receipts::jwks_handler))
+        .route("/admin/enterprise", get(admin_ui::page).post(admin_ui::save))
         .route("/v1/keys/ephemeral", post(ephemeral::create_handler))
         .route("/v1/keys/ephemeral/{id}", delete(ephemeral::revoke_handler))
         .route("/v1/simulate", post(simulate::simulate_handler))
         .route("/v1/decisions", post(decisions::decisions_handler))
         .route("/v1/search", post(search::search_handler))
+        .route("/v1/live/sessions", post(live_sessions::create_session))
+        .route("/v1/live/sessions/{id}", get(live_sessions::get_session))
         .route("/v1beta/models/{model_action}", post(gemini_in::handle_gemini))
         .route("/api/v1/prompts", get(prompts::list_handler).post(prompts::upsert_handler))
         .route("/api/v1/prompts/{slug}/rollback", post(prompts::rollback_handler))
@@ -214,5 +298,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents", get(a2a::list_agents).post(a2a::register_agent))
         .route("/a2a/{slug}/rpc", post(a2a::rpc_proxy))
         .route("/api/v1/admin/export/usage", get(retention::export_usage_jsonl))
+        .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
+        .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
+        .route("/api/v1/cli/manifest", get(cli_skill::manifest_handler))
         .route("/api/v1/webhooks/payment", post(subscriptions::payment_webhook))
+        .route("/internal/cluster/sync", post(cluster::sync_handler))
+        .route("/auth/passkey/verify", post(ext_auth_guards::passkey_unavailable))
+        .route("/auth/saml/acs", post(ext_auth_guards::saml_unavailable))
 }

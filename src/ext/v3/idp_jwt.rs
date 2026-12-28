@@ -1,0 +1,179 @@
+//! Optionale direkte IdP-JWT-API-Authentifizierung (additiv zu `sk-lr-...`-Keys!).
+//!
+//! Prüft `RS256`- und `EdDSA`-Signatur gegen ein gecachtes JWKS via `ring` (SSRF-sicher
+//! über `net::public::fetch_limited`), validiert `exp`/`nbf`/`iss`/`aud` **Fail-Closed**,
+//! und mappt `email`/`sub` auf einen aktiven lokalen User.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use parking_lot::Mutex;
+use ring::signature::{ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use serde_json::Value;
+
+use crate::db::{self, Row, RowExt};
+use crate::net;
+
+static JWKS_CACHE: LazyLock<Mutex<HashMap<String, (Value, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const JWKS_TTL_S: f64 = 300.0;
+
+/// Prüft, ob IdP-JWT-API-Auth explizit aktiviert wurde.
+pub fn enabled() -> bool {
+    db::get_setting("idp_jwt_api_on") == "1"
+}
+
+/// Validiert einen JWT-Claim-Satz strikt (Fail-Closed).
+pub fn validate_claims(claims: &Value, expected_iss: &str, expected_aud: &str, now: f64) -> Result<String, String> {
+    let exp = claims.get("exp").and_then(Value::as_f64).ok_or("exp Claim fehlt")?;
+    if !exp.is_finite() || now >= exp {
+        return Err("JWT abgelaufen".into());
+    }
+    if let Some(nbf) = claims.get("nbf").and_then(Value::as_f64)
+        && now + 30.0 < nbf
+    {
+        return Err("JWT noch nicht gültig (nbf)".into());
+    }
+    if !expected_iss.is_empty() && claims.get("iss").and_then(Value::as_str) != Some(expected_iss) {
+        return Err("JWT iss stimmt nicht überein".into());
+    }
+    if !expected_aud.is_empty() {
+        let aud_ok = match claims.get("aud") {
+            Some(Value::String(s)) => s == expected_aud,
+            Some(Value::Array(a)) => a.iter().any(|x| x.as_str() == Some(expected_aud)),
+            _ => false,
+        };
+        if !aud_ok {
+            return Err("JWT aud stimmt nicht überein".into());
+        }
+    }
+    claims
+        .get("email")
+        .or_else(|| claims.get("sub"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .ok_or_else(|| "JWT email/sub fehlt".into())
+}
+
+/// Verifiziert einen JWT (EdDSA oder RS256) gegen ein JWK-Set und gibt die Claims zurück.
+pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
+    let mut parts = token.split('.');
+    let h_b64 = parts.next().ok_or("JWT Header fehlt")?;
+    let p_b64 = parts.next().ok_or("JWT Payload fehlt")?;
+    let s_b64 = parts.next().ok_or("JWT Signatur fehlt")?;
+    if parts.next().is_some() {
+        return Err("JWT Format ungültig".into());
+    }
+    let hdr: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(h_b64.as_bytes()).map_err(|_| "Header-Base64 ungültig")?)
+        .map_err(|_| "Header-JSON ungültig")?;
+    let alg = hdr.get("alg").and_then(Value::as_str).ok_or("JWT alg fehlt")?;
+    let kid = hdr.get("kid").and_then(Value::as_str);
+    if !matches!(alg, "EdDSA" | "RS256") {
+        return Err(format!("Nicht unterstützter JWT-Algorithmus: {alg}"));
+    }
+    let sig = URL_SAFE_NO_PAD.decode(s_b64.as_bytes()).map_err(|_| "Signatur-Base64 ungültig")?;
+    let msg = format!("{h_b64}.{p_b64}");
+    let keys = jwks.get("keys").and_then(Value::as_array).ok_or("JWKS keys fehlen")?;
+    for k in keys {
+        if let Some(want_kid) = kid
+            && k.get("kid").and_then(Value::as_str) != Some(want_kid)
+        {
+            continue;
+        }
+        match alg {
+            "EdDSA" if k.get("kty").and_then(Value::as_str) == Some("OKP") && k.get("crv").and_then(Value::as_str) == Some("Ed25519") => {
+                if let Some(x) = k.get("x").and_then(Value::as_str)
+                    && let Ok(xb) = URL_SAFE_NO_PAD.decode(x.as_bytes())
+                    && UnparsedPublicKey::new(&ED25519, xb).verify(msg.as_bytes(), &sig).is_ok()
+                {
+                    let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?)
+                        .map_err(|_| "Payload-JSON ungültig")?;
+                    return Ok(payload);
+                }
+            }
+            "RS256" if k.get("kty").and_then(Value::as_str) == Some("RSA") => {
+                if let (Some(n), Some(e)) = (k.get("n").and_then(Value::as_str), k.get("e").and_then(Value::as_str))
+                    && let (Ok(nb), Ok(eb)) = (URL_SAFE_NO_PAD.decode(n.as_bytes()), URL_SAFE_NO_PAD.decode(e.as_bytes()))
+                {
+                    // DER-codiertes RSAPublicKey (SEQUENCE { INTEGER n, INTEGER e }) für ring.
+                    let der = encode_rsa_der(&nb, &eb);
+                    if UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, der).verify(msg.as_bytes(), &sig).is_ok() {
+                        let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?)
+                            .map_err(|_| "Payload-JSON ungültig")?;
+                        return Ok(payload);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Err("Keine passende JWKS-Signatur gefunden".into())
+}
+
+fn der_len(n: usize) -> Vec<u8> {
+    if n < 0x80 {
+        vec![n as u8]
+    } else if n <= 0xff {
+        vec![0x81, n as u8]
+    } else {
+        vec![0x82, (n >> 8) as u8, (n & 0xff) as u8]
+    }
+}
+
+fn der_int(bytes: &[u8]) -> Vec<u8> {
+    let mut trimmed = bytes;
+    while trimmed.len() > 1 && trimmed[0] == 0 {
+        trimmed = &trimmed[1..];
+    }
+    let need_pad = trimmed.first().is_some_and(|b| b & 0x80 != 0);
+    let mut out = vec![0x02];
+    out.extend(der_len(trimmed.len() + usize::from(need_pad)));
+    if need_pad {
+        out.push(0);
+    }
+    out.extend_from_slice(trimmed);
+    out
+}
+
+fn encode_rsa_der(n: &[u8], e: &[u8]) -> Vec<u8> {
+    let mut inner = der_int(n);
+    inner.extend(der_int(e));
+    let mut seq = vec![0x30];
+    seq.extend(der_len(inner.len()));
+    seq.extend(inner);
+    seq
+}
+
+/// Lädt JWKS SSRF-sicher mit TTL-Cache und authentifiziert optional einen Bearer-JWT.
+pub async fn authenticate_jwt(token: &str) -> Option<Row> {
+    if !enabled() || token.split('.').count() != 3 {
+        return None;
+    }
+    let jwks_url = db::get_setting("idp_jwt_jwks_url");
+    let iss = db::get_setting("idp_jwt_iss");
+    let aud = db::get_setting("idp_jwt_aud");
+    if jwks_url.trim().is_empty() {
+        return None;
+    }
+    let now = db::now();
+    let jwks = if let Some((cached, exp)) = JWKS_CACHE.lock().get(&jwks_url).cloned()
+        && now < exp
+    {
+        cached
+    } else {
+        let u = url::Url::parse(&jwks_url).ok()?;
+        let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
+        let parsed: Value = serde_json::from_slice(&raw).ok()?;
+        JWKS_CACHE.lock().insert(jwks_url.clone(), (parsed.clone(), now + JWKS_TTL_S));
+        parsed
+    };
+    let claims = verify_with_jwks(token, &jwks).ok()?;
+    let email = validate_claims(&claims, &iss, &aud, now).ok()?;
+    let user = db::q1("SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND active=1", &[&email])?;
+    if !user.bool("active") {
+        return None;
+    }
+    Some(user)
+}

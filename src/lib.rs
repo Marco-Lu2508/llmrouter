@@ -125,6 +125,7 @@ pub fn app(state: AppState) -> Router {
         .layer(web::compression())
         .layer(middleware::from_fn(web::pagecache::layer))
         // Muss außerhalb von pagecache liegen, damit gate(..., Use::Read) im Cache die echte Client-IP sieht.
+        .layer(middleware::from_fn(ext::v3::route_controls::route_control_layer))
         .layer(middleware::from_fn(ext::security_ext::client_ip_layer))
         .with_state(state);
     web::pathfix::wrap(inner)

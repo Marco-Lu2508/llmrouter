@@ -354,7 +354,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         rb = rb.header(k.as_str(), v.as_str());
     }
     if method == Method::POST {
-        rb = rb.body(raw);
+        rb = rb.body(raw.clone());
     }
     let up = match rb.send().await {
         Ok(u) => u,
@@ -396,6 +396,11 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     }));
     *resp.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
     *resp.headers_mut() = hdrs;
+    if log_method.starts_with("tools/call ") {
+        let tool = log_method.trim_start_matches("tools/call ").to_string();
+        let args_s = String::from_utf8_lossy(&raw).into_owned();
+        crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, &tool, &args_s, i64::from(status), t0.elapsed().as_millis() as i64);
+    }
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {
         if let Some(sid) = &fwd_sid {

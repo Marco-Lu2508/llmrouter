@@ -78,6 +78,7 @@ pub fn admin_links() -> Vec<(&'static str, &'static str, &'static str)> {
         out.extend_from_slice(org::ADMIN_LINKS);
     }
     out.extend_from_slice(gateway_extra::ADMIN_LINKS);
+    out.extend_from_slice(v3::ADMIN_LINKS);
     out
 }
 
