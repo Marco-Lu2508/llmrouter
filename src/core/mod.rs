@@ -162,12 +162,19 @@ pub fn round2(x: f64) -> f64 {
 /// Verbrauch + Monatsbeitrag eines Nutzers für einen Monat (siehe core.py month_bill).
 pub fn month_bill(user: &Row, month: &str) -> Row {
     let uid = user.i64("id");
-    let usd = db::q1(
+    let usd_live = db::q1(
         "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND month=? AND (status<400 OR completion_tokens>0)",
         &[&uid, &month],
     )
     .map(|r| r.f64("c"))
     .unwrap_or(0.0);
+    let usd_arch = db::q1(
+        "SELECT COALESCE(SUM(cost),0) c FROM usage_archive_monthly WHERE user_id=? AND month=?",
+        &[&uid, &month],
+    )
+    .map(|r| r.f64("c"))
+    .unwrap_or(0.0);
+    let usd = usd_live + usd_arch;
     let created = user.opt_f64("created_at").map(|t| month_of(Some(t))).unwrap_or_else(|| month.to_string());
     let fee = if month >= created.as_str() { user.f64("monthly_fee") } else { 0.0 };
     let eur = usd_to_eur(usd);
@@ -190,8 +197,9 @@ pub fn open_months(user: &Row) -> Vec<String> {
     let uid = user.i64("id");
     let cur = month_of(None);
     let mut months: std::collections::BTreeSet<String> = db::q(
-        "SELECT month FROM usage WHERE user_id=? AND month<? AND cost>0 GROUP BY month",
-        &[&uid, &cur],
+        "SELECT month FROM usage WHERE user_id=? AND month<? AND cost>0 GROUP BY month \
+         UNION SELECT month FROM usage_archive_monthly WHERE user_id=? AND month<? AND cost>0 GROUP BY month",
+        &[&uid, &cur, &uid, &cur],
     )
     .iter()
     .map(|r| r.str("month").to_string())

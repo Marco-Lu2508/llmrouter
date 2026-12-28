@@ -1140,8 +1140,8 @@ a.ep-name:hover{color:var(--acc)}
 
 /* ===== Globale Spacing- & Responsive-Härtung (v2.9.19) ===== */
 .stack > .chk { display: flex; }
-label:has(> input[type="checkbox"]),
-label:has(> input[type="radio"]) {
+:where(label:not([class])):has(> input[type="checkbox"]),
+:where(label:not([class])):has(> input[type="radio"]) {
   display: inline-flex;
   align-items: center;
   gap: 8px;

@@ -82,12 +82,21 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let mut carry_cost = 0.0f64;
     let mut carry_tokens = 0i64;
 
+    let prev_carry: (f64, i64) = tx
+        .query_row(
+            "SELECT carry_cost, carry_tokens FROM key_carry WHERE key_id=? AND period_start>=?",
+            rusqlite::params![key_id, since],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0.0, 0));
+
     let new_limit_cost: Option<f64> = match old.1 {
         Some(lim) if lim > 0.0 => {
             has_finite_limit = true;
-            let spent: f64 = tx
+            let live_spent: f64 = tx
                 .query_row("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND ts >= ?", rusqlite::params![key_id, since], |r| r.get(0))
                 .unwrap_or(0.0);
+            let spent = live_spent + prev_carry.0;
             if spent >= lim {
                 return Err("Key-Kostenlimit ist erschöpft; Rotation abgelehnt".into());
             }
@@ -103,13 +112,14 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let new_limit_tokens: Option<i64> = match old.14 {
         Some(lim_tok) if lim_tok > 0 => {
             has_finite_limit = true;
-            let spent_tok: i64 = tx
+            let live_tok: i64 = tx
                 .query_row(
                     "SELECT COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0) FROM usage WHERE key_id=? AND ts >= ?",
                     rusqlite::params![key_id, since],
                     |r| r.get(0),
                 )
                 .unwrap_or(0);
+            let spent_tok = live_tok + prev_carry.1;
             if spent_tok >= lim_tok {
                 return Err("Key-Tokenlimit ist erschöpft; Rotation abgelehnt".into());
             }

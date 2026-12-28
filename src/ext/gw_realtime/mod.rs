@@ -317,13 +317,13 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
 }
 
 /// Limits mit frischen Zeilen aus der DB erneut prüfen (inkl. Ephemeral-Sub-Key-Ablauf/Widerruf/Budget!).
-pub(crate) fn limits_ok(key: &Row, user: &Row) -> (bool, String) {
+pub fn limits_ok(key: &Row, user: &Row) -> (bool, String) {
     if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
         let kh = key.str("key_hash");
-        let Some(ek) = db::q1("SELECT active, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]) else {
+        let Some(ek) = db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]) else {
             return (false, "Ephemeral Key nicht gefunden".into());
         };
-        if !ek.bool("active") {
+        if ek.opt_f64("revoked_at").is_some() {
             return (false, "Ephemeral Key wurde widerrufen".into());
         }
         if ek.f64("expires_at") <= db::now() {

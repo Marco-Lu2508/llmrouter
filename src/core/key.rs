@@ -45,15 +45,26 @@ pub fn key_usage(key: &Row) -> Row {
     )
     .map(|cr| (cr.f64("carry_cost"), cr.i64("carry_tokens")))
     .unwrap_or((0.0, 0));
+    // Bei limit_reset = "never" auch archivierte Monate einbeziehen (kein Lifetime-Limit-Reset nach 35 Tagen!).
+    let (arch_c, arch_t, arch_n) = if key.opt_str("limit_reset").unwrap_or("never") == "never" {
+        db::q1(
+            "SELECT COALESCE(SUM(cost),0) c, COALESCE(SUM(prompt_tokens+completion_tokens),0) t, COALESCE(SUM(requests),0) n FROM usage_archive_monthly WHERE key_id=?",
+            &[&key.i64("id")],
+        )
+        .map(|ar| (ar.f64("c"), ar.i64("t"), ar.i64("n")))
+        .unwrap_or((0.0, 0, 0))
+    } else {
+        (0.0, 0, 0)
+    };
     let mut o = Row::new();
     // Rohwert behalten: COALESCE(SUM(cost),0) liefert ohne Zeilen die Ganzzahl 0 (Python: 0, nicht 0.0)
-    if carry_c > 0.0 {
-        o.insert("cost".into(), Value::from(r.f64("c") + carry_c));
+    if carry_c > 0.0 || arch_c > 0.0 {
+        o.insert("cost".into(), Value::from(r.f64("c") + carry_c + arch_c));
     } else {
         o.insert("cost".into(), r.get("c").cloned().unwrap_or_else(|| Value::from(0)));
     }
-    o.insert("tokens".into(), Value::from(r.i64("t") + carry_t));
-    o.insert("requests".into(), Value::from(r.i64("n")));
+    o.insert("tokens".into(), Value::from(r.i64("t") + carry_t + arch_t));
+    o.insert("requests".into(), Value::from(r.i64("n") + arch_n));
     o.insert("since".into(), Value::from(since));
     o
 }

@@ -722,7 +722,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                                 }
                                             }
                                         }
-                                        if detok_on {
+                                        if detok_on || guard_on {
                                             out_chunk.push_str(&line_raw);
                                             out_chunk.push('\n');
                                         }
@@ -736,7 +736,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                         yield Ok::<_, std::io::Error>(axum::body::Bytes::copy_from_slice(err_frame));
                                         break;
                                     }
-                                    if detok_on {
+                                    if detok_on || guard_on {
                                         if !out_chunk.is_empty() {
                                             yield Ok(axum::body::Bytes::from(out_chunk));
                                         }

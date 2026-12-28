@@ -53,18 +53,29 @@ pub fn ipv4_blocked(ip: Ipv4Addr) -> bool {
         || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18/15 Benchmarking
 }
 
-/// IPv6-Bereiche, die nie Ziel sein dürfen (ULA, Link-Local, Loopback, Multicast, Documentation).
+/// IPv6-Bereiche, die nie Ziel sein dürfen (ULA, Link-Local, Loopback, Multicast, Documentation, Transition-Netze).
 pub fn ipv6_blocked(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return ipv4_blocked(v4);
     }
-    ip.is_loopback()
+    let s = ip.segments();
+    // IPv4-compatible (::/96), NAT64 (64:ff9b::/96 & 64:ff9b:1::/48), SIIT (::ffff:0:0:0/96),
+    // 6to4 (2002::/16), Teredo (2001::/32), Site-Local (fec0::/10)
+    let is_transition = (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
+        || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
+        || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001)
+        || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0)
+        || s[0] == 0x2002
+        || (s[0] == 0x2001 && s[1] == 0)
+        || (s[0] & 0xffc0) == 0xfec0;
+    is_transition
+        || ip.is_loopback()
         || ip.is_multicast()
         || ip.is_unspecified()
         || ip.is_unique_local() // fc00::/7
         || ip.is_unicast_link_local() // fe80::/10
-        || (ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8) // 2001:db8::/32 Documentation
-        || (ip.segments()[0] & 0xffc0) == 0x0100 // 100::/64 Discard-Only
+        || (s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32 Documentation
+        || (s[0] & 0xffc0) == 0x0100 // 100::/64 Discard-Only
 }
 
 /// Ist diese IP als Ziel eines öffentlichen Abrufs verboten?

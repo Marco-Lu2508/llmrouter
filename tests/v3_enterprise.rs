@@ -779,4 +779,50 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         llmrouter::ui::hit(&format!("scim-global:{scim_slug}"));
     }
     assert!(llmrouter::ui::throttled(&format!("scim-global:{scim_slug}"), 100, 900.0));
+
+    // v2.9.21:
+    // 1) Double-Rotation (Key1 -> Key2 -> Key3) erhält kumulierten key_carry!
+    let k1 = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,20.0,'daily')",
+        &[&user_id, &"dbl-rot-1", &"sk-lr-dr1", &llmrouter::security::hash_key("dbl-rot-key-1-v2921"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, status) VALUES('g-dr1', ?, '2026-12', ?, ?, 7.5, 200)", &[&db::now(), &user_id, &k1]);
+    let r1 = llmrouter::ext::v3::key_rotation::rotate_key(k1, user_id, 60.0).unwrap();
+    let r2 = llmrouter::ext::v3::key_rotation::rotate_key(r1.new_key_id, user_id, 60.0).unwrap();
+    let k3_carry = db::q1("SELECT carry_cost FROM key_carry WHERE key_id=?", &[&r2.new_key_id]).unwrap().f64("carry_cost");
+    assert!((k3_carry - 7.5).abs() < 0.001, "double rotation must preserve carry_cost 7.5, got {k3_carry}");
+    // 2) IPv6 NAT64 / 6to4 / Teredo / Site-Local blockiert
+    assert!(llmrouter::net::public::ipv6_blocked("64:ff9b::169.254.169.254".parse().unwrap()));
+    assert!(llmrouter::net::public::ipv6_blocked("2002:a9fe:a9fe::".parse().unwrap()));
+    assert!(llmrouter::net::public::ipv6_blocked("2001:0::1".parse().unwrap()));
+    assert!(llmrouter::net::public::ipv6_blocked("fec0::1".parse().unwrap()));
+    // 3) SEPA <Sts>PDNG</Sts> ignoriert & Multi-<TxDtls> abgelehnt (400)
+    let sepa_pdng = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>PDNG</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-pdng-2921</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let mut pmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
+    pmac.update(sepa_pdng.as_bytes());
+    let pr: Value = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(pmac.finalize().into_bytes())).body(sepa_pdng).send().await.unwrap().json().await.unwrap();
+    assert_eq!(pr["ignored"], "not_credit");
+    let sepa_batch = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">20.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>b1</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls><TxDtls><Refs><EndToEndId>b2</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let mut bmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
+    bmac.update(sepa_batch.as_bytes());
+    let br = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(bmac.finalize().into_bytes())).body(sepa_batch).send().await.unwrap();
+    assert_eq!(br.status().as_u16(), 400);
+    // 4) Realtime limits_ok() funktioniert mit Ephemeral-Sub-Key (revoked_at statt active!)
+    let k_rt = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at) VALUES(?,?,?,?,1,?,?)",
+        &[&user_id, &"rt-parent", &"sk-lr-rtp", &llmrouter::security::hash_key("rt-parent-key-v2921"), &db::now(), &db::now()],
+    );
+    let ek_raw = format!("sk-lr-e-rt-test-{}", uuid::Uuid::new_v4().simple());
+    let ek_hash = llmrouter::security::hash_key(&ek_raw);
+    db::ex(
+        "INSERT INTO ephemeral_keys(parent_key_id, user_id, key_hash, prefix, expires_at, max_cost, max_requests, created_at) VALUES(?,?,?,'sk-lr-e-rt',?,5.0,10,?)",
+        &[&k_rt, &user_id, &ek_hash, &(db::now() + 300.0), &db::now()],
+    );
+    let (ek_lu, ek_u) = llmrouter::core::key::lookup_key(&ek_raw).unwrap();
+    assert!(llmrouter::ext::gw_realtime::limits_ok(&ek_lu, &ek_u).0);
+    // 5) usage_archive_monthly zählt in core::open_months() & core::month_bill()
+    let u_row = db::q1("SELECT * FROM users WHERE id=?", &[&user_id]).unwrap();
+    let mb_arch = llmrouter::core::month_bill(&u_row, "2026-01");
+    assert!(mb_arch.f64("usd") >= 3.5);
+    assert!(llmrouter::core::open_months(&u_row).contains(&"2026-01".to_string()));
 }

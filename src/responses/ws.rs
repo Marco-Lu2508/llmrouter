@@ -140,7 +140,12 @@ async fn prepare_turn(
     if let Err(d) = core::models::model_rule(Some(user), &slug) {
         return Err(TurnErr::new(d.message, "model_not_allowed"));
     }
-    // Frisches Key-Gate je Turn (Limit kann durch frühere Turns erreicht sein).
+    // Frisches Key-Gate je Turn (inkl. Ephemeral-Sub-Key-Limit/Modell/Ablauf/Widerruf!).
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
+        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
+    {
+        return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
+    }
     if let Err(d) = core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, Some(&slug), false) {
         let code = if d.status == 429 { "rate_limit_exceeded" } else if d.kind == "payment_required" || d.kind == "budget_exceeded" { "insufficient_quota" } else { d.kind };
         return Err(TurnErr::new(d.why, code));
@@ -595,14 +600,29 @@ async fn step_up(
                 c.usage.is_some() || c.final_output.is_some() || matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed"))
             }) && sess.slot.is_some()
                 && sess.current.as_ref().is_some_and(|c| matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed")));
-            if finished {
-                let (p, r) = sess.slot.take().expect("slot");
-                sess.book(&p, &r, true);
-                if let Err(d) = core::gate::gate_fresh(sess.key.i64("id"), sess.user.i64("id"), core::gate::Use::Infer, None, false) {
-                    sess.stop = Some(d.why);
-                    return "limit";
-                }
+    if finished {
+        let (p, r) = sess.slot.take().expect("slot");
+        sess.book(&p, &r, true);
+        if crate::ext::v3::ephemeral::is_ephemeral_key_row(&sess.key) {
+            let kh = sess.key.str("key_hash");
+            let ek = crate::db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&kh]);
+            let bad = match ek {
+                None => Some("Ephemeral Key nicht gefunden".to_string()),
+                Some(r) if r.opt_f64("revoked_at").is_some() => Some("Ephemeral Key wurde widerrufen".to_string()),
+                Some(r) if r.f64("expires_at") <= crate::db::now() => Some("Ephemeral Key ist abgelaufen".to_string()),
+                Some(r) if r.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0).is_some_and(|mc| r.f64("used_cost") >= mc) => Some("Ephemeral-Key-Kostenlimit erreicht".to_string()),
+                _ => None,
+            };
+            if let Some(why) = bad {
+                sess.stop = Some(why);
+                return "limit";
             }
+        }
+        if let Err(d) = core::gate::gate_fresh(sess.key.i64("id"), sess.user.i64("id"), core::gate::Use::Infer, None, false) {
+            sess.stop = Some(d.why);
+            return "limit";
+        }
+    }
             "ok"
         }
         Some(Ok(TMsg::Binary(b))) => {
@@ -727,6 +747,7 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
     let client_ip = crate::ui::client_ip(&req);
     let auth = core::key::lookup_key(&raw).filter(|(key, user)| {
         key.bool("active")
+            && !key.bool("admin_disabled")
             && !core::gate::is_expired(key)
             && !crate::ext::api_extra::is_mgmt(key)
             && !key.bool("team_disabled")
@@ -806,10 +827,20 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
             ).into_response();
         }
     };
-    // Endpoint-Regeln + Client-IP auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+    // Endpoint-Regeln, Client-IP & v3::ReqCtx (inkl. ephemeral_key_hash!) auch in der Sitzung!
     let ep = crate::core::endpoints::current();
+    let eph_kh = if crate::ext::v3::ephemeral::is_ephemeral_key_row(&sess.key) {
+        Some(sess.key.str("key_hash").to_string())
+    } else {
+        None
+    };
     ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| {
         crate::ext::security_ext::CLIENT_IP.scope(client_ip, crate::core::endpoints::scope(ep, async move {
+            if let Some(kh) = eph_kh
+                && let Some(arc) = crate::ext::v3::current_ctx_arc()
+            {
+                arc.lock().ephemeral_key_hash = Some(kh);
+            }
             let _conn_guard = conn_guard;
             session(st, sock, sess).await;
         }))

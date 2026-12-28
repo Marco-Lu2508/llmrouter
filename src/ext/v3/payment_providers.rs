@@ -67,7 +67,7 @@ fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &st
     }
     let event_id = format!("{provider}:{eid}");
     let now = db::now();
-    let month = chrono::Utc::now().format("%Y-%m").to_string();
+    let month = crate::core::month_of(None);
     let mut conn = db::conn().map_err(|e| e.to_string())?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     if tx.query_row("SELECT 1 FROM users WHERE id=?", [user_id], |_| Ok(())).is_err() {
@@ -275,7 +275,24 @@ pub async fn sepa_webhook(req: Request) -> Response {
             } else {
                 return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported or missing SEPA currency (set sepa_eur_to_usd_rate for EUR)"}))).into_response();
             };
-            let tx_dtls = child_named(ntry, "NtryDtls").and_then(|d| child_named(d, "TxDtls"));
+            // Status prüfen: wenn <Sts> vorhanden, MUSS es BOOK sein (nie PDNG/INFO buchen!).
+            if let Some(sts_node) = child_named(ntry, "Sts") {
+                let sts = child_named(sts_node, "Cd").and_then(|n| n.text()).or_else(|| sts_node.text()).map(str::trim).unwrap_or("");
+                if sts != "BOOK" {
+                    ignored += 1;
+                    continue;
+                }
+            }
+            // Sammelbuchungs-Schutz: mehr als 1 <TxDtls> pro <Ntry> ablehnen (sonst würde Gesamtbetrag falsch zugeordnet!).
+            let tx_list: Vec<_> = ntry
+                .children()
+                .filter(|d| d.is_element() && d.tag_name().name() == "NtryDtls")
+                .flat_map(|d| d.children().filter(|t| t.is_element() && t.tag_name().name() == "TxDtls"))
+                .collect();
+            if tx_list.len() > 1 {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": "SEPA batch entry (multiple TxDtls) requires split camt.053 entries"}))).into_response();
+            }
+            let tx_dtls = tx_list.into_iter().next();
             let e2e = tx_dtls
                 .and_then(|t| child_named(t, "Refs"))
                 .and_then(|r| child_named(r, "EndToEndId"))

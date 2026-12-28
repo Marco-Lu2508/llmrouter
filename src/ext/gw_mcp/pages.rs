@@ -38,7 +38,9 @@ pub async fn test_server(st: &AppState, srv: &Row) -> (bool, String) {
     {
         return (false, "Zieladresse blockiert (Link-Local/Metadata)".into());
     }
-    let mut rb = st.client.post(&url).timeout(Duration::from_secs(20));
+    // Derselbe SSRF-/DNS-Guard wie in mcp_proxy (kein Widerspruch zwischen Test-Button und Live-Calls!).
+    let mcp_client = crate::net::public::client();
+    let mut rb = mcp_client.post(&url).timeout(Duration::from_secs(20));
     let mut h = upstream_headers(srv, None, None);
     h.retain(|(k, _)| !k.eq_ignore_ascii_case("accept") && !k.eq_ignore_ascii_case("content-type"));
     h.push(("accept".into(), "application/json, text/event-stream".into()));

@@ -817,5 +817,12 @@ pub async fn acs_handler(req: Request) -> Response {
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
     let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();
-    crate::pages::set_session(resp, &user)
+    let resp = crate::pages::set_session(resp, &user);
+    if let Some(s) = crate::security::read_session(
+        resp.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| c.split(';').next()).and_then(|kv| kv.split_once('=').map(|(_, v)| v)),
+    ) {
+        let ua: String = dummy_req.header("user-agent").unwrap_or("").chars().take(120).collect();
+        crate::ext::security_ext::sessions::register(user.i64("id"), &crate::ext::security_ext::sessions::jti_of(&s), &crate::ui::client_ip(&dummy_req), &ua);
+    }
+    resp
 }
