@@ -408,12 +408,23 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // v3: Projekt-Allowlist (`x-lr-project`), Tag-/Pro-Modell-Budgets (inkl. active_boost),
         //     CEL-Routing-Blockregeln, Channel-Health & SLA-Filterung (`X-LR-Max-Cost`, `X-LR-Max-TTFT-Ms`).
         let proj_ref = rq.header("x-lr-project");
-        if !proj_ref.is_empty()
-            && let Err((st_c, msg)) = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin", proj_ref, pr.model.str("slug"))
-        {
-            core::release(ticket);
-            return err(in_fmt, st_c, &msg, Some("project_policy"));
-        }
+        let proj_id = if !proj_ref.is_empty() {
+            if let Err((st_c, msg)) = crate::ext::v3::finops::check_project_access(
+                user.i64("id"),
+                !crate::ext::v3::ephemeral::is_ephemeral_key_row(key) && user.str("role") == "admin",
+                proj_ref,
+                pr.model.str("slug"),
+            ) {
+                core::release(ticket);
+                return err(in_fmt, st_c, &msg, Some("policy_block"));
+            }
+            proj_ref.parse::<i64>().ok().or_else(|| {
+                crate::db::q1("SELECT id FROM projects WHERE name=? ORDER BY id DESC LIMIT 1", &[&proj_ref])
+                    .map(|r| crate::db::RowExt::i64(&r, "id"))
+            }).unwrap_or(0)
+        } else {
+            0
+        };
         let req_tags = crate::ext::v3::finops::extract_tags(&rq.headers, &pr.body);
         let boost = crate::ext::v3::finops::active_boost(&format!("user:{}", user.i64("id")), now())
             + crate::ext::v3::finops::active_boost(&format!("key:{}", key.i64("id")), now());
@@ -540,6 +551,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     if !req_tags.is_empty() {
                         crate::ext::v3::finops::record_tag_spend(&req_tags, real_cost, now_after);
                     }
+                    if proj_id > 0 {
+                        crate::ext::v3::finops::record_project_spend(proj_id, real_cost);
+                    }
                 }
                 if (crate::ext::v3::output_guard::enabled() || canary_tok.is_some())
                     && let Err(reason) = crate::ext::v3::output_guard::check_response_body(
@@ -570,46 +584,95 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     }
                 }
             }
-            Rsp::Stream(sresp) if sresp.status().is_success() && (crate::ext::v3::output_guard::enabled() || canary_tok.is_some()) => {
+            Rsp::Stream(sresp) if sresp.status().is_success() => {
                 use futures::StreamExt;
                 let (sparts, sbody) = sresp.into_parts();
+                let guard_on = crate::ext::v3::output_guard::enabled() || canary_tok.is_some();
+                let pii_block_stream = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
                 let mut win = crate::ext::v3::output_guard::StreamWindow::new(512, canary_tok.clone(), Vec::new())
-                    .with_pii_block(crate::ext::v3::output_guard::block_pii());
+                    .with_pii_block(pii_block_stream);
+                let gid_s = sparts.headers.get("x-generation-id").and_then(|v| v.to_str().ok()).map(str::to_string);
+                let kh_s = key.str("key_hash").to_string();
+                let tags_s = req_tags.clone();
+                let pid_s = proj_id;
                 let wrapped = async_stream::stream! {
                     let mut ds = sbody.into_data_stream();
                     let mut sse_buf = String::new();
+                    const MAX_SSE_BUF: usize = 256 * 1024;
                     while let Some(item) = ds.next().await {
                         match item {
                             Ok(bytes) => {
-                                sse_buf.push_str(&String::from_utf8_lossy(&bytes));
-                                let mut blocked = false;
-                                while let Some(pos) = sse_buf.find('\n') {
-                                    let line = sse_buf[..pos].trim_end_matches('\r').to_string();
-                                    sse_buf.drain(..=pos);
-                                    if let Some(data) = line.strip_prefix("data:") {
-                                        let d = data.trim();
-                                        if d != "[DONE]" && let Ok(v) = serde_json::from_str::<Value>(d) {
-                                            let txt = v.pointer("/choices/0/delta/content").and_then(Value::as_str)
-                                                .or_else(|| v.pointer("/delta/text").and_then(Value::as_str))
-                                                .or_else(|| v.pointer("/choices/0/delta/tool_calls/0/function/arguments").and_then(Value::as_str))
-                                                .unwrap_or("");
-                                            if !txt.is_empty() && let Err(reason) = win.push(txt) {
-                                                crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
-                                                blocked = true;
-                                                break;
+                                if guard_on {
+                                    sse_buf.push_str(&String::from_utf8_lossy(&bytes));
+                                    if sse_buf.len() > MAX_SSE_BUF {
+                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse buffer limit exceeded".into());
+                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked: line too large\"}}\n\ndata: [DONE]\n\n"));
+                                        break;
+                                    }
+                                    let mut blocked = false;
+                                    while let Some(pos) = sse_buf.find('\n') {
+                                        let line = sse_buf[..pos].trim_end_matches('\r').to_string();
+                                        sse_buf.drain(..=pos);
+                                        if let Some(data) = line.strip_prefix("data:") {
+                                            let d = data.trim();
+                                            if d != "[DONE]" && let Ok(v) = serde_json::from_str::<Value>(d) {
+                                                let mut parts_txt: Vec<&str> = Vec::new();
+                                                for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
+                                                    if let Some(s) = v.pointer(ptr).and_then(Value::as_str) && !s.is_empty() {
+                                                        parts_txt.push(s);
+                                                    }
+                                                }
+                                                if let Some(tcs) = v.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array) {
+                                                    for tc in tcs {
+                                                        if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str) && !s.is_empty() {
+                                                            parts_txt.push(s);
+                                                        }
+                                                    }
+                                                }
+                                                for txt in parts_txt {
+                                                    if let Err(reason) = win.push(txt) {
+                                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
+                                                        blocked = true;
+                                                        break;
+                                                    }
+                                                }
+                                                if blocked {
+                                                    break;
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                if blocked {
-                                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"));
-                                    break;
+                                    if blocked {
+                                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"));
+                                        break;
+                                    }
                                 }
                                 yield Ok(bytes);
                             }
                             Err(e) => {
                                 yield Err(std::io::Error::other(e.to_string()));
                                 break;
+                            }
+                        }
+                    }
+                    // Streaming-Kosten nach Stream-Ende aus `usage` verbuchen (Ephemeral max_cost, Tag- & Projekt-Budgets!).
+                    if let Some(g) = gid_s.as_deref()
+                        && let Some(row) = crate::db::q1("SELECT cost, route_id FROM usage WHERE gen_id=? ORDER BY id DESC LIMIT 1", &[&g])
+                    {
+                        use crate::db::RowExt;
+                        let c = row.f64("cost");
+                        let rid = row.opt_i64("route_id").unwrap_or(0);
+                        let now_end = now();
+                        if rid > 0 {
+                            crate::ext::v3::channel_health::record(rid, true, 3, 60.0, now_end);
+                        }
+                        if c > 0.0 {
+                            crate::ext::v3::ephemeral::record_cost(&kh_s, c);
+                            if !tags_s.is_empty() {
+                                crate::ext::v3::finops::record_tag_spend(&tags_s, c, now_end);
+                            }
+                            if pid_s > 0 {
+                                crate::ext::v3::finops::record_project_spend(pid_s, c);
                             }
                         }
                     }

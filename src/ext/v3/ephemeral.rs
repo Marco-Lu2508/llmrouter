@@ -95,8 +95,10 @@ pub async fn create_handler(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    if user.str("role") != "admin" && db::get_setting("keys_self_service") == "0" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Selbstverwaltung von API-Keys ist deaktiviert"}}))).into_response();
+    if user.str("role") != "admin"
+        && let Err(msg) = crate::core::geo::check_key_create(&user)
+    {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": msg}}))).into_response();
     }
     if is_ephemeral_key_row(&parent_key) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine weiteren Sub-Keys erstellen"}}))).into_response();

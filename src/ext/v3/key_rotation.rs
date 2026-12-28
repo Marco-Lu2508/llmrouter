@@ -62,6 +62,31 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     if old.7.is_some_and(|e| e.is_finite() && now >= e) {
         return Err("Abgelaufene Keys dürfen nicht rotiert werden".into());
     }
+    // MAX_KEYS_PER_USER prüfen (keine endlose Klon-Flut!)
+    let active_keys: i64 = tx
+        .query_row("SELECT COUNT(*) FROM api_keys WHERE user_id=? AND active=1 AND (expires_at IS NULL OR expires_at > ?)", rusqlite::params![user_id, now], |r| r.get(0))
+        .unwrap_or(0);
+    if active_keys >= crate::ext::api_extra::MAX_KEYS {
+        return Err(format!("Maximal {} aktive Keys pro Nutzer erlaubt", crate::ext::api_extra::MAX_KEYS));
+    }
+    // Budget-Reset verhindern: bisherigen Verbrauch auf das Limit anrechnen!
+    let carried_limit: Option<f64> = old.1.map(|lim| {
+        if lim <= 0.0 {
+            return lim;
+        }
+        let reset = old.2.as_deref().unwrap_or("never");
+        let since = if reset == "daily" {
+            now - (now % 86400.0)
+        } else if reset == "monthly" {
+            now - 30.0 * 86400.0
+        } else {
+            0.0
+        };
+        let spent: f64 = tx
+            .query_row("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND ts >= ?", rusqlite::params![key_id, since], |r| r.get(0))
+            .unwrap_or(0.0);
+        (lim - spent).max(0.0)
+    });
 
     tx.execute(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, \
@@ -70,7 +95,7 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
          VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?)",
         rusqlite::params![
             user_id, old.0, prefix, new_hash, now, now,
-            old.1, old.2, old.3, old.4, old.5, old.6, old.7,
+            carried_limit, old.2, old.3, old.4, old.5, old.6, old.7,
             old.11, old.12, old.13, old.14, old.15
         ],
     )

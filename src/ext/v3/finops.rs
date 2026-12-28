@@ -172,11 +172,11 @@ pub fn group_ratio(group_name: &str) -> f64 {
 pub async fn list_projects(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let rows = if user.str("role") == "admin" {
+    let rows = if !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin" {
         db::q("SELECT id, team_id, name, budget_monthly, allowed_models, created_at FROM projects ORDER BY id DESC", &[])
     } else {
         db::q(
@@ -290,15 +290,28 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
     }
     if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b > 0.0) {
         let month = chrono::Utc::now().format("%Y-%m").to_string();
-        let owner = p.i64("owner_user_id");
-        let spent = db::q1("SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE user_id=? AND month=?", &[&owner, &month])
-            .map(|r| r.f64("s"))
+        let pid = p.i64("id");
+        let spent = db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&pid, &month])
+            .map(|r| r.f64("spent"))
             .unwrap_or(0.0);
         if spent >= budget {
             return Err((402, format!("Projekt-Monatsbudget für '{pr}' erreicht ({spent:.4}/{budget:.2} USD)")));
         }
     }
     Ok(())
+}
+
+/// Verbucht Kosten atomar auf einem Projekt (`project_spend`, deckt alle Team-Mitglieder!).
+pub fn record_project_spend(project_id: i64, cost: f64) {
+    if project_id <= 0 || !cost.is_finite() || cost <= 0.0 {
+        return;
+    }
+    let month = chrono::Utc::now().format("%Y-%m").to_string();
+    db::ex(
+        "INSERT INTO project_spend(project_id, month, spent) VALUES(?,?,?) \
+         ON CONFLICT(project_id, month) DO UPDATE SET spent = spent + excluded.spent",
+        &[&project_id, &month, &cost],
+    );
 }
 
 #[derive(Deserialize)]
@@ -311,13 +324,13 @@ pub struct SpendQuery {
 pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
     let days = q.days.filter(|x| x.is_finite()).unwrap_or(30.0).clamp(1.0, 366.0);
     let since = db::now() - days * 86400.0;
-    let is_admin = user.str("role") == "admin";
+    let is_admin = !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin";
     let uid = user.i64("id");
     let group_by = q.group_by.as_deref().unwrap_or("model");
     let sql = match (group_by, is_admin) {

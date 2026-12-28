@@ -529,4 +529,25 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(llmrouter::ext::v3::pg_cluster::connect("host=db.prod.local user=app").await.is_err());
     // 5) GCS-Bucket-Pfad-Injektion abgelehnt
     assert!(cloud_export::upload_gcs("../evil", "a.jsonl", "tok", b"{}").await.is_err());
+
+    // v2.9.13 XSW-Abwehr & Budget-Reset-Schutz:
+    // 1) SAML XSW-Angriff (<ds:Object> mit eingeschleustem Admin-NameID/Conditions) MUSS abgelehnt werden!
+    let xsw_xml = r###"<Response><Assertion ID="a1"><Signature><SignedInfo><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#a1"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue><Object><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions><Subject><NameID>admin@example.org</NameID></Subject></Object></Signature><Subject><NameID>user@example.org</NameID></Subject><Conditions NotOnOrAfter="2020-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
+    assert!(llmrouter::ext::v3::saml::verify_assertion(xsw_xml, &[0u8; 32], "sp", "", db::now()).is_err());
+    // 2) Zwei Assertions im Dokument → abgelehnt!
+    let two_xml = r###"<Response><Assertion ID="a1"/><Assertion ID="a2"/></Response>"###;
+    assert!(llmrouter::ext::v3::saml::verify_assertion(two_xml, &[0u8; 32], "sp", "", db::now()).is_err());
+    // 3) Key-Rotation übernimmt bisherigen Verbrauch (kein Budget-Reset!)
+    let bkid = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,10.0,'never')",
+        &[&user_id, &"budget", &"sk-lr-bgt", &llmrouter::security::hash_key("sk-lr-budget-test"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, cost, status) VALUES('g-rot', ?, '2026-12', ?, ?, 8.0, 200)", &[&db::now(), &user_id, &bkid]);
+    let rot = llmrouter::ext::v3::key_rotation::rotate_key(bkid, user_id, 60.0).unwrap();
+    let new_lim = db::q1("SELECT limit_cost FROM api_keys WHERE id=?", &[&rot.new_key_id]).unwrap().f64("limit_cost");
+    assert!((new_lim - 2.0).abs() < 0.001, "expected carried limit 2.0, got {new_lim}");
+    // 4) Projekt-Spend verbucht Team-Mitglieder getrennt vom privaten Owner-Verbrauch
+    let pid_t = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'team-proj', 5.0, ?)", &[&user_id, &db::now()]);
+    llmrouter::ext::v3::finops::record_project_spend(pid_t, 5.5);
+    assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, &pid_t.to_string(), "openai/gpt-5").is_err());
 }

@@ -89,11 +89,6 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
         return Err(deny(429, crate::brand::msg(&why), "limit_exceeded"));
     }
     if matches!(u, Use::Infer | Use::Files | Use::Pass | Use::Playground) {
-        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
-            && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
-        {
-            return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
-        }
         if crate::ext::api_extra::is_mgmt(key) {
             return Err(deny(403, crate::ext::api_extra::MGMT_BLOCK.into(), "management_key"));
         }
@@ -109,6 +104,12 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
                 _ => "key_disabled",
             };
             return Err(deny(st, why, kind));
+        }
+        // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
+        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
+            && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
+        {
+            return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
         }
     }
     Ok(())

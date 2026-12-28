@@ -1,17 +1,16 @@
-//! Echte SAML-2.0-XMLDSig-Verifikation via `roxmltree` + `ring` (100 % pure Rust, distroless-tauglich!).
+//! Echte SAML-2.0-XMLDSig-Verifikation via `roxmltree` + `ring` (100 % pure Rust, distroless-tauglich, XSW-resistent!).
 //!
-//! Prüft vollständig und **Fail-Closed**:
-//! - XXE-/DTD-/Entity-Verbot (`<!DOCTYPE`, `<!ENTITY`, `SYSTEM `)
-//! - Echte XML-DOM-Struktur via `roxmltree 0.21`
-//! - `<ds:SignedInfo>`:
-//!   - `<ds:Reference>` -> `<ds:DigestValue>` (SHA-256 über die Assertion ohne `<ds:Signature>`)
-//!   - `<ds:SignatureValue>` (RSA-SHA256 via `ring::signature::RSA_PKCS1_2048_8192_SHA256` über `<ds:SignedInfo>`)
-//! - Pflicht-Zeitfenster: `NotOnOrAfter` **zwingend vorhanden** & gültiges RFC-3339-Datum (±60 s Skew)
-//! - `NotBefore` (wenn vorhanden) gültig (±60 s Skew)
-//! - Pflicht-`Audience` (matcht `saml_sp_entity_id`)
-//! - Optional `Recipient`/`Destination`
-//! - **Assertion-ID-Replay-Store** (jede Assertion-`ID` wird nur einmal akzeptiert!)
-//! - **Session-Ausstellung** über `crate::pages::set_session()` für aktive lokale Nutzer!
+//! Schutz gegen **XML Signature Wrapping (XSW)**:
+//! - **Genau eine** `<Assertion>` im gesamten Dokument
+//! - `<Signature>` muss **direktes Kind** von `<Assertion>` sein (und genau eine!)
+//! - `<Object>`-Elemente innerhalb `<Signature>` werden **strikt abgelehnt**
+//! - `<Reference URI="#<assertion_id>">` wird **exakt** gegen `Assertion/@ID` geprüft
+//! - `<SignatureMethod Algorithm="...rsa-sha256">` und `<DigestMethod Algorithm="...sha256">` Pflicht
+//! - `Conditions`, `Audience`, `Subject`, `NameID`, `SubjectConfirmationData` werden **ausschließlich**
+//!   über **direkte Kind-Pfade** (`children()`) gelesen — niemals `descendants()`!
+//! - `NotOnOrAfter`, `Audience`, `NameID` **zwingend** (Fail-Closed)
+//! - **Assertion-ID-Replay-Store** (einmalige Verwendung)
+//! - **2FA-Schutz**: Ist für den Nutzer TOTP aktiv, wird keine Session ohne 2FA ausgestellt (`403`)!
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -24,11 +23,11 @@ use base64::Engine;
 use chrono::DateTime;
 use parking_lot::Mutex;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::db;
+use crate::db::{self, RowExt};
 
 static SEEN_ASSERTION_IDS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const MAX_SEEN_IDS: usize = 50_000;
@@ -39,6 +38,14 @@ pub struct VerifiedAssertion {
     pub name_id: String,
     pub audience: String,
     pub not_on_or_after: u64,
+}
+
+fn direct_child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
+    node.children().find(|n| n.is_element() && n.tag_name().name() == name)
+}
+
+fn direct_children<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Vec<Node<'a, 'b>> {
+    node.children().filter(|n| n.is_element() && n.tag_name().name() == name).collect()
 }
 
 /// Prüft und verbraucht eine Assertion-ID atomar (Replay-Schutz).
@@ -61,7 +68,7 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
     Ok(())
 }
 
-/// Verifiziert eine SAML-2.0-Response/-Assertion mit echtem XMLDSig (`<ds:SignedInfo>` + SHA-256 `DigestValue` + RSA-SHA256).
+/// Verifiziert eine SAML-2.0-Response/-Assertion mit strikter XSW-Abwehr und XMLDSig.
 pub fn verify_assertion(
     xml: &str,
     idp_rsa_der: &[u8],
@@ -72,22 +79,88 @@ pub fn verify_assertion(
     super::ext_auth_guards::saml_xml_safe(xml)?;
     let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
 
-    let assertion = doc
+    // XSW-Abwehr 1: Genau EINE Assertion im gesamten Dokument zulassen!
+    let assertions: Vec<Node> = doc
         .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "Assertion")
-        .ok_or("SAML Assertion fehlt")?;
+        .filter(|n| n.is_element() && n.tag_name().name() == "Assertion")
+        .collect();
+    if assertions.len() != 1 {
+        return Err("Es muss genau eine SAML Assertion vorhanden sein");
+    }
+    let assertion = assertions[0];
     let assertion_id = assertion.attribute("ID").unwrap_or("").trim().to_string();
     if assertion_id.is_empty() {
         return Err("SAML Assertion ID fehlt");
     }
 
+    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion>!
+    let sigs = direct_children(assertion, "Signature");
+    if sigs.len() != 1 {
+        return Err("SAML Assertion muss genau eine direkte Kind-Signature enthalten");
+    }
+    let sig_node = sigs[0];
+
+    // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
+    if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
+        return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
+    }
+
+    let signed_info = direct_child(sig_node, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
+    let sig_val_node = direct_child(sig_node, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
+    let sig_clean: String = sig_val_node.text().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
+
+    let sig_method = direct_child(signed_info, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
+    let sm_alg = sig_method.attribute("Algorithm").unwrap_or("");
+    if !sm_alg.ends_with("#rsa-sha256") && !sm_alg.ends_with("rsa-sha256") {
+        return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
+    }
+
+    let refs = direct_children(signed_info, "Reference");
+    if refs.len() != 1 {
+        return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
+    }
+    let ref_node = refs[0];
+    let ref_uri = ref_node.attribute("URI").unwrap_or("");
+    if ref_uri != format!("#{assertion_id}") {
+        return Err("XMLDSig Reference URI stimmt nicht mit Assertion ID überein");
+    }
+    let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
+    let dm_alg = digest_method.attribute("Algorithm").unwrap_or("");
+    if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
+        return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
+    }
+    let digest_txt = direct_child(ref_node, "DigestValue").and_then(|n| n.text()).ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_clean: String = digest_txt.chars().filter(|c| !c.is_whitespace()).collect();
+    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
+
+    // 1) RSA-SHA256-Signatur über das exakte <SignedInfo>-Element prüfen.
+    let si_xml = &xml[signed_info.range()];
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
+        .verify(si_xml.as_bytes(), &sig_bytes)
+        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über SignedInfo ungültig")?;
+
+    // 2) Enveloped SHA-256 Digest über die Assertion OHNE ihre direkte Kind-<Signature> prüfen.
+    let a_range = assertion.range();
+    let s_range = sig_node.range();
+    let mut hasher = Sha256::new();
+    hasher.update(&xml.as_bytes()[a_range.start..s_range.start]);
+    hasher.update(&xml.as_bytes()[s_range.end..a_range.end]);
+    let actual_digest = hasher.finalize();
+    if !crate::security::compare_digest(&actual_digest, &expected_digest) {
+        return Err("XMLDSig DigestValue stimmt nicht überein");
+    }
+
+    // XSW-Abwehr 4: Subject/NameID/Recipient/Conditions/Audience NUR über direkte Kind-Pfade!
+    let subject = direct_child(assertion, "Subject").ok_or("SAML Subject fehlt")?;
     if !expected_acs_url.is_empty() {
         if let Some(dest) = doc.root_element().attribute("Destination")
             && dest != expected_acs_url
         {
             return Err("SAML Destination stimmt nicht überein");
         }
-        if let Some(scd) = assertion.descendants().find(|n| n.is_element() && n.tag_name().name() == "SubjectConfirmationData")
+        if let Some(sc) = direct_child(subject, "SubjectConfirmation")
+            && let Some(scd) = direct_child(sc, "SubjectConfirmationData")
             && let Some(rec) = scd.attribute("Recipient")
             && rec != expected_acs_url
         {
@@ -95,58 +168,7 @@ pub fn verify_assertion(
         }
     }
 
-    // XMLDSig: <Signature>, <SignedInfo>, <SignatureValue>, <DigestValue>
-    let sig_node = assertion
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "Signature")
-        .or_else(|| doc.descendants().find(|n| n.is_element() && n.tag_name().name() == "Signature"))
-        .ok_or("XMLDSig Signature fehlt")?;
-    let signed_info = sig_node
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "SignedInfo")
-        .ok_or("XMLDSig SignedInfo fehlt")?;
-    let sig_val_txt = sig_node
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "SignatureValue")
-        .and_then(|n| n.text())
-        .ok_or("XMLDSig SignatureValue fehlt")?;
-    let sig_clean: String = sig_val_txt.chars().filter(|c| !c.is_whitespace()).collect();
-    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
-
-    let digest_txt = signed_info
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "DigestValue")
-        .and_then(|n| n.text())
-        .ok_or("XMLDSig DigestValue fehlt")?;
-    let digest_clean: String = digest_txt.chars().filter(|c| !c.is_whitespace()).collect();
-    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
-
-    // 1) RSA-SHA256-Signatur über das <SignedInfo>-Element prüfen.
-    let si_xml = &xml[signed_info.range()];
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
-        .verify(si_xml.as_bytes(), &sig_bytes)
-        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über SignedInfo ungültig")?;
-
-    // 2) Enveloped SHA-256 Digest über die Assertion OHNE <Signature> prüfen.
-    let a_range = assertion.range();
-    let s_range = sig_node.range();
-    let mut hasher = Sha256::new();
-    if s_range.start >= a_range.start && s_range.end <= a_range.end {
-        hasher.update(&xml.as_bytes()[a_range.start..s_range.start]);
-        hasher.update(&xml.as_bytes()[s_range.end..a_range.end]);
-    } else {
-        hasher.update(&xml.as_bytes()[a_range]);
-    }
-    let actual_digest = hasher.finalize();
-    if !crate::security::compare_digest(&actual_digest, &expected_digest) {
-        return Err("XMLDSig DigestValue stimmt nicht überein");
-    }
-
-    // 3) Zeitfenster STRENG Fail-Closed (NotOnOrAfter PFLICHT!).
-    let conds = assertion
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "Conditions")
-        .ok_or("SAML Conditions fehlt")?;
+    let conds = direct_child(assertion, "Conditions").ok_or("SAML Conditions fehlt")?;
     if let Some(nb) = conds.attribute("NotBefore") {
         let dt = DateTime::parse_from_rfc3339(nb).map_err(|_| "SAML NotBefore ungültig")?;
         if now_ts + 60.0 < dt.timestamp() as f64 {
@@ -160,10 +182,8 @@ pub fn verify_assertion(
         return Err("SAML-Assertion abgelaufen (NotOnOrAfter)");
     }
 
-    // 4) Audience Pflicht!
-    let audience = conds
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "Audience")
+    let aud_restr = direct_child(conds, "AudienceRestriction").ok_or("SAML AudienceRestriction fehlt")?;
+    let audience = direct_child(aud_restr, "Audience")
         .and_then(|n| n.text())
         .map(str::trim)
         .unwrap_or("")
@@ -172,10 +192,7 @@ pub fn verify_assertion(
         return Err("SAML Audience stimmt nicht überein");
     }
 
-    // 5) NameID Pflicht!
-    let name_id = assertion
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "NameID")
+    let name_id = direct_child(subject, "NameID")
         .and_then(|n| n.text())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -185,7 +202,7 @@ pub fn verify_assertion(
     Ok(VerifiedAssertion { assertion_id, name_id, audience, not_on_or_after: noa_dt.timestamp().max(0) as u64 })
 }
 
-/// POST /auth/saml/acs — echter SAML-2.0-Assertion-Consumer-Service (XMLDSig + Replay-Store + Session-Login!).
+/// POST /auth/saml/acs — echter, XSW-resistenter SAML-2.0-Assertion-Consumer-Service.
 pub async fn acs_handler(req: Request) -> Response {
     let pub_b64 = db::get_setting("saml_idp_pubkey_der_b64");
     let aud = db::get_setting("saml_sp_entity_id");
@@ -230,6 +247,11 @@ pub async fn acs_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unbekannter oder gesperrter SAML-Nutzer"}))).into_response();
     };
+    // 2FA respektieren: ist TOTP aktiv, darf SAML keine Session ohne zweiten Faktor ausstellen!
+    if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&user.i64("id")]).is_some_and(|r| r.bool("enabled")) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "2FA erforderlich (bitte mit TOTP anmelden)"}))).into_response();
+    }
+    db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
     let resp = (StatusCode::OK, Json(json!({"ok": true, "name_id": assertion.name_id, "audience": assertion.audience}))).into_response();
     crate::pages::set_session(resp, &user)
 }

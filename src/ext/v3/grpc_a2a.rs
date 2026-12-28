@@ -54,7 +54,7 @@ fn grpc_response(grpc_status: &str, payload: &[u8]) -> Response {
 }
 
 /// POST /a2a.v1.AgentService/{method}
-pub async fn handle_grpc(Path(method): Path<String>, req: Request) -> Response {
+pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crate::AppState>, Path(method): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
     let (_k, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
@@ -80,18 +80,42 @@ pub async fn handle_grpc(Path(method): Path<String>, req: Request) -> Response {
             let Some(agent) = crate::db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
                 return grpc_response("5", b"{\"error\":\"agent_not_found\"}");
             };
-            let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
+            let is_admin = !super::ephemeral::is_ephemeral_key_row(&_k) && crate::db::RowExt::str(&user, "role") == "admin";
             let kid = crate::db::RowExt::i64(&_k, "id");
             if !is_admin && crate::db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&crate::db::RowExt::i64(&agent, "id"), &kid]).is_none() {
                 return grpc_response("7", b"{\"error\":\"permission_denied\"}");
             }
+            // Datenresidenz prüfen (fail-closed bei local/eu)
+            let host = crate::proxy::prepare::request_host_of(&parts.headers);
+            let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+            let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&_k), wish.as_deref(), &host);
+            let agent_geo = crate::db::get_setting("a2a_default_geo");
+            let ag = if agent_geo.trim().is_empty() { "global" } else { agent_geo.trim() };
+            let geo_ok = match duties.canon().as_str() {
+                "local" | "eu+local" => ag == "local",
+                "eu" => matches!(ag, "eu" | "local"),
+                "" => true,
+                other => ag == other,
+            };
+            if duties.unknown || duties.conflict || (duties.is_restricted() && !geo_ok) {
+                return grpc_response("7", b"{\"error\":\"data_residency_violation\"}");
+            }
+            let body_raw = v.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let mut probe = json!({"input": body_raw, "_lr_host": host});
+            if let Some(w) = &wish {
+                probe["_lr_geo_wish"] = json!(w);
+            }
+            let (checked, ge) = crate::proxy::hooks::check_input(&app_st, &user, &_k, probe, "openai", "a2a").await;
+            if let Some(ge) = ge {
+                return grpc_response("3", serde_json::json!({"error": ge.message}).to_string().as_bytes());
+            }
+            let body_out = checked.get("input").cloned().unwrap_or_else(|| json!({}));
             let Ok(u) = url::Url::parse(crate::db::RowExt::str(&agent, "endpoint_url")) else {
                 return grpc_response("13", b"{\"error\":\"invalid_agent_url\"}");
             };
             if crate::net::public::check_url(&u).is_err() {
                 return grpc_response("7", b"{\"error\":\"ssrf_blocked\"}");
             }
-            let body_out = v.get("payload").cloned().unwrap_or_else(|| json!({}));
             let mut rb = crate::net::public::client().post(u).timeout(std::time::Duration::from_secs(30)).json(&body_out);
             let auth_hdr = crate::security::decrypt(crate::db::RowExt::opt_str(&agent, "auth_header_enc"));
             if let Some((hn, hv)) = auth_hdr.split_once(':') {

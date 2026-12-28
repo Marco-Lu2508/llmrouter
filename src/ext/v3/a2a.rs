@@ -127,24 +127,38 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     let Some(agent) = db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Agent nicht gefunden"}}))).into_response();
     };
-    if user.str("role") != "admin"
-        && db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none()
-    {
+    if !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin" {
+        // Admin mit regulärem Key darf ohne Grant
+    } else if db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none() {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key besitzt keine Freigabe für diesen Agent"}}))).into_response();
     }
     let raw_in = match axum::body::to_bytes(body, 2 * 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
-    let full_texts = crate::ext::gw_guard::walk::texts(&serde_json::from_slice::<Value>(&raw_in).unwrap_or(json!({}))).join("\n");
-    let mut probe = json!({"input": if full_texts.is_empty() { String::from_utf8_lossy(&raw_in).into_owned() } else { full_texts }});
+    let parsed_in: Value = match serde_json::from_slice(&raw_in) {
+        Ok(v) => v,
+        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON-RPC"}}))).into_response(),
+    };
     let host = crate::proxy::prepare::request_host_of(&parts.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
     let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
     if duties.unknown || duties.conflict {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige Datenresidenz"}}))).into_response();
     }
-    probe["_lr_host"] = json!(host);
+    let agent_geo = db::get_setting("a2a_default_geo");
+    let ag = if agent_geo.trim().is_empty() { "global" } else { agent_geo.trim() };
+    let geo_ok = match duties.canon().as_str() {
+        "local" => ag == "local",
+        "eu" => matches!(ag, "eu" | "local"),
+        "eu+local" => ag == "local",
+        "" => true,
+        other => ag == other,
+    };
+    if duties.is_restricted() && !geo_ok {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "A2A-Agent verletzt Datenresidenz-Pflicht"}}))).into_response();
+    }
+    let mut probe = json!({"input": parsed_in, "_lr_host": host});
     if let Some(w) = &wish {
         probe["_lr_geo_wish"] = json!(w);
     }
@@ -152,8 +166,8 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     if let Some(ge) = ge {
         return (StatusCode::from_u16(ge.status as u16).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"error": {"message": ge.message}}))).into_response();
     }
-    // Maskierten Inhalt weiterreichen statt Original-PII!
-    let fwd_body = checked.get("input").and_then(Value::as_str).map(|s| s.as_bytes().to_vec()).unwrap_or_else(|| raw_in.to_vec());
+    // JSON-Struktur erhalten (maskierte Felder wieder sauber als JSON serialisieren)!
+    let fwd_body = checked.get("input").and_then(|v| serde_json::to_vec(v).ok()).unwrap_or_else(|| raw_in.to_vec());
     let Ok(u) = url::Url::parse(agent.str("endpoint_url")) else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-URL ungültig"}}))).into_response();
     };

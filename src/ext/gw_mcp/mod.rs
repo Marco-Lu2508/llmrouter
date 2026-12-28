@@ -282,6 +282,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         .filter(|sid| session_owner(srv_id, sid) == Some(uid))
         .map(str::to_string);
 
+    let mut called_tools: Vec<String> = Vec::new();
     // POST: Body begrenzen und JSON-RPC-Methode für das Log bestimmen
     let mut raw: Vec<u8> = Vec::new();
     let mut log_method = method.as_str().to_owned();
@@ -308,7 +309,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                         if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
                             return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
                         }
-                        crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, tool, &obj.get("params").map(|v| v.to_string()).unwrap_or_default(), 0, 0);
+                        called_tools.push(tool.to_string());
                     }
                     if let Some(params) = obj.get("params").cloned() {
                         let mut probe = serde_json::json!({"input": params, "_lr_host": host});
@@ -336,7 +337,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                             if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
                                 return rpc_err(403, "MCP-Tool im Batch durch Ephemeral-Sub-Key-Allowlist gesperrt");
                             }
-                            crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, tool, &obj.get("params").map(|v| v.to_string()).unwrap_or_default(), 0, 0);
+                            called_tools.push(tool.to_string());
                         }
                         if let Some(params) = obj.get("params").cloned() {
                             let mut probe = serde_json::json!({"input": params, "_lr_host": host});
@@ -417,10 +418,12 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     }));
     *resp.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
     *resp.headers_mut() = hdrs;
-    if log_method.starts_with("tools/call ") {
-        let tool = log_method.trim_start_matches("tools/call ").to_string();
+    if !called_tools.is_empty() {
         let args_s = String::from_utf8_lossy(&raw).into_owned();
-        crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, &tool, &args_s, i64::from(status), t0.elapsed().as_millis() as i64);
+        let ms = t0.elapsed().as_millis() as i64;
+        for tool in called_tools {
+            crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, &tool, &args_s, i64::from(status), ms);
+        }
     }
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {

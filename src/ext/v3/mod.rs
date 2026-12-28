@@ -291,6 +291,12 @@ CREATE TABLE IF NOT EXISTS user_passkeys(
   sign_count INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_spend(
+  project_id INTEGER NOT NULL,
+  month TEXT NOT NULL,
+  spent REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY(project_id, month)
+);
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[];
@@ -430,7 +436,7 @@ async fn cloud_export_handler(req: axum::extract::Request) -> axum::response::Re
     }
 }
 
-/// POST /api/v1/admin/key-rotate — rotiert einen API-Key atomar (nur Admin oder Management-Key, niemals Ephemeral Keys!).
+/// POST /api/v1/admin/key-rotate — rotiert einen API-Key atomar via `mgmt_auth` + `check_key_create` (niemals Ephemeral Keys!).
 async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Response {
     use axum::Json;
     use axum::http::StatusCode;
@@ -438,20 +444,23 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
     use serde_json::{Value, json};
     let (parts, body) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+    let (k, user) = match crate::ext::api_extra::keys::mgmt_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(resp) => {
+            // Erlaube auch explizite Admin-API-Keys (solange nicht Ephemeral!).
+            match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+                Ok((ak, au)) if !ephemeral::is_ephemeral_key_row(&ak) && crate::db::RowExt::str(&au, "role") == "admin" => (ak, au),
+                _ => return resp,
+            }
+        }
     };
     if ephemeral::is_ephemeral_key_row(&k) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Keys rotieren"}}))).into_response();
     }
-    let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
-    let is_mgmt = crate::db::RowExt::i64(&k, "is_mgmt") == 1;
-    if !is_admin && !is_mgmt {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin oder Management-Key erforderlich"}}))).into_response();
-    }
-    if !is_admin && crate::db::get_setting("keys_self_service") == "0" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key-Selbstverwaltung ist deaktiviert"}}))).into_response();
+    if crate::db::RowExt::str(&user, "role") != "admin"
+        && let Err(msg) = crate::core::geo::check_key_create(&user)
+    {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": msg}}))).into_response();
     }
     let Ok(raw) = axum::body::to_bytes(body, 16 * 1024).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();

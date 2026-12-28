@@ -32,13 +32,14 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
     };
     let needle = query.q.unwrap_or_default().trim().to_ascii_lowercase();
     let hit = |s: &str| needle.is_empty() || s.to_ascii_lowercase().contains(&needle);
-    let is_admin = user.str("role") == "admin";
+    let is_admin = !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin";
     let uid = user.i64("id");
     let kid = key.i64("id");
 
     let host = crate::proxy::prepare::request_host_of(&parts.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
     let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
+    let cur_ep = crate::core::endpoints::current();
     let key_models = super::ephemeral::key_models_of(&key);
     let user_ok = crate::core::models::permitted_filter(Some(&user));
     let models: Vec<Value> = db::q("SELECT id, slug, COALESCE(name, slug) AS nm FROM models WHERE enabled=1 ORDER BY slug", &[])
@@ -54,7 +55,10 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
             if let Some(km) = &key_models && !km.iter().any(|p| glob_match(p, slug)) {
                 return false;
             }
-            if duties.is_restricted() {
+            if let Some(ep) = &cur_ep && !ep.allows_model(slug) {
+                return false;
+            }
+            if duties.is_restricted() || cur_ep.is_some() {
                 let routes = crate::core::routing::routes_for(r.i64("id"), None, Some(&user));
                 if crate::proxy::prepare::geo_filter_duties(routes, &duties, None).0.is_empty() {
                     return false;

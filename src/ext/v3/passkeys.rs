@@ -160,12 +160,12 @@ pub async fn verify_handler(req: Request) -> Response {
     let challenge = v.get("challenge").and_then(Value::as_str).unwrap_or("");
     let Some(cred) = db::q1("SELECT * FROM user_passkeys WHERE credential_id=?", &[&cred_id]) else {
         crate::ui::hit(&bucket);
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey unknown"}))).into_response();
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
     };
     let rp_id = cred.str("rp_id");
     if !consume_challenge(challenge, rp_id, db::now()) {
         crate::ui::hit(&bucket);
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid or expired challenge"}))).into_response();
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
     }
     let b64 = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.as_bytes()).ok());
     let (Some(cd), Some(ad), Some(sig), Some(pk)) = (
@@ -184,14 +184,20 @@ pub async fn verify_handler(req: Request) -> Response {
                 crate::ui::hit(&bucket);
                 return (StatusCode::UNAUTHORIZED, Json(json!({"error": "user inactive"}))).into_response();
             };
+            let uv_set = (ad[32] & 0x04) != 0;
+            if !uv_set && db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&user.i64("id")]).is_some_and(|r| r.bool("enabled")) {
+                crate::ui::hit(&bucket);
+                return (StatusCode::FORBIDDEN, Json(json!({"error": "2FA erforderlich (User-Verification fehlt)"}))).into_response();
+            }
             let updated = db::ex_count(
                 "UPDATE user_passkeys SET sign_count=? WHERE credential_id=? AND (sign_count=0 OR sign_count<?)",
                 &[&(new_count as i64), &cred_id, &(new_count as i64)],
             );
             if updated == 0 {
                 crate::ui::hit(&bucket);
-                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "sign_count race detected"}))).into_response();
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
             }
+            db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &user.i64("id")]);
             let resp = (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response();
             crate::pages::set_session(resp, &user)
         }
