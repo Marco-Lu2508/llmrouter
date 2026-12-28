@@ -698,7 +698,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let loc = su.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("");
     assert!(loc.contains("geschlossen"), "expected closed signup redirect, got {loc}");
     // 2) WebSocket-Upgrade /v1/responses ohne Key → 401 statt 101!
-    let ws_key_hdr = base64::engine::general_purpose::STANDARD.encode(b"test-ws-key-0001");
+    let ws_key_hdr = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"test-ws-key-0001");
     let ws_r = cl
         .get(app.url("/v1/responses"))
         .header("connection", "upgrade")
