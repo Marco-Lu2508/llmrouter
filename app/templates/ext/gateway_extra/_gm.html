@@ -1,7 +1,7 @@
 {# Gemeinsame Bausteine der Gateway-Extras. cfg = Roh-Konfiguration EINER Ebene; inherit = „erben“ anbieten #}
 {% macro grfields(cfg, inherit=True, parent=None, uid='g') %}
   {% set pii = cfg.pii or {} %}
-  <div class="small b" style="margin-bottom:6px"><b>{{ tr('Sensible Daten (PII)', 'Sensitive data (PII)') }}</b></div>
+  <div class="small" style="margin-bottom:6px"><b>{{ tr('Sensible Daten (PII)', 'Sensitive data (PII)') }}</b></div>
   <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
     {% for k in kinds %}
     <div><label for="pii_{{ k }}_{{ uid }}">{{ kind_label[k] }}</label>

@@ -10,10 +10,10 @@
   <tr><td><b>Transport</b></td><td>Streamable HTTP</td></tr>
   <tr><td><b>Header</b></td><td><code>Authorization: Bearer sk-lr-…</code></td></tr>
 </tbody></table></div>
-<div class="small b" style="margin:10px 0 4px"><b>Claude Code</b></div>
+<div class="small" style="margin:10px 0 4px"><b>Claude Code</b></div>
 <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>claude mcp add --transport http {{ r.name }} {{ url }} \
   --header "Authorization: Bearer ${{ key_env() }}"</code></pre></div>
-<div class="small b" style="margin:10px 0 4px"><b>OpenCode</b> <span class="xs mut">(opencode.json)</span></div>
+<div class="small" style="margin:10px 0 4px"><b>OpenCode</b> <span class="xs mut">(opencode.json)</span></div>
 <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
@@ -25,7 +25,7 @@
     }
   }
 }</code></pre></div>
-<div class="small b" style="margin:10px 0 4px"><b>Cursor</b> <span class="xs mut">(~/.cursor/mcp.json)</span></div>
+<div class="small" style="margin:10px 0 4px"><b>Cursor</b> <span class="xs mut">(~/.cursor/mcp.json)</span></div>
 <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "mcpServers": {
     "{{ r.name }}": {

@@ -36,6 +36,14 @@
         <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}">Rankings</a>
         <a href="/docs" class="{{ 'on' if path.startswith('/docs') }}">{{ tr('Doku', 'Docs') }}</a>
       </nav>
+      <details class="pub-mob-menu">
+        <summary class="top-icon-btn" aria-label="{{ tr('Menü öffnen', 'Open menu') }}">{{ icon('menu','s16') }}</summary>
+        <div class="pub-mob-dd" role="menu">
+          <a href="/models" class="{{ 'on' if path.startswith('/models') or path.startswith('/compare') or nav_models is defined }}">{{ tr('Modelle', 'Models') }}</a>
+          <a href="/rankings" class="{{ 'on' if path.startswith('/rankings') }}">Rankings</a>
+          <a href="/docs" class="{{ 'on' if path.startswith('/docs') }}">{{ tr('Doku', 'Docs') }}</a>
+        </div>
+      </details>
       {% endif %}
     </div>
 
@@ -45,14 +53,6 @@
       <input id="gsearch" placeholder="{{ tr('Modelle & Seiten suchen…', 'Search models & pages…') }}" autocomplete="off">
       <span class="kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
       <div class="hsugg" id="hsugg" role="listbox" aria-label="{{ tr('Suchvorschläge', 'Suggestions') }}"></div>
-    </div>
-
-    <div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" data-auth="{{ '1' if me else '0' }}" data-admin="{{ '1' if me and me.role == 'admin' else '0' }}" aria-label="{{ tr('Suche und Schnellnavigation', 'Search and quick navigation') }}">
-      <div class="cmdk-box">
-        <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="{{ tr('Modelle und Seiten suchen…', 'Search models and pages…') }}" autocomplete="off" aria-label="{{ tr('Suche', 'Search') }}"><kbd class="kbd-mini">esc</kbd></div>
-        <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
-        <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> {{ tr('navigieren', 'navigate') }}</span><span><kbd>Enter</kbd> {{ tr('öffnen', 'open') }}</span><span><kbd>esc</kbd> {{ tr('schließen', 'close') }}</span></div>
-      </div>
     </div>
 
     <nav class="main top-right" aria-label="{{ tr('Werkzeuge & Account', 'Utilities & account') }}">
@@ -173,6 +173,13 @@
   </div>
 </div>
 {% endif %}
+<div class="cmdk" id="cmdk" hidden role="dialog" aria-modal="true" data-auth="{{ '1' if me else '0' }}" data-admin="{{ '1' if me and me.role == 'admin' else '0' }}" aria-label="{{ tr('Suche und Schnellnavigation', 'Search and quick navigation') }}">
+  <div class="cmdk-box">
+    <div class="cmdk-in">{{ icon('search','s18') }}<input id="cmdk-input" placeholder="{{ tr('Modelle und Seiten suchen…', 'Search models and pages…') }}" autocomplete="off" aria-label="{{ tr('Suche', 'Search') }}"><kbd class="kbd-mini">esc</kbd></div>
+    <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
+    <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> {{ tr('navigieren', 'navigate') }}</span><span><kbd>Enter</kbd> {{ tr('öffnen', 'open') }}</span><span><kbd>esc</kbd> {{ tr('schließen', 'close') }}</span></div>
+  </div>
+</div>
 <button class="totop" aria-label="{{ tr('Nach oben', 'Back to top') }}">↑</button>
 </body>
 </html>

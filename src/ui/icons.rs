@@ -30,6 +30,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("check", r#"<path d="M20 6 9 17l-5-5"/>"#),
     ("alert", r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>"#),
     ("list", r#"<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>"#),
+    ("menu", r#"<path d="M4 6h16M4 12h16M4 18h16"/>"#),
     ("grid", r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>"#),
     ("sort", r#"<path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/>"#),
     ("layers", r#"<path d="m12 2 10 6-10 6L2 8z"/><path d="m2 16 10 6 10-6"/>"#),

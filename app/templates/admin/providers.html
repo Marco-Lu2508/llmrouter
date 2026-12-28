@@ -1,7 +1,7 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}{{ tr('Provider (Haupt-Keys)', 'Providers (Master Keys)') }}{% endblock %}
 {% block admincontent %}
-<p class="mut">{{ tr('Hier liegen deine <b>Haupt-Keys</b>. Sie werden verschlüsselt gespeichert und nie wieder angezeigt. <b>OpenAI-Typ</b> = jeder OpenAI-kompatible Endpoint (inkl. llama.cpp, Ollama, vLLM), <b>Anthropic-Typ</b> = native Messages-API.', 'Store your encrypted <b>master keys</b> here (never shown again). <b>OpenAI type</b> works with any OpenAI-compatible endpoint including llama.cpp, Ollama, and vLLM; <b>Anthropic type</b> uses the native Messages API.')|safe }}</p>
+<p class="mut">{% if is_en %}Store your encrypted <b>master keys</b> here (never shown again). <b>OpenAI type</b> works with any OpenAI-compatible endpoint including llama.cpp, Ollama, and vLLM; <b>Anthropic type</b> uses the native Messages API.{% else %}Hier liegen deine <b>Haupt-Keys</b>. Sie werden verschlüsselt gespeichert und nie wieder angezeigt. <b>OpenAI-Typ</b> = jeder OpenAI-kompatible Endpoint (inkl. llama.cpp, Ollama, vLLM), <b>Anthropic-Typ</b> = native Messages-API.{% endif %}</p>
 <div class="tbl-card tbl"><table class="ptable">
 <thead><tr><th>{{ tr('Provider', 'Provider') }}</th><th>{{ tr('Typ & Geo', 'Type & Geo') }}</th><th>Base-URL</th><th>Key</th><th class="num">{{ tr('Modelle', 'Models') }}</th><th>Status</th><th class="r">{{ tr('Aktionen', 'Actions') }}</th></tr></thead>
 <tbody>

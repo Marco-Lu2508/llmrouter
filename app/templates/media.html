@@ -22,7 +22,7 @@
         <div class="xs mut" id="mprice" style="margin-top:4px"></div>
       </div>
       <div id="mfields"></div>
-      <button class="btn pri" type="submit" id="mgo">{% if is_en %}{{ icon('zap', 's14') }} <span id="mgolabel">Generate</span>{% else %}{{ icon('zap', 's14') }} <span id="mgolabel">Erzeugen</span>{% endif %}</button>
+      <button class="btn pri" type="submit" id="mgo">{{ icon('zap', 's14') }} <span id="mgolabel">{{ tr('Erzeugen', 'Generate') }}</span></button>
       <div class="xs mut" id="mhint">{{ tr('Kosten werden nach dem echten Anbieterpreis abgerechnet und erscheinen unter dem Ergebnis.', 'Costs are billed at the actual provider price and appear below the result.') }}</div>
     </form>
     <section class="mpg-out" aria-live="polite">

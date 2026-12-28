@@ -179,3 +179,38 @@ fn no_foreign_branding_in_ui_files() {
         assert!(!content.contains(&bad), "fremdes Branding in {f}");
     }
 }
+
+#[test]
+fn css_layout_and_template_hardening_v2928() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let read = |rel: &str| std::fs::read_to_string(format!("{root}/{rel}")).unwrap();
+
+    // 1) .btn.icon.sm muss padding:0 haben (sonst gewinnt .btn.sm padding:0 10px)
+    let refine = read("app/static/refine.css");
+    assert!(refine.contains(".btn.icon{width:34px;padding:0}.btn.icon.sm{width:28px;padding:0}"));
+    assert!(refine.contains(".ep-url-row .btn.icon.sm{width:26px;height:26px;padding:0;flex-shrink:0}"));
+    assert!(!refine.contains("@media(max-width:600px){\n  .hsearch{display:none}\n}"));
+
+    // 2) var(--hdr-h) statt hardcodierter 54px/56px/60px in Sidebar/Layout
+    let app_css = read("app/static/app.css");
+    assert!(!app_css.contains("calc(100vh - 56px)"));
+    assert!(!refine.contains("calc(100vh - 60px)"));
+    assert!(!refine.contains("inset:54px 0 0 0"));
+
+    // 3) .cmdk muss außerhalb von <header class="top"> liegen + pub-mob-menu vorhanden
+    let base = read("app/templates/base.html");
+    let hdr_end = base.find("</header>").expect("</header>");
+    let cmdk_pos = base.find("id=\"cmdk\"").expect("cmdk");
+    assert!(cmdk_pos > hdr_end, ".cmdk darf nicht im Header-Stacking-Context liegen");
+    assert!(base.contains("class=\"pub-mob-menu\""));
+
+    // 4) Kein |safe mehr in admin/providers.html und settings/keys.html
+    assert!(!read("app/templates/admin/providers.html").contains("|safe"));
+    assert!(!read("app/templates/settings/keys.html").contains("|safe"));
+
+    // 5) auth.html: LDAP-Labels verknüpft, kein Trailing-Space im EN-OIDC-Text
+    let auth = read("app/templates/auth.html");
+    assert!(auth.contains("for=\"ldap-u-{{ b.slug }}\""));
+    assert!(auth.contains("for=\"ldap-p-{{ b.slug }}\""));
+    assert!(!auth.contains("{{ tr('anmelden', '') }}"));
+}
