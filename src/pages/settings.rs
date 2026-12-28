@@ -454,7 +454,11 @@ pub async fn settings_save(req: ReqInfo, body: Bytes) -> Response {
     };
     let name: String = f.s("name").trim().chars().take(80).collect();
     let name = if name.is_empty() { u.str("email").split('@').next().unwrap_or("").to_string() } else { name };
+    let old_name = u.str("name").to_string();
     db::ex("UPDATE users SET name=? WHERE id=?", &[&name, &u.i64("id")]);
+    if name != old_name {
+        db::audit("profile_name_change", json!({"old": old_name, "new": name}), Some(u.i64("id")));
+    }
     go("/settings/account", Some("Gespeichert"), None)
 }
 

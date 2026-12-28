@@ -321,6 +321,18 @@ CREATE TABLE IF NOT EXISTS saml_pending_requests(
   request_id TEXT PRIMARY KEY,
   expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_budget_carry(
+  key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+  model_slug TEXT NOT NULL,
+  day_start REAL NOT NULL,
+  carry_cost REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY(key_id, model_slug)
+);
+CREATE TABLE IF NOT EXISTS passkey_challenges(
+  challenge TEXT PRIMARY KEY,
+  rp_id TEXT NOT NULL,
+  expires_at REAL NOT NULL
+);
 "#;
 
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[];

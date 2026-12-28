@@ -29,27 +29,34 @@ const MAX_CHALLENGES: usize = 20_000;
 
 static CHALLENGES: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes via `ring::rand::SystemRandom`).
+/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes, SQLite-persistent + RAM).
 pub fn issue_challenge(rp_id: &str, now: f64) -> String {
     let mut bytes = [0u8; 32];
     SystemRandom::new().fill(&mut bytes).expect("csprng");
     let ch = URL_SAFE_NO_PAD.encode(bytes);
+    let exp = now + CHALLENGE_TTL_S;
+    db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
+    db::ex("INSERT OR REPLACE INTO passkey_challenges(challenge, rp_id, expires_at) VALUES(?,?,?)", &[&ch, &rp_id, &exp]);
     let mut map = CHALLENGES.lock();
-    map.retain(|_, (_, exp)| *exp > now);
+    map.retain(|_, (_, e)| *e > now);
     if map.len() >= MAX_CHALLENGES
         && let Some(oldest) = map.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
     {
         map.remove(&oldest);
     }
-    map.insert(ch.clone(), (rp_id.to_string(), now + CHALLENGE_TTL_S));
+    map.insert(ch.clone(), (rp_id.to_string(), exp));
     ch
 }
 
-/// Konsumiert eine Challenge atomar (Replay unmöglich).
+/// Konsumiert eine Challenge atomar in SQLite (Replay & Multi-Node-sicher).
 pub fn consume_challenge(challenge: &str, expected_rp_id: &str, now: f64) -> bool {
-    let mut map = CHALLENGES.lock();
-    let Some((rp, exp)) = map.remove(challenge) else { return false };
-    exp > now && security::compare_digest(rp.as_bytes(), expected_rp_id.as_bytes())
+    CHALLENGES.lock().remove(challenge);
+    db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
+    let Some(row) = db::q1("SELECT rp_id, expires_at FROM passkey_challenges WHERE challenge=?", &[&challenge]) else {
+        return false;
+    };
+    let removed = db::ex_count("DELETE FROM passkey_challenges WHERE challenge=?", &[&challenge]);
+    removed == 1 && row.f64("expires_at") > now && security::compare_digest(row.str("rp_id").as_bytes(), expected_rp_id.as_bytes())
 }
 
 /// Verifiziert eine WebAuthn-Assertion kryptografisch via `ring`.

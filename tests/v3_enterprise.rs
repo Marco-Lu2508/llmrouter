@@ -825,4 +825,21 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let mb_arch = llmrouter::core::month_bill(&u_row, "2026-01");
     assert!(mb_arch.f64("usd") >= 3.5);
     assert!(llmrouter::core::open_months(&u_row).contains(&"2026-01".to_string()));
+
+    // v2.9.22:
+    // 1) model_budget_carry überträgt Tagesverbrauch über Key-Rotationen hinweg!
+    let mb_k1 = db::ex(
+        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,20.0,'daily')",
+        &[&user_id, &"mb-rot-1", &"sk-lr-mbr1", &llmrouter::security::hash_key("mb-rot-key-1-v2922"), &db::now(), &db::now()],
+    );
+    db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?, 'openai/gpt-5', 5.0)", &[&mb_k1]);
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, model, cost, status) VALUES('g-mbr1', ?, '2026-12', ?, ?, 'openai/gpt-5', 4.5, 200)", &[&db::now(), &user_id, &mb_k1]);
+    let mb_r1 = llmrouter::ext::v3::key_rotation::rotate_key(mb_k1, user_id, 60.0).unwrap();
+    // $4.50 schon verbraucht + $1.00 Estimate > $5.00 Limit -> MUSS 402 liefern!
+    assert!(llmrouter::ext::v3::finops::check_tag_and_model_budgets(mb_r1.new_key_id, "openai/gpt-5", &[], 1.0, 0.0, db::now()).is_err());
+    // 2) passkey_challenges persistent in SQLite & einmalig verbraucht
+    let pk_ch = llmrouter::ext::v3::passkeys::issue_challenge("example.org", db::now());
+    assert!(db::q1("SELECT 1 FROM passkey_challenges WHERE challenge=?", &[&pk_ch]).is_some());
+    assert!(llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
+    assert!(!llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
 }

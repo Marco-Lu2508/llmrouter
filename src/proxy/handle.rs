@@ -663,16 +663,26 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                                 }
                                                 if guard_on {
                                                     let mut parts_txt: Vec<&str> = Vec::new();
-                                                    for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
-                                                        if let Some(s) = v.pointer(ptr).and_then(Value::as_str) && !s.is_empty() {
-                                                            parts_txt.push(s);
+                                                    // Alle choices[] iterieren (nicht nur choices[0] bei n > 1!)
+                                                    if let Some(choices) = v.get("choices").and_then(Value::as_array) {
+                                                        for ch in choices {
+                                                            for f in ["content", "reasoning_content"] {
+                                                                if let Some(s) = ch.pointer(&format!("/delta/{f}")).and_then(Value::as_str) && !s.is_empty() {
+                                                                    parts_txt.push(s);
+                                                                }
+                                                            }
+                                                            if let Some(tcs) = ch.pointer("/delta/tool_calls").and_then(Value::as_array) {
+                                                                for tc in tcs {
+                                                                    if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str) && !s.is_empty() {
+                                                                        parts_txt.push(s);
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                    if let Some(tcs) = v.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array) {
-                                                        for tc in tcs {
-                                                            if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str) && !s.is_empty() {
-                                                                parts_txt.push(s);
-                                                            }
+                                                    for ptr in ["/delta/text", "/delta/thinking", "/delta/partial_json"] {
+                                                        if let Some(s) = v.pointer(ptr).and_then(Value::as_str) && !s.is_empty() {
+                                                            parts_txt.push(s);
                                                         }
                                                     }
                                                     for txt in parts_txt {

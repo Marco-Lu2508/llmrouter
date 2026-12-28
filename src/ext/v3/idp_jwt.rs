@@ -165,9 +165,11 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
         return None;
     }
     let now = db::now();
+    let mut used_cache = false;
     let jwks = if let Some((cached, exp)) = JWKS_CACHE.lock().get(&jwks_url).cloned()
         && now < exp
     {
+        used_cache = true;
         cached
     } else {
         let u = url::Url::parse(&jwks_url).ok()?;
@@ -176,7 +178,19 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
         JWKS_CACHE.lock().insert(jwks_url.clone(), (parsed.clone(), now + JWKS_TTL_S));
         parsed
     };
-    let claims = verify_with_jwks(token, &jwks).ok()?;
+    let claims = match verify_with_jwks(token, &jwks) {
+        Ok(c) => c,
+        Err(_) if used_cache && !crate::ui::throttled(&format!("jwks-refetch:{jwks_url}"), 1, 10.0) => {
+            // Rate-limitierter Sofort-Refresh bei unbekannter kid (IdP-Key-Rotation ohne 5-min Ausfall!).
+            crate::ui::hit(&format!("jwks-refetch:{jwks_url}"));
+            let u = url::Url::parse(&jwks_url).ok()?;
+            let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
+            let fresh: Value = serde_json::from_slice(&raw).ok()?;
+            JWKS_CACHE.lock().insert(jwks_url.clone(), (fresh.clone(), now + JWKS_TTL_S));
+            verify_with_jwks(token, &fresh).ok()?
+        }
+        Err(_) => return None,
+    };
     let email = validate_claims(&claims, &iss, &aud, now).ok()?;
     let user = db::q1("SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND active=1", &[&email])?;
     if !user.bool("active") {

@@ -164,13 +164,42 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
         )
         .map_err(|e| e.to_string())?;
     }
-    // Pro-Modell-Budgets (model_budgets) atomar mitklonen (verhindert Budget-Reset per Rotation!).
-    tx.execute(
-        "INSERT OR REPLACE INTO model_budgets(key_id, model_slug, max_daily_cost) \
-         SELECT ?, model_slug, max_daily_cost FROM model_budgets WHERE key_id=?",
-        rusqlite::params![new_key_id, key_id],
-    )
-    .map_err(|e| e.to_string())?;
+    // Pro-Modell-Budgets (model_budgets) + Tagesverbrauch (model_budget_carry) atomar mitklonen!
+    let day_start = now - (now % 86400.0);
+    let mb_rows: Vec<(String, f64)> = tx
+        .prepare("SELECT model_slug, max_daily_cost FROM model_budgets WHERE key_id=?")
+        .and_then(|mut s| {
+            s.query_map(rusqlite::params![key_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|it| it.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+    for (slug, lim) in mb_rows {
+        let _ = tx.execute(
+            "INSERT OR REPLACE INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?)",
+            rusqlite::params![new_key_id, slug, lim],
+        );
+        let live_ms: f64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND model=? AND ts >= ?",
+                rusqlite::params![key_id, slug, day_start],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        let prev_mc: f64 = tx
+            .query_row(
+                "SELECT carry_cost FROM model_budget_carry WHERE key_id=? AND model_slug=? AND day_start >= ?",
+                rusqlite::params![key_id, slug, day_start],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        let total_mc = live_ms + prev_mc;
+        if total_mc > 0.0 {
+            let _ = tx.execute(
+                "INSERT OR REPLACE INTO model_budget_carry(key_id, model_slug, day_start, carry_cost) VALUES(?,?,?,?)",
+                rusqlite::params![new_key_id, slug, day_start, total_mc],
+            );
+        }
+    }
 
     // Bei limitierten Keys keine parallele Grace-Period (sonst Budget-Verdopplung!) — alten Key sofort abschalten.
     let (old_active, eff_grace_until, old_exp) = if has_finite_limit {

@@ -149,6 +149,7 @@ fn init_db_schema_identical_to_python() {
         "shadow_rules", "shadow_results", "external_guardrails", "team_provider_keys", "access_groups",
         "live_sessions", "user_subscriptions", "user_passkeys", "project_spend",
         "key_carry", "usage_archive_monthly", "saml_seen_assertions", "saml_pending_requests",
+        "model_budget_carry", "passkey_challenges",
     ];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden

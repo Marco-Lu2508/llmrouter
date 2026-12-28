@@ -116,12 +116,19 @@ pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String
         let lim = b.f64("max_daily_cost");
         if lim > 0.0 {
             let eff_lim = lim + safe_boost;
-            let spent = db::q1(
+            let live_spent = db::q1(
                 "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
                 &[&key_id, &model_slug, &day_start],
             )
             .map(|r| r.f64("s"))
             .unwrap_or(0.0);
+            let carry_spent = db::q1(
+                "SELECT carry_cost FROM model_budget_carry WHERE key_id=? AND model_slug=? AND day_start >= ?",
+                &[&key_id, &model_slug, &day_start],
+            )
+            .map(|r| r.f64("carry_cost"))
+            .unwrap_or(0.0);
+            let spent = live_spent + carry_spent;
             if spent + safe_est > eff_lim {
                 return Err((402, format!("Pro-Modell-Tagesbudget für '{model_slug}' erreicht ({spent:.4}/{eff_lim:.2} USD)")));
             }
