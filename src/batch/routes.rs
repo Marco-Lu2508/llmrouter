@@ -109,6 +109,16 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(r) => r,
         Err(why) => return err_resp("openai", 400, &why),
     };
+    // Nach Item-Parsing einmal pro eindeutigem kanonischem Modell-Slug gegen alle v3-Policies prüfen!
+    let mut seen_models: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for r in &rows {
+        let mslug = r.slug.as_str();
+        if seen_models.insert(mslug.to_string())
+            && let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &body_v, mslug, 0.0)
+        {
+            return err_resp("openai", sc, &msg);
+        }
+    }
     if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "openai", ep, &mut rows, &host, wish.as_deref()).await {
         return err_resp("openai", 400, &why);
     }
@@ -227,6 +237,15 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         Ok(r) => r,
         Err(why) => return err_resp("anthropic", 400, &why),
     };
+    let mut seen_models: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for r in &rows {
+        let mslug = r.slug.as_str();
+        if seen_models.insert(mslug.to_string())
+            && let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, mslug, 0.0)
+        {
+            return err_resp("anthropic", sc, &msg);
+        }
+    }
     if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "anthropic", "chat", &mut rows, &host, wish.as_deref()).await {
         return err_resp("anthropic", 400, &why);
     }

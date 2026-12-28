@@ -286,8 +286,8 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     // POST: Body begrenzen und JSON-RPC-Methode für das Log bestimmen
     let mut raw: Vec<u8> = Vec::new();
     let mut log_method = method.as_str().to_owned();
-    if method == Method::POST {
-        // Datenresidenz- & ZDR-Prüfung analog a2a.rs (Fail-Closed bei harter Geo-/ZDR-Bindung!).
+    // Datenresidenz- & ZDR-Prüfung analog a2a.rs für ALLE Methoden (GET SSE, POST, DELETE — Fail-Closed!).
+    {
         let host = crate::proxy::prepare::request_host_of(&parts.headers);
         let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
         let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
@@ -309,6 +309,8 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         if crate::core::endpoints::current().is_some_and(|ep| ep.zdr) && crate::db::get_setting("mcp_default_zdr") != "1" {
             return rpc_err(403, "MCP-Server verletzt ZDR-Pflicht dieses Endpoints");
         }
+    }
+    if method == Method::POST {
         raw = match axum::body::to_bytes(body, MAX_BODY).await {
             Ok(b) => b.to_vec(),
             Err(_) => return rpc_err(413, "Request zu groß"),

@@ -435,13 +435,19 @@ pub fn enforce_request_policies(
     let boost = finops::active_boost(&format!("user:{}", user.i64("id")), now)
         + finops::active_boost(&format!("key:{}", key.i64("id")), now);
     finops::check_tag_and_model_budgets(key.i64("id"), model_slug, &req_tags, est_cost, boost, now)?;
-    // CEL-Regeln (`block`/`deny`) gegen diesen Request auswerten (fail-closed bei Block-Treffer).
+    // CEL-Regeln (`block`/`deny`) mit demselben vollständigen Kontext wie handle.rs auswerten (inkl. geo, tag, prompt_chars!).
+    let host = crate::proxy::prepare::request_host_of(headers);
+    let wish = crate::proxy::prepare::geo_wish_of(headers);
+    let duties_cel = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
     let mut ctx = std::collections::HashMap::new();
     ctx.insert("model".into(), cel::Val::Str(model_slug.to_string()));
     ctx.insert("user_id".into(), cel::Val::Num(user.i64("id") as f64));
     ctx.insert("key_id".into(), cel::Val::Num(key.i64("id") as f64));
     ctx.insert("est_cost".into(), cel::Val::Num(est_cost));
     ctx.insert("role".into(), cel::Val::Str(user.str("role").to_string()));
+    ctx.insert("geo".into(), cel::Val::Str(duties_cel.canon().to_string()));
+    ctx.insert("tag".into(), cel::Val::Str(req_tags.first().cloned().unwrap_or_default()));
+    ctx.insert("prompt_chars".into(), cel::Val::Num(body.to_string().len() as f64));
     for r in crate::db::q("SELECT name, expr, action FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
         let act = r.str("action");
         if !matches!(act, "block" | "deny") {

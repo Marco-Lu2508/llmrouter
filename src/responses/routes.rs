@@ -158,9 +158,6 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
         return err("openai", 403, "Ephemeral Keys dürfen keine background-Jobs starten", Some("forbidden")).into_response();
     }
     let model_s = b.get("model").map(pystr).unwrap_or_default();
-    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, &model_s, 0.0) {
-        return err("openai", sc, &msg, Some("policy_blocked")).into_response();
-    }
     if model_s.contains("@preset/") || truthy(b.get("preset")) || crate::autorouter::is_auto_model(&model_s) {
         b = match pre_route(&user, b) {
             Ok(b) => b,
@@ -169,6 +166,12 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
         if let Some(o) = b.as_object_mut() {
             o.shift_remove("models");
         }
+    }
+    // Kanonischen Modell-Slug erst NACH pre_route() & Modell-Auflösung gegen enforce_request_policies() prüfen!
+    let raw_m = b.get("model").map(pystr).unwrap_or_default();
+    let canon_m = crate::core::models::resolve_model(&raw_m).map(|(m, _)| m.str("slug").to_string()).unwrap_or(raw_m);
+    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, &canon_m, 0.0) {
+        return err("openai", sc, &msg, Some("policy_blocked")).into_response();
     }
     // Saubere Klassifikation (ent-fees): clock/video_read (gebührenfrei, nur nativ) und die
     // gezählten Hosted-Tools (web_search/Container/Bilder/mcp) bleiben über drop_hosted_tools

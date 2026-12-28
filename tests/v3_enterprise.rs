@@ -892,4 +892,9 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // 4) SAML mit falschem XML-Namespace wird abgelehnt
     let bad_ns_xml = r###"<evil:Response xmlns:evil="urn:evil"><evil:Assertion ID="ns1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#ns1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID></Subject></evil:Assertion></evil:Response>"###;
     assert!(llmrouter::ext::v3::saml::verify_assertion(bad_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+
+    // v2.9.25: CEL-Kontext-Parität — geo, tag, prompt_chars liefern KEIN 500 in enforce_request_policies()!
+    let hm = axum::http::HeaderMap::new();
+    db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('ctx-parity-2925', \"geo == 'eu' && tag == 'prod' && prompt_chars > 99999\", 'block', 50, 1, ?)", &[&db::now()]);
+    assert!(llmrouter::ext::v3::enforce_request_policies(&admin_u, &adm_ek_lu, &hm, &json!({"input": "hi"}), "openai/gpt-5", 0.0).is_ok());
 }

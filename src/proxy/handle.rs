@@ -463,6 +463,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             let mut ctx = std::collections::HashMap::new();
             ctx.insert("model".into(), crate::ext::v3::cel::Val::Str(pr.model.str("slug").to_string()));
             ctx.insert("user_id".into(), crate::ext::v3::cel::Val::Num(user.i64("id") as f64));
+            ctx.insert("key_id".into(), crate::ext::v3::cel::Val::Num(key.i64("id") as f64));
+            ctx.insert("est_cost".into(), crate::ext::v3::cel::Val::Num(0.0));
+            ctx.insert("role".into(), crate::ext::v3::cel::Val::Str(user.str("role").to_string()));
             ctx.insert("geo".into(), crate::ext::v3::cel::Val::Str(duties_cel.canon().to_string()));
             ctx.insert("tag".into(), crate::ext::v3::cel::Val::Str(req_tags.first().cloned().unwrap_or_default()));
             ctx.insert("prompt_chars".into(), crate::ext::v3::cel::Val::Num(pr.body.to_string().len() as f64));
@@ -549,6 +552,19 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // cache_store liest sie aus dem Header der tatsächlichen Antwort (attempt/reply/stream).
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
         let route_geos: std::collections::HashMap<i64, String> = pr.routes.iter().map(|r| (r.route_id, r.pregion.clone().unwrap_or_default())).collect();
+        // Ephemeral-In-Flight-Guard auch auf Chat/Messages/Embeddings (schließt Parallel-Spend-TOCTOU!).
+        let _eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+            let est_c = pr.routes.iter().map(|r| (r.price_in + r.price_out) / 1_000_000.0 * 500.0).fold(0.0f64, f64::max);
+            match crate::ext::v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est_c) {
+                Ok(g) => Some(g),
+                Err((sc, msg)) => {
+                    core::release(ticket);
+                    return err(in_fmt, sc, &msg, Some("budget_exceeded"));
+                }
+            }
+        } else {
+            None
+        };
         let mut slot = core::limits::SlotGuard::new(ticket);
         let mut resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
         // v3: Loop-Breaker, Channel-Health (auf tatsächlich genutzter Route!), Ephemeral-Kosten & Tag-Budgets
@@ -615,7 +631,22 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 let parse_sse = guard_on || detok_on;
                 let is_anthropic_stream = in_fmt == "anthropic";
                 let format_flush = |dk: &str, rest: String| -> String {
-                    if let Some(idx_s) = dk.strip_prefix("tc:") {
+                    if let Some(after_ch) = dk.strip_prefix("ch:") {
+                        let mut it = after_ch.split(':');
+                        let ci = it.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                        match (it.next(), it.next()) {
+                            (Some("tc"), Some(idx_s)) => {
+                                let idx = idx_s.parse::<i64>().unwrap_or(0);
+                                format!("data: {}\n\n", json!({"choices": [{"index": ci, "delta": {"tool_calls": [{"index": idx, "function": {"arguments": rest}}]}}]}))
+                            }
+                            (Some("reasoning_content"), _) => {
+                                format!("data: {}\n\n", json!({"choices": [{"index": ci, "delta": {"reasoning_content": rest}}]}))
+                            }
+                            _ => {
+                                format!("data: {}\n\n", json!({"choices": [{"index": ci, "delta": {"content": rest}}]}))
+                            }
+                        }
+                    } else if let Some(idx_s) = dk.strip_prefix("tc:") {
                         let idx = idx_s.parse::<i64>().unwrap_or(0);
                         format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": idx, "function": {"arguments": rest}}]}}]}))
                     } else if dk == "/choices/0/delta/reasoning_content" {
