@@ -146,3 +146,74 @@ pub fn detokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> String {
 pub fn clear_scope(user_id: i64, conv_id: &str) {
     VAULT.lock().remove(&(user_id, conv_id.to_string()));
 }
+
+/// Chunk-übergreifender Streaming-De-Tokenizer für `<EMAIL_n>` / `<IBAN_n>` über SSE-Grenzen.
+///
+/// Puffert potenziell unvollständige `<...`-Token-Fragmente am Ende eines Chunks (max. 64 Bytes)
+/// und ersetzt vollständige Platzhalter ausschließlich für den eigenen `(user_id, conv_id)`-Scope.
+pub struct StreamDetokenizer {
+    user_id: i64,
+    conv_id: String,
+    tok_to_orig: Vec<(String, String)>,
+    pending: String,
+}
+
+const MAX_PENDING_TOK_BYTES: usize = 64;
+
+impl StreamDetokenizer {
+    pub fn new(user_id: i64, conv_id: &str, now: f64) -> Self {
+        let map = VAULT.lock();
+        let tok_to_orig = map
+            .get(&(user_id, conv_id.to_string()))
+            .filter(|s| now - s.updated_at <= VAULT_TTL_S && !s.tok_to_orig.is_empty())
+            .map(|s| s.tok_to_orig.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        Self { user_id, conv_id: conv_id.to_string(), tok_to_orig, pending: String::new() }
+    }
+
+    pub fn is_active(&self) -> bool {
+        !self.tok_to_orig.is_empty()
+    }
+
+    fn has_token_prefix(&self, frag: &str) -> bool {
+        self.tok_to_orig.iter().any(|(tok, _)| tok.starts_with(frag))
+    }
+
+    /// Füttert einen neuen Text-Delta-Chunk und liefert den sicher freigebbaren, de-tokenisierten Teil.
+    pub fn push(&mut self, chunk: &str) -> String {
+        if self.tok_to_orig.is_empty() {
+            return chunk.to_string();
+        }
+        let _ = (self.user_id, &self.conv_id);
+        let mut combined = std::mem::take(&mut self.pending);
+        combined.push_str(chunk);
+
+        // Zuerst alle vollständigen Platzhalter ersetzen.
+        for (tok, orig) in &self.tok_to_orig {
+            if combined.contains(tok.as_str()) {
+                combined = combined.replace(tok.as_str(), orig.as_str());
+            }
+        }
+
+        // Prüfen, ob am Ende ein offenes `<...`-Fragment steht, das Präfix eines bekannten Tokens ist.
+        if let Some(lt_pos) = combined.rfind('<') {
+            let tail = &combined[lt_pos..];
+            if !tail.contains('>') && tail.len() <= MAX_PENDING_TOK_BYTES && self.has_token_prefix(tail) {
+                self.pending = tail.to_string();
+                combined.truncate(lt_pos);
+            }
+        }
+        combined
+    }
+
+    /// Gibt am Stream-Ende eventuell gepufferte Restzeichen zurück.
+    pub fn flush(&mut self) -> String {
+        let mut rest = std::mem::take(&mut self.pending);
+        for (tok, orig) in &self.tok_to_orig {
+            if rest.contains(tok.as_str()) {
+                rest = rest.replace(tok.as_str(), orig.as_str());
+            }
+        }
+        rest
+    }
+}

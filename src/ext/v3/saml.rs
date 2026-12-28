@@ -5,39 +5,67 @@
 //! - `<Signature>` muss **direktes Kind** von `<Assertion>` sein (und genau eine!)
 //! - `<Object>`-Elemente innerhalb `<Signature>` werden **strikt abgelehnt**
 //! - `<Reference URI="#<assertion_id>">` wird **exakt** gegen `Assertion/@ID` geprüft
+//! - `<CanonicalizationMethod>` und `<Transforms>` werden strikt auf erlaubte W3C-Algorithmen geprüft
+//! - **Exclusive XML Canonicalization (W3C `xml-exc-c14n#`)** inkl. `InclusiveNamespaces PrefixList`
+//!   und `#WithComments` / C14N 1.0 für `<ds:SignedInfo>` und die enveloped `<Assertion>`
 //! - `<SignatureMethod Algorithm="...rsa-sha256">` und `<DigestMethod Algorithm="...sha256">` Pflicht
 //! - `Conditions`, `Audience`, `Subject`, `NameID`, `SubjectConfirmationData` werden **ausschließlich**
 //!   über **direkte Kind-Pfade** (`children()`) gelesen — niemals `descendants()`!
 //! - `NotOnOrAfter`, `Audience`, `NameID` **zwingend** (Fail-Closed)
+//! - **SP-initiiertes `AuthnRequest` (`GET /auth/saml/login`)** mit HTTP-Redirect-Binding (DEFLATE + Base64)
+//!   und atomarem **`InResponseTo`-Tracking** (TTL 300 s, Einmalverbrauch; optional Pflicht über
+//!   `saml_require_in_response_to = "1"`)
 //! - **Assertion-ID-Replay-Store** (einmalige Verwendung)
 //! - **2FA-Schutz**: Ist für den Nutzer TOTP aktiv, wird keine Session ohne 2FA ausgestellt (`403`)!
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
 use std::sync::LazyLock;
 
 use axum::Json;
 use axum::extract::Request;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine;
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
+use flate2::Compression;
+use flate2::write::DeflateEncoder;
 use parking_lot::Mutex;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::db::{self, RowExt};
 
 static SEEN_ASSERTION_IDS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_REQUEST_IDS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 const MAX_SEEN_IDS: usize = 50_000;
+const MAX_PENDING_IDS: usize = 20_000;
+const AUTHN_REQUEST_TTL_S: f64 = 300.0;
+
+const C14N_EXC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
+const C14N_EXC_COMMENTS: &str = "http://www.w3.org/2001/10/xml-exc-c14n#WithComments";
+const C14N_10: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+const C14N_10_COMMENTS: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
+const TRANSFORM_ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
+const XML_NS_URI: &str = "http://www.w3.org/XML/1998/namespace";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedAssertion {
     pub assertion_id: String,
     pub name_id: String,
     pub audience: String,
+    pub in_response_to: Option<String>,
     pub not_on_or_after: u64,
+}
+
+#[derive(Debug, Clone)]
+struct C14nMode {
+    exclusive: bool,
+    with_comments: bool,
+    inclusive_prefixes: BTreeSet<String>,
 }
 
 fn direct_child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
@@ -46,6 +74,279 @@ fn direct_child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> 
 
 fn direct_children<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Vec<Node<'a, 'b>> {
     node.children().filter(|n| n.is_element() && n.tag_name().name() == name).collect()
+}
+
+fn xml_escape_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' => out.push_str("&#xD;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn xml_escape_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#x9;"),
+            '\n' => out.push_str("&#xA;"),
+            '\r' => out.push_str("&#xD;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn qname(node: Node<'_, '_>) -> String {
+    match node.lookup_prefix(node.tag_name().namespace().unwrap_or("")) {
+        Some(p) if !p.is_empty() => format!("{p}:{}", node.tag_name().name()),
+        _ => node.tag_name().name().to_string(),
+    }
+}
+
+/// Liefert das explizite Präfix eines Elements anhand des originalen Roh-XML-Start-Tags.
+fn raw_prefix<'a>(xml: &'a str, node: Node<'a, '_>) -> &'a str {
+    let slice = &xml[node.range()];
+    let after_lt = slice.strip_prefix('<').unwrap_or(slice);
+    let end = after_lt.find(|c: char| c.is_whitespace() || c == '>' || c == '/').unwrap_or(after_lt.len());
+    let name = &after_lt[..end];
+    match name.split_once(':') {
+        Some((p, _)) => p,
+        None => "",
+    }
+}
+
+fn raw_qname(xml: &str, node: Node<'_, '_>) -> String {
+    let p = raw_prefix(xml, node);
+    if p.is_empty() {
+        node.tag_name().name().to_string()
+    } else {
+        format!("{p}:{}", node.tag_name().name())
+    }
+}
+
+fn collect_in_scope_ns<'a>(node: Node<'a, '_>) -> BTreeMap<String, &'a str> {
+    let mut map = BTreeMap::new();
+    let mut chain = Vec::new();
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if n.is_element() {
+            chain.push(n);
+        }
+        cur = n.parent();
+    }
+    for n in chain.into_iter().rev() {
+        for ns in n.namespaces() {
+            let p = ns.name().unwrap_or("").to_string();
+            if p == "xml" {
+                continue;
+            }
+            if p.is_empty() && ns.uri().is_empty() {
+                map.remove("");
+            } else {
+                map.insert(p, ns.uri());
+            }
+        }
+    }
+    map
+}
+
+fn parse_prefix_list(node: Node<'_, '_>) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    if let Some(inc) = direct_child(node, "InclusiveNamespaces")
+        && let Some(pl) = inc.attribute("PrefixList")
+    {
+        for tok in pl.split_whitespace() {
+            if tok == "#default" {
+                set.insert(String::new());
+            } else {
+                set.insert(tok.to_string());
+            }
+        }
+    }
+    set
+}
+
+fn c14n_mode_from_alg(alg: &str, holder: Node<'_, '_>) -> Result<C14nMode, &'static str> {
+    let (exclusive, with_comments) = match alg {
+        C14N_EXC => (true, false),
+        C14N_EXC_COMMENTS => (true, true),
+        C14N_10 => (false, false),
+        C14N_10_COMMENTS => (false, true),
+        _ => return Err("Nicht unterstützter XML-Canonicalization-Algorithmus"),
+    };
+    let inclusive_prefixes = if exclusive { parse_prefix_list(holder) } else { BTreeSet::new() };
+    Ok(C14nMode { exclusive, with_comments, inclusive_prefixes })
+}
+
+/// Kanonisiert ein `roxmltree`-Element nach W3C Exclusive C14N (`xml-exc-c14n#`) oder C14N 1.0.
+/// `skip_id` entfernt eine direkte `<Signature>` (Enveloped-Signature-Transform) ohne Byte-Slicing.
+pub fn canonicalize_node(xml: &str, root: Node<'_, '_>, exclusive: bool, with_comments: bool, inclusive_prefixes: &BTreeSet<String>, skip_id: Option<NodeId>) -> Vec<u8> {
+    let mut out = String::new();
+    let mode = C14nMode { exclusive, with_comments, inclusive_prefixes: inclusive_prefixes.clone() };
+    let initial_ns = BTreeMap::new();
+    render_element(xml, root, &mode, &initial_ns, skip_id, true, &mut out);
+    out.into_bytes()
+}
+
+fn render_element(
+    xml: &str,
+    node: Node<'_, '_>,
+    mode: &C14nMode,
+    rendered_ns: &BTreeMap<String, String>,
+    skip_id: Option<NodeId>,
+    is_subset_root: bool,
+    out: &mut String,
+) {
+    if Some(node.id()) == skip_id {
+        return;
+    }
+    let elem_qname = {
+        let rq = raw_qname(xml, node);
+        if rq.is_empty() { qname(node) } else { rq }
+    };
+    let elem_prefix = raw_prefix(xml, node).to_string();
+
+    out.push('<');
+    out.push_str(&elem_qname);
+
+    let in_scope = collect_in_scope_ns(node);
+    let mut ns_to_render: BTreeMap<String, String> = BTreeMap::new();
+    let mut next_rendered = rendered_ns.clone();
+
+    if mode.exclusive {
+        // Sichtbar genutzte Präfixe: Element-Präfix, Attribut-Präfixe und InclusiveNamespaces PrefixList
+        let mut needed: BTreeSet<String> = BTreeSet::new();
+        needed.insert(elem_prefix.clone());
+        for attr in node.attributes() {
+            if let Some(ns_uri) = attr.namespace()
+                && ns_uri != XML_NS_URI
+                && let Some(p) = node.lookup_prefix(ns_uri)
+                && !p.is_empty()
+            {
+                needed.insert(p.to_string());
+            }
+        }
+        if is_subset_root {
+            for p in &mode.inclusive_prefixes {
+                if in_scope.contains_key(p) || (p.is_empty() && rendered_ns.contains_key("")) {
+                    needed.insert(p.clone());
+                }
+            }
+        }
+        for p in needed {
+            let uri = in_scope.get(&p).copied().unwrap_or("");
+            let prev = rendered_ns.get(&p).map(String::as_str).unwrap_or("");
+            if p.is_empty() {
+                if uri.is_empty() {
+                    if !prev.is_empty() {
+                        ns_to_render.insert(String::new(), String::new());
+                        next_rendered.remove("");
+                    }
+                } else if prev != uri {
+                    ns_to_render.insert(String::new(), uri.to_string());
+                    next_rendered.insert(String::new(), uri.to_string());
+                }
+            } else if !uri.is_empty() && prev != uri {
+                ns_to_render.insert(p.clone(), uri.to_string());
+                next_rendered.insert(p.clone(), uri.to_string());
+            }
+        }
+    } else {
+        // C14N 1.0: alle In-Scope-Namespaces auf Subset-Root, danach Änderungen
+        let cur_default = in_scope.get("").copied().unwrap_or("");
+        let prev_default = rendered_ns.get("").map(String::as_str).unwrap_or("");
+        if cur_default.is_empty() {
+            if !prev_default.is_empty() {
+                ns_to_render.insert(String::new(), String::new());
+                next_rendered.remove("");
+            }
+        } else if prev_default != cur_default {
+            ns_to_render.insert(String::new(), cur_default.to_string());
+            next_rendered.insert(String::new(), cur_default.to_string());
+        }
+        for (p, uri) in &in_scope {
+            if p.is_empty() {
+                continue;
+            }
+            if rendered_ns.get(p).map(String::as_str) != Some(*uri) {
+                ns_to_render.insert(p.clone(), (*uri).to_string());
+                next_rendered.insert(p.clone(), (*uri).to_string());
+            }
+        }
+    }
+
+    // Namespace-Deklarationen sortiert ausgeben ("" vor allen Präfixen)
+    for (p, uri) in &ns_to_render {
+        if p.is_empty() {
+            out.push_str(" xmlns=\"");
+        } else {
+            out.push_str(" xmlns:");
+            out.push_str(p);
+            out.push_str("=\"");
+        }
+        out.push_str(&xml_escape_attr(uri));
+        out.push('"');
+    }
+
+    // Normale Attribute sortiert nach (namespace_uri, local_name)
+    let mut attrs: Vec<(&str, &str, String, &str)> = Vec::new();
+    for attr in node.attributes() {
+        let ns_uri = attr.namespace().unwrap_or("");
+        let aqname = if ns_uri == XML_NS_URI {
+            format!("xml:{}", attr.name())
+        } else if !ns_uri.is_empty() {
+            match node.lookup_prefix(ns_uri) {
+                Some(p) if !p.is_empty() => format!("{p}:{}", attr.name()),
+                _ => attr.name().to_string(),
+            }
+        } else {
+            attr.name().to_string()
+        };
+        attrs.push((ns_uri, attr.name(), aqname, attr.value()));
+    }
+    attrs.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
+    for (_, _, aqname, val) in attrs {
+        out.push(' ');
+        out.push_str(&aqname);
+        out.push_str("=\"");
+        out.push_str(&xml_escape_attr(val));
+        out.push('"');
+    }
+    out.push('>');
+
+    for child in node.children() {
+        if Some(child.id()) == skip_id {
+            continue;
+        }
+        if child.is_element() {
+            render_element(xml, child, mode, &next_rendered, skip_id, false, out);
+        } else if child.is_text() {
+            if let Some(t) = child.text() {
+                out.push_str(&xml_escape_text(t));
+            }
+        } else if child.is_comment() && mode.with_comments
+            && let Some(c) = child.text()
+        {
+            out.push_str("<!--");
+            out.push_str(c);
+            out.push_str("-->");
+        }
+    }
+
+    out.push_str("</");
+    out.push_str(&elem_qname);
+    out.push('>');
 }
 
 /// Prüft und verbraucht eine Assertion-ID atomar (Replay-Schutz).
@@ -68,7 +369,65 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
     Ok(())
 }
 
-/// Verifiziert eine SAML-2.0-Response/-Assertion mit strikter XSW-Abwehr und XMLDSig.
+/// Registriert eine neue SP-initiierte `AuthnRequest`-ID für `InResponseTo`-Prüfung.
+pub fn register_request_id(id: &str, now: f64) {
+    let mut map = PENDING_REQUEST_IDS.lock();
+    map.retain(|_, exp| *exp > now);
+    if map.len() >= MAX_PENDING_IDS
+        && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(id.to_string(), now + AUTHN_REQUEST_TTL_S);
+}
+
+/// Prüft und verbraucht eine `InResponseTo`-ID atomar (einmalige Verwendung, TTL 300 s).
+pub fn consume_request_id(id: &str, now: f64) -> Result<(), &'static str> {
+    let clean = id.trim();
+    if clean.is_empty() {
+        return Err("SAML InResponseTo fehlt");
+    }
+    let mut map = PENDING_REQUEST_IDS.lock();
+    map.retain(|_, exp| *exp > now);
+    match map.remove(clean) {
+        Some(exp) if exp > now => Ok(()),
+        _ => Err("SAML InResponseTo unbekannt oder abgelaufen"),
+    }
+}
+
+/// Baut ein SP-initiiertes `<samlp:AuthnRequest>` und eine HTTP-Redirect-URL (DEFLATE + Base64).
+pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_url: &str, now: f64) -> Result<(String, String), String> {
+    let target = url::Url::parse(idp_sso_url).map_err(|_| "Ungültige saml_idp_sso_url".to_string())?;
+    if !matches!(target.scheme(), "https" | "http") {
+        return Err("saml_idp_sso_url muss http(s) nutzen".to_string());
+    }
+    if target.scheme() == "http"
+        && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+    {
+        return Err("saml_idp_sso_url muss HTTPS nutzen".to_string());
+    }
+    let req_id = format!("_lr_{}", crate::security::token_hex(16));
+    let issue_instant = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let req_xml = format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" Version="2.0" IssueInstant="{ts}" Destination="{dest}" AssertionConsumerServiceURL="{acs}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>{iss}</saml:Issuer><samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/></samlp:AuthnRequest>"#,
+        id = xml_escape_attr(&req_id),
+        ts = xml_escape_attr(&issue_instant),
+        dest = xml_escape_attr(idp_sso_url),
+        acs = xml_escape_attr(acs_url),
+        iss = xml_escape_text(sp_entity_id),
+    );
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(req_xml.as_bytes()).map_err(|_| "DEFLATE fehlgeschlagen".to_string())?;
+    let compressed = enc.finish().map_err(|_| "DEFLATE-Abschluss fehlgeschlagen".to_string())?;
+    let saml_req = base64::engine::general_purpose::STANDARD.encode(compressed);
+
+    let mut out_url = target;
+    out_url.query_pairs_mut().append_pair("SAMLRequest", &saml_req);
+    register_request_id(&req_id, now);
+    Ok((req_id, out_url.to_string()))
+}
+
+/// Verifiziert eine SAML-2.0-Response/-Assertion mit strikter XSW-Abwehr und echtem Exclusive-C14N.
 pub fn verify_assertion(
     xml: &str,
     idp_rsa_der: &[u8],
@@ -110,6 +469,13 @@ pub fn verify_assertion(
     let sig_clean: String = sig_val_node.text().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
     let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
 
+    // CanonicalizationMethod für <SignedInfo> (Default: Exclusive C14N ohne Kommentare)
+    let si_c14n = if let Some(cm) = direct_child(signed_info, "CanonicalizationMethod") {
+        c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
+    } else {
+        C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
+    };
+
     let sig_method = direct_child(signed_info, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
     let sm_alg = sig_method.attribute("Algorithm").unwrap_or("");
     if !sm_alg.ends_with("#rsa-sha256") && !sm_alg.ends_with("rsa-sha256") {
@@ -125,6 +491,19 @@ pub fn verify_assertion(
     if ref_uri != format!("#{assertion_id}") {
         return Err("XMLDSig Reference URI stimmt nicht mit Assertion ID überein");
     }
+
+    // Transforms prüfen: nur enveloped-signature + erlaubtes C14N zulassen!
+    let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
+    if let Some(transforms) = direct_child(ref_node, "Transforms") {
+        for tr in direct_children(transforms, "Transform") {
+            let alg = tr.attribute("Algorithm").unwrap_or("");
+            if alg == TRANSFORM_ENVELOPED {
+                continue;
+            }
+            ref_c14n = c14n_mode_from_alg(alg, tr)?;
+        }
+    }
+
     let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
     let dm_alg = digest_method.attribute("Algorithm").unwrap_or("");
     if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
@@ -134,39 +513,46 @@ pub fn verify_assertion(
     let digest_clean: String = digest_txt.chars().filter(|c| !c.is_whitespace()).collect();
     let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
 
-    // 1) RSA-SHA256-Signatur über das exakte <SignedInfo>-Element prüfen.
-    let si_xml = &xml[signed_info.range()];
+    // 1) RSA-SHA256-Signatur über das kanonisierte <SignedInfo>-Element (W3C Exc-C14N / C14N 1.0) prüfen.
+    let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
     UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
-        .verify(si_xml.as_bytes(), &sig_bytes)
-        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über SignedInfo ungültig")?;
+        .verify(&si_canon, &sig_bytes)
+        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über kanonisiertes SignedInfo ungültig")?;
 
-    // 2) Enveloped SHA-256 Digest über die Assertion OHNE ihre direkte Kind-<Signature> prüfen.
-    let a_range = assertion.range();
-    let s_range = sig_node.range();
-    let mut hasher = Sha256::new();
-    hasher.update(&xml.as_bytes()[a_range.start..s_range.start]);
-    hasher.update(&xml.as_bytes()[s_range.end..a_range.end]);
-    let actual_digest = hasher.finalize();
+    // 2) Enveloped SHA-256 Digest über die kanonisierte Assertion OHNE direkte Kind-<Signature> prüfen.
+    let a_canon = canonicalize_node(xml, assertion, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));
+    let actual_digest = Sha256::digest(&a_canon);
     if !crate::security::compare_digest(&actual_digest, &expected_digest) {
         return Err("XMLDSig DigestValue stimmt nicht überein");
     }
 
-    // XSW-Abwehr 4: Subject/NameID/Recipient/Conditions/Audience NUR über direkte Kind-Pfade!
+    // XSW-Abwehr 4: Subject/NameID/Recipient/InResponseTo/Conditions/Audience NUR über direkte Kind-Pfade!
     let subject = direct_child(assertion, "Subject").ok_or("SAML Subject fehlt")?;
-    if !expected_acs_url.is_empty() {
-        if let Some(dest) = doc.root_element().attribute("Destination")
-            && dest != expected_acs_url
-        {
-            return Err("SAML Destination stimmt nicht überein");
-        }
-        if let Some(sc) = direct_child(subject, "SubjectConfirmation")
-            && let Some(scd) = direct_child(sc, "SubjectConfirmationData")
+    let resp_irt = doc.root_element().attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let mut scd_irt: Option<String> = None;
+    if let Some(sc) = direct_child(subject, "SubjectConfirmation")
+        && let Some(scd) = direct_child(sc, "SubjectConfirmationData")
+    {
+        if !expected_acs_url.is_empty()
             && let Some(rec) = scd.attribute("Recipient")
             && rec != expected_acs_url
         {
             return Err("SAML Recipient stimmt nicht überein");
         }
+        scd_irt = scd.attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     }
+    if !expected_acs_url.is_empty()
+        && let Some(dest) = doc.root_element().attribute("Destination")
+        && dest != expected_acs_url
+    {
+        return Err("SAML Destination stimmt nicht überein");
+    }
+    let in_response_to = match (resp_irt, scd_irt) {
+        (Some(a), Some(b)) if a != b => return Err("SAML InResponseTo widersprüchlich"),
+        (Some(a), _) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
 
     let conds = direct_child(assertion, "Conditions").ok_or("SAML Conditions fehlt")?;
     if let Some(nb) = conds.attribute("NotBefore") {
@@ -199,14 +585,43 @@ pub fn verify_assertion(
         .ok_or("SAML NameID fehlt")?
         .to_string();
 
-    Ok(VerifiedAssertion { assertion_id, name_id, audience, not_on_or_after: noa_dt.timestamp().max(0) as u64 })
+    Ok(VerifiedAssertion {
+        assertion_id,
+        name_id,
+        audience,
+        in_response_to,
+        not_on_or_after: noa_dt.timestamp().max(0) as u64,
+    })
 }
 
-/// POST /auth/saml/acs — echter, XSW-resistenter SAML-2.0-Assertion-Consumer-Service.
+/// GET /auth/saml/login — startet SP-initiiertes SAML-2.0-SSO (DEFLATE + Base64 `AuthnRequest` + `InResponseTo`-Tracking).
+pub async fn login_handler() -> Response {
+    let sso_url = db::get_setting("saml_idp_sso_url");
+    let sp_entity_id = db::get_setting("saml_sp_entity_id");
+    let acs_url = db::get_setting("saml_acs_url");
+    if sso_url.trim().is_empty() || sp_entity_id.trim().is_empty() || acs_url.trim().is_empty() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "SAML SSO-URL, SP Entity ID oder ACS-URL nicht konfiguriert"})),
+        )
+            .into_response();
+    }
+    match build_authn_request_redirect(sso_url.trim(), sp_entity_id.trim(), acs_url.trim(), db::now()) {
+        Ok((_id, redirect_url)) => {
+            let mut resp = Redirect::temporary(&redirect_url).into_response();
+            resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            resp
+        }
+        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+    }
+}
+
+/// POST /auth/saml/acs — echter, XSW-resistenter SAML-2.0-ACS mit Exc-C14N & `InResponseTo`-Prüfung.
 pub async fn acs_handler(req: Request) -> Response {
     let pub_b64 = db::get_setting("saml_idp_pubkey_der_b64");
     let aud = db::get_setting("saml_sp_entity_id");
     let acs_url = db::get_setting("saml_acs_url");
+    let require_irt = db::get_setting("saml_require_in_response_to") == "1";
     if pub_b64.trim().is_empty() || aud.trim().is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "SAML IdP-Public-Key oder SP Entity ID nicht konfiguriert"}))).into_response();
     }
@@ -239,6 +654,20 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
     };
+    // InResponseTo: wenn vorhanden immer prüfen & einmalig verbrauchen; bei Pflicht-Setting muss es vorhanden sein!
+    match assertion.in_response_to.as_deref() {
+        Some(irt) => {
+            if let Err(m) = consume_request_id(irt, now) {
+                crate::ui::hit(&bucket);
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
+            }
+        }
+        None if require_irt => {
+            crate::ui::hit(&bucket);
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML InResponseTo erforderlich (SP-initiiertes SSO)"}))).into_response();
+        }
+        None => {}
+    }
     if let Err(m) = consume_assertion_id(&assertion.assertion_id, assertion.not_on_or_after as f64, now) {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();

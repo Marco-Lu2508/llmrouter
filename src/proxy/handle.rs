@@ -591,6 +591,13 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 let pii_block_stream = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
                 let mut win = crate::ext::v3::output_guard::StreamWindow::new(512, canary_tok.clone(), Vec::new())
                     .with_pii_block(pii_block_stream);
+                let detok_base_active = vault_conv.as_deref().is_some_and(|cid| crate::ext::v3::pii_vault::StreamDetokenizer::new(user.i64("id"), cid, now()).is_active());
+                let mut detoks: std::collections::HashMap<String, crate::ext::v3::pii_vault::StreamDetokenizer> = std::collections::HashMap::new();
+                let detok_on = detok_base_active;
+                let detok_uid = user.i64("id");
+                let detok_cid = vault_conv.clone().unwrap_or_default();
+                let detok_ts = now();
+                let parse_sse = guard_on || detok_on;
                 let gid_s = sparts.headers.get("x-generation-id").and_then(|v| v.to_str().ok()).map(str::to_string);
                 let kh_s = key.str("key_hash").to_string();
                 let tags_s = req_tags.clone();
@@ -602,7 +609,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     while let Some(item) = ds.next().await {
                         match item {
                             Ok(bytes) => {
-                                if guard_on {
+                                if parse_sse {
                                     sse_buf.push_str(&String::from_utf8_lossy(&bytes));
                                     if sse_buf.len() > MAX_SSE_BUF {
                                         crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse buffer limit exceeded".into());
@@ -610,41 +617,97 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                                         break;
                                     }
                                     let mut blocked = false;
+                                    let mut out_chunk = String::new();
                                     while let Some(pos) = sse_buf.find('\n') {
-                                        let line = sse_buf[..pos].trim_end_matches('\r').to_string();
+                                        let line_raw = sse_buf[..pos].trim_end_matches('\r').to_string();
                                         sse_buf.drain(..=pos);
-                                        if let Some(data) = line.strip_prefix("data:") {
+                                        if let Some(data) = line_raw.strip_prefix("data:") {
                                             let d = data.trim();
-                                            if d != "[DONE]" && let Ok(v) = serde_json::from_str::<Value>(d) {
-                                                let mut parts_txt: Vec<&str> = Vec::new();
-                                                for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
-                                                    if let Some(s) = v.pointer(ptr).and_then(Value::as_str) && !s.is_empty() {
-                                                        parts_txt.push(s);
-                                                    }
-                                                }
-                                                if let Some(tcs) = v.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array) {
-                                                    for tc in tcs {
-                                                        if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str) && !s.is_empty() {
+                                            if d != "[DONE]" && let Ok(mut v) = serde_json::from_str::<Value>(d) {
+                                                if guard_on {
+                                                    let mut parts_txt: Vec<&str> = Vec::new();
+                                                    for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
+                                                        if let Some(s) = v.pointer(ptr).and_then(Value::as_str) && !s.is_empty() {
                                                             parts_txt.push(s);
                                                         }
                                                     }
-                                                }
-                                                for txt in parts_txt {
-                                                    if let Err(reason) = win.push(txt) {
-                                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
-                                                        blocked = true;
+                                                    if let Some(tcs) = v.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array) {
+                                                        for tc in tcs {
+                                                            if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str) && !s.is_empty() {
+                                                                parts_txt.push(s);
+                                                            }
+                                                        }
+                                                    }
+                                                    for txt in parts_txt {
+                                                        if let Err(reason) = win.push(txt) {
+                                                            crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
+                                                            blocked = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                    if blocked {
                                                         break;
                                                     }
                                                 }
-                                                if blocked {
-                                                    break;
+                                                if detok_on {
+                                                    for ptr in ["/choices/0/delta/content", "/choices/0/delta/reasoning_content", "/delta/text", "/delta/thinking", "/delta/partial_json"] {
+                                                        if let Some(s) = v.pointer(ptr).and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
+                                                            let dt = detoks.entry(ptr.to_string()).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
+                                                            let rep = dt.push(&s);
+                                                            if let Some(slot_v) = v.pointer_mut(ptr) {
+                                                                *slot_v = Value::String(rep);
+                                                            }
+                                                        }
+                                                    }
+                                                    if let Some(tcs) = v.pointer_mut("/choices/0/delta/tool_calls").and_then(Value::as_array_mut) {
+                                                        for (idx, tc) in tcs.iter_mut().enumerate() {
+                                                            if let Some(s) = tc.pointer("/function/arguments").and_then(Value::as_str).map(str::to_string) && !s.is_empty() {
+                                                                let dk = format!("tc:{idx}");
+                                                                let dt = detoks.entry(dk).or_insert_with(|| crate::ext::v3::pii_vault::StreamDetokenizer::new(detok_uid, &detok_cid, detok_ts));
+                                                                let rep = dt.push(&s);
+                                                                if let Some(slot_v) = tc.pointer_mut("/function/arguments") {
+                                                                    *slot_v = Value::String(rep);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    out_chunk.push_str("data: ");
+                                                    out_chunk.push_str(&v.to_string());
+                                                    out_chunk.push('\n');
+                                                    continue;
+                                                }
+                                            } else if d == "[DONE]" && detok_on {
+                                                for (dk, dt) in detoks.iter_mut() {
+                                                    let rest = dt.flush();
+                                                    if !rest.is_empty() {
+                                                        let tail_ev = if dk == "/choices/0/delta/reasoning_content" {
+                                                            json!({"choices": [{"index": 0, "delta": {"reasoning_content": rest}}]})
+                                                        } else if dk == "/delta/text" {
+                                                            json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}})
+                                                        } else {
+                                                            json!({"choices": [{"index": 0, "delta": {"content": rest}}]})
+                                                        };
+                                                        out_chunk.push_str("data: ");
+                                                        out_chunk.push_str(&tail_ev.to_string());
+                                                        out_chunk.push_str("\n\n");
+                                                    }
                                                 }
                                             }
+                                        }
+                                        if detok_on {
+                                            out_chunk.push_str(&line_raw);
+                                            out_chunk.push('\n');
                                         }
                                     }
                                     if blocked {
                                         yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: {\"error\":{\"message\":\"stream blocked by output guardrail\"}}\n\ndata: [DONE]\n\n"));
                                         break;
+                                    }
+                                    if detok_on {
+                                        if !out_chunk.is_empty() {
+                                            yield Ok(axum::body::Bytes::from(out_chunk));
+                                        }
+                                        continue;
                                     }
                                 }
                                 yield Ok(bytes);
@@ -652,6 +715,21 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                             Err(e) => {
                                 yield Err(std::io::Error::other(e.to_string()));
                                 break;
+                            }
+                        }
+                    }
+                    if detok_on {
+                        for (dk, dt) in detoks.iter_mut() {
+                            let rest = dt.flush();
+                            if !rest.is_empty() {
+                                let tail_ev = if dk == "/choices/0/delta/reasoning_content" {
+                                    json!({"choices": [{"index": 0, "delta": {"reasoning_content": rest}}]})
+                                } else if dk == "/delta/text" {
+                                    json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}})
+                                } else {
+                                    json!({"choices": [{"index": 0, "delta": {"content": rest}}]})
+                                };
+                                yield Ok(axum::body::Bytes::from(format!("data: {tail_ev}\n\n")));
                             }
                         }
                     }

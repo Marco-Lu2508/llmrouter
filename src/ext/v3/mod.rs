@@ -337,6 +337,7 @@ pub fn router() -> Router<AppState> {
         .route("/internal/cluster/sync", post(cluster::sync_handler))
         .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
         .route("/auth/passkey/verify", post(passkeys::verify_handler))
+        .route("/auth/saml/login", get(saml::login_handler))
         .route("/auth/saml/acs", post(saml::acs_handler))
 }
 

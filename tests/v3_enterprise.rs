@@ -550,4 +550,45 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let pid_t = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'team-proj', 5.0, ?)", &[&user_id, &db::now()]);
     llmrouter::ext::v3::finops::record_project_spend(pid_t, 5.5);
     assert!(llmrouter::ext::v3::finops::check_project_access(user_id, true, &pid_t.to_string(), "openai/gpt-5").is_err());
+
+    // v2.9.14: SAML Exclusive-C14N, SP-initiiertes AuthnRequest + InResponseTo, Streaming-PII-Vault-De-Tokenisierung
+    // 1) Exclusive C14N: Attribut-Sortierung, leeres Tag expandiert, unbenutzter Namespace ignoriert, InclusiveNamespaces respektiert
+    let c14n_in = r###"<root xmlns:unused="urn:u" xmlns:inc="urn:i"><item z="2" a="1"><empty/></item></root>"###;
+    let c14n_doc = roxmltree::Document::parse(c14n_in).unwrap();
+    let item = c14n_doc.descendants().find(|n| n.tag_name().name() == "item").unwrap();
+    let empty_set = std::collections::BTreeSet::new();
+    let got_exc = String::from_utf8(llmrouter::ext::v3::saml::canonicalize_node(c14n_in, item, true, false, &empty_set, None)).unwrap();
+    assert_eq!(got_exc, r###"<item a="1" z="2"><empty></empty></item>"###);
+    let mut inc_set = std::collections::BTreeSet::new();
+    inc_set.insert("inc".to_string());
+    let got_inc = String::from_utf8(llmrouter::ext::v3::saml::canonicalize_node(c14n_in, item, true, false, &inc_set, None)).unwrap();
+    assert_eq!(got_inc, r###"<item xmlns:inc="urn:i" a="1" z="2"><empty></empty></item>"###);
+
+    // 2) SP-initiiertes AuthnRequest + InResponseTo-Replay-Schutz + /auth/saml/login
+    assert_eq!(cl.get(app.url("/auth/saml/login")).send().await.unwrap().status().as_u16(), 503);
+    let (rid, redir_url) = llmrouter::ext::v3::saml::build_authn_request_redirect(
+        "https://idp.example.org/sso",
+        "https://sp.example.org",
+        "https://sp.example.org/auth/saml/acs",
+        db::now(),
+    ).unwrap();
+    assert!(redir_url.contains("SAMLRequest="));
+    assert!(llmrouter::ext::v3::saml::consume_request_id(&rid, db::now()).is_ok());
+    assert!(llmrouter::ext::v3::saml::consume_request_id(&rid, db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::consume_request_id("unbekannt", db::now()).is_err());
+
+    // 3) Chunk-übergreifende Streaming-PII-Vault-De-Tokenisierung
+    llmrouter::ext::v3::pii_vault::clear_scope(user_id, "conv-stream");
+    let (tok_s, cnt_s) = llmrouter::ext::v3::pii_vault::tokenize(user_id, "conv-stream", "Mail: alice@example.org", db::now());
+    assert_eq!(cnt_s, 1);
+    assert_eq!(tok_s, "Mail: <EMAIL_1>");
+    let mut sd = llmrouter::ext::v3::pii_vault::StreamDetokenizer::new(user_id, "conv-stream", db::now());
+    assert!(sd.is_active());
+    let p1 = sd.push("Hallo <EMA");
+    let p2 = sd.push("IL_1>!");
+    let p3 = sd.flush();
+    assert_eq!(format!("{p1}{p2}{p3}"), "Hallo alice@example.org!");
+    let mut sd_other = llmrouter::ext::v3::pii_vault::StreamDetokenizer::new(user_id + 99, "conv-stream", db::now());
+    assert!(!sd_other.is_active());
+    assert_eq!(sd_other.push("<EMAIL_1>"), "<EMAIL_1>");
 }

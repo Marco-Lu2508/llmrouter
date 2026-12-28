@@ -16,10 +16,7 @@ type HmacSha256 = Hmac<Sha256>;
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(key).expect("hmac key");
     mac.update(data);
-    let out = mac.finalize().into_bytes();
-    let mut arr = [0u8; 32];
-    arr.copy_from_slice(&out);
-    arr
+    mac.finalize().into_bytes().into()
 }
 
 fn sha256_hex(data: &[u8]) -> String {
