@@ -5,7 +5,8 @@
 //! inkl. `read_limited`-Schutz.
 
 use axum::Json;
-use axum::extract::{Path, Request};
+use axum::extract::{Path, Request, State};
+use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -108,10 +109,10 @@ pub async fn register_agent(req: Request) -> Response {
 }
 
 /// POST /a2a/{slug}/rpc — JSON-RPC-Proxy zu einem freigegebenen A2A-Agent.
-pub async fn rpc_proxy(Path(slug): Path<String>, req: Request) -> Response {
+pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -127,16 +128,23 @@ pub async fn rpc_proxy(Path(slug): Path<String>, req: Request) -> Response {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
+    let mut probe = json!({"input": String::from_utf8_lossy(&raw_in).chars().take(16_000).collect::<String>()});
+    let host = crate::proxy::prepare::request_host_of(&parts.headers);
+    probe["_lr_host"] = json!(host);
+    if let Some(w) = crate::proxy::prepare::geo_wish_of(&parts.headers) {
+        probe["_lr_geo_wish"] = json!(w);
+    }
+    let (_, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "a2a").await;
+    if let Some(ge) = ge {
+        return (StatusCode::from_u16(ge.status as u16).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"error": {"message": ge.message}}))).into_response();
+    }
     let Ok(u) = url::Url::parse(agent.str("endpoint_url")) else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Agent-URL ungültig"}}))).into_response();
     };
     if net::public::check_url(&u).is_err() {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Agent-Ziel durch SSRF-Schutz blockiert"}}))).into_response();
     }
-    let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(60)).build() {
-        Ok(c) => c,
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "HTTP-Client-Fehler"}}))).into_response(),
-    };
+    let client = crate::net::public::client();
     let mut rb = client.post(agent.str("endpoint_url")).header("content-type", "application/json").body(raw_in.to_vec());
     let auth = security::decrypt(agent.opt_str("auth_header_enc"));
     if let Some((hn, hv)) = auth.split_once(':') {

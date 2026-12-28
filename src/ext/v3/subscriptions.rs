@@ -30,6 +30,13 @@ pub async fn payment_webhook(req: Request) -> Response {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Payment-Webhook nicht konfiguriert"}}))).into_response();
     }
     let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&info));
+    let bucket = format!("wh:payment:{ip}");
+    if crate::ui::throttled(&bucket, 60, 60.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "rate limited"}}))).into_response();
+    }
+    crate::ui::hit(&bucket);
     let sig = parts.headers.get("x-lr-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let raw = match axum::body::to_bytes(body, 128 * 1024).await {
         Ok(b) => b,
@@ -53,6 +60,9 @@ pub async fn payment_webhook(req: Request) -> Response {
     let res: Result<bool, String> = (|| {
         let mut conn = db::conn().map_err(|e| e.to_string())?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        if tx.query_row("SELECT 1 FROM users WHERE id=?", [user_id], |_| Ok(())).is_err() {
+            return Err("user not found".into());
+        }
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO payment_events(event_id, user_id, amount_usd, provider, created_at) VALUES(?,?,?,'webhook',?)",
             rusqlite::params![event_id, user_id, amount, now],

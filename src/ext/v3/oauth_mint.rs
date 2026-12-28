@@ -24,11 +24,7 @@ pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_se
     }
     let u = url::Url::parse(token_url).map_err(|_| "Ungültige token_url".to_string())?;
     net::public::check_url(&u).map_err(|e| format!("token_url durch SSRF-Schutz blockiert: {e}"))?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::net::public::client();
     let body_str = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("grant_type", "client_credentials")
         .append_pair("client_id", client_id)
@@ -48,7 +44,7 @@ pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_se
     let raw = read_limited(resp, 256 * 1024).await.map_err(|_| "Antwort zu groß".to_string())?;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "Ungültiges JSON".to_string())?;
     let tok = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("access_token fehlt")?.to_string();
-    let expires_in = v.get("expires_in").and_then(Value::as_f64).unwrap_or(300.0).clamp(60.0, 86_400.0);
+    let expires_in = v.get("expires_in").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(300.0).clamp(60.0, 86_400.0);
     TOKEN_CACHE.lock().insert(cache_key, (tok.clone(), now + expires_in));
     Ok(tok)
 }

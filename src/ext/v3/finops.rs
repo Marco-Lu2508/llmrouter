@@ -252,7 +252,7 @@ pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let days = q.days.unwrap_or(30.0).clamp(1.0, 366.0);
+    let days = q.days.filter(|x| x.is_finite()).unwrap_or(30.0).clamp(1.0, 366.0);
     let since = db::now() - days * 86400.0;
     let is_admin = user.str("role") == "admin";
     let uid = user.i64("id");

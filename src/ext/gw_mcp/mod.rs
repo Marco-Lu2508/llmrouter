@@ -291,6 +291,11 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             Err(_) => return rpc_err(413, "Request zu groß"),
         };
         log_method = rpc_method(&raw);
+        if let Some(tool) = log_method.strip_prefix("tools/call ")
+            && !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool)
+        {
+            return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
+        }
         if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw) {
             let host = crate::proxy::prepare::request_host_of(&parts.headers);
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);

@@ -13,9 +13,10 @@ use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 
 /// Löscht abgelaufene `usage`-/`guardrail_events`-/`mcp_tool_logs`-Einträge älter als `retention_days`.
+/// Mindest-Retention: **35 Tage**, damit laufende Monats-Limits & Abrechnungen niemals zerstört werden!
 pub fn prune_old(now: f64) -> usize {
     let days: f64 = db::get_setting("log_retention_days").parse().unwrap_or(0.0);
-    if !days.is_finite() || days < 7.0 {
+    if !days.is_finite() || days < 35.0 {
         return 0;
     }
     let cutoff = now - days * 86400.0;
@@ -33,18 +34,21 @@ pub struct ExportQuery {
     pub limit: Option<i64>,
 }
 
-/// GET /api/v1/admin/export/usage?days=30&limit=5000 — Admin-JSONL-Export (`no-store`, `attachment`).
+/// GET /api/v1/admin/export/usage?days=30&limit=5000 — Admin-JSONL-Export (API-Key **oder** Admin-Session-Cookie).
 pub async fn export_usage_jsonl(Query(q): Query<ExportQuery>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
-        Ok(a) => a,
-        Err(e) => return e.into_response(),
+    let is_admin = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok((_k, user)) => user.str("role") == "admin",
+        Err(_) => {
+            let info = crate::ui::ReqInfo::from_parts(&parts);
+            crate::ui::need_user(&info, true, None).map(|(u, _)| u.str("role") == "admin").unwrap_or(false)
+        }
     };
-    if user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
+    if !is_admin {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Admin-Login oder Admin-API-Key erforderlich"}}))).into_response();
     }
-    let days = q.days.unwrap_or(30.0).clamp(1.0, 366.0);
+    let days = q.days.filter(|x| x.is_finite()).unwrap_or(30.0).clamp(1.0, 366.0);
     let limit = q.limit.unwrap_or(5000).clamp(1, 50_000);
     let since = db::now() - days * 86400.0;
     let rows = db::q(

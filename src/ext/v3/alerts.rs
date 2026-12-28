@@ -42,9 +42,7 @@ pub fn emit(event: String, severity: String, message: String) {
         return;
     }
     tokio::spawn(async move {
-        let Ok(client) = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(10)).build() else {
-            return;
-        };
+        let client = crate::net::public::client();
         for r in rules {
             let url_s = r.str("url");
             let Ok(u) = url::Url::parse(url_s) else { continue };

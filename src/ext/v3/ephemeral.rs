@@ -88,10 +88,16 @@ fn parse_models_opt(v: Option<&Value>) -> Option<Vec<String>> {
 pub async fn create_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (parent_key, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    if is_ephemeral_raw(&crate::proxy::util::raw_key(&rq)) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine weiteren Sub-Keys erstellen"}}))).into_response();
+    }
+    let (parent_key, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if user.str("role") != "admin" && db::get_setting("keys_self_service") == "0" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Selbstverwaltung von API-Keys ist deaktiviert"}}))).into_response();
+    }
     if is_ephemeral_key_row(&parent_key) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine weiteren Sub-Keys erstellen"}}))).into_response();
     }
@@ -225,10 +231,13 @@ pub async fn create_handler(req: Request) -> Response {
 pub async fn revoke_handler(Path(id): Path<i64>, req: Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if is_ephemeral_key_row(&k) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Sub-Keys widerrufen"}}))).into_response();
+    }
     let n = db::ex_count(
         "UPDATE ephemeral_keys SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL",
         &[&db::now(), &id, &user.i64("id")],
@@ -301,12 +310,28 @@ pub fn lookup_row(raw: &str) -> Option<(Row, Row)> {
     let h = security::hash_key(raw);
     let now = db::now();
     let erow = db::q1(
-        "SELECT e.*, p.active AS parent_active FROM ephemeral_keys e \
+        "SELECT e.*, \
+                p.active AS p_active, p.admin_disabled AS p_admin_disabled, p.org_disabled AS p_org_disabled, \
+                p.team_disabled AS p_team_disabled, p.team_id AS p_team_id, p.no_fallback AS p_no_fallback, \
+                p.rpm AS p_rpm, p.tpm AS p_tpm, p.limit_tokens AS p_limit_tokens, p.expires_at AS p_expires_at, \
+                p.limit_cost AS p_limit_cost, p.limit_reset AS p_limit_reset \
+         FROM ephemeral_keys e \
          JOIN api_keys p ON p.id = e.parent_key_id \
          WHERE e.key_hash=? AND e.revoked_at IS NULL AND p.active=1 AND e.expires_at > ?",
         &[&h, &now],
     )?;
     let user = db::q1("SELECT * FROM users WHERE id=?", &[&erow.i64("user_id")])?;
+    if !user.bool("active") {
+        return None;
+    }
+    let p_exp = erow.opt_f64("p_expires_at").filter(|x| x.is_finite() && *x > 0.0);
+    let eff_exp = match p_exp {
+        Some(pe) => pe.min(erow.f64("expires_at")),
+        None => erow.f64("expires_at"),
+    };
+    if now >= eff_exp {
+        return None;
+    }
     let mut k = Row::new();
     k.insert("id".into(), Value::from(erow.i64("parent_key_id")));
     k.insert("user_id".into(), Value::from(erow.i64("user_id")));
@@ -316,9 +341,31 @@ pub fn lookup_row(raw: &str) -> Option<(Row, Row)> {
     k.insert("active".into(), Value::from(1));
     k.insert("is_mgmt".into(), Value::from(0));
     k.insert("parent_key_id".into(), Value::from(erow.i64("parent_key_id")));
-    k.insert("limit_cost".into(), Value::from(erow.f64("max_cost")));
-    k.insert("limit_reset".into(), Value::from("never"));
-    k.insert("expires_at".into(), Value::from(erow.f64("expires_at")));
+    // Parent-Sperren & Limits strikt vererben!
+    k.insert("admin_disabled".into(), Value::from(erow.i64("p_admin_disabled")));
+    k.insert("org_disabled".into(), Value::from(erow.i64("p_org_disabled")));
+    k.insert("team_disabled".into(), Value::from(erow.i64("p_team_disabled")));
+    if let Some(tid) = erow.opt_i64("p_team_id") {
+        k.insert("team_id".into(), Value::from(tid));
+    }
+    k.insert("no_fallback".into(), Value::from(erow.i64("p_no_fallback")));
+    if let Some(v) = erow.opt_i64("p_rpm") {
+        k.insert("rpm".into(), Value::from(v));
+    }
+    if let Some(v) = erow.opt_i64("p_tpm") {
+        k.insert("tpm".into(), Value::from(v));
+    }
+    if let Some(v) = erow.opt_i64("p_limit_tokens") {
+        k.insert("limit_tokens".into(), Value::from(v));
+    }
+    // Parent-Kostenlimit vererben; das eigene max_cost-Limit wird separat über used_cost in consume_request() geprüft!
+    if let Some(v) = erow.opt_f64("p_limit_cost") {
+        k.insert("limit_cost".into(), Value::from(v));
+    }
+    if let Some(v) = erow.opt_str("p_limit_reset") {
+        k.insert("limit_reset".into(), Value::from(v));
+    }
+    k.insert("expires_at".into(), Value::from(eff_exp));
     let models = erow.str("allowed_models");
     if !models.is_empty() {
         k.insert("allowed_models".into(), Value::from(models));

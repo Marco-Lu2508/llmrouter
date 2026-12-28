@@ -30,6 +30,9 @@ pub fn verify_sync(secret: &str, ts_hdr: &str, sig_hdr: &str, body: &[u8], now: 
     security::compare_digest(expected.as_bytes(), provided.as_bytes())
 }
 
+static SEEN_NONCES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+
 /// POST /internal/cluster/sync
 pub async fn sync_handler(req: Request) -> Response {
     let secret = security::decrypt(Some(&db::get_setting("cluster_sync_secret_enc")));
@@ -37,14 +40,33 @@ pub async fn sync_handler(req: Request) -> Response {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "cluster sync disabled"}))).into_response();
     }
     let (parts, body) = req.into_parts();
+    let info = crate::ui::ReqInfo::from_parts(&parts);
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&info));
+    let bucket = format!("cluster:{ip}");
+    if crate::ui::throttled(&bucket, 30, 60.0) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
     let ts_hdr = parts.headers.get("x-lr-sync-ts").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let sig_hdr = parts.headers.get("x-lr-sync-sig").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let raw = match axum::body::to_bytes(body, 64 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
     };
-    if !verify_sync(&secret, &ts_hdr, &sig_hdr, &raw, db::now()) {
+    let now = db::now();
+    if !verify_sync(&secret, &ts_hdr, &sig_hdr, &raw, now) {
+        crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sync signature"}))).into_response();
+    }
+    // Replay-Schutz innerhalb des ±60-s-Fensters über HMAC-Signatur-Deduplizierung.
+    {
+        let mut seen = SEEN_NONCES.lock();
+        seen.retain(|_, exp| *exp > now);
+        if seen.contains_key(&sig_hdr) {
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "replay detected"}))).into_response();
+        }
+        if seen.len() < 10_000 {
+            seen.insert(sig_hdr.clone(), now + 120.0);
+        }
     }
     let v: Value = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) => v,

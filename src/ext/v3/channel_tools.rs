@@ -51,7 +51,7 @@ pub fn pin_channel(scope: &str, route_id: i64, ttl_s: f64, now: f64) {
     if map.len() > 50_000 {
         map.retain(|_, (_, exp)| *exp > now);
     }
-    map.insert(scope.to_string(), (route_id, now + ttl_s.clamp(10.0, 3600.0)));
+    map.insert(scope.to_string(), (route_id, now + if ttl_s.is_finite() { ttl_s } else { 300.0 }.clamp(10.0, 3600.0)));
 }
 
 /// Holt den gepinnten Kanal, sofern noch nicht abgelaufen.

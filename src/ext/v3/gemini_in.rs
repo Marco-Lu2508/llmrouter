@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use crate::proxy::handle::handle;
+use crate::proxy::handle::{authenticate_use, handle};
 use crate::proxy::util::{Rq, Rsp};
 use crate::state::AppState;
 
@@ -102,6 +102,11 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
         && let Ok(hv) = HeaderValue::from_str(&format!("Bearer {gk}"))
     {
         parts.headers.insert("authorization", hv);
+    }
+    // Authentifizieren BEVOR wir bis zu 16 MB Body in den RAM lesen!
+    let rq = Rq::from_parts(&parts);
+    if let Err(e) = authenticate_use(&rq, "openai", crate::core::gate::Use::Infer, false) {
+        return e.into_response();
     }
     let raw = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
         Ok(b) => b,

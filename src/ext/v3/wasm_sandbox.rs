@@ -47,13 +47,18 @@ pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_l
     func.call(&mut store, (a, b)).map_err(|e| format!("WASM-Ausführung abgebrochen (Fuel/Trap): {e}"))
 }
 
-/// POST /api/v1/sandbox/wasm — führt ein Base64-kodiertes WASM-Modul streng isoliert aus.
+static WASM_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
+
+/// POST /api/v1/sandbox/wasm — führt ein Base64-kodiertes WASM-Modul streng isoliert in `spawn_blocking` aus.
 pub async fn run_wasm_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, _user) = match authenticate_use(&rq, "openai", Use::Read, true) {
+    let (_k, _user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
+    };
+    let Ok(_permit) = WASM_SEM.try_acquire() else {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
     };
     let raw = match axum::body::to_bytes(body, 1024 * 1024).await {
         Ok(b) => b,
@@ -68,12 +73,14 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     let Ok(wasm) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "wasm_b64 ungültig"}}))).into_response();
     };
-    let func = v.get("export").and_then(Value::as_str).unwrap_or("run");
+    let func = v.get("export").and_then(Value::as_str).unwrap_or("run").to_string();
     let a = v.get("a").and_then(Value::as_i64).unwrap_or(0) as i32;
     let b = v.get("b").and_then(Value::as_i64).unwrap_or(0) as i32;
     let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL);
-    match run_i32_pair(&wasm, func, a, b, fuel, MAX_MEMORY_BYTES) {
-        Ok(res) => (StatusCode::OK, Json(json!({"ok": true, "result": res, "sandbox": "wasmi"}))).into_response(),
-        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": {"message": msg}}))).into_response(),
+    let join = tokio::task::spawn_blocking(move || run_i32_pair(&wasm, &func, a, b, fuel, MAX_MEMORY_BYTES)).await;
+    match join {
+        Ok(Ok(res)) => (StatusCode::OK, Json(json!({"ok": true, "result": res, "sandbox": "wasmi"}))).into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": {"message": msg}}))).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": {"message": "WASM-Worker fehlgeschlagen"}}))).into_response(),
     }
 }

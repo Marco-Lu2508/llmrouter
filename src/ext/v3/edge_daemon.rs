@@ -76,6 +76,10 @@ pub fn cli(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if !addr.ip().is_loopback() && std::env::var("LLMROUTER_EDGE_ALLOW_NON_LOOPBACK").as_deref() != Ok("1") {
+        eprintln!("edge: Verweigert Bind auf nicht-Loopback-Adresse ({addr}) ohne LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1 (würde $LLMROUTER_API_KEY unauthentifiziert exponieren)");
+        return 2;
+    }
     let api_key = std::env::var("LLMROUTER_API_KEY").unwrap_or_default();
     let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(120)).build() {
         Ok(c) => c,

@@ -31,9 +31,7 @@ pub async fn check_external(engine: &str, url_str: &str, secret_enc: &str, on_er
     if net::public::check_url(&u).is_err() {
         return fail("ssrf_blocked");
     }
-    let Ok(client) = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(5)).build() else {
-        return fail("client_error");
-    };
+    let client = crate::net::public::client();
     let secret = security::decrypt(Some(secret_enc));
     let body = match engine {
         "lakera" => json!({"input": text}),

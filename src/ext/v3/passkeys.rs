@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use parking_lot::Mutex;
+use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,18 +29,17 @@ const MAX_CHALLENGES: usize = 20_000;
 
 static CHALLENGES: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes).
+/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes via `ring::rand::SystemRandom`).
 pub fn issue_challenge(rp_id: &str, now: f64) -> String {
-    let raw = uuid::Uuid::new_v4().as_bytes().to_vec();
     let mut bytes = [0u8; 32];
-    bytes[..16].copy_from_slice(&raw);
-    let r2 = uuid::Uuid::new_v4().as_bytes().to_vec();
-    bytes[16..].copy_from_slice(&r2);
+    SystemRandom::new().fill(&mut bytes).expect("csprng");
     let ch = URL_SAFE_NO_PAD.encode(bytes);
     let mut map = CHALLENGES.lock();
     map.retain(|_, (_, exp)| *exp > now);
-    if map.len() >= MAX_CHALLENGES {
-        map.clear();
+    if map.len() >= MAX_CHALLENGES
+        && let Some(oldest) = map.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
     }
     map.insert(ch.clone(), (rp_id.to_string(), now + CHALLENGE_TTL_S));
     ch
@@ -123,6 +123,7 @@ pub async fn challenge_handler(req: Request) -> Response {
     if crate::ui::throttled(&bucket, 30, 300.0) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
     }
+    crate::ui::hit(&bucket);
     let rp_id = db::get_setting("webauthn_rp_id");
     let rp = if rp_id.trim().is_empty() { "localhost" } else { rp_id.trim() };
     let ch = issue_challenge(rp, db::now());
@@ -170,7 +171,18 @@ pub async fn verify_handler(req: Request) -> Response {
     let expected_origin = crate::ui::public_base(&info);
     match verify_assertion(rp_id, &expected_origin, challenge, cred.i64("alg"), &pk, cred.i64("sign_count") as u32, &cd, &ad, &sig) {
         Ok(new_count) => {
-            db::ex("UPDATE user_passkeys SET sign_count=? WHERE credential_id=?", &[&(new_count as i64), &cred_id]);
+            if db::q1("SELECT 1 FROM users WHERE id=? AND active=1", &[&cred.i64("user_id")]).is_none() {
+                crate::ui::hit(&bucket);
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "user inactive"}))).into_response();
+            }
+            let updated = db::ex_count(
+                "UPDATE user_passkeys SET sign_count=? WHERE credential_id=? AND (sign_count=0 OR sign_count<?)",
+                &[&(new_count as i64), &cred_id, &(new_count as i64)],
+            );
+            if updated == 0 {
+                crate::ui::hit(&bucket);
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "sign_count race detected"}))).into_response();
+            }
             (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response()
         }
         Err(msg) => {

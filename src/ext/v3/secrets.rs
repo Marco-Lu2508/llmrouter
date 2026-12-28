@@ -37,11 +37,7 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
     let full = format!("{addr}/v1/{}", path.trim_start_matches('/'));
     let parsed = url::Url::parse(&full).map_err(|_| "Ungültige Vault-URL".to_string())?;
     net::public::check_url(&parsed).map_err(|e| format!("Vault-URL blockiert: {e}"))?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::net::public::client();
     let resp = client.get(&full).header("X-Vault-Token", &token).send().await.map_err(|_| "Vault nicht erreichbar".to_string())?;
     if !resp.status().is_success() {
         return Err(format!("Vault HTTP {}", resp.status().as_u16()));

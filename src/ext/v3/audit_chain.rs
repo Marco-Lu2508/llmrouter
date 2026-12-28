@@ -29,6 +29,30 @@ pub fn compute_hash(prev_hash: &str, id: i64, ts_ms: i64, user_id: Option<i64>, 
     hex::encode(h.finalize())
 }
 
+/// Fügt `audit` und `audit_chain` in **einer einzigen `BEGIN IMMEDIATE`-Transaktion** ein,
+/// damit parallele Writer niemals `audit_id`-Reihenfolgen vertauschen und die Kette brechen.
+pub fn insert_chained_audit(ts: f64, user_id: Option<i64>, action: &str, detail: &str) {
+    let Ok(mut conn) = db::conn() else { return };
+    let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) else { return };
+    if tx
+        .execute("INSERT INTO audit(ts, user_id, action, detail) VALUES(?, ?, ?, ?)", rusqlite::params![ts, user_id, action, detail])
+        .is_err()
+    {
+        return;
+    }
+    let id = tx.last_insert_rowid();
+    let prev = tx
+        .query_row("SELECT row_hash FROM audit_chain ORDER BY audit_id DESC LIMIT 1", [], |r| r.get::<_, String>(0))
+        .unwrap_or_else(|_| GENESIS_HASH.to_string());
+    let ts_ms = (ts * 1000.0).round() as i64;
+    let row_hash = compute_hash(&prev, id, ts_ms, user_id, action, detail);
+    let _ = tx.execute(
+        "INSERT OR IGNORE INTO audit_chain(audit_id, prev_hash, row_hash, ts_ms) VALUES(?, ?, ?, ?)",
+        rusqlite::params![id, prev, row_hash, ts_ms],
+    );
+    let _ = tx.commit();
+}
+
 /// Fügt einen bereits eingefügten `audit`-Eintrag atomar (`BEGIN IMMEDIATE`) in `audit_chain` ein.
 pub fn append(id: i64, ts: f64, user_id: Option<i64>, action: &str, detail: &str) {
     if id <= 0 {

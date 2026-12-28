@@ -25,6 +25,13 @@ pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool)
         return Err(err(fmt, 401, "Ungültiger API-Key", Some("invalid_api_key")));
     };
     core::gate::gate(&key, &user, u, None, track_rpm).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;
+    // Ephemeral Sub-Keys zählen atomar bei JEDEM Inferenz-Endpoint (nicht nur /v1/chat/completions)!
+    if matches!(u, core::gate::Use::Infer)
+        && crate::ext::v3::ephemeral::is_ephemeral_key_row(&key)
+        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
+    {
+        return Err(err(fmt, st, &msg, Some("ephemeral_limit")));
+    }
     core::key::touch_key(key.i64("id"));
     Ok((key, user))
 }
@@ -168,11 +175,6 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
     }
     if let Err(msg) = crate::ext::v3::finops::check_required_params(&rq.headers, &body) {
         return err(in_fmt, 400, &msg, Some("invalid_request_error"));
-    }
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key)
-        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
-    {
-        return err(in_fmt, st, &msg, None);
     }
     let lb_pol = crate::ext::v3::loop_breaker::Policy::from_settings();
     if lb_pol.enabled {

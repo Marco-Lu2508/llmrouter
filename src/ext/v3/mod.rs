@@ -306,7 +306,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/search", post(search::search_handler))
         .route("/v1/live/sessions", post(live_sessions::create_session))
         .route("/v1/live/sessions/{id}", get(live_sessions::get_session))
-        .route("/v1beta/models/{model_action}", post(gemini_in::handle_gemini))
+        .route("/v1beta/models/{*model_action}", post(gemini_in::handle_gemini))
         .route("/api/v1/prompts", get(prompts::list_handler).post(prompts::upsert_handler))
         .route("/api/v1/prompts/{slug}/rollback", post(prompts::rollback_handler))
         .route("/api/v1/projects", get(finops::list_projects).post(finops::create_project))
@@ -327,5 +327,19 @@ pub fn router() -> Router<AppState> {
         .route("/internal/cluster/sync", post(cluster::sync_handler))
         .route("/auth/passkey/challenge", post(passkeys::challenge_handler))
         .route("/auth/passkey/verify", post(passkeys::verify_handler))
-        .route("/auth/saml/acs", post(saml::acs_handler))
+        .route("/auth/saml/acs", post(ext_auth_guards::saml_unavailable))
+}
+
+/// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker & Ephemeral-Sub-Key-Kosten).
+pub fn on_usage(kw: &serde_json::Value) {
+    let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+    if !cost.is_finite() || cost <= 0.0 {
+        return;
+    }
+    if let Some(kid) = kw.get("key_id").and_then(serde_json::Value::as_i64) {
+        loop_breaker::record_spend(kid, cost, crate::db::now());
+    }
+    if let Some(kh) = kw.get("key_hash").and_then(serde_json::Value::as_str) {
+        ephemeral::record_cost(kh, cost);
+    }
 }

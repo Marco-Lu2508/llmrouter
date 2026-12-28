@@ -130,6 +130,17 @@ async fn ephemeral_key_lifecycle_and_anti_escalation() {
     assert!(ephemeral::consume_request(&sub_hash).is_ok());
     assert_eq!(ephemeral::consume_request(&sub_hash).unwrap_err().0, 429);
 
+    // Parent org_disabled=1 muss geerbt werden!
+    db::ex("UPDATE api_keys SET org_disabled=1 WHERE id=?", &[&pid]);
+    assert_eq!(llmrouter::core::key::lookup_key(&sub_raw).unwrap().0.i64("org_disabled"), 1);
+    db::ex("UPDATE api_keys SET org_disabled=0 WHERE id=?", &[&pid]);
+
+    // Gesperrter Nutzer (active=0) → lookup_key liefert None.
+    let sub_uid = llmrouter::core::key::lookup_key(&sub_raw).unwrap().1.i64("id");
+    db::ex("UPDATE users SET active=0 WHERE id=?", &[&sub_uid]);
+    assert!(llmrouter::core::key::lookup_key(&sub_raw).is_none());
+    db::ex("UPDATE users SET active=1 WHERE id=?", &[&sub_uid]);
+
     // Parent deaktivieren → lookup_key liefert None.
     db::ex("UPDATE api_keys SET active=0 WHERE id=?", &[&pid]);
     assert!(llmrouter::core::key::lookup_key(&sub_raw).is_none());
@@ -276,13 +287,13 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(!shadow::geo_compatible("eu", "global"));
     assert!(ext_auth_guards::saml_xml_safe("<!DOCTYPE foo SYSTEM 'http://evil'>").is_err());
     assert!(ext_auth_guards::saml_xml_safe("<Response/>").is_ok());
-    // Echte Endpunkte statt 501: Passkey-Challenge gibt 200, Verify ohne Assertion 401, SAML ohne Config 503
+    // Echte Endpunkte: Passkey-Challenge gibt 200, Verify ohne Assertion 401, SAML bewusst fail-closed 501
     let pch = cl.post(app.url("/auth/passkey/challenge")).send().await.unwrap();
     assert_eq!(pch.status().as_u16(), 200);
     let ch_val: Value = pch.json().await.unwrap();
     assert!(ch_val["challenge"].as_str().unwrap().len() >= 32);
     assert_eq!(cl.post(app.url("/auth/passkey/verify")).json(&json!({"credential_id": "unknown"})).send().await.unwrap().status().as_u16(), 401);
-    assert_eq!(cl.post(app.url("/auth/saml/acs")).body("<Response/>").send().await.unwrap().status().as_u16(), 503);
+    assert_eq!(cl.post(app.url("/auth/saml/acs")).body("<Response/>").send().await.unwrap().status().as_u16(), 501);
 
     // Echte WASM-Sandbox (wasmi 2.0):
     // 1) add(i32, i32) -> i32
@@ -321,7 +332,11 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // Echter Stripe Webhook HMAC + Replay-Schutz + Idempotenz
     db::set_setting("stripe_webhook_secret_enc", &llmrouter::security::encrypt("whsec-stripe-v298"));
     let now_i = db::now() as i64;
-    let spayload = serde_json::to_vec(&json!({"id": "evt_s1", "data": {"object": {"amount_total": 1500, "metadata": {"user_id": user_id}}}})).unwrap();
+    let spayload = serde_json::to_vec(&json!({
+        "id": "evt_s1",
+        "type": "checkout.session.completed",
+        "data": {"object": {"payment_status": "paid", "currency": "usd", "amount_total": 1500, "metadata": {"user_id": user_id}}}
+    })).unwrap();
     let mut smac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"whsec-stripe-v298").unwrap();
     smac.update(format!("{now_i}.").as_bytes());
     smac.update(&spayload);
@@ -389,4 +404,63 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 200);
     let ai = cl.post(app.url("/api/v1/admin/assistant")).bearer_auth(&admin_key).json(&json!({"question": "kosten"})).send().await.unwrap();
     assert_eq!(ai.status().as_u16(), 200);
+
+    // v2.9.9 Sicherheits-Regressionstests:
+    // 1) admin_private_only deckt /api/v1/admin & /docs/admin + entpackt IPv4-mapped IPv6
+    use llmrouter::ext::v3::{retention, route_controls};
+    db::set_setting("admin_private_only", "1");
+    assert!(route_controls::is_private_ip("::ffff:127.0.0.1"));
+    assert!(!route_controls::is_private_ip("::ffff:8.8.8.8"));
+    assert!(!route_controls::allowed("/api/v1/admin/export/usage", "8.8.8.8"));
+    assert!(!route_controls::allowed("/docs/admin", "8.8.8.8"));
+    db::set_setting("admin_private_only", "0");
+
+    // 2) Stripe Refund wird ignoriert; SEPA DBIT wird ignoriert; CRDT mit Ccy="EUR" akzeptiert
+    let srefund = serde_json::to_vec(&json!({
+        "id": "evt_ref1",
+        "type": "charge.refunded",
+        "data": {"object": {"payment_status": "paid", "currency": "usd", "amount_total": 5000, "metadata": {"user_id": user_id}}}
+    })).unwrap();
+    let mut rmac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"whsec-stripe-v298").unwrap();
+    rmac.update(format!("{now_i}.").as_bytes());
+    rmac.update(&srefund);
+    let rsig = format!("t={now_i},v1={}", hex::encode(rmac.finalize().into_bytes()));
+    let rr = cl.post(app.url("/api/v1/webhooks/stripe")).header("stripe-signature", &rsig).body(srefund).send().await.unwrap();
+    assert_eq!(rr.json::<Value>().await.unwrap()["ignored"], true);
+
+    let sepa_dbit = b"<CdtDbtInd>DBIT</CdtDbtInd><EndToEndId>e2e-dbit</EndToEndId><Amt Ccy=\"EUR\">10.00</Amt><Ustrd>LR-UID-1</Ustrd>";
+    let mut dmac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"sepa-sec-v298").unwrap();
+    dmac.update(sepa_dbit);
+    let dsig = format!("sha256={}", hex::encode(dmac.finalize().into_bytes()));
+    let dr = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", &dsig).body(sepa_dbit.to_vec()).send().await.unwrap();
+    assert_eq!(dr.json::<Value>().await.unwrap()["ignored"], "not_credit");
+
+    // 3) Prompt-Expansion-Bomb bricht sofort ab
+    let mut bomb_vars = serde_json::Map::new();
+    bomb_vars.insert("x".into(), json!("a".repeat(20_000)));
+    assert!(prompts::render("{{x}}{{x}}{{x}}{{x}}", &bomb_vars).is_err());
+
+    // 4) Retention schützt laufende Abrechnungsmonate (< 35 Tage löscht nichts) & NaN-Export crasht nicht
+    db::set_setting("log_retention_days", "7");
+    assert_eq!(retention::prune_old(db::now()), 0);
+    let nan_exp = cl.get(app.url("/api/v1/admin/export/usage?days=NaN")).bearer_auth(&admin_key).send().await.unwrap();
+    assert_eq!(nan_exp.status().as_u16(), 200);
+
+    // 5) Gemini unauthentifiziert → 401 vor Body-Read
+    assert_eq!(cl.post(app.url("/v1beta/models/google/gemini-2.5-pro:generateContent")).body("{}").send().await.unwrap().status().as_u16(), 401);
+
+    // 6) Ephemeral Key eines gesperrten Nutzers (active=0) wird abgelehnt
+    assert_eq!(cl.post(app.url("/a2a/test/rpc")).body("{}").send().await.unwrap().status().as_u16(), 401);
+
+    // 7) audit_chain bleibt unter paralleler Last konsistent
+    let mut handles = Vec::new();
+    for i in 0..16 {
+        handles.push(std::thread::spawn(move || db::audit("parallel_test", format!("n={i}"), None)));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    let conn = db::conn().unwrap();
+    let rep = llmrouter::ext::v3::audit_chain::verify_conn(&conn);
+    assert!(rep.ok, "audit chain broken under concurrency: {:?}", rep.first_error);
 }

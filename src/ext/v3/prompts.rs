@@ -21,27 +21,35 @@ use crate::proxy::util::Rq;
 static VAR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}").expect("var regex"));
 const MAX_RENDERED_CHARS: usize = 64 * 1024;
 
-/// Substituiert `{{var}}` in einem Prompt-Template mit hartem Größenlimit.
+/// Substituiert `{{var}}` in einem Prompt-Template mit **sofortigem Größenabbruch** (kein OOM-Bomb!).
 pub fn render(template: &str, vars: &Map<String, Value>) -> Result<String, String> {
-    let mut missing = None;
-    let out = VAR_RE.replace_all(template, |caps: &regex::Captures| {
+    let mut out = String::with_capacity(template.len().min(MAX_RENDERED_CHARS));
+    let mut last = 0usize;
+    for caps in VAR_RE.captures_iter(template) {
+        let m = caps.get(0).expect("match");
+        let lit = &template[last..m.start()];
+        if out.len() + lit.len() > MAX_RENDERED_CHARS {
+            return Err("Gerenderter Prompt überschreitet Größenlimit (64 KB)".into());
+        }
+        out.push_str(lit);
         let name = &caps[1];
-        match vars.get(name) {
+        let val = match vars.get(name) {
             Some(Value::String(s)) => s.clone(),
             Some(v) => v.to_string(),
-            None => {
-                missing = Some(name.to_string());
-                String::new()
-            }
+            None => return Err(format!("Prompt-Variable '{name}' fehlt")),
+        };
+        if out.len() + val.len() > MAX_RENDERED_CHARS {
+            return Err("Gerenderter Prompt überschreitet Größenlimit (64 KB)".into());
         }
-    });
-    if let Some(m) = missing {
-        return Err(format!("Prompt-Variable '{m}' fehlt"));
+        out.push_str(&val);
+        last = m.end();
     }
-    if out.len() > MAX_RENDERED_CHARS {
+    let tail = &template[last..];
+    if out.len() + tail.len() > MAX_RENDERED_CHARS {
         return Err("Gerenderter Prompt überschreitet Größenlimit (64 KB)".into());
     }
-    Ok(out.into_owned())
+    out.push_str(tail);
+    Ok(out)
 }
 
 /// Löst `prompt: {slug/id, version?, variables?}` aus der DB für `user_id` auf.
@@ -190,7 +198,17 @@ pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Respons
     if db::q1("SELECT 1 FROM prompt_versions WHERE prompt_id=? AND version=?", &[&pid, &target_ver]).is_none() {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Version nicht gefunden"}}))).into_response();
     }
-    db::ex("UPDATE prompt_versions SET is_prod=0 WHERE prompt_id=?", &[&pid]);
-    db::ex("UPDATE prompt_versions SET is_prod=1 WHERE prompt_id=? AND version=?", &[&pid, &target_ver]);
+    let Ok(mut conn) = db::conn() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "DB-Fehler"}}))).into_response();
+    };
+    let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "DB-Fehler"}}))).into_response();
+    };
+    if tx.execute("UPDATE prompt_versions SET is_prod=0 WHERE prompt_id=?", [pid]).is_err()
+        || tx.execute("UPDATE prompt_versions SET is_prod=1 WHERE prompt_id=? AND version=?", rusqlite::params![pid, target_ver]).is_err()
+        || tx.commit().is_err()
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "Rollback fehlgeschlagen"}}))).into_response();
+    }
     (StatusCode::OK, Json(json!({"slug": slug, "prod_version": target_ver}))).into_response()
 }

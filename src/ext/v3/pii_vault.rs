@@ -46,8 +46,10 @@ fn intern(scope: &mut ScopeMap, kind: &'static str, orig: &str) -> String {
 pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, usize) {
     let mut map = VAULT.lock();
     map.retain(|_, v| now - v.updated_at <= VAULT_TTL_S);
-    if map.len() >= MAX_VAULT_SCOPES {
-        map.clear();
+    if map.len() >= MAX_VAULT_SCOPES
+        && let Some(oldest) = map.iter().min_by(|a, b| a.1.updated_at.total_cmp(&b.1.updated_at)).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
     }
     let scope = map.entry((user_id, conv_id.to_string())).or_default();
     scope.updated_at = now;

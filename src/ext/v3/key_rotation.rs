@@ -17,7 +17,7 @@ pub struct RotationResult {
 
 /// Rotiert einen normalen API-Key atomar mit Grace-Period in Sekunden.
 pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<RotationResult, String> {
-    let grace = grace_seconds.clamp(0.0, 30.0 * 86400.0);
+    let grace = if grace_seconds.is_finite() { grace_seconds } else { 0.0 }.clamp(0.0, 30.0 * 86400.0);
     let now = db::now();
     let grace_until = now + grace;
     let new_raw = security::new_api_key();

@@ -120,7 +120,7 @@ pub fn docs() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
 
 /// ext.on_usage(kw): Hooks nach record_usage (Fehler/Panics der Module dürfen nie einen Request kaputtmachen).
 pub fn on_usage(kw: &serde_json::Value) {
-    for f in [observe::on_usage as fn(&serde_json::Value), teams::on_usage, org::on_usage] {
+    for f in [observe::on_usage as fn(&serde_json::Value), teams::on_usage, org::on_usage, v3::on_usage] {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(kw)));
     }
 }

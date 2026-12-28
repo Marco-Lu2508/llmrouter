@@ -69,11 +69,7 @@ pub fn s3_sigv4_headers(
 }
 
 fn build_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())
+    Ok(crate::net::public::client())
 }
 
 /// Lädt JSONL via AWS SigV4 nach S3/R2/MinIO hoch.

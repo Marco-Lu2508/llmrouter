@@ -76,7 +76,10 @@ pub async fn page(req: Request) -> Response {
 pub async fn save(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
-    let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "Formular zu groß").into_response(),
+    };
     let pairs: std::collections::HashMap<String, String> = url::form_urlencoded::parse(&bytes)
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();

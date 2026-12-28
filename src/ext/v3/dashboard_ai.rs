@@ -31,7 +31,7 @@ pub async fn assistant_handler(req: Request) -> Response {
     };
     let v: Value = serde_json::from_slice::<Value>(&bytes).unwrap_or(json!({}));
     let q = v.get("question").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let since = db::now() - v.get("days").and_then(Value::as_f64).unwrap_or(7.0).clamp(1.0, 90.0) * 86400.0;
+    let since = db::now() - v.get("days").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(7.0).clamp(1.0, 90.0) * 86400.0;
 
     let (topic, rows): (&str, Vec<Value>) = if q.contains("fehler") || q.contains("error") {
         let r = db::q(

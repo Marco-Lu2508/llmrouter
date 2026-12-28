@@ -30,7 +30,7 @@ pub fn record(provider_id: i64, ok: bool, fail_threshold: u32, cooldown_s: f64, 
     st.consecutive_successes = 0;
     st.consecutive_failures = st.consecutive_failures.saturating_add(1);
     if st.consecutive_failures >= fail_threshold.max(1) {
-        st.disabled_until = now + cooldown_s.clamp(15.0, 3600.0);
+        st.disabled_until = now + if cooldown_s.is_finite() { cooldown_s } else { 60.0 }.clamp(15.0, 3600.0);
         return true;
     }
     false

@@ -27,7 +27,7 @@ impl Policy {
     pub fn from_settings() -> Self {
         let on = db::get_setting("loop_breaker_on") == "1";
         let max_id = db::get_setting("loop_breaker_max_identical").parse::<usize>().unwrap_or(5).clamp(2, 100);
-        let win_s = db::get_setting("loop_breaker_window_s").parse::<f64>().unwrap_or(120.0).clamp(10.0, 3600.0);
+        let win_s = db::get_setting("loop_breaker_window_s").parse::<f64>().ok().filter(|x| x.is_finite()).unwrap_or(120.0).clamp(10.0, 3600.0);
         let vel = db::get_setting("loop_breaker_max_cost_per_min").parse::<f64>().unwrap_or(0.0).max(0.0);
         let max_err = db::get_setting("loop_breaker_max_errors").parse::<usize>().unwrap_or(6).clamp(2, 100);
         Self { enabled: on, max_identical_calls: max_id, loop_window_s: win_s, max_cost_per_min: vel, max_consecutive_errors: max_err }

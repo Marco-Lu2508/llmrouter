@@ -8,6 +8,17 @@ use sha2::{Digest, Sha256};
 use crate::autorouter::glob_match;
 use crate::db;
 
+/// Prüft die MCP-Tool-Allowlist eines Ephemeral Sub-Keys anhand seines `key_hash`.
+/// Normale Keys (kein Eintrag in `ephemeral_keys`) bleiben unbeschränkt.
+pub fn key_tool_allowed(key_hash: &str, server: &str, tool: &str) -> bool {
+    let Some(row) = db::q1("SELECT allowed_mcp_tools FROM ephemeral_keys WHERE key_hash=?", &[&key_hash]) else {
+        return true;
+    };
+    let raw = crate::db::RowExt::str(&row, "allowed_mcp_tools");
+    let patterns: Vec<String> = serde_json::from_str(raw).unwrap_or_default();
+    tool_allowed(&patterns, server, tool)
+}
+
 /// Prüft, ob `server.tool` nach Allow-/Deny-Regeln erlaubt ist (Deny-Wins!).
 pub fn tool_allowed(patterns: &[String], server: &str, tool: &str) -> bool {
     if patterns.is_empty() {
