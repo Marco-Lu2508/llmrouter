@@ -89,6 +89,19 @@ impl Duties {
     pub fn is_restricted(&self) -> bool {
         self.eu || self.local || self.single.is_some() || self.conflict || self.unknown
     }
+    /// Kanonische Speicher-/Cache-Form (leer = keine Einschränkung).
+    pub fn canon(&self) -> String {
+        if self.conflict || self.unknown {
+            return "conflict".to_string();
+        }
+        match (self.eu, self.local, self.single) {
+            (true, true, _) => "eu+local".to_string(),
+            (true, false, _) => "eu".to_string(),
+            (false, true, _) => "local".to_string(),
+            (false, false, Some(g)) => g.to_string(),
+            _ => String::new(),
+        }
+    }
     /// Anzeige-Label für Meldungen (echte Pflicht, nie erfundene Annahme wie früher `"eu"`).
     pub fn label(&self) -> String {
         if self.conflict || self.unknown {

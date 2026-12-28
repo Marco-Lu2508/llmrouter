@@ -331,17 +331,9 @@ async fn c2u(rx: &mut SplitStream<WebSocket>, cl_tx: &ClTx, up_tx: &mut UpTx, sh
                     }
                     continue;
                 }
-                // Standby-Umschaltung der Minute-Tarife (Client-Events session.paused/session.resumed
-                // bzw. Server-Events) – reine Steuerung, keine Buchung hier.
-                if (t.contains("session.paused") || t.contains("session.resumed"))
-                    && let Ok(v) = serde_json::from_str::<Value>(t.as_str())
-                {
-                    match v.get("type").and_then(Value::as_str) {
-                        Some("session.paused") => sh.set_standby(true),
-                        Some("session.resumed") => sh.set_standby(false),
-                        _ => {}
-                    }
-                }
+                // Client-gesendete session.paused/session.resumed dürfen den Standby-Tarif
+                // nicht selbst umschalten (Billing-Downgrade-Schutz); nur echte Server-Events
+                // in `on_upstream()` schalten den Standby-Modus.
                 let (out, warn) = sanitize_for(t.as_str(), sh.prices.kind == "tokens");
                 if let Some(w) = warn
                     && cl_tx.lock().await.send(Message::Text(err_event(&w, "llmrouter_feature_disabled").into())).await.is_err() {

@@ -131,12 +131,20 @@ fn scrypt_hex(pw: &str, salt: &[u8]) -> Option<String> {
     Some(hex::encode(*out))
 }
 
-fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
-    let params = argon2::Params::new(65_536, 3, 1, Some(32)).ok()?;
+fn argon2id_hex_params(pw: &str, salt: &[u8], m_cost: u32, t_cost: u32, p_cost: u32, out_len: usize) -> Option<String> {
+    // Vernünftige Grenzen gegen manipulierte DB-Einträge (DoS)
+    if !(1024..=1_048_576).contains(&m_cost) || !(1..=16).contains(&t_cost) || !(1..=16).contains(&p_cost) || !(16..=64).contains(&out_len) {
+        return None;
+    }
+    let params = argon2::Params::new(m_cost, t_cost, p_cost, Some(out_len)).ok()?;
     let a2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    let mut out = zeroize::Zeroizing::new([0u8; 32]);
+    let mut out = zeroize::Zeroizing::new(vec![0u8; out_len]);
     a2.hash_password_into(pw.as_bytes(), salt, &mut out[..]).ok()?;
-    Some(hex::encode(*out))
+    Some(hex::encode(&*out))
+}
+
+fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
+    argon2id_hex_params(pw, salt, 65_536, 3, 1, 32)
 }
 
 pub fn hash_password(pw: &str) -> String {
@@ -149,8 +157,20 @@ pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
     let s = stored.unwrap_or("");
     let parts: Vec<&str> = s.split('$').collect();
     if parts.len() == 4 && parts[0] == "argon2id" {
+        let mut p_it = parts[1].split(',');
+        let (Some(m), Some(t), Some(p)) = (
+            p_it.next().and_then(|x| x.parse::<u32>().ok()),
+            p_it.next().and_then(|x| x.parse::<u32>().ok()),
+            p_it.next().and_then(|x| x.parse::<u32>().ok()),
+        ) else {
+            return false;
+        };
+        if p_it.next().is_some() {
+            return false;
+        }
         let Ok(salt) = hex::decode(parts[2]) else { return false };
-        return match argon2id_hex(pw, &salt) {
+        let Ok(want_raw) = hex::decode(parts[3]) else { return false };
+        return match argon2id_hex_params(pw, &salt, m, t, p, want_raw.len()) {
             Some(calc) => compare_digest(calc.as_bytes(), parts[3].as_bytes()),
             None => false,
         };

@@ -1,7 +1,7 @@
 //! Batch anlegen (Python `_create`): Items validieren, Routen wählen, Budget gegen Limits prüfen, speichern.
 use serde_json::Value;
 
-use super::common::{MAX_ITEMS, batch_factor, check_item_host, pick_route_host, validate_item_pricing};
+use super::common::{MAX_ITEMS, batch_factor, check_item_host_wish, pick_route_host_wish, validate_item_pricing};
 use crate::core::key::key_usage;
 use crate::core::limits::est_request;
 use crate::core::{Route, limit_state, month_usage};
@@ -32,6 +32,11 @@ pub fn validate(user: &Row, key: &Row, api: &str, items: &[(Value, Value)], endp
 
 /// Wie `validate`, mit Geo-Host des Requests (Stufe 2).
 pub fn validate_host(user: &Row, key: &Row, api: &str, items: &[(Value, Value)], endpoint: &str, host: &str) -> Result<Vec<Item>, String> {
+    validate_host_wish(user, key, api, items, endpoint, host, None)
+}
+
+/// Wie `validate_host`, inkl. `X-LR-Geo` und `*_duties`.
+pub fn validate_host_wish(user: &Row, key: &Row, api: &str, items: &[(Value, Value)], endpoint: &str, host: &str, wish: Option<&str>) -> Result<Vec<Item>, String> {
     if items.is_empty() {
         return Err("Batch ist leer".into());
     }
@@ -54,9 +59,9 @@ pub fn validate_host(user: &Row, key: &Row, api: &str, items: &[(Value, Value)],
             o.remove("stream");
         }
         let slug_in = crate::translate::util::pystr(model_v);
-        let model = check_item_host(user, key, &slug_in, host).map_err(|why| format!("{cid}: {why}"))?;
+        let model = check_item_host_wish(user, key, &slug_in, host, wish).map_err(|why| format!("{cid}: {why}"))?;
         let slug = model.str("slug").to_string();
-        let Some(route) = pick_route_host(&model, endpoint, Some(&body), Some(user), Some(key), host) else {
+        let Some(route) = pick_route_host_wish(&model, endpoint, Some(&body), Some(user), Some(key), host, wish) else {
             return Err(format!("{cid}: kein Provider für '{slug}'"));
         };
         if proxy::has_audio_input(&body) {
@@ -107,70 +112,137 @@ pub async fn check_guardrails(
     endpoint: &str,
     rows: &mut [Item],
 ) -> Result<(), String> {
+    check_guardrails_geo(st, user, key, api, endpoint, rows, "", None).await
+}
+
+/// Wie `check_guardrails`, inkl. Host und `X-LR-Geo`-Wunsch für Moderations-Datenresidenz.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_guardrails_geo(
+    st: &crate::state::AppState,
+    user: &Row,
+    key: &Row,
+    api: &str,
+    endpoint: &str,
+    rows: &mut [Item],
+    host: &str,
+    wish: Option<&str>,
+) -> Result<(), String> {
     for it in rows.iter_mut() {
-        let (checked, ge) = crate::proxy::hooks::check_input(st, user, key, it.body.clone(), api, endpoint).await;
+        let mut probe = it.body.clone();
+        if let Some(o) = probe.as_object_mut() {
+            if !host.is_empty() {
+                o.insert("_lr_host".into(), serde_json::json!(host));
+            }
+            if let Some(w) = wish {
+                o.insert("_lr_geo_wish".into(), serde_json::json!(w));
+            }
+        }
+        let (mut checked, ge) = crate::proxy::hooks::check_input(st, user, key, probe, api, endpoint).await;
         if let Some(ge) = ge {
             return Err(format!("{}: {}", it.cid, ge.message));
+        }
+        if let Some(o) = checked.as_object_mut() {
+            o.remove("_lr_host");
+            o.remove("_lr_geo_wish");
         }
         it.body = checked;
     }
     Ok(())
 }
 
-/// Budget: Obergrenze aller Items (+ laufende In-Flight-/Batch-Reservierungen) gegen Account-, Key- und Team-Limit.
-fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
+type BatchRes = (i64, i64, i64, f64, f64); // (uid, kid, tid, est_cost, est_tok)
+static BATCH_RESERVATIONS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, BatchRes>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn open_batch_totals(uid: i64, kid: i64, tid: i64) -> (f64, f64, f64, f64, f64, f64) {
+    let mut map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let active: std::collections::HashSet<String> = db::q(
+        "SELECT id FROM batches WHERE status IN ('validating','in_progress','finalizing','submitting')",
+        &[],
+    )
+    .into_iter()
+    .map(|r| r.str("id").to_string())
+    .collect();
+    map.retain(|bid, _| active.contains(bid));
+    let (mut uc, mut ut, mut kc, mut kt, mut tc, mut tt) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for &(ru, rk, rt, c, t) in map.values() {
+        if ru == uid {
+            uc += c;
+            ut += t;
+        }
+        if rk == kid {
+            kc += c;
+            kt += t;
+        }
+        if tid > 0 && rt == tid {
+            tc += c;
+            tt += t;
+        }
+    }
+    (uc, ut, kc, kt, tc, tt)
+}
+
+fn estimate_rows(rows: &[Item]) -> (f64, f64) {
     let (mut est_cost, mut est_tok) = (0.0f64, 0.0f64);
     for it in rows {
         let (c1, t1) = est_request(&it.body, Some(&it.route));
         est_cost += c1 * batch_factor(&it.route);
         est_tok += t1 as f64;
     }
+    (est_cost, est_tok)
+}
+
+/// Budget: Obergrenze aller Items (+ laufende In-Flight-/offene Batch-Reservierungen) gegen Account-, Key- und Team-Limit.
+fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
+    let (est_cost, est_tok) = estimate_rows(rows);
     let (ok, why) = limit_state(user);
     if !ok {
         return Err(why);
     }
     let uid = user.i64("id");
+    let kid = key.i64("id");
+    let tid = key.i64("team_id");
+    let (bu_c, bu_t, bk_c, bk_t, bt_c, bt_t) = open_batch_totals(uid, kid, tid);
     let media_in = crate::core::limits::media_inflight_cost(uid);
     let user_in = crate::core::limits::INFLIGHT.lock().get(&uid).cloned().unwrap_or_default();
     if user.str("role") != "admin" {
         let mu = month_usage(uid, None);
         let cl = user.f64("monthly_cost_limit");
-        if cl != 0.0 && mu.f64("cost") + user_in.cost + media_in + est_cost > cl {
+        if cl != 0.0 && mu.f64("cost") + user_in.cost + media_in + bu_c + est_cost > cl {
             return Err(format!(
                 "Batch würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.2} $, max_tokens senken hilft)"
             ));
         }
         let tl = user.f64("monthly_token_limit");
-        if tl != 0.0 && mu.f64("tokens") + (user_in.tok as f64) + est_tok > tl {
+        if tl != 0.0 && mu.f64("tokens") + (user_in.tok as f64) + bu_t + est_tok > tl {
             return Err("Batch würde dein Token-Limit überschreiten".into());
         }
     }
     if key.f64("limit_cost") != 0.0 || key.f64("limit_tokens") != 0.0 {
         let ku = key_usage(key);
         let kc = key.f64("limit_cost");
-        if kc != 0.0 && ku.f64("cost") + user_in.cost + media_in + est_cost > kc {
+        if kc != 0.0 && ku.f64("cost") + user_in.cost + media_in + bk_c + est_cost > kc {
             return Err(format!(
                 "Batch würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.2} $)"
             ));
         }
         let kt = key.f64("limit_tokens");
-        if kt != 0.0 && ku.f64("tokens") + (user_in.tok as f64) + est_tok > kt {
+        if kt != 0.0 && ku.f64("tokens") + (user_in.tok as f64) + bk_t + est_tok > kt {
             return Err("Batch würde das Token-Limit dieses Keys überschreiten".into());
         }
     }
-    // Team-Budget ebenfalls vorab prüfen (inkl. laufender Team-Reservierungen).
-    let tid = key.i64("team_id");
+    // Team-Budget ebenfalls vorab prüfen (inkl. laufender Team- & offener Batch-Reservierungen).
     if tid > 0
         && let Some(team) = db::q1("SELECT monthly_cost_limit, monthly_token_limit FROM teams WHERE id=?", &[&tid])
     {
         let tu = crate::ext::teams::check::team_usage(tid, None);
         let (tin_c, tin_t) = crate::core::limits::team_inflight(tid);
         let tlc = team.f64("monthly_cost_limit");
-        if tlc != 0.0 && tu.cost + tin_c + est_cost > tlc {
+        if tlc != 0.0 && tu.cost + tin_c + bt_c + est_cost > tlc {
             return Err(format!("Batch würde das Team-Budget überschreiten (geschätzt bis {est_cost:.2} $)"));
         }
         let tlt = team.i64("monthly_token_limit");
-        if tlt != 0 && tu.tokens + tin_t + (est_tok as i64) > tlt {
+        if tlt != 0 && tu.tokens + tin_t + (bt_t as i64) + (est_tok as i64) > tlt {
             return Err("Batch würde das Team-Token-Budget überschreiten".into());
         }
     }
@@ -196,16 +268,56 @@ pub fn insert(user: &Row, key: &Row, api: &str, rows: &[Item], endpoint: &str, i
 /// je Batch festgehalten – der Worker prueft spaeter gegen genau diese Werte (M3).
 #[allow(clippy::too_many_arguments)]
 pub fn insert_host(user: &Row, key: &Row, api: &str, rows: &[Item], endpoint: &str, input_file_id: Option<&str>, metadata: &Value, host: &str) -> String {
+    insert_host_wish(user, key, api, rows, endpoint, input_file_id, metadata, host, None)
+}
+
+static BATCH_INSERT_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
+/// Prüft das Budget (inkl. offener Batches) und legt den Batch atomar unter einem Lock an.
+#[allow(clippy::too_many_arguments)]
+pub fn try_insert_host_wish(
+    user: &Row,
+    key: &Row,
+    api: &str,
+    rows: &[Item],
+    endpoint: &str,
+    input_file_id: Option<&str>,
+    metadata: &Value,
+    host: &str,
+    wish: Option<&str>,
+) -> Result<String, String> {
+    let _g = BATCH_INSERT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    budget(user, key, rows)?;
+    Ok(insert_host_wish(user, key, api, rows, endpoint, input_file_id, metadata, host, wish))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_host_wish(
+    user: &Row,
+    key: &Row,
+    api: &str,
+    rows: &[Item],
+    endpoint: &str,
+    input_file_id: Option<&str>,
+    metadata: &Value,
+    host: &str,
+    wish: Option<&str>,
+) -> String {
     let prefix = if api == "anthropic" { "msgbatch_" } else { "batch_" };
     let hex = uuid::Uuid::new_v4().simple().to_string();
     let bid = format!("{prefix}{}", &hex[..24]);
+    let (est_cost, est_tok) = estimate_rows(rows);
+    {
+        let mut map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
+        map.insert(bid.clone(), (user.i64("id"), key.i64("id"), key.i64("team_id"), est_cost, est_tok));
+    }
     let now = super::common::now();
     let status = if api == "openai" { "validating" } else { "in_progress" };
     let empty = Value::Object(Default::default());
     let meta = crate::pyjson::dumps(if metadata.is_null() { &empty } else { metadata });
     let meta: String = meta.chars().take(4000).collect();
-    let (eff_geo, eff_conflict) = super::common::effective_geo(Some(user), Some(key), host);
-    let geo_saved = if eff_conflict { "conflict" } else { eff_geo.unwrap_or("") };
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
+    let geo_saved = if duties.conflict { "conflict".to_string() } else { duties.canon() };
     // Strikter No-Fallback je Batch festhalten (Key/Nutzer; Header setzt ihn der Aufrufer über die
     // serverseitig gestempelten Felder – hier nur DB-Wahrheit).
     let strict_fb = key.opt_i64("no_fallback").unwrap_or(0) != 0 || user.opt_i64("no_fallback").unwrap_or(0) != 0;

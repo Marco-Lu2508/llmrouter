@@ -205,29 +205,38 @@ fn candidates(user: Option<&Row>) -> Vec<Cand> {
 }
 
 /// Wie `candidates`, mit Geo-Host-Filter (Stufe 2). Cache-Schlüssel enthält den vollen Host (Kandidat 2).
+#[allow(dead_code)]
 fn candidates_host(user: Option<&Row>, host: &str) -> Vec<Cand> {
-    candidates_host_key(user, None, host)
+    candidates_host_key(user, None, host, None)
 }
 
-/// Wie `candidates_host`, mit Key (P2-9): Key-Pflicht filtert Kandidaten wie der Live-Pfad.
-fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str) -> Vec<Cand> {
+/// Wie `candidates_host`, mit Key (P2-9): Key-Pflicht & `allowed_models` + `X-LR-Geo` filtern wie der Live-Pfad.
+fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str, wish: Option<&str>) -> Vec<Cand> {
     let key = user.map(|u| u.i64("id")).unwrap_or(0);
     let kid = api_key.map(|k| k.i64("id")).unwrap_or(0);
-    let cache_key = (key, format!("{}|{kid}", host.trim().to_lowercase()));
+    let wish_k = wish.unwrap_or("");
+    let cache_key = (key, format!("{}|{kid}|{wish_k}", host.trim().to_lowercase()));
     if let Some((_, v)) = CACHE.lock().get(&cache_key).filter(|(t, _)| now_ts() - t < CACHE_TTL) {
         return v.clone();
     }
     let permitted = permitted_filter(user);
+    let key_allowed: Vec<String> = api_key
+        .and_then(|k| k.opt_str("allowed_models"))
+        .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    let eff_duties = crate::proxy::prepare::effective_with_host_duties(user, api_key, wish, host);
     let mut out: Vec<Cand> = Vec::new();
     for m in db::q("SELECT * FROM models WHERE enabled=1 AND aa_intel IS NOT NULL AND aa_intel>0", &[]) {
         let slug = m.str("slug").to_string();
         if !permitted(&slug) {
             continue;
         }
+        if !key_allowed.is_empty() && !key_allowed.iter().any(|p| glob_match(p, &slug)) {
+            continue;
+        }
         if !m.opt_str("output_modalities").unwrap_or("None").contains("text") {
             continue;
         }
-        let eff_duties = crate::proxy::prepare::effective_with_host_duties(user, api_key, None, host);
         let (geo_rs, _why) = crate::proxy::prepare::geo_filter_duties(routes_for(m.i64("id"), None, user), &eff_duties, None);
         let rs: Vec<Route> = geo_rs
             .into_iter()
@@ -298,7 +307,8 @@ pub fn choose_key(body: &Value, user: Option<&Row>, api_key: Option<&Row>, endpo
     let need_img = blob.contains("\"image_url\"") || blob_msgs.contains("\"type\": \"image\"");
     let tools = get(body, "tools").is_some_and(truthy);
     let host_in = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
-    let cands: Vec<Cand> = candidates_host_key(user, api_key, host_in)
+    let wish_in = body.get("_lr_geo_wish").and_then(Value::as_str);
+    let cands: Vec<Cand> = candidates_host_key(user, api_key, host_in, wish_in)
         .into_iter()
         .filter(|c| pats.is_empty() || pats.iter().any(|p| glob_match(p, &c.slug)))
         .filter(|c| !tools || c.tools)

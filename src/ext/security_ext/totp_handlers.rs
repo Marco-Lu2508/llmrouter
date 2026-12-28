@@ -64,7 +64,7 @@ fn sign_pending(uid: i64, nxt: &str, pwv: &str) -> String {
 fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)> {
     use base64::Engine;
     let pref = crate::config::cookie_name(PENDING_COOKIE);
-    let tok = req.cookie(&pref).or_else(|| if pref != PENDING_COOKIE { req.cookie(PENDING_COOKIE) } else { None })?;
+    let tok = req.cookie(&pref)?;
     let (payload, sig) = tok.rsplit_once('.')?;
     let want = {
         let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&pending_key()).expect("HMAC");

@@ -149,14 +149,16 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
         return go("/settings/credits", None, Some("Einlösecodes sind ausgeschaltet."));
     }
     let uid = u.i64("id");
-    let ip = client_ip(&req);
+    let ip = crate::ui::session::rate_key_ip(&client_ip(&req));
     let bucket = format!("redeem:{uid}:{ip}");
-    if throttled(&bucket, 10, 900.0) {
+    let acct_bucket = format!("redeem:{uid}");
+    if throttled(&bucket, 10, 900.0) || throttled(&acct_bucket, 20, 900.0) {
         return go("/settings/credits", None, Some("Zu viele Fehlversuche – bitte später nochmal versuchen"));
     }
     let raw = f.s("code").trim().to_string();
     if raw.is_empty() || raw.chars().count() > 64 {
         hit(&bucket);
+        hit(&acct_bucket);
         return go("/settings/credits", None, Some("Bitte einen Einlöse-Code eingeben"));
     }
     match redeem(uid, &raw) {
@@ -173,22 +175,27 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
             }
             RedeemOutcome::Invalid => {
                 hit(&bucket);
+                hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code ungültig"))
             }
             RedeemOutcome::Expired => {
                 hit(&bucket);
+                hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code abgelaufen"))
             }
             RedeemOutcome::Disabled => {
                 hit(&bucket);
+                hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code ist deaktiviert"))
             }
             RedeemOutcome::Exhausted => {
                 hit(&bucket);
+                hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code bereits vollständig eingelöst"))
             }
             RedeemOutcome::AlreadyUsed => {
                 hit(&bucket);
+                hit(&acct_bucket);
                 go("/settings/credits", None, Some("Du hast diesen Code schon eingelöst"))
             }
         },
@@ -228,7 +235,12 @@ pub async fn codes_create(req: ReqInfo, body: Bytes) -> Response {
     let month_grant_raw = f.s("month_grant").trim().to_string();
     let month_grant: Option<String> = if month_grant_raw.is_empty() {
         None
-    } else if month_grant_raw.len() == 7 && month_grant_raw.as_bytes().get(4) == Some(&b'-') {
+    } else if month_grant_raw.len() == 7
+        && month_grant_raw.as_bytes().get(4) == Some(&b'-')
+        && month_grant_raw[..4].bytes().all(|b| b.is_ascii_digit())
+        && month_grant_raw[5..].bytes().all(|b| b.is_ascii_digit())
+        && matches!(month_grant_raw[5..].parse::<u32>(), Ok(1..=12))
+    {
         Some(month_grant_raw)
     } else {
         return ui::go("/admin/payments", None, Some("Monat muss das Format JJJJ-MM haben (oder leer)"));
@@ -244,7 +256,7 @@ pub async fn codes_create(req: ReqInfo, body: Bytes) -> Response {
     let now = db::now();
     let expires_at: Option<f64> = {
         let d = f.s("expires_days").trim().to_string();
-        if d.is_empty() { None } else { d.parse::<f64>().ok().filter(|x| *x > 0.0).map(|x| now + x * 86400.0) }
+        if d.is_empty() { None } else { d.parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0).map(|x| now + x * 86400.0) }
     };
     let mut plains: Vec<String> = Vec::new();
     for _ in 0..count {

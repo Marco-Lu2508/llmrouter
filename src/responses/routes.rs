@@ -365,7 +365,7 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
         }
         let route = nat.into_iter().next().unwrap();
         let resp = conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket, &dec).await;
-        if matches!(resp, Rsp::Stream(_)) {
+        if matches!(resp, Rsp::Stream(_)) || bg_owned(&resp) {
             slot.disarm();
         }
         drop(slot);
@@ -433,6 +433,7 @@ async fn conv_native_call(
         ("stream", json!(i64::from(stream))),
         ("app_name", app_name.map(Value::from).unwrap_or(Value::Null)),
         ("app_url", app_url.map(Value::from).unwrap_or(Value::Null)),
+        ("endpoint", crate::core::endpoints::current().map(|e| json!(e.slug)).unwrap_or(Value::Null)),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
@@ -441,7 +442,7 @@ async fn conv_native_call(
     let t0 = crate::proxy::util::now();
     let url = format!("{}/responses", route.base_url.trim_end_matches('/'));
     let mut rb = st.client.post(&url).body(serde_json::to_vec(&payload).unwrap_or_default());
-    for (k, v) in route_headers(route, None) {
+    for (k, v) in crate::proxy::upstream::route_headers_key(route, None, None) {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let resp = match rb.send().await {
@@ -514,7 +515,15 @@ async fn conv_native_call(
                 let _ = super::background::book_terminal(&j, &data);
             }
             core::live::live_end(&local_id, [("tokens", json!(ct)), ("status", json!(200))].into_iter().map(|(k, v)| (k.to_string(), v)).collect());
-            return Rsp::Json(Reply { status: 200, body: data, headers: vec![("x-llmrouter-provider".into(), route.pname.clone()), ("x-generation-id".into(), gid)] });
+            return Rsp::Json(Reply {
+                status: 200,
+                body: data,
+                headers: vec![
+                    ("x-llmrouter-provider".into(), route.pname.clone()),
+                    ("x-generation-id".into(), gid),
+                    ("x-llmrouter-bg".into(), "1".into()),
+                ],
+            });
         }
         let ntools = data.get("output").and_then(Value::as_array).map(|o| o.iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("function_call")).count()).unwrap_or(0);
         log.insert("gen_id".into(), json!(gid.clone()));
@@ -531,21 +540,106 @@ async fn conv_native_call(
         core::live::live_end(&local_id, [("tokens", json!(ct)), ("status", json!(200))].into_iter().map(|(k, v)| (k.to_string(), v)).collect());
         return Rsp::Json(Reply { status: 200, body: data, headers: vec![("x-llmrouter-provider".into(), route.pname.clone()), ("x-generation-id".into(), gid)] });
     }
-    // Stream: SSE durchreichen, Gebühren/Usage aus dem completed-Event buchen (Abbruch: gesehene Items).
+    // Stream: SSE durchreichen, Ticket + Usage-Buchung per Drop-Guard absichern (auch bei Client-Abbruch).
+    struct ConvBillState {
+        route: core::Route,
+        b: Value,
+        log: Row,
+        local_id: String,
+        tier: Option<String>,
+        t0: f64,
+        ticket: Option<core::limits::Ticket>,
+        fees_acc: std::sync::Arc<parking_lot::Mutex<crate::core::fees::StreamFees>>,
+        usage_acc: std::sync::Arc<parking_lot::Mutex<Option<Value>>>,
+        out_acc: std::sync::Arc<parking_lot::Mutex<Option<Value>>>,
+        rid_acc: std::sync::Arc<parking_lot::Mutex<String>>,
+        clean: bool,
+        finished: bool,
+    }
+    fn conv_finalize(s: &mut ConvBillState) {
+        if s.finished {
+            return;
+        }
+        s.finished = true;
+        let usage = s.usage_acc.lock().clone();
+        let mut sf = s.fees_acc.lock().clone();
+        let final_resp = s.out_acc.lock().clone().map(|o| {
+            let mut r = json!({});
+            if let Some(u) = &usage {
+                r["usage"] = u.clone();
+            }
+            r["output"] = o;
+            r
+        });
+        let fees = match &final_resp {
+            Some(fr) => sf.finish(fr, Some(&s.b), core::now_ts()),
+            None => sf.fees.clone(),
+        };
+        let asecs = super::native::audio_seconds(&s.b);
+        let (pt, ct, st_tier, mut cb) = match &usage {
+            Some(u) => super::native::bill_f(&s.route, Some(u), s.t0, s.tier.as_deref(), None, 1.0, &asecs),
+            None => {
+                let (pt, _ct, _src) = crate::proxy::billing::bill_tokens(&s.route, false, 0, 0, 0, 499, None, s.b.get("input"));
+                (pt, 0i64, "standard".to_string(), core::cost::cost_breakdown_r(&s.route, pt, 0, 0, 0, 0, Some(s.t0), false, Some("standard")))
+            }
+        };
+        cb = core::cost::apply_fees(cb, &fees);
+        let gid = s.rid_acc.lock().clone();
+        let st_code = if s.clean { 200 } else { 499 };
+        let mut kw = s.log.clone();
+        kw.insert("gen_id".into(), json!(gid));
+        kw.insert("prompt_tokens".into(), json!(pt));
+        kw.insert("completion_tokens".into(), json!(ct));
+        kw.insert("status".into(), json!(st_code));
+        kw.insert("effort_note".into(), Value::Null);
+        kw.insert("latency_ms".into(), json!(((crate::proxy::util::now() - s.t0) * 1000.0) as i64));
+        kw.insert("service_tier".into(), json!(st_tier));
+        kw.extend(crate::proxy::billing::cost_cols(&cb));
+        kw.extend(fees.cols());
+        core::record_usage(kw);
+        core::live::live_end(&s.local_id, [("tokens", json!(ct)), ("status", json!(st_code))].into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        core::release(s.ticket.take());
+    }
+    struct ConvDropGuard(Option<ConvBillState>);
+    impl Drop for ConvDropGuard {
+        fn drop(&mut self) {
+            if let Some(mut s) = self.0.take() {
+                s.clean = false;
+                let mut job = move || conv_finalize(&mut s);
+                match tokio::runtime::Handle::try_current() {
+                    Ok(h) => {
+                        h.spawn_blocking(crate::core::endpoints::bind(job));
+                    }
+                    Err(_) => job(),
+                }
+            }
+        }
+    }
     let fees_acc = std::sync::Arc::new(parking_lot::Mutex::new(crate::core::fees::StreamFees::default()));
     let usage_acc: std::sync::Arc<parking_lot::Mutex<Option<Value>>> = std::sync::Arc::new(parking_lot::Mutex::new(None));
     let out_acc: std::sync::Arc<parking_lot::Mutex<Option<Value>>> = std::sync::Arc::new(parking_lot::Mutex::new(None));
     let rid_acc: std::sync::Arc<parking_lot::Mutex<String>> = std::sync::Arc::new(parking_lot::Mutex::new(local_id.clone()));
-    let route2 = route.clone();
     let slug2 = slug.clone();
-    let b2 = b.clone();
-    let log2 = log.clone();
-    let local2 = local_id.clone();
     let fa = fees_acc.clone();
     let ua = usage_acc.clone();
     let oa2 = out_acc.clone();
     let ra = rid_acc.clone();
     let (ws_price, ci_gb, sh_gb) = crate::core::fees::oai_fee_params(b);
+    let mut guard = ConvDropGuard(Some(ConvBillState {
+        route: route.clone(),
+        b: b.clone(),
+        log: log.clone(),
+        local_id: local_id.clone(),
+        tier: tier.clone(),
+        t0,
+        ticket,
+        fees_acc,
+        usage_acc,
+        out_acc,
+        rid_acc,
+        clean: true,
+        finished: false,
+    }));
     let mut src = resp.bytes_stream();
     let stream_body = async_stream::stream! {
         let mut p = crate::translate::SseParser::new();
@@ -592,45 +686,10 @@ async fn conv_native_call(
         {
             r["model"] = json!(slug2);
         }
-        // Buchung am Stream-Ende (wie native_call-Guard): completed-Verbrauch, sonst gesehene Gebühren.
-        let usage = ua.lock().clone();
-        let mut fees = fa.lock().clone();
-        let final_resp = out_acc.lock().clone().map(|o| {
-            let mut r = json!({});
-            if let Some(u) = &usage { r["usage"] = u.clone(); }
-            r["output"] = o;
-            r
-        });
-        let fees = match &final_resp {
-            Some(fr) => fees.finish(fr, Some(&b2), core::now_ts()),
-            None => fees.fees.clone(),
-        };
-        let asecs = super::native::audio_seconds(&b2);
-        let (pt, ct, st_tier, mut cb) = match &usage {
-            Some(u) => {
-                let (pt, ct, st_tier, cb) = super::native::bill_f(&route2, Some(u), t0, tier.as_deref(), None, 1.0, &asecs);
-                (pt, ct, st_tier, cb)
-            }
-            None => {
-                let chars = 0i64;
-                let (pt, _ct, _src) = crate::proxy::billing::bill_tokens(&route2, false, 0, 0, chars, 499, None, b2.get("input"));
-                (pt, 0i64, "standard".to_string(), core::cost::cost_breakdown_r(&route2, pt, 0, 0, 0, 0, Some(t0), false, Some("standard")))
-            }
-        };
-        cb = core::cost::apply_fees(cb, &fees);
-        let gid = ra.lock().clone();
-        let mut kw = log2.clone();
-        kw.insert("gen_id".into(), json!(gid));
-        kw.insert("prompt_tokens".into(), json!(pt));
-        kw.insert("completion_tokens".into(), json!(ct));
-        kw.insert("status".into(), json!(if clean { 200 } else { 499 }));
-        kw.insert("effort_note".into(), Value::Null);
-        kw.insert("latency_ms".into(), json!(((crate::proxy::util::now() - t0) * 1000.0) as i64));
-        kw.insert("service_tier".into(), json!(st_tier));
-        kw.extend(crate::proxy::billing::cost_cols(&cb));
-        kw.extend(fees.cols());
-        core::record_usage(kw);
-        core::live::live_end(&local2, [("tokens", json!(ct)), ("status", json!(if clean { 200 } else { 499 }))].into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        if let Some(mut s) = guard.0.take() {
+            s.clean = clean;
+            conv_finalize(&mut s);
+        }
     };
     let mut resp_b = axum::response::Response::builder()
         .status(200)
@@ -969,7 +1028,20 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(e) => return e.into_response(),
     };
-    let (b, ge) = crate::proxy::hooks::check_input(&st, &user, &key, b, "openai", "input_tokens").await;
+    let mut b = b;
+    let host = crate::proxy::prepare::request_host_of(&rq.headers);
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    if let Some(o) = b.as_object_mut() {
+        o.insert("_lr_host".into(), serde_json::json!(&host));
+        if let Some(w) = &wish {
+            o.insert("_lr_geo_wish".into(), serde_json::json!(w));
+        }
+    }
+    let (mut b, ge) = crate::proxy::hooks::check_input(&st, &user, &key, b, "openai", "input_tokens").await;
+    if let Some(o) = b.as_object_mut() {
+        o.remove("_lr_host");
+        o.remove("_lr_geo_wish");
+    }
     if let Some(ge) = ge {
         let st_code = u16::try_from(ge.status).unwrap_or(400);
         return err("openai", st_code, &ge.message, ge.kind.as_deref()).into_response();

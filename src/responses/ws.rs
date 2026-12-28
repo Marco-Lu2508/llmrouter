@@ -489,7 +489,11 @@ async fn on_client_text(
     };
     match ev.get("type").and_then(Value::as_str) {
         Some("response.create") => {
-            if sess.open.len() + usize::from(sess.pending.is_some()) + usize::from(sess.slot.is_some()) >= MAX_OPEN_TURNS {
+            if sess.pending.is_some() {
+                let _ = tx.lock().await.send(Message::Text(err_text("Ein vorheriger Turn wartet noch auf Versand – kurz warten", "rate_limit_exceeded").into())).await;
+                return;
+            }
+            if sess.open.len() + usize::from(sess.slot.is_some()) >= MAX_OPEN_TURNS {
                 let _ = tx.lock().await.send(Message::Text(err_text("Zu viele offene Antworten in dieser Verbindung", "rate_limit_exceeded").into())).await;
                 return;
             }
@@ -723,6 +727,8 @@ pub async fn upgrade(State(st): State<AppState>, ws: WebSocketUpgrade, req: ReqI
         key.bool("active")
             && !core::gate::is_expired(key)
             && !crate::ext::api_extra::is_mgmt(key)
+            && !key.bool("team_disabled")
+            && !key.bool("org_disabled")
             && crate::core::access_state(user).0
             && !user.bool("blocked")
     });

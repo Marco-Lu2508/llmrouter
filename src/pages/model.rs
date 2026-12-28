@@ -6,7 +6,6 @@ use axum::response::Response;
 use minijinja::Value;
 use serde_json::{Value as J, json};
 
-use super::chat::media_models;
 use super::{error_page, num_f};
 use crate::core::now_ts;
 use crate::db::{self, Row, RowExt};
@@ -38,7 +37,8 @@ fn week_of(slug: &str, media: bool) -> Row {
 
 fn media_page(req: &ReqInfo, u: Option<&Row>, s: Option<&crate::security::Session>, m: &Row, permitted: &dyn Fn(&str) -> bool) -> Response {
     let kind = m.str("output_modalities").to_string();
-    let mut rs: Vec<core::Route> = media_models(&kind, u).into_iter().find(|(mm, _)| mm.i64("id") == m.i64("id")).map(|x| x.1).unwrap_or_default();
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let mut rs: Vec<core::Route> = super::chat::media_models_host(&kind, u, &host).into_iter().find(|(mm, _)| mm.i64("id") == m.i64("id")).map(|x| x.1).unwrap_or_default();
     let head_of = |r: &core::Route| {
         let mut row = Row::new();
         if let Some(mp) = &r.media_pricing {
@@ -111,10 +111,11 @@ pub async fn model_page(req: ReqInfo, Path((author, name)): Path<(String, String
     }
     let m = model_by_slug(&slug).filter(|m| !core::routing::hidden_for(m.i64("id"), u));
     if m.is_none() {
-        // zusammengeführtes Modell: alter Slug ist Alias → dauerhaft auf die neue Seite
+        // zusammengeführtes Modell: alter Slug ist Alias → dauerhaft auf die neue Seite (LIKE-Wildcards escapen)
+        let esc = slug.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let al = db::q1(
-            "SELECT slug FROM models WHERE enabled=1 AND ','||REPLACE(COALESCE(aliases,''),' ','')||',' LIKE ?",
-            &[&format!("%,{},%", slug.to_lowercase())],
+            "SELECT slug FROM models WHERE enabled=1 AND ','||REPLACE(COALESCE(aliases,''),' ','')||',' LIKE ? ESCAPE '\\'",
+            &[&format!("%,{esc},%")],
         );
         if let Some(a) = al.filter(|a| a.str("slug") != slug) {
             let tail = req.path.strip_prefix(&format!("/{slug}")).unwrap_or("");
@@ -139,7 +140,17 @@ pub async fn model_page(req: ReqInfo, Path((author, name)): Path<(String, String
     let pct_ok = if matches!(pct.as_str(), "p50" | "p75" | "p90" | "p95" | "p99") { pct.as_str() } else { "p50" };
     let mid = m.i64("id");
     let slug = m.str("slug").to_string();
-    let table = stats::model_routes_table(mid, pct_ok, &rsort, u);
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(u, None, None, &host);
+    let table_raw = stats::model_routes_table(mid, pct_ok, &rsort, u);
+    let table: Vec<J> = table_raw
+        .into_iter()
+        .filter(|t| {
+            let Some(rv) = t.get("r") else { return false };
+            let r = route_of(rv);
+            !crate::proxy::prepare::geo_filter_duties(vec![r], &duties, None).0.is_empty()
+        })
+        .collect();
     let routes: Vec<core::Route> = table.iter().filter_map(|t| t.get("r").cloned()).map(|r| route_of(&r)).collect();
     let cheapest = core::routing::preferred_route(&routes);
     let act = stats::model_activity(&slug, 30);
@@ -151,7 +162,7 @@ pub async fn model_page(req: ReqInfo, Path((author, name)): Path<(String, String
     let lat: Vec<f64> = table.iter().filter_map(|t| t.get("lat").and_then(J::as_f64)).filter(|x| *x != 0.0).collect();
     let best_tps = tps.iter().cloned().fold(None, |a: Option<f64>, x| Some(a.map_or(x, |y| y.max(x))));
     let best_lat = lat.iter().cloned().fold(None, |a: Option<f64>, x| Some(a.map_or(x, |y| y.min(x))));
-    let rs_all = core::routing::routes_for(mid, None, u);
+    let rs_all = crate::proxy::prepare::geo_filter_duties(core::routing::routes_for(mid, None, u), &duties, None).0;
     let rlv = reasoning::levels(rs_all.first());
     let mut eol: Vec<J> = Vec::new();
     for r in &routes {

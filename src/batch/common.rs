@@ -94,8 +94,12 @@ pub fn check_item(user: &Row, key: &Row, model_slug: &str) -> Result<Row, String
     check_item_host(user, key, model_slug, "")
 }
 
-/// Modell-Slug prüfen (Freigabe, Key-Status) wie `_check_item`, mit Host-Pflicht. Ok(model) oder Fehlertext.
 pub fn check_item_host(user: &Row, key: &Row, model_slug: &str, host: &str) -> Result<Row, String> {
+    check_item_host_wish(user, key, model_slug, host, None)
+}
+
+/// Modell-Slug prüfen (Freigabe, Key-Status) wie `_check_item`, mit Host-Pflicht & `X-LR-Geo`.
+pub fn check_item_host_wish(user: &Row, key: &Row, model_slug: &str, host: &str, wish: Option<&str>) -> Result<Row, String> {
     // OpenRouter-Schreibweise der Batch-Variante → Basismodell
     let slug = model_slug.strip_suffix(":batch").unwrap_or(model_slug);
     let Some((model, _)) = resolve_model(slug) else {
@@ -107,15 +111,13 @@ pub fn check_item_host(user: &Row, key: &Row, model_slug: &str, host: &str) -> R
     }
     // Datenresidenz (ent-pol): Item nur, wenn eine passende Route existiert (kein Fallback über die Grenze).
     {
-        let (eff_geo, eff_conflict) = effective_geo(Some(user), Some(key), host);
-        if eff_conflict || eff_geo.is_some() {
+        let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
+        if duties.conflict || duties.unknown || duties.is_restricted() {
             let rs = routes_for(model.i64("id"), None, Some(user));
-            let (f, _w) = crate::proxy::prepare::geo_filter(rs, eff_geo, eff_conflict, None);
+            let (f, _w) = crate::proxy::prepare::geo_filter_duties(rs, &duties, None);
             if f.is_empty() {
-                // Echte Pflicht als Label (keine angenommene "eu" mehr).
-                let (eff_d, _) = (crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host), ());
-                let g = eff_d.label();
-                return Err(if eff_conflict {
+                let g = duties.label();
+                return Err(if duties.conflict {
                     format!("Kein Anbieter erfüllt die Datenresidenz für '{mslug}' (widersprüchliche Pflichten)")
                 } else {
                     format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{mslug}'")
@@ -159,12 +161,17 @@ pub fn pick_route(model: &Row, endpoint: &str, body: Option<&Value>) -> Option<R
 
 /// Wie `pick_route`, mit Geo-Pflicht (Nutzer/Key/Host) – gefiltert VOR der Reihenfolge.
 pub fn pick_route_host(model: &Row, endpoint: &str, body: Option<&Value>, user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Route> {
+    pick_route_host_wish(model, endpoint, body, user, key, host, None)
+}
+
+/// Wie `pick_route_host`, inkl. `X-LR-Geo` und `*_duties`.
+pub fn pick_route_host_wish(model: &Row, endpoint: &str, body: Option<&Value>, user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Option<Route> {
     let ptype = if endpoint == "embeddings" { Some("openai") } else { None };
     let strict = key.and_then(|k| k.opt_i64("no_fallback")).unwrap_or(0) != 0
         || user.and_then(|u| u.opt_i64("no_fallback")).unwrap_or(0) != 0;
     let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None, no_fallback: strict };
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, key, None, host);
-    let (geo_rs, _why) = crate::proxy::prepare::geo_filter(routes_for(model.i64("id"), ptype, user), eff_geo, eff_conflict, None);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, wish, host);
+    let (geo_rs, _why) = crate::proxy::prepare::geo_filter_duties(routes_for(model.i64("id"), ptype, user), &duties, None);
     let (routes, _) = order_routes(geo_rs, &opts);
     let rs: Vec<Route> = routes
         .into_iter()

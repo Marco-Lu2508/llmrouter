@@ -56,7 +56,7 @@ pub async fn speech(st: AppState, rq: Rq, auth: Auth, body: Bytes) -> Response {
 
 pub async fn speech_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) -> Response {
     let app = app_of(&rq.headers);
-    let body = match read_json(&rq.headers, body).await {
+    let mut body = match read_json(&rq.headers, body).await {
         Ok(b) => b,
         Err(e) => return e,
     };
@@ -66,7 +66,17 @@ pub async fn speech_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
-    let (body, ge) = crate::proxy::hooks::check_input(st, &user, &key, body, "openai", "speech").await;
+    if let Some(o) = body.as_object_mut() {
+        o.insert("_lr_host".into(), serde_json::json!(&host));
+        if let Some(w) = &wish {
+            o.insert("_lr_geo_wish".into(), serde_json::json!(w));
+        }
+    }
+    let (mut body, ge) = crate::proxy::hooks::check_input(st, &user, &key, body, "openai", "speech").await;
+    if let Some(o) = body.as_object_mut() {
+        o.remove("_lr_host");
+        o.remove("_lr_geo_wish");
+    }
     if let Some(ge) = ge {
         return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
     }

@@ -203,7 +203,11 @@ pub async fn call_json(state: &AppState, route: &Route, method: reqwest::Method,
     }
     let resp = rb.send().await.map_err(|e| format!("Upstream nicht erreichbar: {e}"))?;
     let status = resp.status().as_u16();
-    let text = resp.text().await.unwrap_or_default();
+    let raw = match crate::proxy::util::read_limited(resp, 32 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => return Err(format!("Antwort zu groß oder fehlerhaft: {e}")),
+    };
+    let text = String::from_utf8_lossy(&raw);
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok(Up { status, json: v })
 }

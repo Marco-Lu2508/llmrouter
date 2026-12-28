@@ -14,7 +14,8 @@ use crate::{core, stats};
 pub async fn fe_models(req: ReqInfo) -> Response {
     let cur = current(&req);
     let u = cur.as_ref().map(|c| &c.0);
-    let cat = cache::catalog_for(u);
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let cat = cache::catalog_for_host(u, &host);
     let data: Vec<J> = cat
         .rows
         .iter()
@@ -98,7 +99,10 @@ pub async fn live_model(req: ReqInfo, Path(slug): Path<String>) -> Response {
     let view = if is_admin { core::live::LiveView::Admin } else if viewer_uid.is_some() { core::live::LiveView::User } else { core::live::LiveView::Anon };
     let snap = core::live::live_snapshot_view(view, viewer_uid);
     let mslug = m.str("slug").to_string();
-    let provs: Vec<J> = core::routing::routes_for(m.i64("id"), None, u)
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(u, None, None, &host);
+    let (filtered_provs, _why) = crate::proxy::prepare::geo_filter_duties(core::routing::routes_for(m.i64("id"), None, u), &duties, None);
+    let provs: Vec<J> = filtered_provs
         .iter()
         .map(|r| {
             let st = core::stats::route_stats(r.route_id);

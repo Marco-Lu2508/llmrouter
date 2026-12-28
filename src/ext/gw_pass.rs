@@ -139,6 +139,7 @@ async fn passthrough(
         || path.starts_with('/')
         || lower.contains("%2e")
         || lower.contains("%2f")
+        || lower.contains("%5c")
         || path.contains('\\')
     {
         return err(400, "Ungültiger Pfad");

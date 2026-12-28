@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::core;
 use crate::db::{Row, RowExt};
-use crate::ext::gw_guard::check::{DEFAULT_MOD_MODEL, MOD_MODELS, moderation_provider};
+use crate::ext::gw_guard::check::{DEFAULT_MOD_MODEL, MOD_MODELS, moderation_provider_geo_wish};
 use crate::proxy::util::{pystr, redact, truthy};
 use crate::proxy::{self, Rq};
 use crate::state::AppState;
@@ -92,10 +92,12 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
     if !kok {
         return err(kst, &crate::brand::msg(&kwhy));
     }
-    let Some(p) = moderation_provider(Some(&user)) else {
+    let host = rq.header("host");
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let Some(p) = moderation_provider_geo_wish(Some(&user), Some(&key), host, wish.as_deref()) else {
         return err(
             503,
-            "Moderation nicht verfügbar: Es ist kein aktivierter OpenAI-Provider (api.openai.com) eingerichtet. Bitte den Admin fragen.",
+            "Moderation nicht verfügbar: Es ist kein passender aktivierter OpenAI-Provider (api.openai.com) eingerichtet. Bitte den Admin fragen.",
         );
     };
     let provider = p.str("name").to_string();
@@ -120,7 +122,11 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
     };
     let status = r.status().as_u16();
     let ms = elapsed(t0);
-    let text = r.text().await.unwrap_or_default();
+    let bytes = match proxy::util::read_limited(r, 4 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return err(502, "Moderation: Antwort zu groß oder fehlerhaft"),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let data: Option<Value> = serde_json::from_str::<Value>(&text).ok().filter(Value::is_object);
 
     if proxy::PROVIDER_ACCOUNT.contains(&status) {

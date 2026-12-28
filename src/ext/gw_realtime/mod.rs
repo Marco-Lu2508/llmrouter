@@ -209,10 +209,17 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
         ));
     }
     let host = crate::proxy::prepare::request_host_of(&req.headers);
-    let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), None, &host);
+    let wish = crate::proxy::prepare::geo_wish_of(&req.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
+    let ep = crate::core::endpoints::current();
     let geo_cands: Vec<&Row> = cands
         .iter()
         .filter(|r| {
+            if let Some(e) = &ep
+                && !e.provider_ok(r.i64("provider_id"), r.opt_i64("pzdr").unwrap_or(0))
+            {
+                return false;
+            }
             if duties.conflict || duties.unknown {
                 return false;
             }
@@ -335,8 +342,9 @@ async fn upgrade(ws: WebSocketUpgrade, req: ReqInfo, path_translate: bool) -> Re
     let res = check(&req, &subs, path_translate);
     // R5-3: Client-Frames hart auf die Upstream-Grenze (32 MB) deckeln statt axum-Defaults
     ws.max_message_size(32 << 20).max_frame_size(32 << 20).protocols(["realtime"]).on_upgrade({
-        // Endpoint-Regeln auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
+        // Endpoint-Regeln & Client-IP auch in der Sitzung (on_upgrade läuft außerhalb des Request-Tasks)
         let ep = crate::core::endpoints::current();
-        move |sock| crate::core::endpoints::scope(ep, session::run(sock, res, beta))
+        let cip = crate::ui::client_ip(&req);
+        move |sock| crate::core::endpoints::scope(ep, crate::ext::security_ext::CLIENT_IP.scope(cip, session::run(sock, res, beta)))
     })
 }

@@ -54,11 +54,11 @@ pub fn user_key_host(user: Option<&Row>, host: &str) -> String {
     match user {
         None => format!("anon:{host}"),
         Some(u) => {
-            let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(Some(u), None, None, host);
-            let geo_key = if eff_conflict {
+            let duties = crate::proxy::prepare::effective_with_host_duties(Some(u), None, None, host);
+            let geo_key = if duties.conflict {
                 "konflikt".to_string()
             } else {
-                eff_geo.unwrap_or("").to_string()
+                duties.canon()
             };
             format!(
                 "{}:{}:{}:{}:{}:{}",

@@ -105,20 +105,42 @@ pub async fn keys_create(req: Request) -> Response {
     } else {
         None
     };
-    let n = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=?", &[&user.i64("id")]).map(|r| r.i64("n")).unwrap_or(0);
-    if n >= MAX_KEYS {
-        return err_typed(400, &format!("Maximal {MAX_KEYS} Keys pro Account"), None);
-    }
     let (raw, hash) = new_key_raw();
     let now = db::now();
     let prefix = format!("{}…{}", raw.chars().take(13).collect::<String>(), &raw[raw.len().saturating_sub(4)..]);
     let reset_s = reset.ok().flatten().unwrap_or("never");
     let (lim, exp) = (lim.ok().flatten(), exp.ok().flatten());
-    let kid = db::ex(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
-         limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,0,?,?)",
-        &[&user.i64("id"), &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
-    );
+    let uid = user.i64("id");
+    let (_, _, dyn_max) = crate::core::geo::key_create_allowed(&user);
+    let max_k = dyn_max.map(|m| m.min(MAX_KEYS)).unwrap_or(MAX_KEYS);
+    let kid = match (|| -> Result<i64, String> {
+        let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
+        let n = db::q1_on(
+            &tx,
+            "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
+            &[&uid],
+        )
+        .ok()
+        .flatten()
+        .map(|r| r.i64("n"))
+        .unwrap_or(0);
+        if n >= max_k {
+            return Err(format!("Maximal {max_k} Keys pro Account"));
+        }
+        let kid = db::ex_on(
+            &tx,
+            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
+             limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,0,?,?)",
+            &[&uid, &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
+        )
+        .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        Ok(kid)
+    })() {
+        Ok(k) => k,
+        Err(e) => return err_typed(400, &e, None),
+    };
     db::audit("key_create_api", json!({"name": name}), Some(user.i64("id")));
     let k = key_row_by_id(kid);
     let mut resp = (StatusCode::CREATED, axum::Json(json!({"data": key_json(&k), "key": raw}))).into_response();

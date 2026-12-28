@@ -21,13 +21,19 @@ pub fn owned_by(file_id: &str, user_id: i64) -> Result<Row, Response> {
     .ok_or_else(|| err_resp("anthropic", 404, "Datei nicht gefunden"))
 }
 
-/// Nach erfolgreichem Upload: Besitzer eintragen (ID = Upstream-ID).
-pub fn register(file_id: &str, user_id: i64, key_id: i64, provider_id: i64, now: f64) {
+/// Nach erfolgreichem Upload: Besitzer + Metadaten eintragen (ID = Upstream-ID).
+#[allow(clippy::too_many_arguments)]
+pub fn register_meta(file_id: &str, user_id: i64, key_id: i64, provider_id: i64, filename: &str, mime_type: &str, size_bytes: i64, now: f64) {
     db::ex(
         "INSERT OR REPLACE INTO an_files(file_id, user_id, key_id, provider_id, filename, mime_type, size_bytes, state, created_at) \
          VALUES(?,?,?,?,?,?,?,?,?)",
-        &[&file_id, &user_id, &key_id, &provider_id, &"", &"", &0i64, &"active", &now],
+        &[&file_id, &user_id, &key_id, &provider_id, &filename, &mime_type, &size_bytes, &"active", &now],
     );
+}
+
+/// Nach erfolgreichem Upload: Besitzer eintragen (ID = Upstream-ID).
+pub fn register(file_id: &str, user_id: i64, key_id: i64, provider_id: i64, now: f64) {
+    register_meta(file_id, user_id, key_id, provider_id, "", "", 0, now);
 }
 
 /// Nach erfolgreichem Löschen upstream: lokal als gelöscht markieren (Referenzen → 400).

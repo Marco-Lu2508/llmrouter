@@ -22,7 +22,6 @@ const TPL_USER: &str = "ext/gateway_extra/settings_mcp.html";
 const BAD_UP_HEADERS: [&str; 5] = ["host", "content-length", "transfer-encoding", "connection", "cookie"];
 
 static NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9_-]{0,47}$").expect("static regex"));
-static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://[^\s/?#]+").expect("static regex"));
 static NM_STRIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w .:/@()-]").expect("static regex"));
 
 fn fget<'a>(f: &'a [(String, String)], k: &str) -> Option<&'a str> {
@@ -34,6 +33,11 @@ pub async fn test_server(st: &AppState, srv: &Row) -> (bool, String) {
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": crate::brand::PRODUCT, "version": crate::config::VERSION}}});
     let url = srv.str("url").to_string();
+    if let Ok(u) = url::Url::parse(&url)
+        && u.host_str().is_some_and(crate::proxy::util::is_always_blocked_ip)
+    {
+        return (false, "Zieladresse blockiert (Link-Local/Metadata)".into());
+    }
     let mut rb = st.client.post(&url).timeout(Duration::from_secs(20));
     let mut h = upstream_headers(srv, None, None);
     h.retain(|(k, _)| !k.eq_ignore_ascii_case("accept") && !k.eq_ignore_ascii_case("content-type"));
@@ -55,7 +59,11 @@ pub async fn test_server(st: &AppState, srv: &Row) -> (bool, String) {
     }
     let ct = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let sid = r.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let text = r.text().await.unwrap_or_default();
+    let bytes = match crate::proxy::util::read_limited(r, 2 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => return (false, format!("Antwort zu groß oder fehlerhaft ({e})")),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let mut data: Option<Value> = None;
     if ct.contains("text/event-stream") {
         for line in text.lines() {
@@ -151,8 +159,14 @@ async fn admin_mcp_save(req: ReqInfo, body: Bytes) -> Response {
     if !NAME_RE.is_match(&name) {
         return err("Name: nur a–z, 0–9, - und _ (max. 48 Zeichen)");
     }
-    if !URL_RE.is_match(&url) || url.chars().any(|c| (c as u32) < 33) {
+    let Ok(parsed_url) = url::Url::parse(&url) else {
+        return err("URL ist ungültig");
+    };
+    if !matches!(parsed_url.scheme(), "http" | "https") || url.chars().any(|c| (c as u32) < 33) {
         return err("URL muss mit http:// oder https:// beginnen");
+    }
+    if parsed_url.host_str().is_none_or(str::is_empty) || parsed_url.host_str().is_some_and(crate::proxy::util::is_always_blocked_ip) {
+        return err("URL-Ziel ist nicht erlaubt (Link-Local/Metadata/Multicast blockiert)");
     }
     let auth = g("auth_header");
     if !auth.is_empty() {

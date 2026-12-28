@@ -114,7 +114,7 @@ pub async fn link(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respon
     if throttled_now(&ip, &slug, &username) {
         return go("/settings/account", None, Some("Zu viele Fehlversuche – 15 Minuten warten"));
     }
-    if !valid_username(&username) || password.is_empty() {
+    if !valid_username(&username) || password.is_empty() || password.chars().count() > 256 {
         throttle_hit(&ip, &slug, &username);
         return go("/settings/account", None, Some(GENERIC_ERR));
     }

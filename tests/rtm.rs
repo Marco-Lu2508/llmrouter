@@ -104,6 +104,12 @@ async fn serve_conn(stream: tokio::net::TcpStream) {
             Some("session.start") => {
                 let _ = tx.send(t(json!({"type":"session.started","event_id":"e1","session":{"id":"sess_1","model":"gpt-live-1.1"}}))).await;
             }
+            Some("session.paused") if ev.get("confirm").and_then(Value::as_bool) == Some(true) => {
+                let _ = tx.send(t(json!({"type":"session.paused","event_id":"ep"}))).await;
+            }
+            Some("session.resumed") if ev.get("confirm").and_then(Value::as_bool) == Some(true) => {
+                let _ = tx.send(t(json!({"type":"session.resumed","event_id":"er"}))).await;
+            }
             Some("session.close") => {
                 // Standby-Fall: Router meldet Pause/Wiederaufnahme selbst; hier nur schliessen.
                 let _ = tx.send(t(json!({"type":"session.closed","event_id":"e2","reason":"close_requested",
@@ -257,10 +263,15 @@ async fn test_gpt_live_standby_split() {
     let before = db::q("SELECT * FROM usage WHERE api_format='realtime' AND key_id=?", &[&kid]).len() as i64;
     let mut ws = connect_ws(&app, &raw, "openai/gpt-live-1.1").await;
     assert_eq!(recv_json(&mut ws).await["type"], "session.started");
-    // Pause/Wiederaufnahme (Inference pausiert = Standby) ueber Client-Events.
+    // Unbestätigtes Client-Event darf NICHT in den günstigeren Standby-Tarif schalten (Billing-Downgrade-Fix).
     ws.send(Message::Text(json!({"type":"session.paused"}).to_string().into())).await.expect("send");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Erst Server-bestätigte Pause schaltet auf Standby.
+    ws.send(Message::Text(json!({"type":"session.paused","confirm":true}).to_string().into())).await.expect("send");
+    assert_eq!(recv_json(&mut ws).await["type"], "session.paused");
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    ws.send(Message::Text(json!({"type":"session.resumed"}).to_string().into())).await.expect("send");
+    ws.send(Message::Text(json!({"type":"session.resumed","confirm":true}).to_string().into())).await.expect("send");
+    assert_eq!(recv_json(&mut ws).await["type"], "session.resumed");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = ws.close(None).await;
     drop(ws);

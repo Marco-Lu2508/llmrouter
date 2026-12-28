@@ -323,6 +323,82 @@ pub fn group(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// Liest eine Upstream-Antwort streaming bis maximal `max_bytes` Bytes (OOM-DoS-Schutz).
+pub async fn read_limited(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(format!("Antwort zu groß (> {max_bytes} Bytes)"));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| redact_cut(&e.to_string(), 160))? {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("Antwort zu groß (> {max_bytes} Bytes)"));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// URL-Validierung für `public_url`: leer erlaubt; sonst strikt `http://` oder `https://`,
+/// kein Userinfo, kein Query/Fragment und keine Steuerzeichen (verhindert YAML-/Header-Injection).
+pub fn validate_public_url(raw: &str) -> Result<String, String> {
+    let s = raw.trim().trim_end_matches('/');
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Öffentliche URL darf keine Leer- oder Steuerzeichen enthalten".into());
+    }
+    let u = url::Url::parse(s).map_err(|_| "Öffentliche URL ist ungültig".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err("Öffentliche URL muss mit http:// oder https:// beginnen".into());
+    }
+    if u.host_str().is_none_or(|h| h.is_empty()) {
+        return Err("Öffentliche URL benötigt einen Host".into());
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("Öffentliche URL darf keinen Benutzernamen oder Passwort enthalten".into());
+    }
+    if u.query().is_some() || u.fragment().is_some() {
+        return Err("Öffentliche URL darf keine Query-Parameter oder Fragmente enthalten".into());
+    }
+    Ok(s.to_string())
+}
+
+/// Prüft, ob eine URL eine immer gesperrte Link-Local-, Metadata-, Unspecified- oder Multicast-Adresse nutzt.
+/// Streift eckige Klammern bei IPv6-Literalen ab, löst IPv4-mapped IPv6 (`::ffff:...`) auf und sperrt `fd00:ec2::254`.
+pub fn is_always_blocked_ip(host: &str) -> bool {
+    let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
+    match clean.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let o = ip.octets();
+            ip.is_unspecified() || ip.is_multicast() || (o[0] == 169 && o[1] == 254)
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                let o = v4.octets();
+                return v4.is_unspecified() || v4.is_multicast() || (o[0] == 169 && o[1] == 254);
+            }
+            let seg = ip.segments();
+            let aws_ec2_meta = seg == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+            ip.is_unspecified() || ip.is_multicast() || (seg[0] & 0xffc0) == 0xfe80 || aws_ec2_meta
+        }
+        Err(_) => false,
+    }
+}
+
+/// Prüft `LR_PLAIN_UPSTREAMS` auf exakten Host (bzw. `host:port`) statt unsicherem URL-Substring.
+pub fn plain_upstream_match(u: &url::Url) -> bool {
+    let Some(host) = u.host_str() else { return false };
+    let host_l = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let hp = u.port().map(|p| format!("{host_l}:{p}"));
+    std::env::var("LR_PLAIN_UPSTREAMS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .any(|p| p == host_l || hp.as_deref() == Some(p.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +415,30 @@ mod tests {
         assert_eq!(clean_url("ftp://x"), None);
         assert_eq!(redact("bad sk-abcd1234 Bearer xyz"), "bad […] […]");
         assert_eq!(ua_app("Mozilla curl/8"), Some("curl".into()));
+    }
+
+    #[test]
+    fn ssrf_and_public_url_hardening() {
+        assert!(is_always_blocked_ip("[fe80::1]"));
+        assert!(is_always_blocked_ip("fe80::1"));
+        assert!(is_always_blocked_ip("[::ffff:169.254.169.254]"));
+        assert!(is_always_blocked_ip("169.254.169.254"));
+        assert!(is_always_blocked_ip("[fd00:ec2::254]"));
+        assert!(is_always_blocked_ip("0.0.0.0"));
+        assert!(!is_always_blocked_ip("8.8.8.8"));
+        assert!(!is_always_blocked_ip("api.openai.com"));
+
+        assert_eq!(validate_public_url("").unwrap(), "");
+        assert_eq!(validate_public_url("https://router.example.org/").unwrap(), "https://router.example.org");
+        assert!(validate_public_url("https://router.example.org\nfoo: bar").is_err());
+        assert!(validate_public_url("javascript:alert(1)").is_err());
+        assert!(validate_public_url("https://user:pw@router.example.org").is_err());
+        assert!(validate_public_url("https://router.example.org?a=1").is_err());
+        assert!(validate_public_url("https://router.example.org#frag").is_err());
+
+        // IPv4-mapped IPv6 darf nicht in ::/64 kollidieren
+        assert_eq!(crate::ui::session::rate_key_ip("::ffff:1.2.3.4"), "1.2.3.4");
+        assert_eq!(crate::ui::session::rate_key_ip("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
     }
 
     #[test]

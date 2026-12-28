@@ -117,7 +117,8 @@ async fn fetch_json(url: &str) -> Result<Value, String> {
     let resp = http_client().get(url).header("accept", "application/json").send().await
         .map_err(|e| format!("Identitätsanbieter nicht erreichbar ({})", error_kind(&e)))?;
     let status = resp.status().as_u16();
-    let v: Value = resp.json().await.map_err(|_| format!("Antwort ist kein JSON (HTTP {status})"))?;
+    let bytes = crate::proxy::util::read_limited(resp, 2 * 1024 * 1024).await.map_err(|e| format!("Antwort zu groß oder fehlerhaft: {e}"))?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| format!("Antwort ist kein JSON (HTTP {status})"))?;
     if status != 200 { return Err(format!("HTTP {status}")); }
     Ok(v)
 }

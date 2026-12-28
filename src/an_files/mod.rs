@@ -28,14 +28,17 @@ pub fn is_anthropic_files(hdrs: &axum::http::HeaderMap) -> bool {
     has("anthropic-version") || has("anthropic-beta") || has("x-api-key")
 }
 
+const MAX_AN_FILES_PER_USER: i64 = 100;
+const MAX_AN_BYTES_PER_USER: i64 = 1_000_000_000;
+
 fn auth_an(rq: &Rq) -> Result<(Row, Row), Response> {
-    crate::proxy::handle::authenticate_use(rq, "anthropic", crate::core::gate::Use::Files, false).map_err(|e| e.into_response())
+    crate::proxy::handle::authenticate_use(rq, "anthropic", crate::core::gate::Use::Files, true).map_err(|e| e.into_response())
 }
 
 /// Wie `direct_provider`, gefiltert nach Eigentümer + Datenresidenz (P1-1):
-/// Private Provider nur für ihren Besitzer; Pflicht (Key/Nutzer/Host) muss die
+/// Private Provider nur für ihren Besitzer; Pflicht (Key/Nutzer/Host) + `X-LR-Geo` muss die
 /// Provider-Geo erfüllen – sonst kein Konto (nie still über die Grenze laden).
-fn direct_provider_for(user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Row> {
+fn direct_provider_for(user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Option<Row> {
     let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
     let rows = db::q(
         "SELECT * FROM providers WHERE type='anthropic' AND enabled=1 \
@@ -45,7 +48,7 @@ fn direct_provider_for(user: Option<&Row>, key: Option<&Row>, host: &str) -> Opt
          ORDER BY (CASE WHEN base_url LIKE '%api.anthropic.com%' OR name='anthropic' THEN 0 ELSE 1 END), id",
         &[&uid],
     );
-    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, wish, host);
     let ep = crate::core::endpoints::current();
     rows.into_iter().find(|p| {
         if let Some(e) = &ep
@@ -152,9 +155,9 @@ async fn upstream_json(
         Err(_) => return Err(err_resp("anthropic", 502, "Upstream nicht erreichbar")),
     };
     let status = r.status().as_u16();
-    let raw = match r.bytes().await {
+    let raw = match crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await {
         Ok(b) => b,
-        Err(_) => return Err(err_resp("anthropic", 502, "Upstream lieferte keine Antwort")),
+        Err(_) => return Err(err_resp("anthropic", 502, "Upstream lieferte keine gültige Antwort")),
     };
     Ok((status, serde_json::from_slice(&raw).unwrap_or(Value::Null)))
 }
@@ -186,8 +189,19 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    let uid = user.i64("id");
+    let used = db::q1(
+        "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM an_files WHERE user_id=? AND state='active'",
+        &[&uid],
+    );
+    let cur_cnt = used.as_ref().map(|r| r.i64("cnt")).unwrap_or(0);
+    let cur_bytes = used.as_ref().map(|r| r.i64("bytes")).unwrap_or(0);
+    if cur_cnt >= MAX_AN_FILES_PER_USER || cur_bytes.saturating_add(content.len() as i64) > MAX_AN_BYTES_PER_USER {
+        return err_resp("anthropic", 429, "Datei-Kontingent erreicht (max. 100 Dateien / 1 GB pro Account)");
+    }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let Some(p) = direct_provider_for(Some(&user), Some(&key), &host) else {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let Some(p) = direct_provider_for(Some(&user), Some(&key), &host, wish.as_deref()) else {
         return err_resp("anthropic", 400, "Files-API geht nur bei Anthropic direkt – kein passendes Konto eingerichtet");
     };
     let hdr = crate::proxy::provider_headers(&p);
@@ -204,7 +218,7 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
     if up_id.is_empty() {
         return err_resp("anthropic", 502, "Upstream lieferte keine Datei-ID");
     }
-    owner::register(&up_id, user.i64("id"), key.i64("id"), p.i64("id"), now());
+    owner::register_meta(&up_id, uid, key.i64("id"), p.i64("id"), &fname, &ctype, content.len() as i64, now());
     json_resp(status, &v)
 }
 

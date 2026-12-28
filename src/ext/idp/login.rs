@@ -49,7 +49,7 @@ async fn login_gate(req: ReqInfo, body: Bytes) -> Response {
         return pages::login(&req, &f).await;
     }
     // Passwort-Login für Nicht-Admins aus.
-    let ip = ui::client_ip(&req);
+    let ip = crate::ui::session::rate_key_ip(&ui::client_ip(&req));
     if throttled(&format!("login:{ip}"), 20, 900.0) || throttled(&format!("login:{ip}:{email_norm}"), 8, 900.0) {
         dummy_check(password).await;
         return go(&format!("/login?next={}", ui::quote(&next)), None, Some(&gate_message()));

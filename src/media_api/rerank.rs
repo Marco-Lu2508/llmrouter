@@ -41,7 +41,10 @@ pub async fn rerank_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
-    let probe = serde_json::json!({"input": body.get("query").cloned().unwrap_or(Value::Null), "prompt": body.get("documents").cloned().unwrap_or(Value::Null)});
+    let mut probe = serde_json::json!({"input": body.get("query").cloned().unwrap_or(Value::Null), "prompt": body.get("documents").cloned().unwrap_or(Value::Null), "_lr_host": host});
+    if let Some(w) = &wish {
+        probe["_lr_geo_wish"] = serde_json::json!(w);
+    }
     let (checked, ge) = crate::proxy::hooks::check_input(st, &user, &key, probe, "openai", "rerank").await;
     if let Some(ge) = ge {
         return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));

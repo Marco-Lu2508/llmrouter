@@ -174,7 +174,18 @@ pub async fn generate_images_wish(
     if !truthy(bget(&body, "prompt")) && !truthy(bget(&body, "input_references")) {
         return err(400, "Feld 'prompt' fehlt");
     }
-    let (body, ge) = crate::proxy::hooks::check_input(st, user, key, body, "openai", "images").await;
+    let mut body = body;
+    if let Some(o) = body.as_object_mut() {
+        o.insert("_lr_host".into(), serde_json::json!(host));
+        if let Some(w) = wish {
+            o.insert("_lr_geo_wish".into(), serde_json::json!(w));
+        }
+    }
+    let (mut body, ge) = crate::proxy::hooks::check_input(st, user, key, body, "openai", "images").await;
+    if let Some(o) = body.as_object_mut() {
+        o.remove("_lr_host");
+        o.remove("_lr_geo_wish");
+    }
     if let Some(ge) = ge {
         return err_code(u16::try_from(ge.status).unwrap_or(400), &ge.message, ge.kind.as_deref().unwrap_or("invalid_request_error"));
     }

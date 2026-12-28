@@ -51,6 +51,10 @@ fn clear_cookie(r: &mut Response) {
     for p in ["/", "/auth/oidc", "/auth"] {
         let v = format!("{cname}=; Path={p}; Max-Age=0; HttpOnly; SameSite=Lax{sec}");
         if let Ok(h) = v.parse() { r.headers_mut().append(SET_COOKIE, h); }
+        if cname != COOKIE {
+            let v_leg = format!("{COOKIE}=; Path={p}; Max-Age=0; HttpOnly; SameSite=Lax{sec}");
+            if let Ok(h) = v_leg.parse() { r.headers_mut().append(SET_COOKIE, h); }
+        }
     }
 }
 
@@ -117,7 +121,7 @@ async fn start_inner(req: &ReqInfo, slug: &str, next_raw: &str, link_raw: &str) 
     if issuer.is_empty() || client_id.is_empty() {
         return login_page("Identitätsanbieter ist nicht eingerichtet", &nxt);
     }
-    let ip = ui::client_ip(req);
+    let ip = crate::ui::session::rate_key_ip(&ui::client_ip(req));
     // Drossel je Anbieter und IP (ein kaputter Anbieter soll die anderen nicht sperren; alte Einzel-SSO-Drossel war `sso:{ip}`).
     if ui::throttled(&format!("sso:{ip}:{}", idp.slug), 30, 900.0) {
         return go("/login", None, Some("Zu viele SSO-Versuche – 15 Minuten warten"));
@@ -241,10 +245,10 @@ async fn callback(req: ReqInfo, Path(slug): Path<String>, Query(q): Query<Callba
 }
 
 async fn callback_inner(req: &ReqInfo, slug_expected: &str, q: &CallbackQ) -> Response {
-    let ip = ui::client_ip(req);
+    let ip = crate::ui::session::rate_key_ip(&ui::client_ip(req));
     let st = {
         let cname = crate::config::cookie_name(COOKIE);
-        state_unpack(req.cookie(&cname).or_else(|| if cname != COOKIE { req.cookie(COOKIE) } else { None }).as_deref())
+        state_unpack(req.cookie(&cname).as_deref())
     };
     let nxt = st.as_ref().and_then(|s| s.get("next")).and_then(Value::as_str).unwrap_or("/").to_string();
     let link_uid_stored: Option<i64> = st.as_ref().and_then(|s| s.get("link_uid")).and_then(Value::as_i64);

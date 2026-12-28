@@ -98,7 +98,7 @@ async fn send_or(client: &reqwest::Client, route: &Row, path: &str, body: &Value
 async fn collect(r: reqwest::Response) -> Result<Up, String> {
     let status = r.status().as_u16();
     let headers = r.headers().clone();
-    let body = r.bytes().await.map_err(|e| exc_name(&e).to_string())?;
+    let body = proxy::util::read_limited(r, 128 * 1024 * 1024).await.map_err(|_| "Antwort zu groß oder fehlerhaft".to_string())?.into();
     Ok(Up { status, headers, body })
 }
 

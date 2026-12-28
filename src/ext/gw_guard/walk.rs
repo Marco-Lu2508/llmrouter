@@ -60,6 +60,19 @@ fn part(p: &Value, f: F) -> Value {
         Value::Object(o) => {
             let t = o.get("type").and_then(Value::as_str);
             if skip(t) {
+                // Klartext-Dokumentblöcke (`source.type == "text"`) trotzdem scannen,
+                // damit sensible Daten nicht über `document` an Guardrails vorbeigehen.
+                if t == Some("document")
+                    && let Some(Value::Object(src)) = o.get("source")
+                    && src.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(data) = src.get("data").and_then(Value::as_str)
+                {
+                    let mut q: Map<String, Value> = o.clone();
+                    let mut nsrc = src.clone();
+                    nsrc.insert("data".into(), Value::String(f(data)));
+                    q.insert("source".into(), Value::Object(nsrc));
+                    return Value::Object(q);
+                }
                 return p.clone();
             }
             let mut q: Map<String, Value> = o.clone();
@@ -76,6 +89,10 @@ fn part(p: &Value, f: F) -> Value {
             } else if t == Some("function_call") {
                 if let Some(v) = q.get("arguments").cloned() {
                     q.insert("arguments".into(), walk_tool_args(&v, f));
+                }
+            } else if t == Some("custom_tool_call") {
+                if let Some(v) = q.get("input").cloned() {
+                    q.insert("input".into(), walk_tool_args(&v, f));
                 }
             } else if let Some(s) = o.get("text").and_then(Value::as_str) {
                 // text, input_text, output_text, refusal …
@@ -107,6 +124,15 @@ fn message(m: &Value, f: F) -> Value {
             q.insert("arguments".into(), walk_tool_args(&v, f));
         }
         return Value::Object(q);
+    }
+    if t == Some("custom_tool_call") {
+        if let Some(v) = q.get("input").cloned() {
+            q.insert("input".into(), walk_tool_args(&v, f));
+        }
+        return Value::Object(q);
+    }
+    if let Some(Value::String(name)) = q.get("name").cloned() {
+        q.insert("name".into(), Value::String(f(&name)));
     }
     if let Some(Value::Array(tcs)) = q.get("tool_calls").cloned() {
         let out: Vec<Value> = tcs
@@ -154,8 +180,24 @@ pub fn body(body: &Value, f: F) -> Value {
                 let out: Vec<Value> = items.iter().map(|it| input_item(it, f)).collect();
                 b.insert("input".into(), Value::Array(out));
             }
+            Value::Object(_) => {
+                // z. B. MCP JSON-RPC `params`
+                b.insert("input".into(), walk_json_strings(&inp, f));
+            }
             _ => {}
         }
+    }
+    if let Some(tools) = src.get("tools").cloned() {
+        b.insert("tools".into(), walk_json_strings(&tools, f));
+    }
+    if let Some(rf) = src.get("response_format").cloned() {
+        b.insert("response_format".into(), walk_json_strings(&rf, f));
+    }
+    if let Some(Value::Object(mut txto)) = src.get("text").cloned()
+        && let Some(fmt) = txto.get("format").cloned()
+    {
+        txto.insert("format".into(), walk_json_strings(&fmt, f));
+        b.insert("text".into(), Value::Object(txto));
     }
     if let Some(prompt) = src.get("prompt").cloned() {
         match prompt {
@@ -182,7 +224,7 @@ fn input_item(it: &Value, f: F) -> Value {
                 || matches!(t, Some("message" | "function_call_output" | "custom_tool_call_output"));
             if is_msg {
                 message(it, f)
-            } else if matches!(t, Some("function_call" | "tool_use" | "server_tool_use"))
+            } else if matches!(t, Some("function_call" | "custom_tool_call" | "tool_use" | "server_tool_use" | "document"))
                 || (!skip(t) && o.get("text").and_then(Value::as_str).is_some())
             {
                 part(it, f)

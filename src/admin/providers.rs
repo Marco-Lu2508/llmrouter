@@ -324,6 +324,59 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         None
     };
     let k = azure_entra.unwrap_or(k);
+    // Region/Geo/geo_also vor jedem UPDATE/INSERT validieren (kein halb-gespeicherter Provider bei Geo-Fehler).
+    let region_in = fstr(&f, "region").trim().to_string();
+    let geo_in = fstr(&f, "geo").trim().to_string();
+    let geo_also_in = fstr(&f, "geo_also").trim().to_string();
+    let no_fb = fbool(&f, "no_fallback") as i64;
+    let geo_explicit: Option<&'static str> = if geo_in.is_empty() {
+        None
+    } else {
+        match crate::core::geo::norm(&geo_in) {
+            Some(g) => Some(g),
+            None => {
+                return err_go("/admin/providers", &format!("Unbekannte Geo „{geo_in}“ (erlaubt: {})", crate::core::geo::GEOS.join(", ")));
+            }
+        }
+    };
+    let geo_also_v: Option<String> = if geo_also_in.is_empty() {
+        None
+    } else {
+        let mut parts: Vec<&'static str> = Vec::new();
+        for raw in geo_also_in.split(',') {
+            let t = raw.trim();
+            if t.is_empty() {
+                continue;
+            }
+            match crate::core::geo::norm(t) {
+                Some(g) => {
+                    if !parts.contains(&g) {
+                        parts.push(g);
+                    }
+                }
+                None => {
+                    return err_go("/admin/providers", &format!("Unbekannte Zusatz-Geo „{t}“ in geo_also (erlaubt: {})", crate::core::geo::GEOS.join(", ")));
+                }
+            }
+        }
+        if parts.is_empty() { None } else { Some(parts.join(",")) }
+    };
+    let host_local = crate::core::geo::is_local_host(
+        url::Url::parse(&base_url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default().as_str(),
+    );
+    let mut geo_v: Option<String> = geo_explicit.map(str::to_string);
+    if geo_v.is_none() && !region_in.is_empty() {
+        geo_v = Some(crate::core::geo::geo_of_region(&region_in).to_string());
+    }
+    if geo_v.is_none() && region_in.is_empty() && geo_in.is_empty() && host_local {
+        geo_v = Some("local".to_string());
+    }
+    if geo_v.as_deref() != Some("local")
+        && geo_also_v.as_deref().is_some_and(|a| a.split(',').any(|p| p == "local"))
+    {
+        return err_go("/admin/providers", "geo_also darf „local“ nur enthalten, wenn die Primär-Geo „local“ ist");
+    }
+    let region_v: Option<String> = if region_in.is_empty() { None } else { Some(region_in.clone()) };
     let label = fstr(&f, "label").trim().to_string();
     let label = if label.is_empty() { name.clone() } else { label };
     let enabled = fbool(&f, "enabled") as i64;
@@ -374,65 +427,6 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         let dc_v: Option<String> = if dc.is_empty() { None } else { Some(dc) };
         db::ex("UPDATE providers SET data_collection=?, zdr=? WHERE id=?", &[&dc_v, &(fbool(&f, "zdr") as i64), &id]);
     }
-    // Region/Geo (Datenresidenz): Formular-Felder, Geo normalisiert; leer = ableiten/unbekannt (fail-closed).
-    // P2 #5: Explizite unbekannte Geo ablehnen (nie still zu "global" machen); Leeren beim Editieren
-    // löscht region/geo; lokaler Host ohne geo/region → automatisch "local"; geo=local erzwingt batch_api=local.
-    let region_in = fstr(&f, "region").trim().to_string();
-    let geo_in = fstr(&f, "geo").trim().to_string();
-    let geo_also_in = fstr(&f, "geo_also").trim().to_string();
-    let no_fb = fbool(&f, "no_fallback") as i64;
-    // Explizite Geo validieren (vor jedem Schreiben dieser Felder – Fehler = gar nichts an Geo ändern).
-    let geo_explicit: Option<&'static str> = if geo_in.is_empty() {
-        None
-    } else {
-        match crate::core::geo::norm(&geo_in) {
-            Some(g) => Some(g),
-            None => {
-                return err_go("/admin/providers", &format!("Unbekannte Geo „{geo_in}“ (erlaubt: {})", crate::core::geo::GEOS.join(", ")));
-            }
-        }
-    };
-    // geo_also parsen/validieren: Komma-Liste bekannter Geos; "local" nur bei primär-local erlaubt.
-    let geo_also_v: Option<String> = if geo_also_in.is_empty() {
-        None
-    } else {
-        let mut parts: Vec<&'static str> = Vec::new();
-        for raw in geo_also_in.split(',') {
-            let t = raw.trim();
-            if t.is_empty() {
-                continue;
-            }
-            match crate::core::geo::norm(t) {
-                Some(g) => {
-                    if !parts.contains(&g) {
-                        parts.push(g);
-                    }
-                }
-                None => {
-                    return err_go("/admin/providers", &format!("Unbekannte Zusatz-Geo „{t}“ in geo_also (erlaubt: {})", crate::core::geo::GEOS.join(", ")));
-                }
-            }
-        }
-        if parts.is_empty() { None } else { Some(parts.join(",")) }
-    };
-    // Primär-Geo bestimmen: explizit > aus region > Auto-local aus Host > unbekannt (None).
-    let host_local = crate::core::geo::is_local_host(
-        url::Url::parse(&base_url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default().as_str(),
-    );
-    let mut geo_v: Option<String> = geo_explicit.map(str::to_string);
-    if geo_v.is_none() && !region_in.is_empty() {
-        geo_v = Some(crate::core::geo::geo_of_region(&region_in).to_string());
-    }
-    if geo_v.is_none() && region_in.is_empty() && geo_in.is_empty() && host_local {
-        geo_v = Some("local".to_string());
-    }
-    // "local" in geo_also nur für primär-local (sonst ist die Aussage bedeutungslos/fehlerhaft).
-    if geo_v.as_deref() != Some("local")
-        && geo_also_v.as_deref().is_some_and(|a| a.split(',').any(|p| p == "local"))
-    {
-        return err_go("/admin/providers", "geo_also darf „local“ nur enthalten, wenn die Primär-Geo „local“ ist");
-    }
-    let region_v: Option<String> = if region_in.is_empty() { None } else { Some(region_in.clone()) };
     // Formular enthält geo-Feld? (Edit-Formular immer; API-Posts ohne Feld lassen Bestand unverändert.)
     let form_has_geo = fget(&f, "geo").is_some() || fget(&f, "region").is_some() || fget(&f, "geo_also").is_some();
     if form_has_geo || ty == "azure" || id == 0 {
@@ -485,28 +479,12 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
 fn ssrf_check(base_url: &str, is_local_geo: bool) -> Result<(), String> {
     let u = url::Url::parse(base_url).map_err(|_| "Base-URL ungültig (keine http/https-URL)".to_string())?;
     let host = u.host_str().filter(|h| !h.trim().is_empty()).ok_or_else(|| "Base-URL ohne Host".to_string())?;
-    let host_l = host.to_ascii_lowercase();
-    // LR_PLAIN_UPSTREAMS-Freigabe wie in reasoning::info (Substring auf der URL, wie dort).
-    let plain_ok = std::env::var("LR_PLAIN_UPSTREAMS").unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.len() >= 3)
-        .any(|p| base_url.contains(&p));
+    // LR_PLAIN_UPSTREAMS-Freigabe: exakter Host bzw. host:port statt Substring auf der gesamten URL.
+    let plain_ok = crate::proxy::util::plain_upstream_match(&u);
     let local_host = crate::core::geo::is_local_host(host);
-    // Immer-blockierte Adressen (auch lokal/plain nie speichern).
-    let always_blocked = match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            let o = ip.octets();
-            ip.is_unspecified() || ip.is_multicast() || (o[0] == 169 && o[1] == 254)
-        }
-        Ok(std::net::IpAddr::V6(ip)) => {
-            let seg0 = ip.segments()[0];
-            ip.is_unspecified() || ip.is_multicast() || (seg0 & 0xffc0) == 0xfe80
-        }
-        Err(_) => false,
-    };
-    if always_blocked {
-        return Err("Base-URL blockiert: Link-Local/unspezifizierte/Multicast-Adresse ist nie ein gültiger Anbieter".into());
+    // Immer-blockierte Adressen (IPv4, IPv6 inkl. Klammern, IPv4-mapped IPv6, AWS EC2 Metadata).
+    if crate::proxy::util::is_always_blocked_ip(host) {
+        return Err("Base-URL blockiert: Link-Local/Metadata/unspezifizierte/Multicast-Adresse ist nie ein gültiger Anbieter".into());
     }
     let local_allowed = is_local_geo || plain_ok;
     if local_host && !local_allowed {
@@ -515,7 +493,6 @@ fn ssrf_check(base_url: &str, is_local_geo: bool) -> Result<(), String> {
     if !is_local_geo && !plain_ok && u.scheme() != "https" {
         return Err("Base-URL blockiert: Für Nicht-lokale Anbieter ist nur https:// erlaubt (http nur bei Geo „local“)".into());
     }
-    let _ = host_l;
     Ok(())
 }
 

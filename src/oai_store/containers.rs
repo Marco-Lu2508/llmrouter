@@ -273,37 +273,68 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
     };
     let media_type = ct_low.split(';').next().unwrap_or("").trim();
     if media_type == "application/json" {
-        // Ownership-Prüfung + Datei-Brücke der JSON-Form {file_id}: eigene
-        // Router-Datei einmalig hochladen (user_data), Upstream-ID senden.
-        let mut send_raw = raw.clone();
-        if let Ok(mut v) = serde_json::from_slice::<Value>(&raw)
-            && let Some(fid) = v.get("file_id").and_then(Value::as_str).map(str::to_string)
-        {
-            if !c::own_file(user.i64("id"), &fid) {
-                return err(400, &format!("Datei '{fid}' unbekannt oder gehört nicht zu deinem Account"));
+        // Ownership-Prüfung + Datei-Brücke der JSON-Form {file_id} / {file_ids}:
+        // invalides JSON oder nicht-String file_id werden fail-closed mit 400 abgelehnt.
+        let mut v: Value = match serde_json::from_slice::<Value>(&raw) {
+            Ok(x) if x.is_object() => x,
+            _ => return err(400, "Body ist kein gültiges JSON-Objekt"),
+        };
+        let mut fids: Vec<String> = Vec::new();
+        if let Some(fv) = v.get("file_id") {
+            match fv.as_str() {
+                Some(s) if !s.is_empty() => fids.push(s.to_string()),
+                _ => return err(400, "Feld 'file_id' muss ein nicht-leerer String sein"),
             }
-            match filebridge::ensure_upstream(&st, &route, &fid, filebridge::PURP_USER_DATA).await {
-                Ok(up) => {
-                    let mut map = std::collections::HashMap::new();
-                    map.insert(fid, up);
-                    filebridge::rewrite_store_file_ids(&mut v, &map);
-                    send_raw = serde_json::to_vec(&v).unwrap_or_default().into();
+        }
+        if let Some(arr) = v.get("file_ids") {
+            let Some(list) = arr.as_array() else {
+                return err(400, "Feld 'file_ids' muss ein Array von Strings sein");
+            };
+            for item in list {
+                match item.as_str() {
+                    Some(s) if !s.is_empty() => fids.push(s.to_string()),
+                    _ => return err(400, "Jeder Eintrag in 'file_ids' muss ein nicht-leerer String sein"),
                 }
-                Err(e) => return err(502, &format!("Datei-Brücke: {e}")),
             }
+        }
+        let mut send_raw = raw;
+        if !fids.is_empty() {
+            let mut map = std::collections::HashMap::new();
+            for fid in fids {
+                if !c::own_file(user.i64("id"), &fid) {
+                    return err(400, &format!("Datei '{fid}' unbekannt oder gehört nicht zu deinem Account"));
+                }
+                if let std::collections::hash_map::Entry::Vacant(en) = map.entry(fid) {
+                    match filebridge::ensure_upstream(&st, &route, en.key(), filebridge::PURP_USER_DATA).await {
+                        Ok(up) => {
+                            en.insert(up);
+                        }
+                        Err(e) => return err(502, &format!("Datei-Brücke: {e}")),
+                    }
+                }
+            }
+            filebridge::rewrite_store_file_ids(&mut v, &map);
+            send_raw = serde_json::to_vec(&v).unwrap_or_default().into();
         }
         rb = rb.header("content-type", &ct).body(send_raw);
     } else if media_type == "multipart/form-data" {
-        // Sauberes Multipart-Parsing über Axums Extractor (erfasst Leerzeichen & RFC-5987-Varianten).
+        // Sauberes Multipart-Parsing ohne 2-MB-Default-Limit (fail-closed bei jedem Parse-Fehler).
         use axum::extract::FromRequest;
-        let mp_req = Request::from_parts(parts, axum::body::Body::from(raw.clone()));
+        let mut mp_req = Request::from_parts(parts, axum::body::Body::from(raw.clone()));
+        mp_req.extensions_mut().insert(axum::extract::DefaultBodyLimit::disable());
         let mut mp = match axum::extract::Multipart::from_request(mp_req, &()).await {
             Ok(m) => m,
             Err(_) => return err(400, "Ungültiger multipart/form-data-Request"),
         };
-        while let Ok(Some(field)) = mp.next_field().await {
-            if field.name().is_some_and(|n| n.trim().eq_ignore_ascii_case("file_id")) {
-                return err(400, "file_id per Multipart wird nicht unterstützt – bitte JSON {file_id} verwenden");
+        loop {
+            match mp.next_field().await {
+                Ok(Some(field)) => {
+                    if field.name().is_some_and(|n| n.trim().eq_ignore_ascii_case("file_id") || n.trim().eq_ignore_ascii_case("file_ids")) {
+                        return err(400, "file_id per Multipart wird nicht unterstützt – bitte JSON {file_id} verwenden");
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => return err(400, "Fehler beim Parsen des multipart/form-data-Bodies"),
             }
         }
         rb = rb.header("content-type", &ct).body(raw);
@@ -313,7 +344,10 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
     match rb.send().await {
         Ok(resp) => {
             let status = resp.status().as_u16();
-            let bytes = resp.bytes().await.unwrap_or_default();
+            let bytes = match crate::proxy::util::read_limited(resp, 16 * 1024 * 1024).await {
+                Ok(b) => b,
+                Err(e) => return err(502, &format!("Antwort zu groß oder fehlerhaft: {e}")),
+            };
             let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             if status < 400 {
                 ok_json(status, &v)

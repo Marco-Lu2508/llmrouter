@@ -125,15 +125,14 @@ fn known_identity(req: &Request) -> bool {
 }
 
 /// Wert des Session-Cookies aus dem rohen Cookie-Header (ohne ReqInfo/Parts-Umbau).
+/// Bei `LR_SECURE_COOKIES=1` strikt nur `__Host-lr_s` (Cookie-Tossing-Schutz).
 fn session_cookie_val(cookie: &str) -> Option<String> {
     let pref = crate::config::cookie_name(crate::config::COOKIE);
-    let leg = crate::config::COOKIE;
     for part in cookie.split(';') {
-        if let Some((k, v)) = part.trim().split_once('=') {
-            let kn = k.trim();
-            if kn == pref || kn == leg {
-                return Some(v.trim().trim_matches('"').to_string());
-            }
+        if let Some((k, v)) = part.trim().split_once('=')
+            && k.trim() == pref
+        {
+            return Some(v.trim().trim_matches('"').to_string());
         }
     }
     None
@@ -219,7 +218,9 @@ pub async fn layer(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let is_api_path = crate::web::API_PREFIXES.iter().any(|p| path.starts_with(p));
     let is_known = known_identity(&req);
-    let wall_bypass_risk = !is_api_path && db::get_setting("login_required") == "1" && !session_cookie_val(hv(req.headers(), "cookie")).is_some_and(|t| crate::ui::session::valid_session_token(&t));
+    let wall_bypass_risk = !is_api_path
+        && db::get_setting("login_required") == "1"
+        && !session_cookie_val(&all_cookies_joined(req.headers())).is_some_and(|t| crate::ui::session::valid_session_token(&t));
     if !is_known || wall_bypass_risk {
         return next.run(req).await;
     }

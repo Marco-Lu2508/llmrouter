@@ -219,14 +219,40 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
     let now = db::now();
     let chars: Vec<char> = raw.chars().collect();
     let prefix = format!("{}…{}", chars[..13.min(chars.len())].iter().collect::<String>(), chars[chars.len().saturating_sub(4)..].iter().collect::<String>());
-    db::ex(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
-         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
-        &[&uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist],
-    );
+    let (_, _, max_keys) = crate::core::geo::key_create_allowed(&u);
+    let kid_res: Result<i64, String> = (|| {
+        let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
+        if let Some(m) = max_keys {
+            let n = db::q1_on(
+                &tx,
+                "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
+                &[&uid],
+            )
+            .ok()
+            .flatten()
+            .map(|r| r.i64("n"))
+            .unwrap_or(0);
+            if n >= m {
+                return Err(format!("Maximal {m} Keys pro Account erreicht – bitte zuerst einen löschen"));
+            }
+        }
+        let kid = db::ex_on(
+            &tx,
+            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
+             limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
+            &[&uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist],
+        )
+        .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        Ok(kid)
+    })();
+    let kid = match kid_res {
+        Ok(k) => k,
+        Err(e) => return go("/settings/keys", None, Some(&e)),
+    };
     // No-Failover-Feld nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
     {
-        let kid = db::q1("SELECT id FROM api_keys WHERE key_hash=?", &[&hash_key(&raw)]).map(|r| r.i64("id")).unwrap_or(0);
         if kid > 0 && db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {
             db::ex("UPDATE api_keys SET no_fallback=? WHERE id=?", &[&(if o.no_fallback { 1 } else { 0 }), &kid]);
         }

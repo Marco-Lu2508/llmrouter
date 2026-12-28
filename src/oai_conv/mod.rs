@@ -59,7 +59,7 @@ fn check_items(b: &Value) -> Result<(), String> {
 
 /// Natives OpenAI-Konto (Provider-Zeile): `type=openai`, kein Azure-Endpunkt, gefiltert nach Eigentümer,
 /// Datenresidenz (Geo-Pflicht) und aktivem Endpoint.
-fn native_provider_for(user: &Row, key: &Row, host: &str) -> Option<Row> {
+fn native_provider_for(user: &Row, key: &Row, host: &str, wish: Option<&str>) -> Option<Row> {
     let uid = user.i64("id");
     let ep = crate::core::endpoints::current();
     let rows = db::q(
@@ -69,7 +69,7 @@ fn native_provider_for(user: &Row, key: &Row, host: &str) -> Option<Row> {
          ORDER BY (CASE WHEN base_url LIKE '%api.openai.com%' OR name='openai' THEN 0 ELSE 1 END), id",
         &[&uid],
     );
-    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), None, host);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
     rows.into_iter().find(|p| {
         if let Some(e) = &ep
             && !e.provider_ok(p.i64("id"), p.opt_i64("zdr").unwrap_or(0))
@@ -117,9 +117,9 @@ async fn upstream(
         Err(_) => return Err(err("openai", 502, "Upstream nicht erreichbar", None).into_response()),
     };
     let status = r.status().as_u16();
-    let raw = match r.bytes().await {
+    let raw = match crate::proxy::util::read_limited(r, 16 * 1024 * 1024).await {
         Ok(b) => b,
-        Err(_) => return Err(err("openai", 502, "Upstream lieferte keine Antwort", None).into_response()),
+        Err(_) => return Err(err("openai", 502, "Upstream lieferte keine gültige Antwort", None).into_response()),
     };
     Ok((status, serde_json::from_slice(&raw).unwrap_or(Value::Null)))
 }
@@ -144,13 +144,17 @@ async fn create_handler(State(st): State<AppState>, req: Request) -> Response {
         return bad(400, &w).into_response();
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let Some(p) = native_provider_for(&user, &key, &host) else {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let Some(p) = native_provider_for(&user, &key, &host, wish.as_deref()) else {
         return bad(400, "Conversations gehen nur über ein passendes natives OpenAI-Konto – keins verfügbar").into_response();
     };
     // Guardrails auf mitgelieferte items anwenden (wie bei /v1/responses).
     let mut b_send = b;
     if let Some(items) = b_send.get("items").cloned() {
-        let probe = json!({"input": items});
+        let mut probe = json!({"input": items, "_lr_host": host});
+        if let Some(w) = &wish {
+            probe["_lr_geo_wish"] = json!(w);
+        }
         let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "conversations").await;
         if let Some(ge) = ge {
             let st_code = u16::try_from(ge.status).unwrap_or(400);
@@ -311,9 +315,14 @@ async fn items_create_handler(State(st): State<AppState>, Path(cid): Path<String
         return bad(404, "Conversation nicht gefunden").into_response();
     };
     // Guardrails auf nachgereichte items anwenden (wie in create_handler).
+    let host = crate::proxy::prepare::request_host_of(&rq.headers);
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
     let mut b_send = b;
     if let Some(items) = b_send.get("items").cloned() {
-        let probe = json!({"input": items});
+        let mut probe = json!({"input": items, "_lr_host": host});
+        if let Some(w) = &wish {
+            probe["_lr_geo_wish"] = json!(w);
+        }
         let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "conversations").await;
         if let Some(ge) = ge {
             let st_code = u16::try_from(ge.status).unwrap_or(400);

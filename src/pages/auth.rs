@@ -32,7 +32,7 @@ pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
         return unprocessable(miss);
     };
     let name = f.s("name").to_string();
-    let ip = client_ip(req);
+    let ip = crate::ui::session::rate_key_ip(&client_ip(req));
     if throttled(&format!("signup:{ip}"), 8, 3600.0) {
         return go("/signup", None, Some("Zu viele Registrierungen von dieser IP – später nochmal"));
     }
@@ -113,7 +113,7 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         return unprocessable(if f.get("email").is_none() { "email" } else { "password" });
     };
     let next = f.get("next").unwrap_or("/").to_string();
-    let ip = client_ip(req);
+    let ip = crate::ui::session::rate_key_ip(&client_ip(req));
     let email = email.trim().to_lowercase();
     // Drossel pro IP und pro (IP, E-Mail) – eine fremde IP kann so den Admin nicht aussperren
     if throttled(&format!("login:{ip}"), 20, 900.0) || throttled(&format!("login:{ip}:{email}"), 8, 900.0) {
@@ -123,12 +123,18 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         return go("/login", None, Some("Zu viele Fehlversuche für diesen Account – später nochmal"));
     }
     let u = db::q1("SELECT * FROM users WHERE email=?", &[&email]);
-    // Accounts ohne Passwort-Hash (z. B. IdP-Konten mit „sso$…“) → gegen DUMMY_HASH prüfen (gleiche Laufzeit, immer falsch)
+    // Accounts ohne Passwort-Hash (z. B. IdP-Konten mit „sso$…“) → gegen DUMMY_HASH prüfen (gleiche Laufzeit, immer falsch).
+    // Bei Alt-scrypt$-Hashes zusätzlich DUMMY_HASH gegenrechnen, damit kein Timing-Orakel entsteht.
     let stored = u.as_ref().map(|u| {
         let h = u.str("pw_hash");
         if crate::security::has_password_hash(h) { h.to_string() } else { DUMMY_HASH.clone() }
     }).unwrap_or_else(|| DUMMY_HASH.clone());
-    let ok = password.chars().count() <= 256 && verify_password_async(password.to_string(), Some(stored)).await;
+    let is_legacy = stored.starts_with("scrypt$");
+    let pw_ok = password.chars().count() <= 256 && verify_password_async(password.to_string(), Some(stored)).await;
+    if is_legacy && !pw_ok {
+        let _ = verify_password_async(password.to_string(), Some(DUMMY_HASH.clone())).await;
+    }
+    let ok = pw_ok;
     let Some(mut u) = u.filter(|_| ok) else {
         hit(&format!("login:{ip}"));
         hit(&format!("login:{ip}:{email}"));

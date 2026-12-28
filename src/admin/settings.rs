@@ -153,7 +153,10 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
         },
         None => None,
     };
-    let public_v: String = fstr(&f, "public_url").trim().trim_end_matches('/').to_string();
+    let public_v: String = match crate::proxy::util::validate_public_url(&fstr(&f, "public_url")) {
+        Ok(v) => v,
+        Err(e) => return err_go("/admin/settings", &e),
+    };
     // MwSt: Feld fehlt → bisherigen Satz behalten
     let vat_raw = match fget(&f, "vat_pct") {
         Some(v) => v.to_string(),

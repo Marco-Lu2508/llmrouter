@@ -193,7 +193,7 @@ fn unauth(bucket: &str) -> ScimErr {
 /// Bearer-Auth gegen `idps.scim_token_hash` des Slugs. Funktioniert unabhängig von `enabled`
 /// (Vorab-Provisioning). Fehlversuche werden pro IP/Slug gedrosselt.
 pub fn authenticate(req: &ReqInfo, slug: &str) -> ScimResult<Idp> {
-    let bucket = format!("scim:{}:{}", ui::client_ip(req), slug);
+    let bucket = format!("scim:{}:{}", crate::ui::session::rate_key_ip(&ui::client_ip(req)), slug);
     if ui::throttled(&bucket, 20, 900.0) {
         return Err(ScimErr::new(429, Some("tooMany"), "Zu viele Fehlversuche – später nochmal"));
     }

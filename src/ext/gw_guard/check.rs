@@ -181,8 +181,22 @@ pub async fn check_input(
                     return s.to_string();
                 }
                 let (out, f) = scan(s, &msk);
-                for (k, n) in f {
-                    *total.entry(k).or_insert(0) += n;
+                if !f.is_empty() {
+                    for (k, n) in f {
+                        *total.entry(k).or_insert(0) += n;
+                    }
+                    return out;
+                }
+                // Evasion-Schutz: wenn erst die normalisierte Form trifft, normalisiert maskieren.
+                let norm = super::pii::normalize_for_scan(s);
+                if norm != s {
+                    let (nout, nf) = scan(&norm, &msk);
+                    if !nf.is_empty() {
+                        for (k, n) in nf {
+                            *total.entry(k).or_insert(0) += n;
+                        }
+                        return nout;
+                    }
                 }
                 out
             };
@@ -198,7 +212,8 @@ pub async fn check_input(
 
     if cfg.moderation == "block" && !tx.is_empty() {
         let guard_host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("").to_string();
-        match moderate_geo(st, &tx, user, key, &guard_host).await {
+        let guard_wish = body.get("_lr_geo_wish").and_then(Value::as_str).map(str::to_string);
+        match moderate_geo_wish(st, &tx, user, key, &guard_host, guard_wish.as_deref()).await {
             Err(ex) => {
                 log(user, key, "moderation", "error", &ex.0.chars().take(120).collect::<String>());
                 return (
@@ -226,19 +241,31 @@ pub async fn check_input(
 /// Aktivierter OpenAI-Provider für /moderations. Admin-Wahl vor Auto-Erkennung über die Base-URL.
 /// Private Provider (owner_user_id) nur für ihren Besitzer.
 pub fn moderation_provider(user: Option<&Row>) -> Option<Row> {
-    moderation_provider_geo(user, None, "")
+    moderation_provider_geo_wish(user, None, "", None)
 }
 
 /// Wie `moderation_provider`, mit Datenresidenz (P1-3): der Moderations-Provider muss die
 /// Pflicht von Nutzer/Key erfüllen – sonst kein Provider (fail-closed, Text geht nie über die Grenze).
 pub fn moderation_provider_geo(user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Row> {
+    moderation_provider_geo_wish(user, key, host, None)
+}
+
+/// Wie `moderation_provider_geo`, inkl. `X-LR-Geo`-Wunsch und Endpoint-Provider-Regeln.
+pub fn moderation_provider_geo_wish(user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Option<Row> {
     let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
     let base = "SELECT * FROM providers WHERE type='openai' AND enabled=1 AND via_id IS NULL AND api_key_enc IS NOT NULL \
                 AND (owner_user_id IS NULL OR owner_user_id=?)";
     let want = db::get_setting("gw_moderation_provider");
     let want = want.trim();
-    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, None, host);
-    let geo_ok = |p: &Row| -> bool {
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, wish, host);
+    let ep = crate::core::endpoints::current();
+    let ok_p = |p: &Row| -> bool {
+        if !is_openai_base(p.str("base_url")) {
+            return false;
+        }
+        if let Some(ep) = &ep && !ep.provider_ok(p.i64("id"), p.opt_i64("zdr").unwrap_or(0)) {
+            return false;
+        }
         if duties.conflict || duties.unknown {
             return false;
         }
@@ -252,14 +279,13 @@ pub fn moderation_provider_geo(user: Option<&Row>, key: Option<&Row>, host: &str
     };
     if !want.is_empty()
         && let Some(p) = db::q1(&format!("{base} AND name=?"), &[&uid, &want])
-        && is_openai_base(p.str("base_url"))
-        && geo_ok(&p)
+        && ok_p(&p)
     {
         return Some(p);
     }
     db::q(&format!("{base} ORDER BY owner_user_id IS NOT NULL, id"), &[&uid])
         .into_iter()
-        .find(|p| is_openai_base(p.str("base_url")) && geo_ok(p))
+        .find(ok_p)
 }
 
 /// OpenAI begrenzt Einträge je Request: Texte in Stücke zu 20.000 Zeichen teilen, höchstens 32 Stück.
@@ -273,6 +299,21 @@ pub fn mod_input(tx: &[String]) -> Vec<String> {
     }
     out.truncate(32);
     out
+}
+
+/// Fail-closed-Variante: bricht mit Fehler ab, wenn mehr als 32 Chunks (> 640.000 Zeichen) anfallen.
+pub fn mod_input_checked(tx: &[String]) -> Result<Vec<String>, ModerationError> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tx {
+        let chars: Vec<char> = t.chars().collect();
+        for chunk in chars.chunks(20_000) {
+            if out.len() >= 32 {
+                return Err(ModerationError("Eingabe zu groß für Moderation (> 640.000 Zeichen)".into()));
+            }
+            out.push(chunk.iter().collect());
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone)]
@@ -302,11 +343,17 @@ pub async fn moderate(st: &AppState, tx: &[String], user: Option<&Row>) -> Resul
 
 /// Wie `moderate`, mit Key/Host-Datenresidenz (P1-3, fail-closed).
 pub async fn moderate_geo(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str) -> Result<ModResult, ModerationError> {
-    let Some(p) = moderation_provider_geo(user, key, host) else {
+    moderate_geo_wish(st, tx, user, key, host, None).await
+}
+
+/// Wie `moderate_geo`, zusätzlich mit `X-LR-Geo`-Wunsch, Endpoint-Prüfung und Fail-Closed-Chunk-Limit.
+pub async fn moderate_geo_wish(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Result<ModResult, ModerationError> {
+    let Some(p) = moderation_provider_geo_wish(user, key, host, wish) else {
         return Err(ModerationError("kein OpenAI-Provider eingerichtet".into()));
     };
+    let input = mod_input_checked(tx)?;
     let url = format!("{}/moderations", p.str("base_url").trim_end_matches('/'));
-    let payload = json!({"model": DEFAULT_MOD_MODEL, "input": mod_input(tx)});
+    let payload = json!({"model": DEFAULT_MOD_MODEL, "input": input});
     let mut req = st.client.post(url).timeout(Duration::from_secs(30)).json(&payload);
     for (k, v) in crate::proxy::provider_headers(&p) {
         req = req.header(k, v);
@@ -315,7 +362,8 @@ pub async fn moderate_geo(st: &AppState, tx: &[String], user: Option<&Row>, key:
     if r.status().as_u16() != 200 {
         return Err(ModerationError(format!("Upstream {}", r.status().as_u16())));
     }
-    let v: Value = r.json().await.map_err(|_| ModerationError("ungültige Antwort".into()))?;
+    let bytes = crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await.map_err(|_| ModerationError("Antwort zu groß oder fehlerhaft".into()))?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| ModerationError("ungültige Antwort".into()))?;
     let res = v.get("results").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut cats: Vec<String> = res
         .iter()

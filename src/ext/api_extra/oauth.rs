@@ -239,7 +239,13 @@ async fn oauth_approve(req: ReqInfo, body: Bytes) -> Response {
 
 /// Tausch Code → Key (POST /api/v1/auth/keys): PKCE prüfen, Code einmalig verbrauchen, Key ausliefern.
 async fn oauth_exchange(req: Request) -> Response {
-    let (_parts, body) = req.into_parts();
+    let (parts, body) = req.into_parts();
+    let rq = crate::ui::ReqInfo::from_parts(&parts);
+    let net = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&rq));
+    let bucket = format!("oauth:{net}");
+    if crate::ui::throttled(&bucket, 30, 900.0) {
+        return crate::pages::json_resp(429, &json!({"error": {"message": "Zu viele Anfragen – bitte später erneut versuchen"}}));
+    }
     let b = match json_body_of(body).await {
         Ok(b) => b,
         Err(e) => return e,
@@ -248,10 +254,12 @@ async fn oauth_exchange(req: Request) -> Response {
     let verifier = b.get("code_verifier").and_then(|v| v.as_str()).map(str::to_string);
     let meth_in = b.get("code_challenge_method").and_then(|v| v.as_str()).map(str::to_string);
     if code.is_empty() || code.len() > 200 {
+        crate::ui::hit(&bucket);
         return bad("code fehlt");
     }
     cleanup();
     let Some(row) = db::q1("SELECT * FROM oauth_codes WHERE code=?", &[&code_id(&code)]) else {
+        crate::ui::hit(&bucket);
         return bad("Code unbekannt");
     };
     if row.opt_f64("used_at").is_some() {

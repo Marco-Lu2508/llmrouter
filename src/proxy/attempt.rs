@@ -505,10 +505,10 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             return Rsp::Stream(stream_response(src, si));
         }
         let Some(r) = resp_opt else { continue };
-        let raw = match r.bytes().await {
-            Ok(b) => b.to_vec(),
+        let raw = match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
+            Ok(b) => b,
             Err(ex) => {
-                last_err = (502, format!("{}: {}", route.pname, err_name(&ex)));
+                last_err = (502, format!("{}: {}", route.pname, ex));
                 core::live::live_end(&gen_id, rec(vec![("status", json!(502))]));
                 let mut kw = log;
                 kw.insert("status".into(), json!(599));

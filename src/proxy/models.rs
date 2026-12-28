@@ -361,7 +361,8 @@ pub fn models_payload_for(rq: &Rq, user: Option<&Row>, default: &[&str], host: &
 /// Wie `models_payload_for`, mit Key-Pflicht (P2-9). Öffentliche Aufrufer ohne Key bleiben unverändert.
 pub fn models_payload_for_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, default: &[&str], host: &str) -> Value {
     let host = if host.is_empty() { super::prepare::request_host_of(&rq.headers) } else { crate::core::geo::host_only(host) };
-    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(user, key, None, &host);
+    let wish = super::prepare::geo_wish_of(&rq.headers);
+    let duties = super::prepare::effective_with_host_duties(user, key, wish.as_deref(), &host);
     let permitted = core::models::permitted_filter(user);
     // wie OpenRouter: ohne Filter nur Text-/Chatmodelle; Embeddings unter /embeddings/models bzw. ?output_modalities=embeddings
     let mut want: HashSet<String> =
@@ -389,7 +390,7 @@ pub fn models_payload_for_key(rq: &Rq, user: Option<&Row>, key: Option<&Row>, de
             continue;
         }
         // Datenresidenz (ent-pol): ohne passende Route für diesen Nutzer/Host kein Eintrag.
-        let (rs, _why) = super::prepare::geo_filter(rs, eff_geo, eff_conflict, None);
+        let (rs, _why) = super::prepare::geo_filter_duties(rs, &duties, None);
         if rs.is_empty() {
             continue;
         }
@@ -427,14 +428,14 @@ pub fn reachable_count() -> usize {
     let permitted = core::models::permitted_filter(None);
     // Datenresidenz des Endpoints hängt am (synthetischen) Host wie bei echten Requests über ihn
     let host = crate::core::endpoints::current().map(|e| e.synthetic_host()).unwrap_or_default();
-    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(None, None, None, &host);
+    let duties = super::prepare::effective_with_host_duties(None, None, None, &host);
     db::q("SELECT id, slug, COALESCE(output_modalities, '') om FROM models WHERE enabled=1", &[])
         .iter()
         .filter(|m| matches!(m.str("om"), "" | "text"))
         .filter(|m| permitted(m.str("slug")))
         .filter(|m| {
             let rs = core::routing::routes_for(m.i64("id"), None, None);
-            !rs.is_empty() && !super::prepare::geo_filter(rs, eff_geo, eff_conflict, None).0.is_empty()
+            !rs.is_empty() && !super::prepare::geo_filter_duties(rs, &duties, None).0.is_empty()
         })
         .count()
 }
@@ -478,7 +479,8 @@ fn anthropic_entry(m: &Row, rs: &[Route], oa: &Value) -> Value {
 /// filtert providers/regions wie die Liste).
 pub fn model_single(rq: &Rq, user: Option<&Row>, key: Option<&Row>, id: &str) -> Option<Value> {
     let host = super::prepare::request_host_of(&rq.headers);
-    let (eff_geo, eff_conflict) = super::prepare::effective_with_host(user, key, None, &host);
+    let wish = super::prepare::geo_wish_of(&rq.headers);
+    let duties = super::prepare::effective_with_host_duties(user, key, wish.as_deref(), &host);
     let permitted = core::models::permitted_filter(user);
     let (m, _v) = core::models::resolve_model(id)?;
     if !permitted(m.str("slug")) {
@@ -488,7 +490,7 @@ pub fn model_single(rq: &Rq, user: Option<&Row>, key: Option<&Row>, id: &str) ->
     if rs.is_empty() {
         return None;
     }
-    let (rs, _why) = super::prepare::geo_filter(rs, eff_geo, eff_conflict, None);
+    let (rs, _why) = super::prepare::geo_filter_duties(rs, &duties, None);
     if rs.is_empty() {
         return None;
     }

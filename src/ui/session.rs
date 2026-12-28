@@ -54,9 +54,13 @@ fn gc(f: &mut Fails, now: f64) {
     }
 }
 
-/// Normalisiert IPv6-Adressen für Rate-Limits auf `/64` (ein Anschluss hat i. d. R. ein ganzes /64).
+/// Normalisiert IPv6-Adressen für Rate-Limits auf `/64`; IPv4-mapped IPv6 (`::ffff:a.b.c.d`)
+/// wird zuerst zu IPv4 entpackt, damit Dual-Stack-IPv4-Clients nicht im selben `/64`-Bucket landen.
 pub fn rate_key_ip(ip: &str) -> String {
     if let Ok(std::net::IpAddr::V6(v6)) = ip.parse::<std::net::IpAddr>() {
+        if let Some(v4) = v6.to_ipv4_mapped() {
+            return v4.to_string();
+        }
         let segs = v6.segments();
         return format!("{:x}:{:x}:{:x}:{:x}::/64", segs[0], segs[1], segs[2], segs[3]);
     }
@@ -71,6 +75,7 @@ fn is_account_bucket(bucket: &str) -> bool {
         || bucket.starts_with("pwchange:")
         || bucket.starts_with("ldap:user:")
         || bucket.starts_with("2fa-disable:")
+        || bucket.starts_with("redeem:")
 }
 
 static ACCOUNT_FAILS: LazyLock<Mutex<Fails>> = LazyLock::new(|| Mutex::new(Fails { map: HashMap::new(), last_gc: 0.0 }));
@@ -217,7 +222,8 @@ pub fn password_problem(pw: &str, email: &str) -> Option<String> {
 
 pub fn read_session_cookie(req: &ReqInfo) -> Option<String> {
     let pref = crate::config::cookie_name(COOKIE);
-    req.cookie(&pref).or_else(|| if pref != COOKIE { req.cookie(COOKIE) } else { None })
+    // Bei LR_SECURE_COOKIES=1 strikt nur das __Host--Cookie akzeptieren (Cookie-Tossing-Schutz).
+    req.cookie(&pref)
 }
 
 /// → (user_row, session) oder None.

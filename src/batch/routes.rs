@@ -7,7 +7,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{auth, err_resp, ok_json, read_json};
-use super::create::{insert_host, validate_host};
 use super::objs::{an_obj, oa_obj, request_cancel};
 use crate::db::{self, Row, RowExt};
 use crate::proxy::util::Rq;
@@ -99,15 +98,19 @@ pub async fn oa_create(State(st): State<crate::state::AppState>, req: Request) -
         items.push((o.get("custom_id").cloned().unwrap_or(Value::Null), o.get("body").cloned().unwrap_or(Value::Null)));
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let mut rows = match validate_host(&user, &key, "openai", &items, ep, &host) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let mut rows = match super::create::validate_host_wish(&user, &key, "openai", &items, ep, &host, wish.as_deref()) {
         Ok(r) => r,
         Err(why) => return err_resp("openai", 400, &why),
     };
-    if let Err(why) = super::create::check_guardrails(&st, &user, &key, "openai", ep, &mut rows).await {
+    if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "openai", ep, &mut rows, &host, wish.as_deref()).await {
         return err_resp("openai", 400, &why);
     }
     let meta = body_v.get("metadata").cloned().unwrap_or(Value::Null);
-    let bid = insert_host(&user, &key, "openai", &rows, ep, Some(&fid), &meta, &host);
+    let bid = match super::create::try_insert_host_wish(&user, &key, "openai", &rows, ep, Some(&fid), &meta, &host, wish.as_deref()) {
+        Ok(b) => b,
+        Err(why) => return err_resp("openai", 400, &why),
+    };
     super::worker::kick();
     match db::q1("SELECT * FROM batches WHERE id=?", &[&bid]) {
         Some(b) => ok_json(oa_obj(&b)),
@@ -207,14 +210,18 @@ pub async fn an_create(State(st): State<crate::state::AppState>, req: Request) -
         .map(|r| (r.get("custom_id").cloned().unwrap_or(Value::Null), r.get("params").cloned().unwrap_or(Value::Null)))
         .collect();
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let mut rows = match validate_host(&user, &key, "anthropic", &items, "chat", &host) {
+    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
+    let mut rows = match super::create::validate_host_wish(&user, &key, "anthropic", &items, "chat", &host, wish.as_deref()) {
         Ok(r) => r,
         Err(why) => return err_resp("anthropic", 400, &why),
     };
-    if let Err(why) = super::create::check_guardrails(&st, &user, &key, "anthropic", "chat", &mut rows).await {
+    if let Err(why) = super::create::check_guardrails_geo(&st, &user, &key, "anthropic", "chat", &mut rows, &host, wish.as_deref()).await {
         return err_resp("anthropic", 400, &why);
     }
-    let bid = insert_host(&user, &key, "anthropic", &rows, "chat", None, &Value::Null, &host);
+    let bid = match super::create::try_insert_host_wish(&user, &key, "anthropic", &rows, "chat", None, &Value::Null, &host, wish.as_deref()) {
+        Ok(b) => b,
+        Err(why) => return err_resp("anthropic", 400, &why),
+    };
     super::worker::kick();
     match db::q1("SELECT * FROM batches WHERE id=?", &[&bid]) {
         Some(nb) => ok_json(an_obj(&nb, &base(&ReqInfo::from_parts(&parts)))),

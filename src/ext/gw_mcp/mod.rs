@@ -294,7 +294,12 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         if let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&raw)
             && let Some(params) = j.get("params").cloned()
         {
-            let probe = serde_json::json!({"input": params});
+            let host = crate::proxy::prepare::request_host_of(&parts.headers);
+            let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+            let mut probe = serde_json::json!({"input": params, "_lr_host": host});
+            if let Some(w) = &wish {
+                probe["_lr_geo_wish"] = serde_json::json!(w);
+            }
             let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
             if let Some(ge) = ge {
                 return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
@@ -353,7 +358,14 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         hdrs.entry("cache-control").or_insert(HeaderValue::from_static("no-cache"));
         hdrs.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     }
-    let mut resp = Response::new(Body::from_stream(up.bytes_stream()));
+    let mut resp = Response::new(Body::from_stream(async_stream::stream! {
+        use futures::StreamExt;
+        let _guard = _conn_guard;
+        let mut s = up.bytes_stream();
+        while let Some(chunk) = s.next().await {
+            yield chunk;
+        }
+    }));
     *resp.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
     *resp.headers_mut() = hdrs;
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen

@@ -49,7 +49,7 @@ async fn guard(st: &AppState, in_fmt: &str, endpoint: &str, key: &Row, user: &Ro
 }
 
 /// Vor der Modellwahl: Presets (@preset/…), Auto-Router (router/auto).
-async fn pre_route(in_fmt: &str, endpoint: &str, user: &Row, body: Value) -> Result<Value, Rsp> {
+async fn pre_route(in_fmt: &str, endpoint: &str, user: &Row, key: &Row, body: Value) -> Result<Value, Rsp> {
     if endpoint == "embeddings" {
         return Ok(body);
     }
@@ -59,7 +59,7 @@ async fn pre_route(in_fmt: &str, endpoint: &str, user: &Row, body: Value) -> Res
     }
     if autorouter::wants(&body) {
         let prof = core::stats::request_profile(None, Some(&body), endpoint, None);
-        let (slug, reason, alts) = autorouter::choose(&body, Some(user), endpoint, prof.prompt);
+        let (slug, reason, alts) = autorouter::choose_key(&body, Some(user), Some(key), endpoint, prof.prompt);
         let Some(slug) = slug else { return Err(err(in_fmt, 404, &format!("Auto-Router: {reason}"), Some("no_endpoints"))) };
         body["model"] = json!(slug);
         body["_lr_auto"] = json!(reason);
@@ -180,7 +180,7 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value, api_label: Option<&str>) -> Rsp {
-    let body = match pre_route(in_fmt, endpoint, user, body).await {
+    let body = match pre_route(in_fmt, endpoint, user, key, body).await {
         Ok(b) => b,
         Err(e) => return e,
     };

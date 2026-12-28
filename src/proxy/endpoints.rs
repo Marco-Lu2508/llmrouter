@@ -168,15 +168,26 @@ async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
             return err("anthropic", http_st, &crate::brand::msg(&why), None).into_response();
         }
     }
-    let (body, ge) = super::hooks::check_input(&st, &user, &req_key, body, "anthropic", "count_tokens").await;
+    let host = super::prepare::request_host_of(&rq.headers);
+    let wish = super::prepare::geo_wish_of(&rq.headers);
+    let mut body = body;
+    if let Some(o) = body.as_object_mut() {
+        o.insert("_lr_host".into(), serde_json::json!(&host));
+        if let Some(w) = &wish {
+            o.insert("_lr_geo_wish".into(), serde_json::json!(w));
+        }
+    }
+    let (mut body, ge) = super::hooks::check_input(&st, &user, &req_key, body, "anthropic", "count_tokens").await;
+    if let Some(o) = body.as_object_mut() {
+        o.remove("_lr_host");
+        o.remove("_lr_geo_wish");
+    }
     if let Some(ge) = ge {
         let st_code = u16::try_from(ge.status).unwrap_or(400);
         return err("anthropic", st_code, &ge.message, ge.kind.as_deref()).into_response();
     }
     if let Some(m) = &model {
         // M1: Datenresidenz hart filtern (Key/Nutzer/Abteilung/global/Geo-Host/Wish); ohne passende Route nur schätzen.
-        let host = super::prepare::request_host_of(&rq.headers);
-        let wish = super::prepare::geo_wish_of(&rq.headers);
         let duties = super::prepare::effective_with_host_duties(Some(&user), Some(&req_key), wish.as_deref(), &host);
         let all = core::routing::routes_for(m.i64("id"), Some("anthropic"), Some(&user));
         let (geo_routes, _why) = super::prepare::geo_filter_duties(all, &duties, None);

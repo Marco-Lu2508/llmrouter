@@ -125,12 +125,37 @@ pub async fn create_team_key(
         Ok(g) => g.map(str::to_string),
         Err(e) => return go(&back_path(tid), None, Some(&e)),
     };
-    let kid = db::ex(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, expires_at, limit_cost, limit_tokens, \
-         limit_reset, rpm, tpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)",
-        &[&uid, &kname, &prefix, &security::hash_key(&raw), &now(), &o.expires_at, &o.limit_cost, &o.limit_tokens,
-          &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &tid, &key_geo],
-    );
+    let (_, _, dyn_max) = crate::core::geo::key_create_allowed(&u);
+    let max_k = dyn_max.map(|m| m.min(25)).unwrap_or(25);
+    let kid = match (|| -> Result<i64, String> {
+        let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
+        let n = db::q1_on(
+            &tx,
+            "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
+            &[&uid],
+        )
+        .ok()
+        .flatten()
+        .map(|r| r.i64("n"))
+        .unwrap_or(0);
+        if n >= max_k {
+            return Err(format!("Maximal {max_k} Keys pro Nutzer"));
+        }
+        let kid = db::ex_on(
+            &tx,
+            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, expires_at, limit_cost, limit_tokens, \
+             limit_reset, rpm, tpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)",
+            &[&uid, &kname, &prefix, &security::hash_key(&raw), &now(), &o.expires_at, &o.limit_cost, &o.limit_tokens,
+              &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &tid, &key_geo],
+        )
+        .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
+        Ok(kid)
+    })() {
+        Ok(k) => k,
+        Err(e) => return go(&back_path(tid), None, Some(&e)),
+    };
     forget_key_team(kid);
     db::audit("team_key_create", json!({"team": tid, "key": kid, "name": kname}).to_string(), Some(uid));
     super::settings_detail::team_render_with_key(&req, &u, &t, &role, manage, &raw)

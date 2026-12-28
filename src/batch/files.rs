@@ -143,6 +143,8 @@ pub async fn get_content(Path(fid): Path<String>, req: Request) -> Response {
             };
             Response::builder()
                 .header(header::CONTENT_TYPE, "application/jsonl")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::CONTENT_DISPOSITION, "attachment; filename=\"file.jsonl\"")
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| err_resp("openai", 500, "Antwort fehlgeschlagen"))
         }

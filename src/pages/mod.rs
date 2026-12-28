@@ -108,6 +108,12 @@ pub fn delete_session(mut resp: Response) -> Response {
     if let Ok(v) = HeaderValue::from_str(&c) {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
+    if cname != COOKIE {
+        let c_leg = format!("{COOKIE}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Path=/; SameSite=lax{secure}");
+        if let Ok(v) = HeaderValue::from_str(&c_leg) {
+            resp.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
     resp
 }
 

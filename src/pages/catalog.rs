@@ -188,7 +188,7 @@ pub fn build(user: Option<&Row>) -> Catalog {
 pub fn build_host(user: Option<&Row>, host: &str) -> Catalog {
     let permitted = core::models::permitted_filter(user);
     // Datenresidenz: wirksame Pflicht (Nutzer/Key-los + Host) einmalig – dieselbe Logik wie /v1/models.
-    let (eff_geo, eff_conflict) = crate::proxy::prepare::effective_with_host(user, None, None, host);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, None, None, host);
     let tokens7: HashMap<String, i64> = core::live::model_tokens(7).into_iter().collect();
     let req7: HashMap<String, i64> = db::q(
         "SELECT model, COUNT(*) n FROM usage WHERE ts>=? AND status<400 AND media_kind IS NOT NULL GROUP BY model",
@@ -213,8 +213,8 @@ pub fn build_host(user: Option<&Row>, host: &str) -> Catalog {
             continue;
         }
         let mut rs: Vec<Route> = routes.remove(&m.i64("id")).unwrap_or_default();
-        // Datenresidenz: nur Routen, die die Pflicht erfüllen, zeigen (zentral ueber geo_filter).
-        let (filtered, _why) = crate::proxy::prepare::geo_filter(rs.clone(), eff_geo, eff_conflict, None);
+        // Datenresidenz: nur Routen, die die Pflicht erfüllen, zeigen (zentral über geo_filter_duties).
+        let (filtered, _why) = crate::proxy::prepare::geo_filter_duties(rs.clone(), &duties, None);
         rs = filtered;
         // Gefilterte Routen fuer den Rueckgabewert festhalten (Startseite/Chat ohne weitere Abfragen).
         routes.insert(m.i64("id"), rs.clone());

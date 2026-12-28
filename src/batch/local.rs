@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::book::convert_and_cost;
-use super::common::{batch_host, batch_no_fallback, effective_geo, now, oid, route_geo_ok, upstream_body_hdrs, upstream_err_text, with_headers};
+use super::common::{batch_host, batch_no_fallback, now, oid, route_geo_ok, upstream_body_hdrs, upstream_err_text, with_headers};
 use crate::core::Route;
 use crate::core::models::resolve_model;
 use crate::core::order::{OrderOpts, order_routes};
@@ -83,8 +83,8 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
         || u.opt_i64("no_fallback").unwrap_or(0) != 0;
     let opts = OrderOpts { sort: Some("price"), prefs: None, prof: None, tier: None, warm_route: None, probe: false, ctx: None, no_fallback: strict_fb };
     let ptype = if endpoint == "embeddings" { Some("openai") } else { None };
-    let (eff_geo, eff_conflict) = effective_geo(Some(u), Some(k), &batch_host(b));
-    let (geo_rs, _why) = crate::proxy::prepare::geo_filter(routes_for(model.i64("id"), ptype, Some(u)), eff_geo, eff_conflict, None);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(u), Some(k), None, &batch_host(b));
+    let (geo_rs, _why) = crate::proxy::prepare::geo_filter_duties(routes_for(model.i64("id"), ptype, Some(u)), &duties, None);
     let (routes, _) = order_routes(geo_rs, &opts);
     let routes: Vec<Route> = routes
         .into_iter()

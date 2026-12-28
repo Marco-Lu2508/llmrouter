@@ -67,7 +67,8 @@ pub async fn model_legacy(Path(slug): Path<String>) -> Response {
 pub async fn compare(req: ReqInfo) -> Response {
     let cur = current(&req);
     let (u, s) = (cur.as_ref().map(|c| &c.0), cur.as_ref().map(|c| &c.1));
-    let cat = cache::catalog_for(u);
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let cat = cache::catalog_for_host(u, &host);
     let mut picked: Vec<J> = Vec::new();
     for (k, v) in &req.query {
         if k == "m"

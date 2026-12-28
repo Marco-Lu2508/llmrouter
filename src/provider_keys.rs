@@ -432,13 +432,22 @@ pub async fn test_provider(state: &AppState, p: &db::Row) -> ProviderTest {
             hm.insert(n, val);
         }
     }
+    if let Ok(u) = url::Url::parse(&url)
+        && u.host_str().is_some_and(crate::proxy::util::is_always_blocked_ip)
+    {
+        return finish(false, 0, 0, "Zieladresse blockiert (Link-Local/Metadata)".into());
+    }
     let resp = state.0.client.get(&url).headers(hm).timeout(Duration::from_secs(10)).send().await;
     let r = match resp {
         Ok(r) => r,
         Err(ex) => return finish(false, 0, 0, crate::proxy::util::redact_cut(&format!("Nicht erreichbar: {ex}"), 300)),
     };
     let status = r.status().as_u16();
-    let text = r.text().await.unwrap_or_default();
+    let bytes = match crate::proxy::util::read_limited(r, 4 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => return finish(false, status, 0, format!("Antwort zu groß oder fehlerhaft: {e}")),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     if status >= 400 {
         let head: String = text.chars().take(300).collect();
         return finish(false, status, 0, crate::proxy::util::redact_cut(&format!("HTTP {status}: {head}"), 300));
