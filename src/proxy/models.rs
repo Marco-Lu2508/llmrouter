@@ -531,7 +531,10 @@ fn optional_key_user(rq: &Rq) -> Result<Option<(Row, Row)>, Response> {
         return Ok(None);
     }
     match core::key::lookup_key(&raw) {
-        Some(ku) => Ok(Some(ku)),
+        Some((k, u)) => match core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
+            Ok(()) => Ok(Some((k, u))),
+            Err(d) => Err(err("openai", d.status, &d.why, Some(d.kind)).into_response()),
+        },
         None => Err(err("openai", 401, "Ungültiger API-Key", None).into_response()),
     }
 }

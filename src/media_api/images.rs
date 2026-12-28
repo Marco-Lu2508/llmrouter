@@ -274,7 +274,7 @@ pub async fn generate_images_wish(
             let Some(u_str) = bget(x, "url").as_str().map(str::to_string) else { continue };
             let Ok(u) = url::Url::parse(&u_str) else { continue };
             if let Some((bytes, ct)) = crate::net::public::fetch_limited(&u, &[], 20 * 1024 * 1024).await
-                && let Some(mt) = md::reply::image_media_type(&ct)
+                && let Some(mt) = md::reply::image_media_type(&ct).or_else(|| sniff_image_type(&bytes).map(str::to_string))
                 && let Some(o) = x.as_object_mut()
             {
                 o.insert("b64_json".into(), json!(base64::engine::general_purpose::STANDARD.encode(&bytes)));
@@ -325,6 +325,20 @@ pub async fn generate_images_wish(
                 "usage": {"prompt_tokens": iv(bget(&usage, "prompt_tokens")), "completion_tokens": iv(bget(&usage, "completion_tokens")),
                           "total_tokens": iv(bget(&usage, "total_tokens")), "cost": amount}}),
     )
+}
+
+fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else {
+        None
+    }
 }
 
 fn py_float_i(v: &Value) -> i64 {

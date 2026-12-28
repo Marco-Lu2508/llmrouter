@@ -131,6 +131,9 @@ async fn model_endpoints(Path((author, slug)): Path<(String, String)>, req: Requ
         let Some((k, u)) = core::key::lookup_key(&raw) else {
             return err("openai", 401, "Ungültiger API-Key", Some("invalid_api_key"));
         };
+        if let Err(d) = core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
+            return err("openai", d.status, &d.why, Some(d.kind));
+        }
         key = Some(k);
         user = Some(u);
     } else if db::get_setting("login_required") == "1" {

@@ -67,7 +67,10 @@ fn opt_key_user(req: &Request) -> Result<Option<(Row, Row)>, Response> {
     let raw = raw_key(&rq);
     if !raw.is_empty() {
         return match core::key::lookup_key(&raw) {
-            Some(ku) => Ok(Some(ku)),
+            Some((k, u)) => match core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
+                Ok(()) => Ok(Some((k, u))),
+                Err(d) => Err(err(d.status, &d.why)),
+            },
             None => Err(err(401, "Ungültiger API-Key")),
         };
     }

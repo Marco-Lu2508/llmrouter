@@ -61,7 +61,10 @@ pub async fn video_models(req: Request) -> Response {
     let raw = raw_key(&rq);
     let user: Option<Row> = if !raw.is_empty() {
         match crate::core::key::lookup_key(&raw) {
-            Some((_, u)) => Some(u),
+            Some((k, u)) => match crate::core::gate::gate(&k, &u, crate::core::gate::Use::Read, None, false) {
+                Ok(()) => Some(u),
+                Err(d) => return err(d.status, &d.why),
+            },
             None => return err(401, "Ungültiger API-Key"),
         }
     } else if db::get_setting("login_required") == "1" {

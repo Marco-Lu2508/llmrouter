@@ -40,9 +40,12 @@ async fn opencode_config(req: ReqInfo) -> Response {
     };
     let rq = Rq { headers: req.headers.clone(), path: req.path.clone(), query: req.query.clone() };
     let raw = raw_key(&rq);
-    let (user, key): (Option<Row>, Option<Row>) =    if !raw.is_empty() {
+    let (user, key): (Option<Row>, Option<Row>) = if !raw.is_empty() {
         match core::key::lookup_key(&raw) {
-            Some((k, u)) => (Some(u), Some(k)),
+            Some((k, u)) => match core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
+                Ok(()) => (Some(u), Some(k)),
+                Err(d) => return crate::pages::json_resp(d.status, &json!({"error": {"message": d.why, "code": d.status}})),
+            },
             None => return crate::pages::json_resp(401, &json!({"error": {"message": "Ungültiger API-Key", "code": 401}})),
         }
     } else if let Some((u, _)) = current(&req) {
@@ -52,8 +55,14 @@ async fn opencode_config(req: ReqInfo) -> Response {
     } else {
         (None, None)
     };
+    let host = crate::proxy::prepare::request_host_of(&req.headers);
+    let wish = crate::proxy::prepare::geo_wish_of(&req.headers);
     let base = public_base(&req);
-    let cfg: Value = if version == 1 { opencode_v1(&base, user.as_ref(), key.as_ref()) } else { opencode_v2(&base, user.as_ref(), key.as_ref()) };
+    let cfg: Value = if version == 1 {
+        build::opencode_v1_geo(&base, user.as_ref(), key.as_ref(), &host, wish.as_deref())
+    } else {
+        build::opencode_v2_geo(&base, user.as_ref(), key.as_ref(), &host, wish.as_deref())
+    };
     let body = json::dumps_indent2(&cfg);
     let mut r = Response::new(axum::body::Body::from(body));
     *r.status_mut() = StatusCode::OK;

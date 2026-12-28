@@ -83,6 +83,39 @@ fn urlencoding(s: &str) -> String {
     out
 }
 
+const MAX_STORES_PER_USER: i64 = 50;
+static VS_INFLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, i64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct VsCreateGuard(i64);
+
+impl VsCreateGuard {
+    fn try_reserve(uid: i64) -> Option<Self> {
+        let mut map = VS_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let cnt = db::q1("SELECT COUNT(*) n FROM vector_stores WHERE user_id=? AND state='active'", &[&uid])
+            .map(|r| r.i64("n"))
+            .unwrap_or(0);
+        let inflight = map.get(&uid).copied().unwrap_or(0);
+        if cnt.saturating_add(inflight) >= MAX_STORES_PER_USER {
+            return None;
+        }
+        map.insert(uid, inflight.saturating_add(1));
+        Some(Self(uid))
+    }
+}
+
+impl Drop for VsCreateGuard {
+    fn drop(&mut self) {
+        let mut map = VS_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = map.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.0);
+            }
+        }
+    }
+}
+
 /// POST /v1/vector_stores – neue Route nach Datenresidenz wählen, nur eigene
 /// file_ids anhängen, Ownership-Zeile speichern (Speicher-Abrechnung ab Erstellung).
 pub async fn create(State(st): State<AppState>, req: Request) -> Response {
@@ -95,6 +128,10 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     let mut body_v = match read_json(&parts.headers, body).await {
         Ok(v) => v,
         Err(e) => return e,
+    };
+    let uid = user.i64("id");
+    let Some(_vs_guard) = VsCreateGuard::try_reserve(uid) else {
+        return err(429, "Vector-Store-Kontingent erreicht (max. 50 aktive Stores pro Account)");
     };
     let fids = file_ids_of(&body_v, "file_ids");
     if let Some(w) = check_files_owned(user.i64("id"), &fids) {
@@ -230,15 +267,32 @@ pub async fn delete_store(State(st): State<AppState>, Path(id): Path<String>, re
 pub async fn search(State(st): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let (parts, body) = c::split(req);
     let rq = c::rq_of(&parts);
-    let (_key, user) = match auth(&rq) {
+    let (key, user) = match auth(&rq) {
         Ok(a) => a,
         Err(e) => return e,
     };
     let Some(row) = own_store(user.i64("id"), &id) else { return not_found() };
-    let body_v = match read_json(&parts.headers, body).await {
+    let mut body_v = match read_json(&parts.headers, body).await {
         Ok(v) => v,
         Err(e) => return e,
     };
+    if let Some(q) = body_v.get("query").cloned().filter(|v| !v.is_null()) {
+        let host = host_of(&parts);
+        let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+        let mut probe = json!({"input": q, "_lr_host": host});
+        if let Some(w) = &wish {
+            probe["_lr_geo_wish"] = json!(w);
+        }
+        let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "vector_stores").await;
+        if let Some(ge) = ge {
+            return err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+        }
+        if let Some(new_q) = checked.get("input")
+            && let Some(o) = body_v.as_object_mut()
+        {
+            o.insert("query".into(), new_q.clone());
+        }
+    }
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::POST, &format!("/vector_stores/{id}/search"), Some(&body_v), "").await {
         Ok(up) if up.status < 400 => ok_json(200, &up.json),

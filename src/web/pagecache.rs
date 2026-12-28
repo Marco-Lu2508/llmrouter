@@ -118,7 +118,8 @@ fn known_identity(req: &Request) -> bool {
         } else {
             xapi
         };
-        return crate::core::key::lookup_key(key.trim()).is_some();
+        return crate::core::key::lookup_key(key.trim())
+            .is_some_and(|(k, u)| crate::core::gate::gate(&k, &u, crate::core::gate::Use::Read, None, false).is_ok());
     }
     // Nur fremde Cookies (kein lr_s, keine Auth): unbekannt -> nicht cachen
     false

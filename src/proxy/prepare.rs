@@ -239,13 +239,18 @@ pub fn prepare(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value)
 
 fn prepare_in(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Value) -> Result<Prepared, Rsp> {
     let uid = user.i64("id");
-    // Endpoint mit Zero Data Retention: wie `provider.zdr: true` vom Client (geht auch an OpenRouter mit)
+    // Endpoint mit Zero Data Retention: wie `provider.zdr: true` vom Client (geht auch an OpenRouter mit).
+    // Nicht-Objekt-`provider` (z. B. null/Array/String) überschreiben, damit ZDR nie unterdrückt werden kann.
     if crate::core::endpoints::current().is_some_and(|e| e.zdr)
         && let Some(o) = body.as_object_mut()
     {
-        let p = o.entry("provider").or_insert_with(|| serde_json::json!({}));
-        if let Some(po) = p.as_object_mut() {
-            po.insert("zdr".into(), Value::Bool(true));
+        match o.get_mut("provider").and_then(Value::as_object_mut) {
+            Some(po) => {
+                po.insert("zdr".into(), Value::Bool(true));
+            }
+            None => {
+                o.insert("provider".into(), serde_json::json!({"zdr": true}));
+            }
         }
     }
     let model_name = body.get("model").map(pystr).unwrap_or_default();

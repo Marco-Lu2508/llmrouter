@@ -197,26 +197,45 @@ async fn oauth_approve(req: ReqInfo, body: Bytes) -> Response {
     if let Err(e) = crate::core::geo::check_key_create(&u) {
         return consent(&req, Some(&u), Some(&s), 400, json!({"error": e}));
     }
-    let n = db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
-    if n >= MAX_KEYS {
-        let m = format!("Du hast schon {MAX_KEYS} Keys – lösch zuerst einen unter Einstellungen → API-Keys.");
-        return consent(&req, Some(&u), Some(&s), 400, json!({"error": m}));
-    }
     let raw = new_api_key();
     let now = db::now();
     let prefix = format!("{}…{}", raw.chars().take(13).collect::<String>(), &raw[raw.len().saturating_sub(4)..]);
     let name: String = format!("App: {host}").chars().take(60).collect();
-    let kid = match db::try_ex(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset, is_mgmt) \
-         VALUES(?,?,?,?,1,?,?,?,'never',0)",
-        &[&uid, &name, &prefix, &hash_key(&raw), &now, &now, &lim],
-    ) {
+    let (_, _, dyn_max) = crate::core::geo::key_create_allowed(&u);
+    let max_k = dyn_max.map(|m| m.min(MAX_KEYS)).unwrap_or(MAX_KEYS);
+    let kid = match (|| -> Result<i64, (u16, String)> {
+        let mut conn = db::conn().map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
+        let n = db::q1_on(
+            &tx,
+            "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
+            &[&uid],
+        )
+        .ok()
+        .flatten()
+        .map(|r| r.i64("n"))
+        .unwrap_or(0);
+        if n >= max_k {
+            return Err((400u16, format!("Du hast schon {max_k} Keys – lösch zuerst einen unter Einstellungen → API-Keys.")));
+        }
+        let id = db::ex_on(
+            &tx,
+            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset, is_mgmt) \
+             VALUES(?,?,?,?,1,?,?,?,'never',0)",
+            &[&uid, &name, &prefix, &hash_key(&raw), &now, &now, &lim],
+        )
+        .map_err(|e| {
+            tracing::error!("OAuth api_keys INSERT fehlgeschlagen: {e}");
+            (500u16, "Key konnte nicht angelegt werden.".to_string())
+        })?;
+        tx.commit().map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
+        Ok(id)
+    })() {
         Ok(id) if id > 0 => id,
         Ok(_) => return consent(&req, Some(&u), Some(&s), 500, json!({"error": "Key konnte nicht angelegt werden."})),
-        Err(e) => {
-            tracing::error!("OAuth api_keys INSERT fehlgeschlagen: {e}");
-            return consent(&req, Some(&u), Some(&s), 500, json!({"error": "Key konnte nicht angelegt werden."}));
-        }
+        Err((code, m)) => return consent(&req, Some(&u), Some(&s), code, json!({"error": m})),
     };
     let code = new_code();
     let enc = encrypt(&raw);

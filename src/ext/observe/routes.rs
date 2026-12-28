@@ -19,9 +19,15 @@ async fn metrics(req: ReqInfo) -> Response {
     if crate::db::get_setting("metrics_token").is_empty() {
         return text_plain(StatusCode::NOT_FOUND, "Not Found\n");
     }
+    let ip = crate::ui::session::rate_key_ip(&crate::ui::client_ip(&req));
+    let bucket = format!("metrics:{ip}");
+    if crate::ui::throttled(&bucket, 20, 300.0) {
+        return text_plain(StatusCode::TOO_MANY_REQUESTS, "Too Many Requests\n");
+    }
     let auth = req.header("authorization").unwrap_or("");
     let tok = if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") { auth[7..].trim() } else { "" };
     if !prom::token_ok(tok) {
+        crate::ui::hit(&bucket);
         let mut r = text_plain(StatusCode::UNAUTHORIZED, "Unauthorized\n");
         r.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"metrics\""));
         return r;

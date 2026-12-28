@@ -73,9 +73,15 @@ fn key_models(key: Option<&Row>) -> Option<Vec<String>> {
 
 /// Neutrale Beschreibung aller Chat-Modelle, die `user` (und ggf. dieser Key) nutzen darf; ohne user: öffentlicher Katalog.
 pub fn model_infos(user: Option<&Row>, key: Option<&Row>) -> Vec<Row> {
+    model_infos_geo(user, key, "", None)
+}
+
+/// Wie `model_infos`, zusätzlich gefiltert nach Host-Pflicht, `X-LR-Geo` und Endpoint-Regeln.
+pub fn model_infos_geo(user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Vec<Row> {
     let permitted = core::models::permitted_filter(user);
     let km = key_models(key);
     let ok_tiers = core::models::allowed_tiers_for(user);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user, key, wish, host);
     let mut routes = crate::pages::bulk::routes_by_model(user);
     let mut out = Vec::new();
     for m in db::q("SELECT * FROM models WHERE enabled=1 ORDER BY slug", &[]) {
@@ -83,7 +89,8 @@ pub fn model_infos(user: Option<&Row>, key: Option<&Row>) -> Vec<Row> {
         if NON_CHAT.contains(&om) || !permitted(m.str("slug")) || km.as_ref().is_some_and(|k| !k.iter().any(|x| x == m.str("slug"))) {
             continue;
         }
-        let rs = routes.remove(&m.i64("id")).unwrap_or_default();
+        let rs_raw = routes.remove(&m.i64("id")).unwrap_or_default();
+        let (rs, _why) = crate::proxy::prepare::geo_filter_duties(rs_raw, &duties, None);
         if rs.is_empty() {
             continue;
         }
@@ -214,8 +221,13 @@ fn site() -> String {
 
 /// OpenCode V2 (`@opencode/cli`).
 pub fn opencode_v2(base: &str, user: Option<&Row>, key: Option<&Row>) -> Value {
+    opencode_v2_geo(base, user, key, "", None)
+}
+
+/// Wie `opencode_v2`, gefiltert nach Host-Pflicht, `X-LR-Geo` und Endpoint-Regeln.
+pub fn opencode_v2_geo(base: &str, user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Value {
     let mut models = Map::new();
-    for mi in model_infos(user, key) {
+    for mi in model_infos_geo(user, key, host, wish) {
         let w = s(&mi, "wire").to_string();
         let (eff, can_off) = efforts(&mi);
         let mut input = vec![json!("text")];
@@ -294,8 +306,13 @@ pub fn opencode_v2(base: &str, user: Option<&Row>, key: Option<&Row>) -> Value {
 
 /// OpenCode V1 (`opencode-ai`).
 pub fn opencode_v1(base: &str, user: Option<&Row>, key: Option<&Row>) -> Value {
+    opencode_v1_geo(base, user, key, "", None)
+}
+
+/// Wie `opencode_v1`, gefiltert nach Host-Pflicht, `X-LR-Geo` und Endpoint-Regeln.
+pub fn opencode_v1_geo(base: &str, user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Value {
     let mut models = Map::new();
-    for mi in model_infos(user, key) {
+    for mi in model_infos_geo(user, key, host, wish) {
         let w = s(&mi, "wire").to_string();
         let (eff, can_off) = efforts(&mi);
         let bud = is_budget(&mi);

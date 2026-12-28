@@ -361,9 +361,10 @@ pub fn put(e: Entry<'_>, data: &Value) {
 /// Treffer bekommt eine neue ID (Clients deduplizieren sonst) und `usage.cost = 0` (Python `fresh_ids`).
 pub fn fresh_ids(data: &Value, in_fmt: &str) -> Value {
     let mut d = data.clone();
-    // Kandidat 3: interne Geo-Markierung nie an den Client.
+    // Kandidat 3: interne Geo-Markierungen nie an den Client.
     if let Some(o) = d.as_object_mut() {
         o.remove("_lr_geo");
+        o.remove("_lr_geo_also");
     }
     let prefix = if in_fmt == "anthropic" { "msg_" } else { "gen-" };
     let hex = uuid::Uuid::new_v4().simple().to_string();

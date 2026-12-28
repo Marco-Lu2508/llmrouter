@@ -17,9 +17,9 @@ pub const MAX_BODY: usize = 32_000_000;
 /// usage_bytes → GiB (1 GB = 2^30 Byte laut Preis-Seite).
 pub const GIB: f64 = 1_073_741_824.0;
 
-/// Auth wie /v1/files (Zentrale Key-Prüfung, Management-Key-Sperre inklusive).
+/// Auth wie /v1/files (Zentrale Key-Prüfung, Management-Key-Sperre & RPM-Tracking inklusive).
 pub fn auth(rq: &Rq) -> Result<(Row, Row), Response> {
-    crate::proxy::handle::authenticate_use(rq, "openai", core::gate::Use::Files, false).map_err(|e| e.into_response())
+    crate::proxy::handle::authenticate_use(rq, "openai", core::gate::Use::Files, true).map_err(|e| e.into_response())
 }
 
 pub fn err(status: u16, msg: &str) -> Response {
