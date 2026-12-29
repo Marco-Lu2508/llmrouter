@@ -1,8 +1,8 @@
 {# SCIM-Bereich im IdP-Bearbeiten-Formular. Kein eigenes Formular-Element (Partial wird INNERHALB von B1s
    Formular eingebunden) – Aktionen sind submit-Knöpfe mit formaction/formmethod auf die Token-Routen.
    Kontext: `i` = Idp::public_json(), `csrf`, `base_url`, `scim_status` ({users, groups, token_set}). #}
-<section class="mt-32">
-  <h3 class="mb-8">{{ tr('SCIM-Provisionierung', 'SCIM provisioning') }}</h3>
+<section class="set-sec card">
+  <header class="set-head"><h2>{{ tr('SCIM-Provisionierung', 'SCIM provisioning') }}</h2></header>
   <p class="small mut">{{ tr('Benutzer und Gruppen automatisch aus dem Identitätsanbieter übernehmen (Microsoft Entra ID, Authentik, Okta). Tenant-URL:', 'Automatically import users and groups from the identity provider (Microsoft Entra ID, Authentik, Okta). Tenant URL:') }}
   <code id="scimtenant{{ i.id }}">{{ base_url }}/scim/v2/{{ i.slug }}</code>
   <button class="btn sm" type="button" data-copy="#scimtenant{{ i.id }}">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button></p>

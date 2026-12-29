@@ -58,41 +58,52 @@
 {% endif %}
 
 <h2>{{ tr('Einstellungen', 'Settings') }}</h2>
-<form method="post" action="/admin/users/{{ x.id }}" class="card pad">
+<form method="post" action="/admin/users/{{ x.id }}" class="set-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields">
-    <div><label for="n">Name</label><input id="n" name="name" value="{{ x.name or '' }}"></div>
-    <div><label for="r">{{ tr('Rolle', 'Role') }}</label><select id="r" name="role"><option value="user" {{ 'selected' if x.role == 'user' }}>{{ tr('Nutzer', 'User') }}</option><option value="finance" {{ 'selected' if x.role == 'finance' }}>{{ tr('Finanzen (alle Kosten lesen, Budgets setzen)', 'Finance (read all costs, set budgets)') }}</option><option value="admin" {{ 'selected' if x.role == 'admin' }}>Admin</option></select></div>
+  <section class="set-sec card">
+    <header class="set-head"><h2>{{ tr('Konto', 'Account') }}</h2><p>{{ tr('Name, Rolle und Abteilung.', 'Name, role and department.') }}</p></header>
+    <div class="set-grid">
+    <div class="set-f"><label for="n">Name</label><input id="n" name="name" value="{{ x.name or '' }}"></div>
+    <div class="set-f"><label for="r">{{ tr('Rolle', 'Role') }}</label><select id="r" name="role"><option value="user" {{ 'selected' if x.role == 'user' }}>{{ tr('Nutzer', 'User') }}</option><option value="finance" {{ 'selected' if x.role == 'finance' }}>{{ tr('Finanzen (alle Kosten lesen, Budgets setzen)', 'Finance (read all costs, set budgets)') }}</option><option value="admin" {{ 'selected' if x.role == 'admin' }}>Admin</option></select></div>
     {% if x.dept_src and x.dept_src.startswith('idp:') %}
-    <div><label>{{ tr('Abteilung', 'Department') }}</label><input value="{{ user_dept.name if user_dept else '–' }}" disabled><div class="xs mut" style="margin-top:3px">{{ tr('Vom IdP verwaltet', 'Managed by IdP') }}{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· cost center') }} {{ user_dept.cost_center }}{% endif %} {{ tr('– darunter manuell festlegen.', '– set manually below.') }}</div></div>
+    <div class="set-f"><label>{{ tr('Abteilung', 'Department') }}</label><input value="{{ user_dept.name if user_dept else '–' }}" disabled><p class="set-hint">{{ tr('Vom IdP verwaltet', 'Managed by IdP') }}{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· cost center') }} {{ user_dept.cost_center }}{% endif %} {{ tr('– darunter manuell festlegen.', '– set manually below.') }}</p></div>
     {% else %}
-    <div><label for="dept">{{ tr('Abteilung', 'Department') }}</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="set-f"><label for="dept">{{ tr('Abteilung', 'Department') }}</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     {% endif %}
+    <div class="set-f"><label for="no">{{ tr('Notiz (nur für dich)', 'Note (only for you)') }}</label><input id="no" name="note" value="{{ x.note or '' }}"></div>
+    </div>
+    <div class="sw-list">
+      <label class="sw-row"><span class="sw-text"><b>{{ tr('Account aktiv', 'Account active') }}</b><span>{{ tr('Aus: Anmeldung und alle API-Keys sind gesperrt.', 'Off: sign-in and all API keys are blocked.') }}</span></span><input class="sw" type="checkbox" name="active" value="1" {{ 'checked' if x.active }}></label>
+      {% if personal_billing %}<label class="sw-row"><span class="sw-text"><b>{{ tr('Von Zahlung ausgenommen', 'Exempt from billing') }}</b><span>{{ tr('Keine Rechnung und keine Zahlungssperre.', 'No invoice and no payment lock.') }}</span></span><input class="sw" type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}></label>{% endif %}
+    </div>
+  </section>
+  <section class="set-sec card">
+    <header class="set-head"><h2>{{ tr('Limits & Datenresidenz', 'Limits & data residency') }}</h2><p>{{ tr('Gilt zusätzlich zu den Vorgaben der Abteilung.', 'Applies on top of the department rules.') }}</p></header>
+    <div class="set-grid">
     {% if personal_billing %}
-    <div><label for="f">{{ tr('Fester Monatsbeitrag €', 'Fixed monthly fee €') }} <span class="mut">({{ tr('zusätzlich zum Verbrauch, meist 0', 'on top of usage, usually 0') }})</span></label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"></div>
+    <div class="set-f"><label for="f">{{ tr('Fester Monatsbeitrag €', 'Fixed monthly fee €') }}</label><input id="f" name="monthly_fee" inputmode="decimal" value="{{ x.monthly_fee }}"><p class="set-hint">{{ tr('Zusätzlich zum Verbrauch, meist 0.', 'On top of usage, usually 0.') }}</p></div>
     {% endif %}
-    <div><label for="t">{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
-    <div><label for="cl">{{ tr('Kosten-Limit / Monat (leer = ∞)', 'Cost limit / month (empty = ∞)') }}</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
-    <div><label for="rg">{{ tr('Datenresidenz-Pflicht', 'Required data residency') }}</label><select id="rg" name="required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if x.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><div class="xs mut" style="margin-top:3px">{{ tr('Z. B. EU = nur Anbieter in der EU. Clients können nicht lockern.', 'e.g. EU = providers in the EU only. Clients cannot loosen this.') }}</div></div>
-    <div><label for="no">{{ tr('Notiz (nur für dich)', 'Note (only for you)') }}</label><input id="no" name="note" value="{{ x.note or '' }}"></div>
-  </div>
-  <label for="am">{{ tr('Erlaubte Modelle (nichts gewählt = alle)', 'Allowed models (nothing selected = all)') }}</label>
-  <select id="am" name="allowed_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in allowed }}>{{ m.slug }}</option>{% endfor %}</select>
-  <label for="bm" class="mt-16">{% if is_en %}Blocked models <span class="xs mut">(in addition to "Allowed models" and department rules)</span>{% else %}Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span>{% endif %}</label>
-  <select id="bm" name="blocked_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in blocked }}>{{ m.slug }}</option>{% endfor %}</select>
-  <div class="mt-12"><label for="bp">{% if is_en %}Block patterns <span class="xs mut">(one per line, `*` at the end = prefix, e.g. <span class="mono">anthropic/*</span>)</span>{% else %}Sperr-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span>{% endif %}</label><textarea id="bp" name="blocked_patterns" rows="4" class="w-full" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
-  {% set at = (x.allowed_tiers|fromjson) if x.allowed_tiers else ['standard', 'flex'] %}
-  <label class="mt-12">{% if is_en %}Allowed service tiers <span class="xs mut">(Standard always · admins may use all)</span>{% else %}Erlaubte Service-Tiers <span class="xs mut">(Standard immer · Admins dürfen alle)</span>{% endif %}</label>
-  <div class="row" style="gap:16px;margin-bottom:4px">
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in at }}> Flex <span class="xs mut">{{ tr('– günstiger, langsamer', '– cheaper, slower') }}</span></label>
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in at }}> Fast / Priority <span class="xs mut">{{ tr('– 1,5–2,5× Preis', '– 1.5–2.5× price') }}</span></label>
-    <label class="chk"><input type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in at }}> Ultrafast <span class="xs mut">{{ tr('– bis 6× Preis', '– up to 6× price') }}</span></label>
-  </div>
-  <div class="row" style="margin:14px 0">
-    <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if x.active }}> {{ tr('Account aktiv', 'Account active') }}</label>
-    {% if personal_billing %}<label class="chk"><input type="checkbox" name="exempt" value="1" {{ 'checked' if x.exempt }}> {{ tr('von Zahlung ausgenommen', 'exempt from billing') }}</label>{% endif %}
-  </div>
-  <button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button>
+    <div class="set-f"><label for="t">{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input id="t" name="monthly_token_limit" inputmode="numeric" value="{{ x.monthly_token_limit or '' }}"></div>
+    <div class="set-f"><label for="cl">{{ tr('Kosten-Limit / Monat (leer = ∞)', 'Cost limit / month (empty = ∞)') }}</label><input id="cl" name="monthly_cost_limit" inputmode="decimal" value="{{ x.monthly_cost_limit or '' }}"></div>
+    <div class="set-f"><label for="rg">{{ tr('Datenresidenz-Pflicht', 'Required data residency') }}</label><select id="rg" name="required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if x.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}</select><p class="set-hint">{{ tr('Z. B. EU = nur Anbieter in der EU. Clients können nicht lockern.', 'e.g. EU = providers in the EU only. Clients cannot loosen this.') }}</p></div>
+    </div>
+  </section>
+  <section class="set-sec card">
+    <header class="set-head"><h2>{{ tr('Modelle & Service-Tiers', 'Models & service tiers') }}</h2><p>{{ tr('Welche Modelle und Geschwindigkeitsstufen dieser Nutzer verwenden darf.', 'Which models and speed tiers this user may use.') }}</p></header>
+    <div class="set-f"><label for="am">{{ tr('Erlaubte Modelle (nichts gewählt = alle)', 'Allowed models (nothing selected = all)') }}</label>
+      <select id="am" name="allowed_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for s in allowed if s not in all_models %}<option value="{{ s }}" selected>{{ s }} {{ tr('(nicht aktiv)', '(not active)') }}</option>{% endfor %}{% for s in all_models %}<option value="{{ s }}" {{ 'selected' if s in allowed }}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="set-f mt-16"><label for="bm">{% if is_en %}Blocked models <span class="xs mut">(in addition to "Allowed models" and department rules)</span>{% else %}Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span>{% endif %}</label>
+      <select id="bm" name="blocked_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for s in all_models %}<option value="{{ s }}" {{ 'selected' if s in blocked }}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="set-f mt-16"><label for="bp">{% if is_en %}Block patterns <span class="xs mut">(one per line, <code>*</code> at the end = prefix, e.g. <span class="mono">anthropic/*</span>)</span>{% else %}Sperr-Muster <span class="xs mut">(eins pro Zeile, <code>*</code> am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span>{% endif %}</label><textarea id="bp" name="blocked_patterns" rows="4" class="w-full" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
+    {% set at = (x.allowed_tiers|fromjson) if x.allowed_tiers else ['standard', 'flex'] %}
+    <div class="sw-list mt-16" role="group" aria-label="{{ tr('Erlaubte Service-Tiers', 'Allowed service tiers') }}">
+      <label class="sw-row"><span class="sw-text"><b>Flex</b><span>{{ tr('Günstiger, langsamer.', 'Cheaper, slower.') }}</span></span><input class="sw" type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in at }}></label>
+      <label class="sw-row"><span class="sw-text"><b>Fast / Priority</b><span>{{ tr('1,5–2,5× Preis.', '1.5–2.5× price.') }}</span></span><input class="sw" type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in at }}></label>
+      <label class="sw-row"><span class="sw-text"><b>Ultrafast</b><span>{{ tr('Bis 6× Preis.', 'Up to 6× price.') }}</span></span><input class="sw" type="checkbox" name="allowed_tiers" value="ultrafast" {{ 'checked' if 'ultrafast' in at }}></label>
+    </div>
+    <p class="set-hint">{{ tr('Standard ist immer erlaubt. Admins dürfen alle Tiers nutzen.', 'Standard is always allowed. Admins may use all tiers.') }}</p>
+  </section>
+  <div class="savebar"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </form>
 {% if x.id != me.id %}<form method="post" action="/admin/users/{{ x.id }}/delete" data-confirm="{% if is_en %}Really delete {{ x.email }}? Keys and payments will be lost.{% else %}{{ x.email }} wirklich löschen? Keys und Zahlungen gehen verloren.{% endif %}" class="mt-10"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Nutzer löschen', 'Delete user') }}</button></form>{% endif %}
 

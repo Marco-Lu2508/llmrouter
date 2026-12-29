@@ -20,7 +20,13 @@ pub fn round_half_even(x: f64) -> i64 {
 
 /// `_de`: 1.234,56
 pub fn de(v: f64, digits: usize) -> String {
-    commas(v, digits).replace(',', "X").replace('.', ",").replace('X', ".")
+    let s = commas(v, digits);
+    // Gerundete Null ohne Vorzeichen: „0,00“ statt „-0,00“.
+    let s = match s.strip_prefix('-') {
+        Some(r) if !r.contains(|c: char| ('1'..='9').contains(&c)) => r.to_string(),
+        _ => s,
+    };
+    s.replace(',', "X").replace('.', ",").replace('X', ".")
 }
 
 pub fn fee(v: &Value) -> String {
@@ -425,6 +431,9 @@ mod tests {
     #[test]
     fn german_and_usd() {
         assert_eq!(de(1234567.891, 2), "1.234.567,89");
+        assert_eq!(de(-0.0, 2), "0,00");
+        assert_eq!(de(-0.001, 2), "0,00");
+        assert_eq!(de(-1.5, 2), "-1,50");
         assert_eq!(usd(3.0, 2), "$3");
         assert_eq!(usd(0.3, 2), "$0.30");
         assert_eq!(usd(15.0, 2), "$15");

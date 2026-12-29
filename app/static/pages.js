@@ -320,7 +320,8 @@
   const ptype = $("#pt"), khint = $("#kirohint");
   if (ptype && khint) {
     const sync = () => { const k = ptype.value === "kiro"; khint.hidden = !k; if (k) { const pv = $("#pprivate"); if (pv && !pv.dataset.touched) pv.checked = true; }
-      const oh = $("#orhint"); if (oh) oh.hidden = ptype.value !== "openrouter"; };
+      const oh = $("#orhint"); if (oh) oh.hidden = ptype.value !== "openrouter";
+      const az = $("#azfields"); if (az) az.hidden = ptype.value !== "azure"; };
     ptype.addEventListener("change", sync); if (pre) pre.addEventListener("change", sync); sync();
     const pv = $("#pprivate"); if (pv) pv.addEventListener("change", () => { pv.dataset.touched = "1"; });
   }
@@ -520,7 +521,7 @@
   let rev = root.dataset.rev, pending = false, timer = null, busy = false;
 
   const busyIn = (el) => el.contains(D.activeElement) && D.activeElement !== D.body ||
-    el.querySelector(".pop.open, .menu.open, details[open], dialog[open]");
+    el.querySelector('.pop.open, .menu.open, details[open], dialog[open], .lr-sel-btn[aria-expanded="true"]');
 
   async function swap() {
     const blocks = [...D.querySelectorAll("[data-swap][id]")];
@@ -538,6 +539,7 @@
       setTimeout(() => fresh.classList.remove("lv-upd"), 900);
       if (window.lrLocaltime) window.lrLocaltime(fresh);
       if (window.lrInitKeyforms) window.lrInitKeyforms(fresh);
+      if (window.lrEnhanceSelects) window.lrEnhanceSelects(fresh);
     }
     if (window.lrActCharts) window.lrActCharts();
     return true;

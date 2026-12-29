@@ -446,7 +446,7 @@ function emptyHtml(r) {
   const cards = CARDS.map((c) => ({ ...c, p: cardPick(c) })).filter((c) => c.p.length);
   return `<div class="empty-chat">${r.models.length ? '' : `<p class="mut">${T('Wähle oben ein oder mehrere Modelle – bis zu 4 antworten nebeneinander.', 'Pick one or more models above — up to 4 answer side by side.')}</p>`}
     <h2 class="chat-hello">${T('Womit fangen wir an?', 'What shall we start with?')}</h2>
-    ${cards.length ? `<div class="ccards">${cards.map((c) => `<button type="button" class="ccard" data-pick="${esc(JSON.stringify(c.p))}" title="${esc(c.p.map((m) => INFO[m].name).join(', '))}"><b>${esc(c.t)}</b><span class="cdesc">${esc(c.d)}</span><span class="cmods xs mut ell">${esc(c.p.map((m) => INFO[m].name).join(' · '))}</span><span class="logos">${c.p.map((m) => INFO[m].logo).join('')}</span></button>`).join('')}</div>` : ''}
+    ${cards.length ? `<div class="ccards">${cards.map((c) => `<button type="button" class="ccard" data-pick="${esc(JSON.stringify(c.p))}" title="${esc(c.p.map((m) => INFO[m].name).join(', '))}"><b>${esc(c.t)}</b><span class="cdesc">${esc(c.d)}</span><span class="cmods xs mut ell">${esc(c.p.map((m) => INFO[m].name).join(' · '))}</span><span class="logos">${c.p.map((m) => safeLogo(INFO[m].logo)).join('')}</span></button>`).join('')}</div>` : ''}
     <div class="prompts">${PROMPTS.map(([t, s]) => `<button type="button" class="prompt" data-p="${esc(s)}"><b>${esc(t)}</b><span>${esc(s)}</span></button>`).join('')}</div></div>`;
 }
 
@@ -630,7 +630,7 @@ function drawPicker() {
     if (I.rl) tags.push('Reasoning');
     if ((I.tiers || []).length) tags.push((I.tiers || []).map((t) => t[0].toUpperCase() + t.slice(1)).join('/'));
     const cx = ctxTxt(+I.ctx || 0); if (cx) tags.push(cx);
-    return `<div class="it ${i === pidx ? 'on' : ''} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" id="pit${i}" data-m="${esc(m)}">${I.logo}<div class="grow" style="min-width:0"><div class="ell" style="font-weight:500">${esc(I.name)}</div><div class="xs mut mono ell">${esc(m)}${tags.length ? ' · ' + esc(tags.join(' · ')) : ''}</div></div><span class="xs mut num" title="${T('Preis je 1 Mio. Tokens (Ein/Aus)', 'Price per 1M tokens (in/out)')}">${price(I.pin)}/${price(I.pout)}</span>${sel ? `<span class="pill acc">${IC.check || '✓'}</span>` : ''}</div>`;
+    return `<div class="it ${i === pidx ? 'on' : ''} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" id="pit${i}" data-m="${esc(m)}">${safeLogo(I.logo)}<div class="grow" style="min-width:0"><div class="ell" style="font-weight:500">${esc(I.name)}</div><div class="xs mut mono ell">${esc(m)}${tags.length ? ' · ' + esc(tags.join(' · ')) : ''}</div></div><span class="xs mut num" title="${T('Preis je 1 Mio. Tokens (Ein/Aus)', 'Price per 1M tokens (in/out)')}">${price(I.pin)}/${price(I.pout)}</span>${sel ? `<span class="pill acc">${IC.check || '✓'}</span>` : ''}</div>`;
   }).join('') || `<div class="empty">${T('Nichts gefunden', 'Nothing found')}</div>`;
   if (all.length > list.length) $('plist').insertAdjacentHTML('beforeend', `<div class="empty xs">${all.length - list.length} ${T('weitere – Suche eingrenzen', 'more – refine your search')}</div>`);
   $('psearch').setAttribute('aria-activedescendant', list.length ? 'pit' + pidx : '');

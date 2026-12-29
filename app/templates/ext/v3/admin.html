@@ -262,16 +262,16 @@
   <div class="tbl-wrap"><table class="ptable">
     <thead><tr><th>{{ tr('Bereich', 'Area') }}</th><th class="r">{{ tr('Anzahl', 'Count') }}</th><th>{{ tr('API-Endpunkt', 'API endpoint') }}</th></tr></thead>
     <tbody>
-      <tr><td>CEL-Regeln</td><td class="r num">{{ counts.cel }}</td><td class="mono xs">/api/v1/admin/enterprise/cel-rules</td></tr>
+      <tr><td>{{ tr('CEL-Regeln', 'CEL rules') }}</td><td class="r num">{{ counts.cel }}</td><td class="mono xs">/api/v1/admin/enterprise/cel-rules</td></tr>
       <tr><td>Shadow-Rules</td><td class="r num">{{ counts.shadow_rules }}</td><td class="mono xs">/api/v1/admin/enterprise/shadow-rules</td></tr>
-      <tr><td>Alert-Regeln</td><td class="r num">{{ counts.alerts }}</td><td class="mono xs">/api/v1/admin/enterprise/alert-rules</td></tr>
+      <tr><td>{{ tr('Alert-Regeln', 'Alert rules') }}</td><td class="r num">{{ counts.alerts }}</td><td class="mono xs">/api/v1/admin/enterprise/alert-rules</td></tr>
       <tr><td>Access Groups</td><td class="r num">{{ counts.access_groups }}</td><td class="mono xs">/api/v1/admin/enterprise/access-groups</td></tr>
       <tr><td>Team-BYOK-Keys</td><td class="r num">{{ counts.team_keys }}</td><td class="mono xs">/api/v1/admin/enterprise/team-keys</td></tr>
-      <tr><td>Abo-Pläne</td><td class="r num">{{ counts.subscriptions }}</td><td class="mono xs">/api/v1/admin/enterprise/subscriptions</td></tr>
-      <tr><td>Tag- / Modell-Budgets</td><td class="r num">{{ counts.tag_budgets }} / {{ counts.model_budgets }}</td><td class="mono xs">/api/v1/projects</td></tr>
-      <tr><td>Budget-Boosts / User-Groups</td><td class="r num">{{ counts.boosts }} / {{ counts.user_groups }}</td><td class="mono xs">/admin/enterprise</td></tr>
-      <tr><td>Externe Guardrails</td><td class="r num">{{ counts.ext_guardrails }}</td><td class="mono xs">/admin/enterprise</td></tr>
-      <tr><td>A2A-Agents / Grants</td><td class="r num">{{ counts.a2a_agents }} / {{ counts.a2a_grants }}</td><td class="mono xs">/api/v1/a2a/*</td></tr>
+      <tr><td>{{ tr('Abo-Pläne', 'Subscription plans') }}</td><td class="r num">{{ counts.subscriptions }}</td><td class="mono xs">/api/v1/admin/enterprise/subscriptions</td></tr>
+      <tr><td>{{ tr('Tag- / Modell-Budgets', 'Tag / model budgets') }}</td><td class="r num">{{ counts.tag_budgets }} / {{ counts.model_budgets }}</td><td class="mono xs">/api/v1/admin/enterprise/tag-budgets<br>/api/v1/admin/enterprise/model-budgets</td></tr>
+      <tr><td>Budget-Boosts / User-Groups</td><td class="r num">{{ counts.boosts }} / {{ counts.user_groups }}</td><td class="mono xs">/api/v1/admin/enterprise/boosts<br>/api/v1/admin/enterprise/user-groups</td></tr>
+      <tr><td>{{ tr('Externe Guardrails', 'External guardrails') }}</td><td class="r num">{{ counts.ext_guardrails }}</td><td class="mono xs">/api/v1/admin/enterprise/external-guardrails</td></tr>
+      <tr><td>A2A-Agents / Grants</td><td class="r num">{{ counts.a2a_agents }} / {{ counts.a2a_grants }}</td><td class="mono xs">/api/v1/admin/enterprise/a2a-agents<br>/api/v1/admin/enterprise/a2a-grants</td></tr>
     </tbody>
   </table></div>
 

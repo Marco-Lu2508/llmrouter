@@ -214,3 +214,57 @@ fn css_layout_and_template_hardening_v2928() {
     assert!(auth.contains("for=\"ldap-p-{{ b.slug }}\""));
     assert!(!auth.contains("{{ tr('anmelden', '') }}"));
 }
+
+/// Ausschnitt ab `from` bis zum nächsten `to`.
+fn part<'a>(h: &'a str, from: &str, to: &str) -> &'a str {
+    let a = h.find(from).unwrap_or_else(|| panic!("{from} fehlt"));
+    let b = h[a..].find(to).unwrap_or_else(|| panic!("{to} fehlt nach {from}"));
+    &h[a..a + b]
+}
+
+/// Formulare müssen den gespeicherten Stand vollständig zeigen – sonst löscht bloßes Speichern Regeln.
+#[tokio::test]
+async fn admin_forms_show_the_stored_rules() {
+    let _g = serial().await;
+    let (app, _) = world().await;
+    let c = client_for(&app, "ui-admin@example.org").await;
+    let slugs: Vec<String> = db::q("SELECT slug FROM models WHERE enabled=1 ORDER BY slug", &[]).iter().map(|r| r.str("slug").to_string()).collect();
+    let (a, b) = (slugs[0].as_str(), slugs[1].as_str());
+
+    // Nutzer: Auswahl trägt echte Slugs, nicht mehr aktive Freigaben bleiben erhalten, exakte Sperren stehen nur in der Liste.
+    let uid = mkuser("ui-rules@example.org", "user");
+    db::ex(
+        "UPDATE users SET allowed_models=?, blocked_models=? WHERE id=?",
+        &[&serde_json::json!([a, "weg/modell"]).to_string(), &serde_json::json!([b, "acme/*"]).to_string(), &uid],
+    );
+    let h = text(&c, &app, &format!("/admin/users/{uid}")).await;
+    let am = part(&h, "<select id=\"am\"", "</select>");
+    assert!(am.contains(&format!("value=\"{a}\" selected")), "{am}");
+    assert!(am.contains("value=\"weg/modell\" selected"), "{am}");
+    assert!(!am.contains("value=\"\""), "{am}");
+    assert!(part(&h, "<select id=\"bm\"", "</select>").contains(&format!("value=\"{b}\" selected")));
+    let bp = part(&h, "<textarea id=\"bp\"", "</textarea>");
+    assert!(bp.contains("acme/*") && !bp.contains(b), "{bp}");
+
+    // Abteilung: gleiche Trennung zwischen Liste und Mustern.
+    let d = llmrouter::ext::org::model::create("UI-Regeln", None, None).expect("Abteilung");
+    db::ex(
+        "UPDATE departments SET allowed_models=?, blocked_models=? WHERE id=?",
+        &[&serde_json::json!([a, "acme/*"]).to_string(), &serde_json::json!([b, "other/*"]).to_string(), &d],
+    );
+    let h = text(&c, &app, "/admin/org").await;
+    let at = part(&h, &format!("<textarea id=\"da-allowt-{d}\""), "</textarea>");
+    assert!(at.contains("acme/*") && !at.contains(&format!(">{a}")) && !at.contains(&format!("\n{a}")), "{at}");
+    let bt = part(&h, &format!("<textarea id=\"da-blockt-{d}\""), "</textarea>");
+    assert!(bt.contains("other/*") && !bt.contains(b), "{bt}");
+
+    // Provider: Geo und No-Failover sind für jeden Typ bearbeitbar, nicht nur für Azure.
+    let p = db::ex(
+        "INSERT INTO providers(name,label,type,base_url,enabled,created_at,geo,geo_also,no_fallback) VALUES('ui-lokal','UI lokal','openai','http://127.0.0.1:9/v1',1,?,'local','eu',1)",
+        &[&fix::now()],
+    );
+    let h = text(&c, &app, "/admin/providers").await;
+    let dlg = part(&h, &format!("<dialog id=\"pedit{p}\""), "</dialog>");
+    assert!(dlg.contains("name=\"geo\" value=\"local\"") && dlg.contains("name=\"geo_also\" value=\"eu\""), "{dlg}");
+    assert!(dlg.contains("name=\"no_fallback\" value=\"1\" checked"), "{dlg}");
+}

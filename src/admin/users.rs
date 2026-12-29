@@ -99,7 +99,8 @@ pub async fn detail(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         .collect();
     let allowed = crate::core::models::allowed_models(Some(&x)).unwrap_or_default();
     let blocked_patterns: Vec<Value> = crate::core::models::parse_patterns(&x.opt_str("blocked_models").unwrap_or("").replace(['[', ']', '"'], "").replace(',', "\n")).into_iter().map(Value::from).collect();
-    let blocked_text = blocked_patterns.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n");
+    // Exakte Slugs stehen schon in der Auswahlliste. Im Musterfeld wären sie doppelt und ließen sich dort nicht abwählen.
+    let blocked_text = blocked_patterns.iter().filter(|v| !all_models.contains(v)).filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n");
     let eur_usd = db::get_setting("eur_usd");
     let eur_usd = if eur_usd.is_empty() { "1.0989".to_string() } else { eur_usd };
     let user_dept = x.opt_i64("department_id").and_then(crate::ext::org::model::get);
