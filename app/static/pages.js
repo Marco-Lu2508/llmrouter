@@ -365,7 +365,7 @@
         const ser = perf[k].filter((s) => s.points.some((v) => v != null)).map((s) => ({ ...s, color: css(s.color) }));
         lrLines($("#pc-" + k), perf.labels, ser, { fmt: fmts[k], h: 160, zero: k === "throughput" });
         const ord = ser.slice().sort((a, b) => (k === "throughput" ? (b.avg || 0) - (a.avg || 0) : (a.avg || 1e12) - (b.avg || 1e12)));
-        $("#pl-" + k).innerHTML = ord.slice(0, 4).map((s) => `<div><span class="dot" style="background:${s.color}"></span><span class="ell grow">${esc(s.name)}</span><span class="mut xs">Ø</span><span class="num">${fmts[k](s.avg)}</span></div>`).join("");
+        $("#pl-" + k).innerHTML = ord.slice(0, 4).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span class="ell grow">${esc(s.name)}</span><span class="mut xs">Ø</span><span class="num">${fmts[k](s.avg)}</span></div>`).join("");
       }
     };
     let tickTimer = null, tickSeq = 0;

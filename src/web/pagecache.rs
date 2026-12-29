@@ -77,19 +77,29 @@ fn all_cookies_joined(h: &HeaderMap) -> String {
 }
 
 /// Schlüssel aus Hash der relevanten Felder (R5-11): keine rohen Cookie-/Auth-Werte als Schlüssel.
-fn key_of(req: &Request) -> String {
+/// Anonyme Requests ignorieren untrusted Client-Header (`x-lr-geo`, `x-forwarded-host`), damit
+/// kein unauthentifiziertes Cache-Eviction-DoS über zufällige Header-Werte möglich ist.
+fn key_of(req: &Request, is_anon: bool) -> String {
     let h = req.headers();
     let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("");
     let lang = crate::ui::i18n::detect_lang(h);
     // Eigener Endpoint des Requests (Pfad `/<slug>/v1/models` → `/v1/models` oder eigener Host, auch hinter Proxy)
     let ep = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
     let cookies = all_cookies_joined(h);
+    let xfh = if is_anon { "" } else { hv(h, "x-forwarded-host") };
+    let geo = if is_anon { "" } else { hv(h, "x-lr-geo") };
     let raw = format!(
-        "{pq}\0{lang}\0{}\0{}\0{}\0{}\0{cookies}\0{}\0{}\0{}\0{ep}",
-        hv(h, "host"), hv(h, "x-forwarded-host"), hv(h, "x-lr-geo"), hv(h, "x-forwarded-proto"),
+        "{pq}\0{lang}\0{}\0{xfh}\0{geo}\0{}\0{cookies}\0{}\0{}\0{}\0{ep}",
+        hv(h, "host"), hv(h, "x-forwarded-proto"),
         hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
     );
     crate::security::hash_key(&raw)
+}
+
+fn entry_bytes(e: &Entry) -> usize {
+    e.body.len()
+        + e.gz.get().map(|b| b.len()).unwrap_or(0)
+        + e.br.get().map(|b| b.len()).unwrap_or(0)
 }
 
 /// Bekannt = gar kein Cookie/Authorization, oder ein gültiger Session-/API-Key-Kontext.
@@ -217,7 +227,7 @@ pub async fn layer(req: Request, next: Next) -> Response {
     let Some(rule) = rule(req.uri().path(), req.headers()) else { return next.run(req).await };
     // Bei login_wall oder ungültigem/widerrufenem Cookie nicht aus dem Cache bedienen.
     let path = req.uri().path();
-    let is_api_path = crate::web::API_PREFIXES.iter().any(|p| path.starts_with(p));
+    let is_api_path = crate::web::is_api_path(path);
     let is_known = known_identity(&req);
     let wall_bypass_risk = !is_api_path
         && db::get_setting("login_required") == "1"
@@ -226,7 +236,8 @@ pub async fn layer(req: Request, next: Next) -> Response {
         return next.run(req).await;
     }
     let ae = hv(req.headers(), "accept-encoding").to_string();
-    let key = key_of(&req);
+    let is_anon = all_cookies_joined(req.headers()).is_empty() && hv(req.headers(), "authorization").is_empty() && hv(req.headers(), "x-api-key").is_empty();
+    let key = key_of(&req, is_anon);
     let gen_ = if rule.catalog_only { db::gen_catalog() } else { db::gen_all() };
     let hit = CACHE.lock().0.get(&key).cloned();
     if let Some(e) = hit
@@ -290,15 +301,19 @@ pub async fn layer(req: Request, next: Next) -> Response {
     });
     if cacheable {
         let mut c = CACHE.lock();
+        let e_sz = entry_bytes(&e);
+        // Reale Cache-Größe inkl. lazily komprimierter gz/br-Puffer neu bestimmen.
+        let cur_total: usize = c.0.values().map(|v| entry_bytes(v)).sum();
+        c.1 = cur_total;
         // Begrenzt statt Komplett-Leerung (R5-11): älteste Einträge verwerfen, bis wieder Platz ist
-        while c.0.len() >= MAX_ENTRIES || c.1.saturating_add(e.body.len()) > MAX_BYTES {
-            let Some(oldest) = c.0.iter().min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), v.body.len())) else { break };
+        while c.0.len() >= MAX_ENTRIES || c.1.saturating_add(e_sz) > MAX_BYTES {
+            let Some(oldest) = c.0.iter().min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), entry_bytes(v))) else { break };
             c.0.remove(&oldest.0);
             c.1 = c.1.saturating_sub(oldest.1);
         }
-        c.1 += e.body.len();
+        c.1 = c.1.saturating_add(e_sz);
         if let Some(old) = c.0.insert(key, e.clone()) {
-            c.1 = c.1.saturating_sub(old.body.len());
+            c.1 = c.1.saturating_sub(entry_bytes(&old));
         }
     }
     respond(e, &ae).await

@@ -36,7 +36,7 @@ pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> Response {
         h.insert(header::CONTENT_TYPE, v);
     }
     let body = BYTES_CACHE
-        .get(&path.as_str().to_string())
+        .get(path.as_str())
         .map(|b| b.clone())
         .unwrap_or_else(|| {
             let b = Bytes::copy_from_slice(&f.data);

@@ -24,18 +24,15 @@ const CHALLENGE_TTL_S: f64 = 120.0;
 const MAX_CHALLENGES: usize = 20_000;
 
 /// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes, SQLite-persistent).
+/// Überschreitet der Store `MAX_CHALLENGES`, werden keine aktiven legitimen Challenges verdrängt.
 pub fn issue_challenge(rp_id: &str, now: f64) -> String {
     let mut bytes = [0u8; 32];
     SystemRandom::new().fill(&mut bytes).expect("csprng");
     let ch = URL_SAFE_NO_PAD.encode(bytes);
     let exp = now + CHALLENGE_TTL_S;
     db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
-    // Storage-DoS-Schutz: globale Obergrenze auf passkey_challenges
     if db::q1("SELECT COUNT(*) n FROM passkey_challenges", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_CHALLENGES as i64 {
-        db::ex(
-            "DELETE FROM passkey_challenges WHERE challenge IN (SELECT challenge FROM passkey_challenges ORDER BY expires_at ASC LIMIT 1000)",
-            &[],
-        );
+        return String::new();
     }
     db::ex("INSERT OR REPLACE INTO passkey_challenges(challenge, rp_id, expires_at) VALUES(?,?,?)", &[&ch, &rp_id, &exp]);
     ch
@@ -135,6 +132,9 @@ pub async fn challenge_handler(req: Request) -> Response {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "webauthn_rp_id nicht konfiguriert"}))).into_response();
     }
     let ch = issue_challenge(rp, db::now());
+    if ch.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "challenge store full, retry shortly"}))).into_response();
+    }
     (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
 }
 
@@ -155,16 +155,19 @@ pub async fn verify_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
     };
+    let fail_auth = |bucket: &str, detail: &str| {
+        tracing::warn!("passkey verify rejected: {detail}");
+        crate::ui::hit(bucket);
+        (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response()
+    };
     let cred_id = v.get("credential_id").and_then(Value::as_str).unwrap_or("");
     let challenge = v.get("challenge").and_then(Value::as_str).unwrap_or("");
     let Some(cred) = db::q1("SELECT * FROM user_passkeys WHERE credential_id=?", &[&cred_id]) else {
-        crate::ui::hit(&bucket);
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
+        return fail_auth(&bucket, "unknown credential_id");
     };
     let rp_id = cred.str("rp_id");
     if !consume_challenge(challenge, rp_id, db::now()) {
-        crate::ui::hit(&bucket);
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
+        return fail_auth(&bucket, "invalid or expired challenge");
     }
     let b64 = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.as_bytes()).ok());
     let (Some(cd), Some(ad), Some(sig), Some(pk)) = (
@@ -173,50 +176,34 @@ pub async fn verify_handler(req: Request) -> Response {
         b64("signature"),
         base64::engine::general_purpose::STANDARD.decode(cred.str("public_key_b64").as_bytes()).ok(),
     ) else {
-        crate::ui::hit(&bucket);
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid assertion encoding"}))).into_response();
+        return fail_auth(&bucket, "invalid assertion encoding");
     };
     // Host-Header-Poisoning verhindern: Origin MUSS explizit konfiguriert sein (niemals Fallback auf Host-Header!).
-    let expected_origin = {
-        let wo = db::get_setting("webauthn_origin");
-        if !wo.trim().is_empty() {
-            wo.trim().trim_end_matches('/').to_string()
-        } else {
-            let pu = db::get_setting("public_url");
-            if !pu.trim().is_empty() {
-                pu.trim().trim_end_matches('/').to_string()
-            } else {
-                return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "webauthn_origin oder public_url nicht konfiguriert"}))).into_response();
-            }
-        }
+    let expected_origin = match configured_origin() {
+        Ok(o) => o,
+        Err(r) => return r,
     };
     match verify_assertion(rp_id, &expected_origin, challenge, cred.i64("alg"), &pk, cred.i64("sign_count") as u32, &cd, &ad, &sig) {
         Ok(new_count) => {
             let Some(user) = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&cred.i64("user_id")]) else {
-                crate::ui::hit(&bucket);
-                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "user inactive"}))).into_response();
+                return fail_auth(&bucket, "user inactive");
             };
             let uv_set = (ad[32] & 0x04) != 0;
             if !uv_set && db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&user.i64("id")]).is_some_and(|r| r.bool("enabled")) {
-                crate::ui::hit(&bucket);
-                return (StatusCode::FORBIDDEN, Json(json!({"error": "2FA erforderlich (User-Verification fehlt)"}))).into_response();
+                return fail_auth(&bucket, "2fa enabled without uv");
             }
             let updated = db::ex_count(
                 "UPDATE user_passkeys SET sign_count=? WHERE credential_id=? AND (sign_count=0 OR sign_count<?)",
                 &[&(new_count as i64), &cred_id, &(new_count as i64)],
             );
             if updated == 0 {
-                crate::ui::hit(&bucket);
-                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "passkey authentication failed"}))).into_response();
+                return fail_auth(&bucket, "sign_count replay");
             }
             db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &user.i64("id")]);
             let resp = (StatusCode::OK, Json(json!({"ok": true, "user_id": cred.i64("user_id"), "sign_count": new_count}))).into_response();
             crate::pages::set_session(resp, &user)
         }
-        Err(msg) => {
-            crate::ui::hit(&bucket);
-            (StatusCode::UNAUTHORIZED, Json(json!({"error": msg}))).into_response()
-        }
+        Err(msg) => fail_auth(&bucket, msg),
     }
 }
 
@@ -516,6 +503,9 @@ pub async fn register_challenge_handler(req: Request) -> Response {
         return r;
     }
     let ch = issue_challenge(&reg_challenge_scope(u.i64("id"), rp), db::now());
+    if ch.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "challenge store full, retry shortly"}))).into_response();
+    }
     (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
 }
 

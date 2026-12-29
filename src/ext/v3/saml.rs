@@ -68,12 +68,122 @@ struct C14nMode {
     inclusive_prefixes: BTreeSet<String>,
 }
 
+const NS_SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
+const NS_SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
+const NS_DS: &str = "http://www.w3.org/2000/09/xmldsig#";
+const ALG_RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+const ALG_SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
+const STATUS_SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
+const SAML_REQ_COOKIE: &str = "lr_saml_req";
+
 fn direct_child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
     node.children().find(|n| n.is_element() && n.tag_name().name() == name)
 }
 
 fn direct_children<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Vec<Node<'a, 'b>> {
     node.children().filter(|n| n.is_element() && n.tag_name().name() == name).collect()
+}
+
+fn direct_child_ns<'a, 'b>(node: Node<'a, 'b>, ns: &str, name: &str) -> Option<Node<'a, 'b>> {
+    node.children().find(|n| n.is_element() && n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name)
+}
+
+fn direct_children_ns<'a, 'b>(node: Node<'a, 'b>, ns: &str, name: &str) -> Vec<Node<'a, 'b>> {
+    node.children().filter(|n| n.is_element() && n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name).collect()
+}
+
+/// Liest ein einzelnes ASN.1 DER TLV `(tag, value_slice, next_offset)` bounds-checked.
+fn der_read_tlv(data: &[u8], off: usize) -> Option<(u8, &[u8], usize)> {
+    let tag = *data.get(off)?;
+    let lb = *data.get(off + 1)?;
+    let (len, hdr_end) = if (lb & 0x80) == 0 {
+        (lb as usize, off + 2)
+    } else {
+        let n = (lb & 0x7f) as usize;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        let ls = data.get(off + 2..off + 2 + n)?;
+        let mut v = 0usize;
+        for &b in ls {
+            v = v.checked_shl(8)?.checked_add(b as usize)?;
+        }
+        (v, off + 2 + n)
+    };
+    let end = hdr_end.checked_add(len)?;
+    let val = data.get(hdr_end..end)?;
+    Some((tag, val, end))
+}
+
+/// Extrahiert die RSA-`RSAPublicKey`-DER-Bytes aus einem X.509 `SubjectPublicKeyInfo` (SPKI), falls passend.
+fn der_spki_to_rsa_pkcs1(data: &[u8]) -> Option<&[u8]> {
+    let (t, seq, end) = der_read_tlv(data, 0)?;
+    if t != 0x30 || end != data.len() {
+        return None;
+    }
+    let (at, alg_seq, pos) = der_read_tlv(seq, 0)?;
+    if at != 0x30 {
+        return None;
+    }
+    // rsaEncryption OID: 1.2.840.113549.1.1.1 (06 09 2a 86 48 86 f7 0d 01 01 01)
+    let (ot, oid, _) = der_read_tlv(alg_seq, 0)?;
+    if ot != 0x06 || oid != [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] {
+        return None;
+    }
+    let (bt, bits, b_end) = der_read_tlv(seq, pos)?;
+    if bt != 0x03 || b_end != seq.len() || bits.first() != Some(&0) {
+        return None;
+    }
+    Some(&bits[1..])
+}
+
+/// Akzeptiert rohes PKCS#1 `RSAPublicKey` DER, X.509 `SubjectPublicKeyInfo` (SPKI)
+/// **und** komplette X.509-Zertifikate (extrahiert jeweils die PKCS#1-RSA-Key-Bytes für `ring`).
+fn extract_rsa_pkcs1_key(der: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    // 1) Direktes SPKI
+    if let Some(pk) = der_spki_to_rsa_pkcs1(der) {
+        return std::borrow::Cow::Borrowed(pk);
+    }
+    // 2) Komplettes X.509-Zertifikat: Certificate -> TBSCertificate (Felder 0..6, optional [0] Version)
+    if let Some((0x30, cert, c_end)) = der_read_tlv(der, 0)
+        && c_end == der.len()
+        && let Some((0x30, tbs, _)) = der_read_tlv(cert, 0)
+    {
+        let mut pos = 0usize;
+        if let Some((0xa0, _, next)) = der_read_tlv(tbs, pos) {
+            pos = next; // optional version [0]
+        }
+        // serialNumber, signature, issuer, validity, subject überspringen (5 Felder)
+        let mut ok = true;
+        for _ in 0..5 {
+            if let Some((_, _, next)) = der_read_tlv(tbs, pos) {
+                pos = next;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && let Some((0x30, _, spki_end)) = der_read_tlv(tbs, pos)
+            && let Some(pk) = der_spki_to_rsa_pkcs1(&tbs[pos..spki_end])
+        {
+            return std::borrow::Cow::Borrowed(pk);
+        }
+    }
+    // 3) Fallback: bereits rohes PKCS#1 RSAPublicKey DER
+    std::borrow::Cow::Borrowed(der)
+}
+
+fn sign_saml_req_cookie(req_id: &str) -> String {
+    format!("{req_id}.{}", crate::security::hmac_hex(format!("saml_req:{req_id}").as_bytes()))
+}
+
+fn verify_saml_req_cookie(val: &str, expected_req_id: &str) -> bool {
+    let Some((rid, sig)) = val.trim().rsplit_once('.') else {
+        return false;
+    };
+    let expected_sig = crate::security::hmac_hex(format!("saml_req:{rid}").as_bytes());
+    crate::security::compare_digest(sig.as_bytes(), expected_sig.as_bytes())
+        && crate::security::compare_digest(rid.as_bytes(), expected_req_id.as_bytes())
 }
 
 /// Liest einen strikt eindeutigen Textwert: erlaubt **genau 1 Text-Kindknoten** und lehnt
@@ -421,23 +531,23 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
     if clean.is_empty() {
         return Err("SAML Assertion ID fehlt");
     }
+    let store_exp = exp_ts.max(now + 300.0);
+    // Persistenter Atom-Insert in SQLite OHNE globalen Mutex über DB-I/O!
+    // Fail-closed: echte Constraint-Kollision = Replay; DB-Fehler/BUSY = eigener Fehler (kein fail-open!).
+    db::ex("DELETE FROM saml_seen_assertions WHERE expires_at <= ?", &[&now]);
+    let conn = db::conn().map_err(|_| "SAML Replay-Speicher nicht verfügbar")?;
+    match conn.execute(
+        "INSERT INTO saml_seen_assertions(assertion_id, expires_at) VALUES(?, ?)",
+        rusqlite::params![clean, store_exp],
+    ) {
+        Ok(_) => {}
+        Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+            return Err("SAML Replay erkannt (Assertion ID bereits verwendet)");
+        }
+        Err(_) => return Err("SAML Replay-Speicher nicht verfügbar"),
+    }
     let mut map = SEEN_ASSERTION_IDS.lock();
     map.retain(|_, exp| *exp > now);
-    if map.contains_key(clean) {
-        return Err("SAML Replay erkannt (Assertion ID bereits verwendet)");
-    }
-    let store_exp = exp_ts.max(now + 300.0);
-    // Persistenter Atom-Insert in SQLite (überlebt Container-Neustarts & parallele Worker).
-    db::ex("DELETE FROM saml_seen_assertions WHERE expires_at <= ?", &[&now]);
-    if let Ok(conn) = db::conn() {
-        match conn.execute(
-            "INSERT INTO saml_seen_assertions(assertion_id, expires_at) VALUES(?, ?)",
-            rusqlite::params![clean, store_exp],
-        ) {
-            Ok(_) => {}
-            Err(_) => return Err("SAML Replay erkannt (Assertion ID bereits verwendet)"),
-        }
-    }
     if map.len() >= MAX_SEEN_IDS
         && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
     {
@@ -448,25 +558,20 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
 }
 
 /// Registriert eine neue SP-initiierte `AuthnRequest`-ID persistent in SQLite + RAM.
-pub fn register_request_id(id: &str, now: f64) {
+/// Verdrängt bei Überlast keine aktiven legitimen Anfragen anderer Nutzer!
+pub fn register_request_id(id: &str, now: f64) -> Result<(), String> {
     let exp = now + AUTHN_REQUEST_TTL_S;
     db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
-    // Storage-DoS-Schutz: globale Obergrenze auf saml_pending_requests
     if db::q1("SELECT COUNT(*) n FROM saml_pending_requests", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_PENDING_IDS as i64 {
-        db::ex(
-            "DELETE FROM saml_pending_requests WHERE request_id IN (SELECT request_id FROM saml_pending_requests ORDER BY expires_at ASC LIMIT 1000)",
-            &[],
-        );
+        return Err("SAML Request-Speicher ausgelastet, bitte später erneut versuchen".to_string());
     }
     db::ex("INSERT OR REPLACE INTO saml_pending_requests(request_id, expires_at) VALUES(?, ?)", &[&id, &exp]);
     let mut map = PENDING_REQUEST_IDS.lock();
     map.retain(|_, e| *e > now);
-    if map.len() >= MAX_PENDING_IDS
-        && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
-    {
-        map.remove(&oldest);
+    if map.len() < MAX_PENDING_IDS {
+        map.insert(id.to_string(), exp);
     }
-    map.insert(id.to_string(), exp);
+    Ok(())
 }
 
 /// Prüft und verbraucht eine `InResponseTo`-ID atomar in SQLite (einmalige Verwendung, TTL 300 s).
@@ -513,7 +618,7 @@ pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_u
 
     let mut out_url = target;
     out_url.query_pairs_mut().append_pair("SAMLRequest", &saml_req);
-    register_request_id(&req_id, now);
+    register_request_id(&req_id, now)?;
     Ok((req_id, out_url.to_string()))
 }
 
@@ -528,40 +633,52 @@ pub fn verify_assertion(
     super::ext_auth_guards::saml_xml_safe(xml)?;
     let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
 
-    // XSW-Abwehr 1: Genau EINE Assertion im gesamten Dokument zulassen (+ Namespace-Prüfung, falls gesetzt)!
-    let assertions: Vec<Node> = doc
+    // XSW-Abwehr 1: Root muss <samlp:Response> sein, Status muss Success sein,
+    // und genau EINE <saml:Assertion> darf als DIREKTES Kind von <Response> existieren!
+    let root = doc.root_element();
+    if root.tag_name().name() != "Response" || root.tag_name().namespace() != Some(NS_SAMLP) {
+        return Err("Ungültiges SAML Response Root-Element oder Namespace");
+    }
+    let status_node = direct_child_ns(root, NS_SAMLP, "Status").ok_or("SAML Status fehlt")?;
+    let status_code = direct_child_ns(status_node, NS_SAMLP, "StatusCode").ok_or("SAML StatusCode fehlt")?;
+    if status_code.attribute("Value") != Some(STATUS_SUCCESS) {
+        return Err("SAML StatusCode ist nicht Success");
+    }
+    let all_assertions = doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "Assertion")
-        .collect();
-    if assertions.len() != 1 {
+        .count();
+    let direct_assertions = direct_children_ns(root, NS_SAML, "Assertion");
+    if all_assertions != 1 {
         return Err("Es muss genau eine SAML Assertion vorhanden sein");
     }
-    let assertion = assertions[0];
-    if assertion.tag_name().namespace() != Some("urn:oasis:names:tc:SAML:2.0:assertion") {
+    if direct_assertions.len() != 1 {
         return Err("Ungültiger SAML Assertion XML-Namespace");
     }
+    let assertion = direct_assertions[0];
     let assertion_id = assertion.attribute("ID").unwrap_or("").trim().to_string();
     if assertion_id.is_empty() {
         return Err("SAML Assertion ID fehlt");
     }
 
-    // XSW-Abwehr 2: Genau EINE <Signature> als DIREKTES Kind der <Assertion> (+ XMLDSig-Namespace Pflicht)!
-    let sigs = direct_children(assertion, "Signature");
-    if sigs.len() != 1 {
+    // XSW-Abwehr 2: Genau EINE <ds:Signature> als DIREKTES Kind der <saml:Assertion>!
+    let any_sigs = direct_children(assertion, "Signature");
+    let sigs = direct_children_ns(assertion, NS_DS, "Signature");
+    if any_sigs.len() != 1 {
         return Err("SAML Assertion muss genau eine direkte Kind-Signature enthalten");
     }
-    let sig_node = sigs[0];
-    if sig_node.tag_name().namespace() != Some("http://www.w3.org/2000/09/xmldsig#") {
+    if sigs.len() != 1 {
         return Err("Ungültiger XMLDSig Signature XML-Namespace");
     }
+    let sig_node = sigs[0];
 
     // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
     if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
         return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
     }
 
-    let signed_info = direct_child(sig_node, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
-    let sig_val_node = direct_child(sig_node, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
+    let signed_info = direct_child_ns(sig_node, NS_DS, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
+    let sig_val_node = direct_child_ns(sig_node, NS_DS, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
     let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -569,19 +686,18 @@ pub fn verify_assertion(
     let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
 
     // CanonicalizationMethod für <SignedInfo> (Default: Exclusive C14N ohne Kommentare)
-    let si_c14n = if let Some(cm) = direct_child(signed_info, "CanonicalizationMethod") {
+    let si_c14n = if let Some(cm) = direct_child_ns(signed_info, NS_DS, "CanonicalizationMethod") {
         c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
     } else {
         C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
     };
 
-    let sig_method = direct_child(signed_info, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
-    let sm_alg = sig_method.attribute("Algorithm").unwrap_or("");
-    if !sm_alg.ends_with("#rsa-sha256") && !sm_alg.ends_with("rsa-sha256") {
+    let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
+    if sig_method.attribute("Algorithm") != Some(ALG_RSA_SHA256) {
         return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
     }
 
-    let refs = direct_children(signed_info, "Reference");
+    let refs = direct_children_ns(signed_info, NS_DS, "Reference");
     if refs.len() != 1 {
         return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
     }
@@ -591,38 +707,46 @@ pub fn verify_assertion(
         return Err("XMLDSig Reference URI stimmt nicht mit Assertion ID überein");
     }
 
-    // Transforms prüfen: enveloped-signature ist PFLICHT, dazu nur erlaubtes C14N!
+    // Transforms prüfen: genau einmal enveloped-signature ist PFLICHT, höchstens eine C14N-Transform!
     let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
     let mut saw_enveloped = false;
-    if let Some(transforms) = direct_child(ref_node, "Transforms") {
-        for tr in direct_children(transforms, "Transform") {
+    let mut saw_c14n = false;
+    if let Some(transforms) = direct_child_ns(ref_node, NS_DS, "Transforms") {
+        for tr in direct_children_ns(transforms, NS_DS, "Transform") {
             let alg = tr.attribute("Algorithm").unwrap_or("");
             if alg == TRANSFORM_ENVELOPED {
+                if saw_enveloped {
+                    return Err("Doppelter enveloped-signature Transform ist verboten");
+                }
                 saw_enveloped = true;
                 continue;
             }
+            if saw_c14n {
+                return Err("Doppelter C14N-Transform ist verboten");
+            }
             ref_c14n = c14n_mode_from_alg(alg, tr)?;
+            saw_c14n = true;
         }
     }
     if !saw_enveloped {
         return Err("XMLDSig enveloped-signature Transform ist Pflicht");
     }
 
-    let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
-    let dm_alg = digest_method.attribute("Algorithm").unwrap_or("");
-    if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
+    let digest_method = direct_child_ns(ref_node, NS_DS, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
+    if digest_method.attribute("Algorithm") != Some(ALG_SHA256) {
         return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
     }
-    let digest_node = direct_child(ref_node, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_node = direct_child_ns(ref_node, NS_DS, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
     let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
 
-    // 1) RSA-SHA256-Signatur über das kanonisierte <SignedInfo>-Element (W3C Exc-C14N / C14N 1.0) prüfen.
+    // 1) RSA-SHA256-Signatur über das kanonisierte <SignedInfo>-Element (akzeptiert PKCS#1, SPKI & X.509-Cert!).
+    let rsa_key_bytes = extract_rsa_pkcs1_key(idp_rsa_der);
     let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, rsa_key_bytes.as_ref())
         .verify(&si_canon, &sig_bytes)
         .map_err(|_| "XMLDSig RSA-SHA256 Signatur über kanonisiertes SignedInfo ungültig")?;
 
@@ -633,20 +757,20 @@ pub fn verify_assertion(
         return Err("XMLDSig DigestValue stimmt nicht überein");
     }
 
-    // XSW-Abwehr 4: Eindeutige direkte Kind-Elemente (genau 1 Subject, 1 Conditions, 1 NameID, 1 SCD)!
-    let subjects = direct_children(assertion, "Subject");
+    // XSW-Abwehr 4: Eindeutige direkte Kind-Elemente mit SAML-Namespace (genau 1 Subject, 1 Conditions, 1 NameID, 1 SCD)!
+    let subjects = direct_children_ns(assertion, NS_SAML, "Subject");
     if subjects.len() != 1 {
         return Err("SAML Assertion muss genau ein Subject enthalten");
     }
     let subject = subjects[0];
-    let scs = direct_children(subject, "SubjectConfirmation");
+    let scs = direct_children_ns(subject, NS_SAML, "SubjectConfirmation");
     if scs.len() != 1 {
         return Err("SAML Subject muss genau ein SubjectConfirmation enthalten");
     }
     if scs[0].attribute("Method").unwrap_or("") != "urn:oasis:names:tc:SAML:2.0:cm:bearer" {
         return Err("SAML SubjectConfirmation Method muss bearer sein");
     }
-    let scds = direct_children(scs[0], "SubjectConfirmationData");
+    let scds = direct_children_ns(scs[0], NS_SAML, "SubjectConfirmationData");
     if scds.len() != 1 {
         return Err("SAML SubjectConfirmation muss genau ein SubjectConfirmationData enthalten");
     }
@@ -672,7 +796,7 @@ pub fn verify_assertion(
     // InResponseTo AUSSCHLIESSLICH aus der signierten SubjectConfirmationData übernehmen!
     let in_response_to = scd.attribute("InResponseTo").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
 
-    let conds_list = direct_children(assertion, "Conditions");
+    let conds_list = direct_children_ns(assertion, NS_SAML, "Conditions");
     if conds_list.len() != 1 {
         return Err("SAML Assertion muss genau ein Conditions-Element enthalten");
     }
@@ -690,11 +814,11 @@ pub fn verify_assertion(
         return Err("SAML-Assertion abgelaufen (NotOnOrAfter)");
     }
 
-    let aud_restrs = direct_children(conds, "AudienceRestriction");
+    let aud_restrs = direct_children_ns(conds, NS_SAML, "AudienceRestriction");
     if aud_restrs.len() != 1 {
         return Err("SAML Conditions muss genau eine AudienceRestriction enthalten");
     }
-    let audiences = direct_children(aud_restrs[0], "Audience");
+    let audiences = direct_children_ns(aud_restrs[0], NS_SAML, "Audience");
     if audiences.len() != 1 {
         return Err("SAML AudienceRestriction muss genau eine Audience enthalten");
     }
@@ -703,7 +827,7 @@ pub fn verify_assertion(
         return Err("SAML Audience stimmt nicht überein");
     }
 
-    let name_ids = direct_children(subject, "NameID");
+    let name_ids = direct_children_ns(subject, NS_SAML, "NameID");
     if name_ids.len() != 1 {
         return Err("SAML Subject muss genau eine NameID enthalten");
     }
@@ -737,9 +861,20 @@ pub async fn login_handler(req: Request) -> Response {
     }
     crate::ui::hit(&bucket);
     match build_authn_request_redirect(sso_url.trim(), sp_entity_id.trim(), acs_url.trim(), db::now()) {
-        Ok((_id, redirect_url)) => {
+        Ok((req_id, redirect_url)) => {
             let mut resp = Redirect::temporary(&redirect_url).into_response();
             resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            let secure = crate::config::get().secure_cookies;
+            let cname = crate::config::cookie_name(SAML_REQ_COOKIE);
+            let cval = sign_saml_req_cookie(&req_id);
+            let attrs = if secure {
+                "Path=/auth/saml/acs; HttpOnly; SameSite=None; Secure; Max-Age=300"
+            } else {
+                "Path=/auth/saml/acs; HttpOnly; SameSite=Lax; Max-Age=300"
+            };
+            if let Ok(hv) = header::HeaderValue::from_str(&format!("{cname}={cval}; {attrs}")) {
+                resp.headers_mut().append(header::SET_COOKIE, hv);
+            }
             resp
         }
         Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
@@ -797,14 +932,12 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
     };
-    // Optionales <Issuer>-Element gegen saml_idp_entity_id prüfen, wenn konfiguriert.
+    // Optionales <saml:Issuer>-Element gegen saml_idp_entity_id prüfen, wenn konfiguriert.
     if !expected_idp_iss.trim().is_empty()
         && let Ok(doc) = Document::parse(&xml)
     {
-        let iss_ok = doc
-            .descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == "Assertion")
-            .and_then(|a| direct_child(a, "Issuer"))
+        let iss_ok = direct_child_ns(doc.root_element(), NS_SAML, "Assertion")
+            .and_then(|a| direct_child_ns(a, NS_SAML, "Issuer"))
             .and_then(|i| strict_text(i, "SAML Issuer ungültig").ok())
             .is_some_and(|i| i == expected_idp_iss.trim());
         if !iss_ok {
@@ -812,12 +945,16 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML Issuer stimmt nicht überein"}))).into_response();
         }
     }
-    // InResponseTo: wenn vorhanden immer prüfen & einmalig verbrauchen; bei Pflicht-Setting muss es vorhanden sein!
+    // InResponseTo + Browser-Bindungs-Cookie gegen Login-CSRF!
+    let info_req = crate::ui::ReqInfo::from_parts(&parts);
+    let saml_cname = crate::config::cookie_name(SAML_REQ_COOKIE);
+    let req_cookie_val = info_req.cookie(&saml_cname);
     match assertion.in_response_to.as_deref() {
         Some(irt) => {
-            if let Err(m) = consume_request_id(irt, now) {
+            let cookie_ok = req_cookie_val.as_deref().is_some_and(|cv| verify_saml_req_cookie(cv, irt));
+            if !cookie_ok || consume_request_id(irt, now).is_err() {
                 crate::ui::hit(&bucket);
-                return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML InResponseTo unbekannt, abgelaufen oder Browser-Bindung fehlt"}))).into_response();
             }
         }
         None if require_irt => {
@@ -927,24 +1064,23 @@ pub fn verify_logout_request(
     if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
         return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
     }
-    let signed_info = direct_child(sig_node, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
-    let sig_val_node = direct_child(sig_node, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
+    let signed_info = direct_child_ns(sig_node, NS_DS, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
+    let sig_val_node = direct_child_ns(sig_node, NS_DS, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
     let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
-    let si_c14n = if let Some(cm) = direct_child(signed_info, "CanonicalizationMethod") {
+    let si_c14n = if let Some(cm) = direct_child_ns(signed_info, NS_DS, "CanonicalizationMethod") {
         c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
     } else {
         C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
     };
-    let sig_method = direct_child(signed_info, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
-    let sm_alg = sig_method.attribute("Algorithm").unwrap_or("");
-    if !sm_alg.ends_with("#rsa-sha256") && !sm_alg.ends_with("rsa-sha256") {
+    let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
+    if sig_method.attribute("Algorithm") != Some(ALG_RSA_SHA256) {
         return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
     }
-    let refs = direct_children(signed_info, "Reference");
+    let refs = direct_children_ns(signed_info, NS_DS, "Reference");
     if refs.len() != 1 {
         return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
     }
@@ -954,32 +1090,40 @@ pub fn verify_logout_request(
     }
     let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
     let mut saw_enveloped = false;
-    if let Some(transforms) = direct_child(ref_node, "Transforms") {
-        for tr in direct_children(transforms, "Transform") {
+    let mut saw_c14n = false;
+    if let Some(transforms) = direct_child_ns(ref_node, NS_DS, "Transforms") {
+        for tr in direct_children_ns(transforms, NS_DS, "Transform") {
             let alg = tr.attribute("Algorithm").unwrap_or("");
             if alg == TRANSFORM_ENVELOPED {
+                if saw_enveloped {
+                    return Err("Doppelter enveloped-signature Transform ist verboten");
+                }
                 saw_enveloped = true;
                 continue;
             }
+            if saw_c14n {
+                return Err("Doppelter C14N-Transform ist verboten");
+            }
             ref_c14n = c14n_mode_from_alg(alg, tr)?;
+            saw_c14n = true;
         }
     }
     if !saw_enveloped {
         return Err("XMLDSig enveloped-signature Transform ist Pflicht");
     }
-    let digest_method = direct_child(ref_node, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
-    let dm_alg = digest_method.attribute("Algorithm").unwrap_or("");
-    if !dm_alg.ends_with("#sha256") && !dm_alg.ends_with("xmlenc#sha256") {
+    let digest_method = direct_child_ns(ref_node, NS_DS, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
+    if digest_method.attribute("Algorithm") != Some(ALG_SHA256) {
         return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
     }
-    let digest_node = direct_child(ref_node, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_node = direct_child_ns(ref_node, NS_DS, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
     let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
+    let rsa_key_bytes = extract_rsa_pkcs1_key(idp_rsa_der);
     let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, idp_rsa_der)
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, rsa_key_bytes.as_ref())
         .verify(&si_canon, &sig_bytes)
         .map_err(|_| "XMLDSig RSA-SHA256 Signatur über LogoutRequest ungültig")?;
     let lr_canon = canonicalize_node(xml, lr, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));

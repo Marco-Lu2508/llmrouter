@@ -195,17 +195,18 @@ fn build_client() -> reqwest::Client {
 }
 
 /// GET über den öffentlichen Client, Redirects (max. 5) manuell mit Prüfung je Hop.
-/// `headers` werden nur an den ersten Host gesendet (bei Redirect auf fremden Host fallen sie weg).
+/// `headers` werden nur an denselben Origin (`scheme` + `host` + `port`) gesendet.
 pub async fn get_checked(url: &url::Url, headers: &[(String, String)]) -> Option<reqwest::Response> {
     let client = client();
     let mut cur = url.clone();
-    let first_host = cur.host_str().map(str::to_lowercase);
+    let origin_of = |u: &url::Url| (u.scheme().to_ascii_lowercase(), u.host_str().map(str::to_lowercase), u.port_or_known_default());
+    let first_origin = origin_of(&cur);
     for hop in 0..=5 {
         if check_url(&cur).is_err() {
             return None;
         }
         let mut rb = client.get(cur.clone()).timeout(std::time::Duration::from_secs(120));
-        if hop == 0 || cur.host_str().map(str::to_lowercase) == first_host {
+        if hop == 0 || origin_of(&cur) == first_origin {
             for (k, v) in headers {
                 rb = rb.header(k.as_str(), v.as_str());
             }

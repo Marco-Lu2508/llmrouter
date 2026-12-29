@@ -49,7 +49,7 @@ pub fn compare_digest(a: &[u8], b: &[u8]) -> bool {
     acc == 0
 }
 
-fn hmac_hex(data: &[u8]) -> String {
+pub(crate) fn hmac_hex(data: &[u8]) -> String {
     let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&*SIGN_KEY).expect("HMAC akzeptiert jede Schlüssellänge");
     m.update(data);
     hex::encode(m.finalize().into_bytes())
@@ -143,17 +143,28 @@ fn argon2id_hex_params(pw: &str, salt: &[u8], m_cost: u32, t_cost: u32, p_cost: 
     Some(hex::encode(&*out))
 }
 
+const MAX_PW_BYTES: usize = 1024;
+/// Begrenzt parallele Argon2id-Berechnungen (je 64 MiB), damit viele gleichzeitige Logins keinen OOM-DoS auslösen.
+static ARGON2_SEM: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(4));
+
 fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
+    if pw.len() > MAX_PW_BYTES {
+        return None;
+    }
     argon2id_hex_params(pw, salt, 65_536, 3, 1, 32)
 }
 
 pub fn hash_password(pw: &str) -> String {
+    assert!(pw.len() <= MAX_PW_BYTES, "Passwort überschreitet maximale Länge ({MAX_PW_BYTES} Bytes)");
     let salt: [u8; 16] = rand_bytes();
-    let h = argon2id_hex(pw, &salt).unwrap_or_default();
+    let h = argon2id_hex(pw, &salt).expect("Argon2id-Hashing fehlgeschlagen");
     format!("argon2id$65536,3,1${}${}", hex::encode(salt), h)
 }
 
 pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
+    if pw.len() > MAX_PW_BYTES {
+        return false;
+    }
     let s = stored.unwrap_or("");
     let parts: Vec<&str> = s.split('$').collect();
     if parts.len() == 4 && parts[0] == "argon2id" {
@@ -186,10 +197,24 @@ pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
 }
 
 pub async fn hash_password_async(pw: String) -> String {
-    tokio::task::spawn_blocking(move || hash_password(&pw)).await.unwrap_or_default()
+    if pw.len() > MAX_PW_BYTES {
+        return String::new();
+    }
+    let Ok(_permit) = ARGON2_SEM.acquire().await else {
+        return String::new();
+    };
+    tokio::task::spawn_blocking(move || hash_password(&pw))
+        .await
+        .expect("Argon2id spawn_blocking fehlgeschlagen")
 }
 
 pub async fn verify_password_async(pw: String, stored: Option<String>) -> bool {
+    if pw.len() > MAX_PW_BYTES {
+        return false;
+    }
+    let Ok(_permit) = ARGON2_SEM.acquire().await else {
+        return false;
+    };
     tokio::task::spawn_blocking(move || verify_password(&pw, stored.as_deref())).await.unwrap_or(false)
 }
 

@@ -37,7 +37,7 @@ pub const MEDIA_MAX: u64 = 60_000_000;
 
 /// Exaktes Präfix-Matching für `API_PREFIXES`: verhindert, dass `/v1-docs` oder `/health-ui`
 /// versehentlich unter `/v1` oder `/health` fallen.
-fn is_api_path(path: &str) -> bool {
+pub(crate) fn is_api_path(path: &str) -> bool {
     API_PREFIXES.iter().any(|p| {
         if p.ends_with('/') || p.ends_with('.') {
             path.starts_with(p)
@@ -75,10 +75,13 @@ pub async fn ca_cert() -> axum::response::Response {
     }
 }
 
-pub async fn health() -> Json<serde_json::Value> {
-    db::q1("SELECT 1", &[]);
+pub async fn health() -> Response {
     // Öffentlich nur der Status – keine Version (Fingerprinting, R6-10). Version bleibt intern (selfcheck/Log).
-    Json(json!({"status": "ok"}))
+    if db::q1("SELECT 1", &[]).is_some() {
+        (StatusCode::OK, Json(json!({"status": "ok"}))).into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"status": "error"}))).into_response()
+    }
 }
 
 /// Fehlerantwort wie Pythons `http_error`-Handler: API-Präfixe → JSON `{"error":{"message","code"}}`, sonst error.html.
@@ -306,9 +309,12 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
                 })
             })
         });
+        let ct_raw = hv("content-type").to_ascii_lowercase();
+        let ct_essence = ct_raw.split(';').next().unwrap_or("").trim();
+        let is_plain_form_post = m == Method::POST && ct_essence == "application/x-www-form-urlencoded";
         if has_session && origin.is_empty() && hv("sec-fetch-site").is_empty() && !matches!(m, Method::GET | Method::HEAD | Method::OPTIONS)
             && hv("x-csrf-token").is_empty()
-            && !hv("content-type").contains("application/x-www-form-urlencoded")
+            && !is_plain_form_post
         {
             return Err(json_err(StatusCode::FORBIDDEN, "CSRF-Token fehlt – Seite neu laden"));
         }
