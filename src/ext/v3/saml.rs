@@ -1,4 +1,4 @@
-//! Echte SAML-2.0-XMLDSig-Verifikation via `roxmltree` + `ring` (100 % pure Rust, distroless-tauglich, XSW-resistent!).
+//! Echte SAML-2.0-XMLDSig-Verifikation via `roxmltree` + `aws-lc-rs` (distroless-tauglich, XSW-resistent).
 //!
 //! Schutz gegen **XML Signature Wrapping (XSW)**:
 //! - **Genau eine** `<Assertion>` im gesamten Dokument
@@ -31,7 +31,7 @@ use chrono::{DateTime, Utc};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use parking_lot::Mutex;
-use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use roxmltree::{Document, Node, NodeId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -71,15 +71,12 @@ struct C14nMode {
 
 const NS_SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const NS_SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
+const NS_EC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const NS_DS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const ALG_RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const ALG_SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
 const STATUS_SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
 const SAML_REQ_COOKIE: &str = "lr_saml_req";
-
-fn direct_child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
-    node.children().find(|n| n.is_element() && n.tag_name().name() == name)
-}
 
 fn direct_children<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Vec<Node<'a, 'b>> {
     node.children().filter(|n| n.is_element() && n.tag_name().name() == name).collect()
@@ -91,6 +88,13 @@ fn direct_child_ns<'a, 'b>(node: Node<'a, 'b>, ns: &str, name: &str) -> Option<N
 
 fn direct_children_ns<'a, 'b>(node: Node<'a, 'b>, ns: &str, name: &str) -> Vec<Node<'a, 'b>> {
     node.children().filter(|n| n.is_element() && n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name).collect()
+}
+
+/// Genau ein direktes Kind dieses Namens, und zwar im richtigen Namespace. Ein zweites gleichnamiges Element aus einem
+/// fremden Namespace zählt mit und macht die Nachricht ungültig (sonst ließe sich ein Doppelgänger unterschieben).
+fn only_child_ns<'a, 'b>(node: Node<'a, 'b>, ns: &str, name: &str) -> Option<Node<'a, 'b>> {
+    let all = direct_children(node, name);
+    (all.len() == 1 && all[0].tag_name().namespace() == Some(ns)).then(|| all[0])
 }
 
 /// Liest ein einzelnes ASN.1 DER TLV `(tag, value_slice, next_offset)` bounds-checked.
@@ -139,7 +143,7 @@ fn der_spki_to_rsa_pkcs1(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// Akzeptiert rohes PKCS#1 `RSAPublicKey` DER, X.509 `SubjectPublicKeyInfo` (SPKI)
-/// **und** komplette X.509-Zertifikate (extrahiert jeweils die PKCS#1-RSA-Key-Bytes für `ring`).
+/// **und** komplette X.509-Zertifikate (extrahiert jeweils die PKCS#1-RSA-Key-Bytes).
 fn extract_rsa_pkcs1_key(der: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     // 1) Direktes SPKI
     if let Some(pk) = der_spki_to_rsa_pkcs1(der) {
@@ -368,7 +372,7 @@ fn collect_in_scope_ns<'a>(node: Node<'a, '_>) -> BTreeMap<String, &'a str> {
 
 fn parse_prefix_list(node: Node<'_, '_>) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
-    if let Some(inc) = direct_child(node, "InclusiveNamespaces")
+    if let Some(inc) = direct_child_ns(node, NS_EC, "InclusiveNamespaces")
         && let Some(pl) = inc.attribute("PrefixList")
     {
         for tok in pl.split_whitespace() {
@@ -690,15 +694,7 @@ pub fn verify_assertion(
     }
 
     // XSW-Abwehr 2: Genau EINE <ds:Signature> als DIREKTES Kind der <saml:Assertion>!
-    let any_sigs = direct_children(assertion, "Signature");
-    let sigs = direct_children_ns(assertion, NS_DS, "Signature");
-    if any_sigs.len() != 1 {
-        return Err("SAML Assertion muss genau eine direkte Kind-Signature enthalten");
-    }
-    if sigs.len() != 1 {
-        return Err("Ungültiger XMLDSig Signature XML-Namespace");
-    }
-    let sig_node = sigs[0];
+    let sig_node = only_child_ns(assertion, NS_DS, "Signature").ok_or("SAML Assertion muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten")?;
 
     // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
     if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
@@ -1102,14 +1098,7 @@ pub fn verify_logout_request(
         }
         exp_ts = noa_dt.timestamp().max(0) as u64;
     }
-    let sigs = direct_children(lr, "Signature");
-    if sigs.len() != 1 {
-        return Err("SAML LogoutRequest muss genau eine direkte Kind-Signature enthalten");
-    }
-    let sig_node = sigs[0];
-    if sig_node.tag_name().namespace() != Some("http://www.w3.org/2000/09/xmldsig#") {
-        return Err("Ungültiger XMLDSig Signature XML-Namespace");
-    }
+    let sig_node = only_child_ns(lr, NS_DS, "Signature").ok_or("SAML LogoutRequest muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten")?;
     if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
         return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
     }
@@ -1181,18 +1170,15 @@ pub fn verify_logout_request(
         return Err("XMLDSig DigestValue stimmt nicht überein");
     }
     if !expected_idp_issuer.trim().is_empty() {
-        let iss = direct_child(lr, "Issuer")
+        let iss = only_child_ns(lr, NS_SAML, "Issuer")
             .ok_or("SAML LogoutRequest Issuer fehlt")
             .and_then(|n| strict_text(n, "SAML LogoutRequest Issuer ungültig"))?;
         if iss != expected_idp_issuer.trim() {
             return Err("SAML LogoutRequest Issuer stimmt nicht überein");
         }
     }
-    let name_ids = direct_children(lr, "NameID");
-    if name_ids.len() != 1 {
-        return Err("SAML LogoutRequest muss genau ein NameID enthalten");
-    }
-    let name_id = strict_text(name_ids[0], "SAML LogoutRequest NameID ungültig")?;
+    let name_node = only_child_ns(lr, NS_SAML, "NameID").ok_or("SAML LogoutRequest muss genau ein NameID enthalten")?;
+    let name_id = strict_text(name_node, "SAML LogoutRequest NameID ungültig")?;
     Ok((req_id, name_id, exp_ts))
 }
 
@@ -1259,7 +1245,8 @@ pub async fn slo_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
         if let Some(u) = db::q1("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", &[&name_id]) {
-            db::ex("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", &[&now, &u.i64("id")]);
+            crate::ext::security_ext::sessions::revoke_all(u.i64("id"));
+            db::audit("saml_slo", json!({"by": "idp"}), Some(u.i64("id")));
         }
         let cname = crate::config::cookie_name(crate::ui::COOKIE);
         if let Some(raw_cookie) = info.cookie(&cname)

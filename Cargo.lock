@@ -1605,10 +1605,11 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "llmrouter"
-version = "2.9.38"
+version = "2.9.39"
 dependencies = [
  "argon2",
  "async-stream",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "brotli",
@@ -1622,6 +1623,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "html-escape",
+ "http-body",
  "http-body-util",
  "indexmap",
  "ldap3",
@@ -1638,7 +1640,6 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
- "ring",
  "roxmltree",
  "rusqlite",
  "rust-embed",

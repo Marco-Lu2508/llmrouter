@@ -188,6 +188,7 @@ async fn receive(client: &Client, node_id: &str, st: &mut Session) -> Result<(),
         match ev.kind.as_str() {
             "settings_changed" | "cache_clear" | "provider_changed" => invalidate = true,
             "hits" => apply_hits(&ev.payload, ev.ts),
+            "session_revoked" => crate::ui::session::revoke_remote(&ev.payload),
             _ => {}
         }
     }
@@ -206,6 +207,7 @@ fn apply_invalidation() {
     crate::core::endpoints::invalidate();
     crate::ext::gw_guard::store::invalidate();
     crate::web::pagecache::clear();
+    crate::ui::session::reload_revoked();
 }
 
 fn apply_hits(payload: &str, ts: f64) {

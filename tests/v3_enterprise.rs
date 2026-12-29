@@ -38,6 +38,7 @@ fn mkkey(uid: i64, name: &str, models: &str, geo: &str) -> (i64, String) {
 #[tokio::test]
 async fn audit_chain_detects_tampering_and_deletion() {
     init_env();
+    db::set_setting("webhook_require_timestamp", "0"); // Altbestand: Signatur nur über den Body
     db::audit("v3_test_a", "erster eintrag", None);
     db::audit("v3_test_b", "zweiter eintrag", None);
     let conn = db::conn().expect("conn");
@@ -57,6 +58,7 @@ async fn audit_chain_detects_tampering_and_deletion() {
 #[tokio::test]
 async fn receipts_jwks_and_ed25519_verification() {
     init_env();
+    db::set_setting("webhook_require_timestamp", "0"); // Altbestand: Signatur nur über den Body
     let app = common::TestApp::spawn().await;
     db::set_setting("login_required", "1");
     let r = reqwest::Client::new().get(app.url("/.well-known/jwks.json")).send().await.expect("jwks");
@@ -85,6 +87,7 @@ async fn receipts_jwks_and_ed25519_verification() {
 #[tokio::test]
 async fn ephemeral_key_lifecycle_and_anti_escalation() {
     init_env();
+    db::set_setting("webhook_require_timestamp", "0"); // Altbestand: Signatur nur über den Body
     let app = common::TestApp::spawn().await;
     let uid = mkuser("eph-user@example.org", "user");
     let (pid, parent_raw) = mkkey(uid, "parent-eph", r#"["openai/gpt-5","anthropic/claude-haiku"]"#, "eu");
@@ -220,6 +223,7 @@ fn loop_breaker_sla_canary_pii_vault_cel_decisions_mcp() {
 #[tokio::test]
 async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     init_env();
+    db::set_setting("webhook_require_timestamp", "0"); // Altbestand: Signatur nur über den Body
     let app = common::TestApp::spawn().await;
     let admin_id = mkuser("v3-admin@example.org", "admin");
     let (_, admin_key) = mkkey(admin_id, "admin-v3", "", "");
@@ -365,12 +369,12 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let gresp = cl.post(app.url("/a2a.v1.AgentService/Ping")).bearer_auth(&admin_key).body(gframe).send().await.unwrap();
     assert_eq!(gresp.headers().get("grpc-status").and_then(|v| v.to_str().ok()), Some("0"));
 
-    // Echter Passkey/WebAuthn-Krypto-Test mit ring::signature::Ed25519KeyPair
-    use ring::signature::KeyPair;
+    // Echter Passkey/WebAuthn-Krypto-Test mit aws_lc_rs::signature::Ed25519KeyPair
+    use aws_lc_rs::signature::KeyPair;
     use sha2::Digest;
-    let rng = ring::rand::SystemRandom::new();
-    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
-    let kp = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+    let rng = aws_lc_rs::rand::SystemRandom::new();
+    let pkcs8 = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let kp = aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
     let ch = passkeys::issue_challenge("example.org", db::now());
     let cd = serde_json::to_vec(&json!({"type": "webauthn.get", "challenge": ch, "origin": "https://example.org"})).unwrap();
     // Passkey-Assertions jetzt mit Pflicht-UV-Flag (0x04) & ohne crossOrigin
@@ -937,7 +941,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let no_sig_ns_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="n2"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n2"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></samlp:Response>"###;
     assert_eq!(
         llmrouter::ext::v3::saml::verify_assertion(no_sig_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
-        "Ungültiger XMLDSig Signature XML-Namespace"
+        "SAML Assertion muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten"
     );
     // Doppelter C14N-Transform und fehlender StatusCode=Success werden ebenfalls abgelehnt!
     let dup_c14n_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="n3"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></samlp:Response>"###;
@@ -1009,9 +1013,9 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .unwrap();
     assert_eq!(ch_r.status().as_u16(), 200);
     let reg_ch = ch_r.json::<Value>().await.unwrap()["challenge"].as_str().unwrap().to_string();
-    let rng = ring::rand::SystemRandom::new();
-    let ed_pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
-    let ed_kp = ring::signature::Ed25519KeyPair::from_pkcs8(ed_pkcs8.as_ref()).unwrap();
+    let rng = aws_lc_rs::rand::SystemRandom::new();
+    let ed_pkcs8 = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let ed_kp = aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(ed_pkcs8.as_ref()).unwrap();
     use base64::Engine;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     let cred_id_raw = b"cred-v2927-test-1";

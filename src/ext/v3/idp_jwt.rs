@@ -1,22 +1,21 @@
 //! Optionale direkte IdP-JWT-API-Authentifizierung (additiv zu `sk-lr-...`-Keys!).
 //!
-//! Prüft `RS256`- und `EdDSA`-Signatur gegen ein gecachtes JWKS via `ring` (SSRF-sicher
+//! Prüft `RS256`- und `EdDSA`-Signatur gegen ein gecachtes JWKS via `aws-lc-rs` (SSRF-sicher
 //! über `net::public::fetch_limited`), validiert `exp`/`nbf`/`iss`/`aud` **Fail-Closed**,
 //! und mappt `email`/`sub` auf einen aktiven lokalen User.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use parking_lot::Mutex;
-use ring::signature::{ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use aws_lc_rs::signature::{ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
 use crate::net;
 
-static JWKS_CACHE: LazyLock<Mutex<HashMap<String, (Value, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static JWKS_CACHE: LazyLock<Bounded<String, Value>> = LazyLock::new(|| Bounded::new(128));
 const JWKS_TTL_S: f64 = 300.0;
 
 /// Prüft, ob IdP-JWT-API-Auth explizit aktiviert wurde.
@@ -106,7 +105,7 @@ pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
                 if let (Some(n), Some(e)) = (k.get("n").and_then(Value::as_str), k.get("e").and_then(Value::as_str))
                     && let (Ok(nb), Ok(eb)) = (URL_SAFE_NO_PAD.decode(n.as_bytes()), URL_SAFE_NO_PAD.decode(e.as_bytes()))
                 {
-                    // DER-codiertes RSAPublicKey (SEQUENCE { INTEGER n, INTEGER e }) für ring.
+                    // DER-codiertes RSAPublicKey (SEQUENCE { INTEGER n, INTEGER e }).
                     let der = encode_rsa_der(&nb, &eb);
                     if UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, der).verify(msg.as_bytes(), &sig).is_ok() {
                         let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?)
@@ -243,27 +242,14 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
     }
     let now = db::now();
     let mut used_cache = false;
-    let jwks = if let Some((cached, exp)) = JWKS_CACHE.lock().get(&jwks_url).cloned()
-        && now < exp
-    {
+    let jwks = if let Some(cached) = JWKS_CACHE.fresh(&jwks_url, JWKS_TTL_S, now) {
         used_cache = true;
         cached
     } else {
         let u = url::Url::parse(&jwks_url).ok()?;
         let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
         let parsed: Value = serde_json::from_slice(&raw).ok()?;
-        {
-            let mut cache = JWKS_CACHE.lock();
-            if cache.len() >= 128 && !cache.contains_key(&jwks_url) {
-                cache.retain(|_, (_, exp)| *exp > now);
-                if cache.len() >= 128
-                    && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
-                {
-                    cache.remove(&oldest);
-                }
-            }
-            cache.insert(jwks_url.clone(), (parsed.clone(), now + JWKS_TTL_S));
-        }
+        JWKS_CACHE.put(jwks_url.clone(), parsed.clone(), now);
         parsed
     };
     let claims = match verify_with_jwks(token, &jwks) {
@@ -274,7 +260,7 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
             let u = url::Url::parse(&jwks_url).ok()?;
             let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
             let fresh: Value = serde_json::from_slice(&raw).ok()?;
-            JWKS_CACHE.lock().insert(jwks_url.clone(), (fresh.clone(), now + JWKS_TTL_S));
+            JWKS_CACHE.put(jwks_url.clone(), fresh.clone(), now);
             verify_with_jwks(token, &fresh).ok()?
         }
         Err(_) => return None,

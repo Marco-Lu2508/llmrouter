@@ -1007,7 +1007,10 @@ main details:where(:not(.pop,.pub-mob-menu,.nav-dd,.pdet,.fsec,.think,.set-more,
 /* Stellwerk Custom-Select & Multi-Select Widgets */
 .lr-sel{position:relative;display:block;width:100%;min-width:0}
 .lr-sel.lr-auto{display:inline-block;width:auto;max-width:100%;vertical-align:middle}
-.lr-sel>select.lr-sel-native{position:absolute!important;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;overflow:hidden!important}
+/* deckungsgleich unter dem Button: Browser-Hinweise zu Pflichtfeldern zeigen sonst auf einen unsichtbaren Punkt */
+.lr-sel>select.lr-sel-native{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-width:0!important;margin:0!important;opacity:0!important;pointer-events:none!important}
+.lr-sel.bad>.lr-sel-btn{border-color:var(--bad)}
+.lr-sel>select.lr-sel-native:focus+.lr-sel-btn{border-color:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 18%,transparent)}
 .lr-sel-btn{width:100%;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:13.5px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;transition:border-color .14s ease,box-shadow .14s ease}
 .lr-sel-btn:hover{border-color:var(--line-s,var(--mut))}
 .lr-sel-btn:focus-visible{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-bg)}
@@ -1255,3 +1258,14 @@ body:has(.savebar) .totop{bottom:80px}
 /* Überschriften ohne eigenen Abschnitt: Luft zur Karte davor und danach (Abstandsklassen haben Vorrang) */
 :where(main h2) + :where(.card,.tbl-card,.grid,.set-form){margin-top:12px}
 :where(main .card,main .grid,main .tbl-card,main form) + :where(h2){margin-top:32px}
+
+/* Feste Breiten und Kennzahlen statt Inline-Styles */
+.w-num{width:110px}.w-key{width:170px}.w-model{width:220px}
+.grow-200{flex:1 1 200px;min-width:200px}
+th.c,td.c{text-align:center}
+.fig{font-size:22px;font-weight:600;margin:2px 0 10px}
+.bars.bars-sm{height:110px}
+.tx-ok{color:var(--ok)}.sans{font-family:inherit}
+.tk-read,.stackbar span.tk-read{background:#12c7a0}.tk-write,.stackbar span.tk-write{background:#f5a623}.tk-plain,.stackbar span.tk-plain{background:var(--acc)}
+table.kv tr.sum td{border-top:1px solid var(--line)}
+.ptable td input.mono{min-width:220px}

@@ -102,6 +102,9 @@ pub async fn create_video_body(st: &AppState, rq: &Rq, (key, user): Auth, body: 
     if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
         return err(403, "Ephemeral Keys dürfen keine asynchronen Video-Jobs starten");
     }
+    if let Err(e) = crate::media_api::policies(&rq.headers, &user, &key, &body, &mslug, est) {
+        return e;
+    }
     let (ok, why, _guard) = reserve(&user, &key, est);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");

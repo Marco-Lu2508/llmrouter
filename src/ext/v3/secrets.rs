@@ -4,17 +4,16 @@
 //! Wird ein Wert als `vault:<path>#<field>` hinterlegt und Vault konfiguriert,
 //! wird der Key SSRF-sicher geladen und kurz im RAM gecacht (TTL 5 min).
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::proxy::util::read_limited;
 use crate::{db, net, security};
 
 const CACHE_TTL_S: f64 = 300.0;
-static SECRET_CACHE: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SECRET_CACHE: LazyLock<Bounded<String, String>> = LazyLock::new(|| Bounded::new(512));
 
 /// Löst eine optionale `vault:<path>#<field>`-Referenz über HashiCorp Vault KV v2 auf.
 /// Normale Strings werden unverändert zurückgegeben (100 % kompatibel).
@@ -35,9 +34,7 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
         return Err("Ungültiger Vault-Pfad (Path Traversal / Query verboten)".into());
     }
     let now = db::now();
-    if let Some((val, exp)) = SECRET_CACHE.lock().get(raw).cloned()
-        && now < exp
-    {
+    if let Some(val) = SECRET_CACHE.fresh(raw, CACHE_TTL_S, now) {
         return Ok(val);
     }
     let addr = db::get_setting("vault_addr").trim().trim_end_matches('/').to_string();
@@ -67,15 +64,6 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("Feld '{field}' nicht in Vault-Antwort gefunden"))?
         .to_string();
-    let mut cache = SECRET_CACHE.lock();
-    if cache.len() >= 512 && !cache.contains_key(raw) {
-        cache.retain(|_, (_, exp)| *exp > now);
-        if cache.len() >= 512
-            && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
-        {
-            cache.remove(&oldest);
-        }
-    }
-    cache.insert(raw.to_string(), (secret.clone(), now + CACHE_TTL_S));
+    SECRET_CACHE.put(raw.to_string(), secret.clone(), now);
     Ok(secret)
 }

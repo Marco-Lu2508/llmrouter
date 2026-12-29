@@ -80,20 +80,10 @@ pub async fn images(st: AppState, rq: Rq, auth: Auth, body: Bytes) -> Response {
 }
 
 pub async fn images_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) -> Response {
-    let host = crate::proxy::prepare::request_host_of(&rq.headers);
-    let app = app_of(&rq.headers);
-    let body = match read_json(&rq.headers, body).await {
-        Ok(b) => b,
-        Err(e) => return e,
-    };
-    let mut body = body;
-    // H1: `_lr_host` immer serverseitig setzen – ein Client-Wert zählt nie (Host-Pflicht fail-closed).
-    if let Some(o) = body.as_object_mut() {
-        o.remove("_lr_host");
-        o.insert("_lr_host".to_string(), json!(host));
+    match read_json(&rq.headers, body).await {
+        Ok(b) => generate_images(st, rq, &key, &user, b).await,
+        Err(e) => e,
     }
-    let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
-    generate_images_wish(st, app, &key, &user, body, &host, wish.as_deref()).await
 }
 
 /// OpenAI-Format (multipart: image/image[] + prompt) → Referenzbilder.
@@ -110,11 +100,9 @@ pub async fn image_edits(st: AppState, rq: Rq, auth: Auth, body: Bytes) -> Respo
 }
 
 pub async fn image_edits_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) -> Response {
-    let host = crate::proxy::prepare::request_host_of(&rq.headers);
     if content_length(&rq.headers) > MAX_BODY {
         return too_big(MAX_BODY);
     }
-    let app = app_of(&rq.headers);
     let form = match form::parse(&rq.headers, body).await {
         Ok(f) => f,
         Err(FormErr::TooBig) => return too_big(MAX_BODY),
@@ -145,32 +133,20 @@ pub async fn image_edits_body(st: &AppState, rq: &Rq, (key, user): Auth, body: B
             Err(_) => return err(400, "n muss eine Zahl sein"),
         }
     }
-    // H1: Host nur serverseitig (Parameter) – kein `_lr_host` im Body mehr nötig.
     let empty = refs.is_empty();
     body.insert("input_references".into(), Value::Array(refs));
     if empty {
         return err(400, "Mindestens ein Bild (image) mitschicken");
     }
+    generate_images(st, rq, &key, &user, Value::Object(body)).await
+}
+
+/// Host und Geo-Wunsch kommen immer aus den Headern, nie aus dem Body (`_lr_host` dort wird überschrieben).
+async fn generate_images(st: &AppState, rq: &Rq, key: &Row, user: &Row, body: Value) -> Response {
+    let app = app_of(&rq.headers);
+    let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
-    generate_images_wish(st, app, &key, &user, Value::Object(body), &host, wish.as_deref()).await
-}
-
-/// Defense-in-Depth: Host kommt nur als Parameter (aus `request_host_of`), nie aus dem Body.
-/// `_lr_host` im Body wird ignoriert und vor dem Upstream-Versand ohnehin nicht mitgeschickt
-/// (Allowlist-Felder in `or_body`/`build`).
-pub async fn generate_images(st: &AppState, app: Option<String>, key: &Row, user: &Row, body: Value, host: &str) -> Response {
-    generate_images_wish(st, app, key, user, body, host, None).await
-}
-
-pub async fn generate_images_wish(
-    st: &AppState,
-    app: Option<String>,
-    key: &Row,
-    user: &Row,
-    body: Value,
-    host: &str,
-    wish: Option<&str>,
-) -> Response {
+    let (host, wish) = (host.as_str(), wish.as_deref());
     if !truthy(bget(&body, "prompt")) && !truthy(bget(&body, "input_references")) {
         return err(400, "Feld 'prompt' fehlt");
     }
@@ -199,6 +175,9 @@ pub async fn generate_images_wish(
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
     let est_max = rs.iter().map(|r| est_image(r, &body)).fold(0.0f64, f64::max);
+    if let Err(e) = super::policies(&rq.headers, user, key, &body, &mslug, est_max) {
+        return e;
+    }
     let (ok, why, _guard) = reserve(user, key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");

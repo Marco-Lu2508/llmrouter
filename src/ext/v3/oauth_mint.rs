@@ -2,22 +2,22 @@
 //!
 //! Rein optional pro Provider — normale Fernet-verschlüsselte Provider-Keys bleiben immer Standard.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::proxy::util::read_limited;
 use crate::{db, net};
 
-static TOKEN_CACHE: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Token samt Ablaufzeit.
+static TOKEN_CACHE: LazyLock<Bounded<String, (String, f64)>> = LazyLock::new(|| Bounded::new(512));
 
 /// Holt ein gecachtes OAuth-`client_credentials`-Token mit 60 s Pre-Expiry-Refresh.
 pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_secret: &str, scope: &str) -> Result<String, String> {
     let cache_key = format!("{token_url}|{client_id}|{scope}");
     let now = db::now();
-    if let Some((tok, exp)) = TOKEN_CACHE.lock().get(&cache_key).cloned()
+    if let Some((tok, exp)) = TOKEN_CACHE.get(&cache_key).map(|(_, v)| v)
         && now + 60.0 < exp
     {
         return Ok(tok);
@@ -46,15 +46,6 @@ pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_se
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "Ungültiges JSON".to_string())?;
     let tok = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("access_token fehlt")?.to_string();
     let expires_in = v.get("expires_in").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(300.0).clamp(60.0, 86_400.0);
-    let mut cache = TOKEN_CACHE.lock();
-    if cache.len() >= 512 && !cache.contains_key(&cache_key) {
-        cache.retain(|_, (_, exp)| *exp > now);
-        if cache.len() >= 512
-            && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
-        {
-            cache.remove(&oldest);
-        }
-    }
-    cache.insert(cache_key, (tok.clone(), now + expires_in));
+    TOKEN_CACHE.put(cache_key, (tok.clone(), now + expires_in), now);
     Ok(tok)
 }

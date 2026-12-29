@@ -216,7 +216,7 @@ pub fn jwt(sa: &Value, now: f64) -> Result<String, String> {
     let pem = sa.get("private_key").and_then(Value::as_str).ok_or("private_key fehlt")?;
     let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect::<Vec<_>>().join("");
     let der = base64::engine::general_purpose::STANDARD.decode(body.trim()).map_err(|e| format!("private_key: {e}"))?;
-    let key = ring::signature::RsaKeyPair::from_pkcs8(&der).map_err(|e| format!("private_key: {e}"))?;
+    let key = aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der).map_err(|e| format!("private_key: {e}"))?;
     let mut hdr = json!({"alg": "RS256", "typ": "JWT"});
     if let Some(kid) = sa.get("private_key_id").and_then(Value::as_str) {
         hdr["kid"] = json!(kid);
@@ -224,8 +224,8 @@ pub fn jwt(sa: &Value, now: f64) -> Result<String, String> {
     let iat = now as i64;
     let claims = json!({"iss": email, "scope": SCOPE, "aud": aud, "iat": iat, "exp": iat + 3600});
     let msg = format!("{}.{}", b64url(hdr.to_string().as_bytes()), b64url(claims.to_string().as_bytes()));
-    let mut sig = vec![0u8; key.public().modulus_len()];
-    key.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), msg.as_bytes(), &mut sig).map_err(|_| "Signatur fehlgeschlagen".to_string())?;
+    let mut sig = vec![0u8; key.public_modulus_len()];
+    key.sign(&aws_lc_rs::signature::RSA_PKCS1_SHA256, &aws_lc_rs::rand::SystemRandom::new(), msg.as_bytes(), &mut sig).map_err(|_| "Signatur fehlgeschlagen".to_string())?;
     Ok(format!("{msg}.{}", b64url(&sig)))
 }
 

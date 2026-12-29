@@ -269,26 +269,15 @@ pub fn report_key_error(key_id: i64, status: u16, msg: &str) {
 /// Gedrosselt (60 s je Key): jeder erfolgreiche Request würde sonst einen synchronen
 /// WAL-Schreibzugriff auslösen. Der In-Memory-Zustand (Cooldown) wird über die DB gelesen,
 /// daher genügt die grobe Zeit für Anzeige/`last_used_at`.
-static OK_LAST: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static OK_LAST: LazyLock<crate::bounded::Bounded<i64, ()>> = LazyLock::new(|| crate::bounded::Bounded::new(20_000));
 
 pub fn report_key_ok(key_id: i64) {
     if key_id <= 0 {
         return;
     }
     let now = db::now();
-    {
-        let mut g = OK_LAST.lock();
-        if let Some(last) = g.get(&key_id)
-            && now - *last < 60.0 {
-                return;
-            }
-        if g.len() > 20000 {
-            g.retain(|_, t| now - *t < 120.0);
-            if g.len() > 20000 {
-                g.clear();
-            }
-        }
-        g.insert(key_id, now);
+    if !OK_LAST.once_per(key_id, 60.0, now) {
+        return;
     }
     db::ex(
         "UPDATE provider_keys SET fail_count=0, cooldown_until=0, last_used_at=? WHERE id=?",

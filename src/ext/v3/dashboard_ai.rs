@@ -4,32 +4,16 @@
 //! **niemals** freies SQL aus User- oder Modell-Eingaben!
 
 use axum::Json;
-use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use crate::core::gate::Use;
 use crate::db::{self, RowExt};
-use crate::proxy::handle::authenticate_use;
-use crate::proxy::util::Rq;
+
+use super::admin_auth::AdminJson;
 
 /// POST /api/v1/admin/assistant — beantwortet Fragen zu Kosten, Fehlern, Latenz & Guardrails.
-pub async fn assistant_handler(req: Request) -> Response {
-    let (parts, body) = req.into_parts();
-    let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
-        Ok(a) => a,
-        Err(e) => return e.into_response(),
-    };
-    if super::ephemeral::is_ephemeral_key_row(&k) || user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin-Zugriff erforderlich (keine Ephemeral Keys)"}}))).into_response();
-    }
-    let bytes = match axum::body::to_bytes(body, 32 * 1024).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
-    };
-    let v: Value = serde_json::from_slice::<Value>(&bytes).unwrap_or(json!({}));
+pub async fn assistant_handler(AdminJson(_, v): AdminJson) -> Response {
     let q = v.get("question").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let since = db::now() - v.get("days").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(7.0).clamp(1.0, 90.0) * 86400.0;
 

@@ -162,6 +162,9 @@ pub async fn transcriptions_body(st: &AppState, rq: &Rq, (key, user): Auth, body
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
     let est_max = rs.iter().map(|r| est_stt(r, secs)).fold(0.0f64, f64::max);
+    if let Err(e) = super::policies(&rq.headers, &user, &key, &body, &mslug, est_max) {
+        return e;
+    }
     let (ok, why, _guard) = reserve(&user, &key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");

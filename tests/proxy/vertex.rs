@@ -46,8 +46,8 @@ async fn token(body: String) -> Json<Value> {
     let der = base64::engine::general_purpose::STANDARD
         .decode(KEY_B64.lines().map(str::trim).collect::<String>())
         .unwrap();
-    let kp = ring::signature::RsaKeyPair::from_pkcs8(&der).unwrap();
-    let pk = ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, kp.public().as_ref().to_vec());
+    let kp = aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der).unwrap();
+    let pk = aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256, aws_lc_rs::signature::KeyPair::public_key(&kp).as_ref().to_vec());
     pk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64.decode(parts[2]).unwrap()).expect("Signatur gültig");
     let claims: Value = serde_json::from_slice(&b64.decode(parts[1]).unwrap()).unwrap();
     assert_eq!(claims["iss"], "lr-test@p.iam.gserviceaccount.com");

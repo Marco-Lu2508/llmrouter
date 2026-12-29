@@ -80,6 +80,12 @@ pub fn err_code(status: u16, msg: &str, code: &str) -> Response {
     proxy::err(FMT, status, msg, Some(code)).into_response()
 }
 
+/// v3-Regeln (Projekt, Budgets, CEL) vor dem Upstream-Aufruf.
+pub fn policies(headers: &axum::http::HeaderMap, user: &Row, key: &Row, body: &Value, mslug: &str, est: f64) -> Result<(), Response> {
+    crate::ext::v3::enforce_media_policies(user, key, headers, body, mslug, est)
+        .map_err(|(st, why)| err_code(st, &crate::brand::msg(&why), if st == 402 { "budget_exceeded" } else { "policy_block" }))
+}
+
 pub fn json_resp(status: u16, v: &Value) -> Response {
     json_response(status, v, &[])
 }

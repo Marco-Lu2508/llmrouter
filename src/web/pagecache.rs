@@ -18,8 +18,25 @@ use parking_lot::Mutex;
 
 use crate::db;
 
-const MAX_ENTRIES: usize = 256;
-const MAX_BYTES: usize = 192 * 1024 * 1024;
+/// Fremde Requests können beliebig viele Schlüssel erzeugen (`/models?x=1…`, erfundener Host). Sie bekommen einen eigenen
+/// kleinen Bereich und verdrängen dort nur sich selbst – nie die Startansicht oder Seiten angemeldeter Nutzer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Zone {
+    /// Angemeldet bzw. gültiger Key, oder anonym ohne Query auf einem bekannten Host
+    Main,
+    Open,
+}
+
+impl Zone {
+    /// (Einträge, Bytes)
+    fn limits(self) -> (usize, usize) {
+        match self {
+            Zone::Main => (192, 144 * 1024 * 1024),
+            Zone::Open => (64, 48 * 1024 * 1024),
+        }
+    }
+}
+
 /// Body-Größe beim Cachen begrenzen (R5-11): größere Antworten werden nicht gespeichert.
 const MAX_BODY: usize = 5 * 1024 * 1024;
 
@@ -53,6 +70,7 @@ fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
 }
 
 struct Entry {
+    zone: Zone,
     gen_: u64,
     at: Instant,
     ttl: Duration,
@@ -64,9 +82,36 @@ struct Entry {
     br: OnceLock<Bytes>,
 }
 
-/// (Einträge nach Schlüssel, Summe der Body-Bytes)
-type Store = (HashMap<String, Arc<Entry>>, usize);
-static CACHE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new((HashMap::new(), 0)));
+type Store = HashMap<String, Arc<Entry>>;
+static CACHE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Eintrag ablegen; ist sein Bereich voll, gehen dort die ältesten.
+fn store(c: &mut Store, key: String, e: Arc<Entry>) {
+    c.remove(&key);
+    let (max_n, max_bytes) = e.zone.limits();
+    // Größen neu bestimmen: Die komprimierten Varianten entstehen erst beim ersten Abruf.
+    let (mut n, mut bytes) = c.values().filter(|v| v.zone == e.zone).fold((0, 0), |(n, b), v| (n + 1, b + entry_bytes(v)));
+    while n >= max_n || bytes + entry_bytes(&e) > max_bytes {
+        let Some((k, sz)) = c.iter().filter(|(_, v)| v.zone == e.zone).min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), entry_bytes(v))) else { break };
+        c.remove(&k);
+        n -= 1;
+        bytes -= sz;
+    }
+    c.insert(key, e);
+}
+
+fn zone_of(req: &Request, is_anon: bool) -> Zone {
+    if !is_anon {
+        return Zone::Main;
+    }
+    let host = hv(req.headers(), "host");
+    let public = db::get_setting("public_url");
+    let known = url::Url::parse(public.trim()).ok().is_some_and(|u| {
+        let name = u.host_str().unwrap_or("");
+        host.eq_ignore_ascii_case(name) || u.port().is_some_and(|p| host.eq_ignore_ascii_case(&format!("{name}:{p}")))
+    }) || crate::core::endpoints::current().is_some();
+    if known && req.uri().query().is_none_or(str::is_empty) { Zone::Main } else { Zone::Open }
+}
 
 fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str {
     h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("")
@@ -77,8 +122,8 @@ fn all_cookies_joined(h: &HeaderMap) -> String {
 }
 
 /// Schlüssel aus Hash der relevanten Felder (R5-11): keine rohen Cookie-/Auth-Werte als Schlüssel.
-/// Anonyme Requests ignorieren untrusted Client-Header (`x-lr-geo`, `x-forwarded-host`), damit
-/// kein unauthentifiziertes Cache-Eviction-DoS über zufällige Header-Werte möglich ist.
+/// Frei wählbare Header zählen nur mit dem, was die Antwort wirklich ändert: Bei `x-forwarded-proto` http/https, bei
+/// `anthropic-version` nur, ob er gesetzt ist; `x-lr-geo` und `x-forwarded-host` bei anonymen Requests gar nicht.
 fn key_of(req: &Request, is_anon: bool) -> String {
     let h = req.headers();
     let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("");
@@ -88,10 +133,13 @@ fn key_of(req: &Request, is_anon: bool) -> String {
     let cookies = all_cookies_joined(h);
     let xfh = if is_anon { "" } else { hv(h, "x-forwarded-host") };
     let geo = if is_anon { "" } else { hv(h, "x-lr-geo") };
+    let fwd = hv(h, "x-forwarded-proto").split(',').next().unwrap_or("").trim();
+    let proto = ["https", "http"].into_iter().find(|p| fwd.eq_ignore_ascii_case(p)).unwrap_or("");
+    let ant = !hv(h, "anthropic-version").is_empty();
     let raw = format!(
         "{pq}\0{lang}\0{}\0{xfh}\0{geo}\0{}\0{cookies}\0{}\0{}\0{}\0{ep}",
-        hv(h, "host"), hv(h, "x-forwarded-proto"),
-        hv(h, "authorization"), hv(h, "x-api-key"), hv(h, "anthropic-version")
+        hv(h, "host"), proto,
+        hv(h, "authorization"), hv(h, "x-api-key"), ant
     );
     crate::security::hash_key(&raw)
 }
@@ -238,8 +286,9 @@ pub async fn layer(req: Request, next: Next) -> Response {
     let ae = hv(req.headers(), "accept-encoding").to_string();
     let is_anon = all_cookies_joined(req.headers()).is_empty() && hv(req.headers(), "authorization").is_empty() && hv(req.headers(), "x-api-key").is_empty();
     let key = key_of(&req, is_anon);
+    let zone = zone_of(&req, is_anon);
     let gen_ = if rule.catalog_only { db::gen_catalog() } else { db::gen_all() };
-    let hit = CACHE.lock().0.get(&key).cloned();
+    let hit = CACHE.lock().get(&key).cloned();
     if let Some(e) = hit
         && e.gen_ == gen_ && e.at.elapsed() < e.ttl
     {
@@ -289,6 +338,7 @@ pub async fn layer(req: Request, next: Next) -> Response {
     let cacheable = parts.status == StatusCode::OK && !parts.headers.contains_key(header::SET_COOKIE) && compressible && bytes.len() <= MAX_BODY;
     parts.headers.remove(header::CONTENT_LENGTH);
     let e = Arc::new(Entry {
+        zone,
         gen_,
         at: Instant::now(),
         ttl: rule.ttl,
@@ -300,34 +350,50 @@ pub async fn layer(req: Request, next: Next) -> Response {
         br: OnceLock::new(),
     });
     if cacheable {
-        let mut c = CACHE.lock();
-        let e_sz = entry_bytes(&e);
-        // Reale Cache-Größe inkl. lazily komprimierter gz/br-Puffer neu bestimmen.
-        let cur_total: usize = c.0.values().map(|v| entry_bytes(v)).sum();
-        c.1 = cur_total;
-        // Begrenzt statt Komplett-Leerung (R5-11): älteste Einträge verwerfen, bis wieder Platz ist
-        while c.0.len() >= MAX_ENTRIES || c.1.saturating_add(e_sz) > MAX_BYTES {
-            let Some(oldest) = c.0.iter().min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), entry_bytes(v))) else { break };
-            c.0.remove(&oldest.0);
-            c.1 = c.1.saturating_sub(oldest.1);
-        }
-        c.1 = c.1.saturating_add(e_sz);
-        if let Some(old) = c.0.insert(key, e.clone()) {
-            c.1 = c.1.saturating_sub(entry_bytes(&old));
-        }
+        store(&mut CACHE.lock(), key, e.clone());
     }
     respond(e, &ae).await
 }
 
 /// Alles verwerfen (Tests).
 pub fn clear() {
-    let mut c = CACHE.lock();
-    c.0.clear();
-    c.1 = 0;
+    CACHE.lock().clear();
 }
 
 /// Nur für Tests: (Einträge, Bytes) des Caches.
 pub fn stats_for_test() -> (usize, usize) {
     let c = CACHE.lock();
-    (c.0.len(), c.1)
+    (c.len(), c.values().map(|e| entry_bytes(e)).sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(zone: Zone) -> Arc<Entry> {
+        Arc::new(Entry {
+            zone,
+            gen_: 0,
+            at: Instant::now(),
+            ttl: Duration::from_secs(30),
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: Bytes::from_static(b"x"),
+            compressible: true,
+            gz: OnceLock::new(),
+            br: OnceLock::new(),
+        })
+    }
+
+    #[test]
+    fn open_requests_never_evict_the_main_zone() {
+        let mut c = Store::new();
+        store(&mut c, "start".into(), entry(Zone::Main));
+        for i in 0..1000 {
+            store(&mut c, format!("flut{i}"), entry(Zone::Open));
+        }
+        assert!(c.contains_key("start"));
+        assert_eq!(c.len(), 1 + Zone::Open.limits().0);
+        assert!(c.contains_key("flut999") && !c.contains_key("flut0"));
+    }
 }

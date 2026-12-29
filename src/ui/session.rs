@@ -184,8 +184,28 @@ fn with_revoked<T>(f: impl FnOnce(&mut std::collections::HashSet<String>) -> T) 
 /// Diese Session ab sofort ablehnen (Logout).
 pub fn revoke(s: &Session) {
     let sid = sid_of(s);
+    let exp = db::now() + security::SESSION_TTL as f64;
+    remember_revoked(sid.clone(), exp);
+    // Andere Knoten halten ihre eigene Liste im RAM – ohne Meldung bliebe das Cookie dort gültig.
+    crate::ext::v3::pg_cluster::broadcast_event("session_revoked", &serde_json::json!({"sid": sid, "exp": exp}).to_string());
+}
+
+/// Auf einem anderen Knoten abgemeldete Session auch hier ablehnen.
+pub fn revoke_remote(payload: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(payload) else { return };
+    if let (Some(sid), Some(exp)) = (v["sid"].as_str(), v["exp"].as_f64().filter(|e| *e > db::now())) {
+        remember_revoked(sid.to_string(), exp);
+    }
+}
+
+/// Liste im RAM verwerfen; der nächste Zugriff lädt sie aus der DB (nach einer Trennung vom Cluster).
+pub fn reload_revoked() {
+    *REVOKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn remember_revoked(sid: String, exp: f64) {
     let now = db::now();
-    db::ex("INSERT OR IGNORE INTO session_revoked(sid, exp) VALUES(?,?)", &[&sid, &(now + security::SESSION_TTL as f64)]);
+    db::ex("INSERT OR IGNORE INTO session_revoked(sid, exp) VALUES(?,?)", &[&sid, &exp]);
     db::ex("DELETE FROM session_revoked WHERE exp < ?", &[&now]);
     let mut g = REVOKED.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_some_and(|set| set.len() > 200_000) {

@@ -165,10 +165,20 @@ async fn prepare_turn(
             return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
         }
     }
-    if let Err(d) = core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, Some(&slug), false) {
-        let code = if d.status == 429 { "rate_limit_exceeded" } else if d.kind == "payment_required" || d.kind == "budget_exceeded" { "insufficient_quota" } else { d.kind };
-        return Err(TurnErr::new(d.why, code));
-    }
+    let fresh = match core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, Some(&slug), false) {
+        Ok(x) => x,
+        Err(d) => {
+            let code = if d.status == 429 { "rate_limit_exceeded" } else if d.kind == "payment_required" || d.kind == "budget_exceeded" { "insufficient_quota" } else { d.kind };
+            return Err(TurnErr::new(d.why, code));
+        }
+    };
+    // Ab hier zählt der heutige Stand von Key und Nutzer (z. B. eine nachträglich gesetzte Geo-Pflicht), nicht der vom Handshake.
+    let fresh = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        crate::ext::v3::ephemeral::lookup_hash(key.str("key_hash").to_string()).ok_or_else(|| TurnErr::new("Ephemeral Key ist nicht mehr gültig".into(), "invalid_api_key"))?
+    } else {
+        fresh
+    };
+    let (key, user) = (&fresh.0, &fresh.1);
     // Request-Form + Ownership wie im HTTP-Pfad (fremde IDs nie an OpenAI).
     if let Some(w) = validate(b) {
         return Err(bad(w));

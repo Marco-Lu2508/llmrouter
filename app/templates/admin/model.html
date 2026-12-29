@@ -19,9 +19,9 @@
 </form>
 <form method="post" action="/admin/models/{{ m.id }}/delete" data-confirm="{{ tr('Modell löschen?', 'Delete model?') }}" class="mt-8"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Modell löschen', 'Delete model') }}</button></form>
 
-<form method="post" action="/admin/models/{{ m.id }}/aa" class="card pad" style="margin:14px 0">
+<form method="post" action="/admin/models/{{ m.id }}/aa" class="card pad mt-16">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="row" style="gap:8px;align-items:flex-end">
+  <div class="row-end">
     <div class="grow"><label>{{ tr('Artificial-Analysis-Slug (nur falls die automatische Zuordnung nicht passt)', 'Artificial Analysis slug (only if the automatic mapping doesn\'t fit)') }}</label>
       <input name="aa_slug" value="{{ m.aa_slug_override or '' }}" placeholder="{{ m.aa_slug or tr('z. B. claude-opus-5-5', 'e.g. claude-opus-5-5') }}" class="mono"></div>
     <button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
@@ -30,7 +30,7 @@
 
 <form method="post" action="/admin/models/{{ m.id }}/merge" class="card pad mt-16 mb-16">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="row" style="gap:8px;align-items:flex-end">
+  <div class="row-end">
     <div class="grow"><label>{{ tr('Doppelt? In anderes Modell zusammenführen (Ziel-Slug)', 'Duplicate? Merge into another model (target slug)') }}</label><input name="into" class="mono" placeholder="{{ tr('z. B. deepseek/deepseek-v4.1-flash-1017', 'e.g. deepseek/deepseek-v4.1-flash-1017') }}"></div>
     <button class="btn" type="submit" data-confirm="{% if is_en %}{{ m.slug }} into the target model? Providers, favorites, and statistics will move with it, and the old slug remains valid as an alias.{% else %}{{ m.slug }} in das Ziel-Modell zusammenführen? Provider, Favoriten und Statistik wandern mit, der alte Slug bleibt als Alias gültig.{% endif %}">{{ tr('Zusammenführen', 'Merge') }}</button>
   </div>
@@ -40,33 +40,39 @@
 <h2>{{ tr('Provider dieses Modells', 'Providers for this model') }}</h2>
 <p class="mut small">{{ tr('Routing: standardmäßig nach Preis (Einstellungen), Prio ist der Tiebreaker. Provider mit ≥3 Fehlern in Folge werden 2 Minuten nach hinten sortiert.', 'Routing: by price by default (Settings), priority is the tiebreaker. Providers with ≥3 consecutive errors are moved to the back for 2 minutes.') }}</p>
 <div class="tbl-card tbl"><table class="ptable">
-<thead><tr><th>Provider</th><th>Upstream-ID</th><th>$ In/M</th><th>$ Out/M</th><th title="{{ tr('Cache-Read / Cache-Write pro 1M – leer = Standard', 'Cache read / cache write per 1M – empty = default') }}">$ Cache R/W</th><th>{{ tr('Kontext', 'Context') }}</th><th>Max Out</th><th>{{ tr('Prio', 'Priority') }}</th><th>{{ tr('aktiv', 'active') }}</th><th>24 h</th><th class="r"></th></tr></thead>
+<thead><tr><th>Provider</th><th>Upstream-ID</th><th>$ In/M</th><th>$ Out/M</th><th>{{ tr('aktiv', 'active') }}</th><th>24 h</th><th class="r"></th></tr></thead>
 <tbody>
 {% for r in routes %}{% set st = stats[r.id] %}
 <tr>
   <td><b>{{ r.pname }}</b>{% if not r.penabled %} <span class="pill">{{ tr('Provider aus', 'Provider off') }}</span>{% endif %}<div class="small mut">{{ r.ptype }}</div></td>
-  <td><input form="rf{{ r.id }}" name="upstream_model" value="{{ r.upstream_model }}" class="mono" aria-label="Upstream-ID" style="min-width:170px"></td>
-  <td><input form="rf{{ r.id }}" name="price_in" value="{{ '%g'|format(r.price_in) }}" style="width:76px" aria-label="{{ tr('Preis Input', 'Input price') }}"></td>
-  <td><input form="rf{{ r.id }}" name="price_out" value="{{ '%g'|format(r.price_out) }}" style="width:76px" aria-label="{{ tr('Preis Output', 'Output price') }}"></td>
-  <td><input form="rf{{ r.id }}" name="price_cache_read" value="{{ '%g'|format(r.price_cache_read) if r.price_cache_read is not none else '' }}" style="width:68px" aria-label="{{ tr('Cache-Read-Preis', 'Cache read price') }}" placeholder="{{ '%g'|format(r.price_in * 0.1) if r.ptype == 'anthropic' else '%g'|format(r.price_in) }}">
-    <input form="rf{{ r.id }}" name="price_cache_write" value="{{ '%g'|format(r.price_cache_write) if r.price_cache_write is not none else '' }}" class="mt-6" style="width:68px" aria-label="{{ tr('Cache-Write-Preis', 'Cache write price') }}" placeholder="{{ '%g'|format(r.price_in * 1.25) if r.ptype == 'anthropic' else '%g'|format(r.price_in) }}"></td>
-  <td><input form="rf{{ r.id }}" name="context_length" value="{{ r.context_length or '' }}" style="width:88px" aria-label="{{ tr('Kontext', 'Context') }}"></td>
-  <td><input form="rf{{ r.id }}" name="max_output" value="{{ r.max_output or '' }}" style="width:80px" aria-label="Max Output"></td>
-  <td><input form="rf{{ r.id }}" name="priority" type="number" value="{{ r.priority }}" style="width:62px" aria-label="{{ tr('Priorität', 'Priority') }}"></td>
-  <td><input form="rf{{ r.id }}" type="checkbox" name="enabled" value="1" {{ 'checked' if r.enabled }} aria-label="{{ tr('aktiv', 'active') }}"></td>
+  <td><input form="rf{{ r.id }}" name="upstream_model" value="{{ r.upstream_model }}" class="mono" aria-label="Upstream-ID"></td>
+  <td><input form="rf{{ r.id }}" name="price_in" value="{{ '%g'|format(r.price_in) }}" class="w-num" inputmode="decimal" aria-label="{{ tr('Preis Input', 'Input price') }}"></td>
+  <td><input form="rf{{ r.id }}" name="price_out" value="{{ '%g'|format(r.price_out) }}" class="w-num" inputmode="decimal" aria-label="{{ tr('Preis Output', 'Output price') }}"></td>
+  <td><input form="rf{{ r.id }}" class="sw" type="checkbox" name="enabled" value="1" {{ 'checked' if r.enabled }} aria-label="{{ tr('aktiv', 'active') }}"></td>
   <td class="small nowrap">{{ st.requests }} Req<br>{{ st.tps|tps }} · {{ st.uptime|pct }}</td>
   <td class="r nowrap">
     <button class="btn sm" type="button" data-open-dialog="redit{{ r.id }}">{{ tr('Erweitert', 'More') }}</button>
     <form id="rf{{ r.id }}" class="inline-block" method="post" action="/admin/routes/{{ r.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri sm" type="submit">{{ tr('Speichern', 'Save') }}</button></form>
     <form class="inline-block" method="post" action="/admin/routes/{{ r.id }}/delete" data-confirm="{{ tr('Route entfernen?', 'Remove route?') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">×</button></form></td>
 </tr>
-{% else %}<tr><td colspan="11" class="mut">{{ tr('Kein Provider – das Modell taucht im Katalog nicht auf.', 'No provider – the model does not appear in the catalog.') }}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="7" class="mut">{{ tr('Kein Provider – das Modell taucht im Katalog nicht auf.', 'No provider – the model does not appear in the catalog.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 
 {% for r in routes %}
 <dialog id="redit{{ r.id }}" class="dlg dlg-w-md">
-  <div class="dlg-h"><b>{{ tr('Erweiterte Preise – ', 'Advanced pricing – ') }}{{ r.pname }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
-  <h3 class="sub-h mt-0">{{ tr('Langer Kontext (z. B. über 200K Tokens)', 'Long context (e.g. above 200K tokens)') }}</h3>
+  <div class="dlg-h"><b>Route – {{ r.pname }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">{{ icon('x','s16') }}</button></div>
+  <h3 class="sub-h mt-0">{{ tr('Grenzen und Reihenfolge', 'Limits and order') }}</h3>
+  <div class="set-grid g3">
+    <div class="set-f"><label>{{ tr('Kontext', 'Context') }}</label><input form="rf{{ r.id }}" name="context_length" value="{{ r.context_length or '' }}"></div>
+    <div class="set-f"><label>Max Output</label><input form="rf{{ r.id }}" name="max_output" value="{{ r.max_output or '' }}"></div>
+    <div class="set-f"><label>{{ tr('Priorität', 'Priority') }}</label><input form="rf{{ r.id }}" name="priority" type="number" value="{{ r.priority }}"></div>
+  </div>
+  <h3 class="sub-h">{{ tr('Cache-Preise (leer = Standard)', 'Cache pricing (empty = default)') }}</h3>
+  <div class="set-grid g2">
+    <div class="set-f"><label>Cache-Read ($/M)</label><input form="rf{{ r.id }}" name="price_cache_read" value="{{ '%g'|format(r.price_cache_read) if r.price_cache_read is not none else '' }}" placeholder="{{ '%g'|format(r.price_in * 0.1) if r.ptype == 'anthropic' else '%g'|format(r.price_in) }}"></div>
+    <div class="set-f"><label>Cache-Write ($/M)</label><input form="rf{{ r.id }}" name="price_cache_write" value="{{ '%g'|format(r.price_cache_write) if r.price_cache_write is not none else '' }}" placeholder="{{ '%g'|format(r.price_in * 1.25) if r.ptype == 'anthropic' else '%g'|format(r.price_in) }}"></div>
+  </div>
+  <h3 class="sub-h">{{ tr('Langer Kontext (z. B. über 200K Tokens)', 'Long context (e.g. above 200K tokens)') }}</h3>
   <div class="set-grid g2">
     <div class="set-f col-full"><label>{{ tr('Ab Tokens', 'From tokens') }}</label><input form="rf{{ r.id }}" name="long_threshold" inputmode="numeric" value="{{ r.long_threshold or '' }}"></div>
     <div class="set-f"><label>Input ($/M)</label><input form="rf{{ r.id }}" name="price_in_long" value="{{ '%g'|format(r.price_in_long) if r.price_in_long is not none else '' }}"></div>
@@ -77,9 +83,9 @@
   <h3 class="sub-h">{{ tr('Geplante Preisänderung (ab 00:00 UTC)', 'Scheduled price change (from 00:00 UTC)') }}</h3>
   <div class="set-grid g2">
     <div class="set-f col-full"><label>{{ tr('Ab Datum', 'From date') }}</label><input form="rf{{ r.id }}" name="price_change_date" type="date" value="{{ r.price_change_at|isodate if r.price_change_at else '' }}"></div>
-    <div class="set-f"><label>Input neu ($/M)</label><input form="rf{{ r.id }}" name="price_in_next" value="{{ '%g'|format(r.price_in_next) if r.price_in_next is not none else '' }}"></div>
-    <div class="set-f"><label>Output neu ($/M)</label><input form="rf{{ r.id }}" name="price_out_next" value="{{ '%g'|format(r.price_out_next) if r.price_out_next is not none else '' }}"></div>
-    <div class="set-f"><label>Cache-Read neu ($/M)</label><input form="rf{{ r.id }}" name="price_cache_read_next" value="{{ '%g'|format(r.price_cache_read_next) if r.price_cache_read_next is not none else '' }}"></div>
+    <div class="set-f"><label>{{ tr('Input neu', 'New input') }} ($/M)</label><input form="rf{{ r.id }}" name="price_in_next" value="{{ '%g'|format(r.price_in_next) if r.price_in_next is not none else '' }}"></div>
+    <div class="set-f"><label>{{ tr('Output neu', 'New output') }} ($/M)</label><input form="rf{{ r.id }}" name="price_out_next" value="{{ '%g'|format(r.price_out_next) if r.price_out_next is not none else '' }}"></div>
+    <div class="set-f"><label>{{ tr('Cache-Read neu', 'New cache-read') }} ($/M)</label><input form="rf{{ r.id }}" name="price_cache_read_next" value="{{ '%g'|format(r.price_cache_read_next) if r.price_cache_read_next is not none else '' }}"></div>
   </div>
   <div class="set-foot"><button type="button" class="btn" data-close-dialog>{{ tr('Schließen', 'Close') }}</button><button class="btn pri" form="rf{{ r.id }}" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </dialog>
@@ -88,7 +94,7 @@
 <h3 class="mt-20">{{ tr('Provider hinzufügen', 'Add provider') }}</h3>
 <form method="post" action="/admin/models/{{ m.id }}/routes" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields set-grid g3">
+  <div class="set-grid g3 mb-16">
     <div><label for="rp">Provider</label><select id="rp" name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.name }} ({{ p.type }})</option>{% endfor %}</select></div>
     <div><label for="ru">Upstream-ID</label><input id="ru" name="upstream_model" value="{{ m.slug.split('/')[-1] }}" required></div>
     <div><label for="ri">$ In/M</label><input id="ri" name="price_in" value="0"></div>

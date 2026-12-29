@@ -202,7 +202,7 @@ async fn start_inner(req: &ReqInfo, slug: &str, next_raw: &str, link_uid: Option
     }
     let mut r = ui::redirect(&format!("{ep}{sep}{query}"), axum::http::StatusCode::SEE_OTHER);
     set_state_cookie(&mut r, &packed, req.path.starts_with("/auth/sso"));
-    r.headers_mut().insert(CACHE_CONTROL, "no-store".parse().unwrap_or_else(|_| "no-store".parse().unwrap()));
+    r.headers_mut().insert(CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
     r
 }
 

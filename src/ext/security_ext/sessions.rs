@@ -63,6 +63,12 @@ pub fn revoke_others(user_id: i64, except_jti: &str) -> usize {
     )
 }
 
+/// Alle Sessions des Nutzers beenden. Die Epoche entwertet jedes Cookie – auch solche ohne Zeile in `user_sessions`.
+pub fn revoke_all(user_id: i64) {
+    db::ex("UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", &[&user_id]);
+    db::ex("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", &[&db::now(), &user_id]);
+}
+
 /// Anzeige-Name für ein Gerät aus User-Agent ableiten (grob: Browser + OS).
 pub fn device_label(ua: &str) -> String {
     let u = ua.to_lowercase();

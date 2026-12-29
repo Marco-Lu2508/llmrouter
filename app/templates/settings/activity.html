@@ -4,8 +4,8 @@
 {% block settings %}
 <div class="row between wrap"><div><h1>{{ tr('Aktivität', 'Activity') }}</h1><p class="lead">{{ tr('Deine Nutzung über alle Modelle.', 'Your usage across all models.') }}</p></div>
   <form method="get" class="row">
-    <label class="sr" for="fk">Key</label><select id="fk" name="key" data-autosubmit style="width:170px"><option value="0">{{ tr('Alle Keys', 'All keys') }}</option>{% for k in keys %}<option value="{{ k.id }}" {{ 'selected' if k.id == f_key }}>{{ k.name }}</option>{% endfor %}</select>
-    <label class="sr" for="fm">{{ tr('Modell', 'Model') }}</label><select id="fm" name="model" data-autosubmit style="width:220px"><option value="">{{ tr('Alle Modelle', 'All models') }}</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
+    <label class="sr" for="fk">Key</label><select id="fk" name="key" data-autosubmit class="w-key"><option value="0">{{ tr('Alle Keys', 'All keys') }}</option>{% for k in keys %}<option value="{{ k.id }}" {{ 'selected' if k.id == f_key }}>{{ k.name }}</option>{% endfor %}</select>
+    <label class="sr" for="fm">{{ tr('Modell', 'Model') }}</label><select id="fm" name="model" data-autosubmit class="w-model"><option value="">{{ tr('Alle Modelle', 'All models') }}</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
     <div class="seg">{% for d, l in [(1,'24 h'),(7,tr('7 Tage', '7 days')),(30,tr('30 Tage', '30 days')),(90,tr('90 Tage', '90 days'))] %}<button name="days" value="{{ d }}" class="{{ 'on' if days == d }}">{{ l }}</button>{% endfor %}</div>
     <a class="btn" href="/settings/activity.csv?model={{ f_model|urlencode }}&amp;key={{ f_key }}&amp;days={{ days }}" title="{{ tr('Alle Requests mit diesen Filtern als CSV herunterladen', 'Download all requests with these filters as CSV') }}" download>{{ icon('file','s14') }} CSV</a>
   </form>
@@ -24,38 +24,38 @@
 <div class="grid g3 mt-16">
   {% for key, title, val in [('cost',tr('Ausgaben', 'Spend'), agg.c|usd), ('tokens','Tokens', (agg.pt + agg.ct)|tok), ('requests','Requests', agg.n|int)] %}
   <div class="card pad">
-    <div class="k small fg2">{{ title }}</div><div style="font-size:22px;font-weight:600;margin:2px 0 10px">{{ val }}</div>
-    <div class="bars" id="ch-{{ key }}" style="height:110px" role="img" aria-label="{% if is_en %}{{ title }} per day{% else %}{{ title }} pro Tag{% endif %}"></div>
+    <div class="k small fg2">{{ title }}</div><div class="fig">{{ val }}</div>
+    <div class="bars bars-sm" id="ch-{{ key }}" role="img" aria-label="{% if is_en %}{{ title }} per day{% else %}{{ title }} pro Tag{% endif %}"></div>
     <div class="axis"><span>{{ labels[0] }}</span><span>{{ tr('heute', 'today') }}</span></div>
   </div>{% endfor %}
 </div>
 <div class="grid g2 mt-16">
   <div class="card pad">
     <div class="row between"><div class="k small fg2">{{ tr('Cache-Hit-Rate', 'Cache hit rate') }}</div><span class="xs mut">{{ tr('Anteil der Input-Tokens aus dem Prompt-Cache', 'Share of input tokens from the prompt cache') }}</span></div>
-    <div style="font-size:22px;font-weight:600;margin:2px 0 10px">{{ agg.hit|pct if agg.hit is not none else '--' }}</div>
+    <div class="fig">{{ agg.hit|pct if agg.hit is not none else '--' }}</div>
     {% set tot = agg.pt or 1 %}
     <div class="stackbar" role="img" aria-label="{{ tr('Input-Aufteilung', 'Input breakdown') }}">
-      <span style="width:{{ (agg.cr / tot * 100)|round(2) }}%;background:#12c7a0" title="{{ tr('Cache-Read', 'Cache read') }}"></span>
-      <span style="width:{{ (agg.cw / tot * 100)|round(2) }}%;background:#f5a623" title="{{ tr('Cache-Write', 'Cache write') }}"></span>
-      <span style="width:{{ (agg.plain / tot * 100)|round(2) }}%;background:var(--acc)" title="{{ tr('Normaler Input', 'Regular input') }}"></span>
+      <span style="width:{{ (agg.cr / tot * 100)|round(2) }}%" class="tk-read" title="{{ tr('Cache-Read', 'Cache read') }}"></span>
+      <span style="width:{{ (agg.cw / tot * 100)|round(2) }}%" class="tk-write" title="{{ tr('Cache-Write', 'Cache write') }}"></span>
+      <span style="width:{{ (agg.plain / tot * 100)|round(2) }}%" class="tk-plain" title="{{ tr('Normaler Input', 'Regular input') }}"></span>
     </div>
     <div class="legend-row mt-8">
-      {% if is_en %}<span><span class="dot" style="background:#12c7a0"></span>Cache read {{ agg.cr|tok }}</span>
-      <span><span class="dot" style="background:#f5a623"></span>Cache write {{ agg.cw|tok }}</span>
-      <span><span class="dot" style="background:var(--acc)"></span>Regular {{ agg.plain|tok }}</span>{% else %}<span><span class="dot" style="background:#12c7a0"></span>Cache-Read {{ agg.cr|tok }}</span>
-      <span><span class="dot" style="background:#f5a623"></span>Cache-Write {{ agg.cw|tok }}</span>
-      <span><span class="dot" style="background:var(--acc)"></span>Normal {{ agg.plain|tok }}</span>{% endif %}
+      {% if is_en %}<span><span class="dot tk-read"></span>Cache read {{ agg.cr|tok }}</span>
+      <span><span class="dot tk-write"></span>Cache write {{ agg.cw|tok }}</span>
+      <span><span class="dot tk-plain"></span>Regular {{ agg.plain|tok }}</span>{% else %}<span><span class="dot tk-read"></span>Cache-Read {{ agg.cr|tok }}</span>
+      <span><span class="dot tk-write"></span>Cache-Write {{ agg.cw|tok }}</span>
+      <span><span class="dot tk-plain"></span>Normal {{ agg.plain|tok }}</span>{% endif %}
     </div>
-    {% if agg.saved > 0 %}<div class="small" style="margin-top:10px;color:#0e9f7e">{% if is_en %}Saved by cache: <b>{{ agg.saved|usd }}</b> <span class="mut xs">net, incl. write surcharge</span>{% else %}Durch Cache gespart: <b>{{ agg.saved|usd }}</b> <span class="mut xs">netto, inkl. Write-Aufschlag</span>{% endif %}</div>{% endif %}
+    {% if agg.saved > 0 %}<div class="small mt-10 tx-ok">{% if is_en %}Saved by cache: <b>{{ agg.saved|usd }}</b> <span class="mut xs">net, incl. write surcharge</span>{% else %}Durch Cache gespart: <b>{{ agg.saved|usd }}</b> <span class="mut xs">netto, inkl. Write-Aufschlag</span>{% endif %}</div>{% endif %}
   </div>
   <div class="card pad">
     <div class="k small fg2">{{ tr('Kosten-Aufteilung', 'Cost breakdown') }}</div>
-    <div class="tbl"><table class="kv" style="margin-top:6px;width:100%">
+    <div class="tbl"><table class="kv w-full mt-6">
       <tr><td class="fg2">{{ tr('Input (normal)', 'Input (regular)') }}</td><td class="num r mut">{{ agg.plain|tok }} Tok</td><td class="num r">{{ agg.ci|usd }}</td></tr>
       <tr><td class="fg2">{{ tr('Cache-Read', 'Cache read') }}</td><td class="num r mut">{{ agg.cr|tok }} Tok</td><td class="num r">{{ agg.ccr|usd }}</td></tr>
       <tr><td class="fg2">{{ tr('Cache-Write', 'Cache write') }}</td><td class="num r mut">{{ agg.cw|tok }} Tok</td><td class="num r">{{ agg.ccw|usd }}</td></tr>
       <tr><td class="fg2">Output</td><td class="num r mut">{{ agg.ct|tok }} Tok</td><td class="num r">{{ agg.co|usd }}</td></tr>
-      <tr style="border-top:1px solid var(--line)"><td><b>{{ tr('Gesamt', 'Total') }}</b></td><td></td><td class="num r"><b>{{ agg.c|usd }}</b></td></tr>
+      <tr class="sum"><td><b>{{ tr('Gesamt', 'Total') }}</b></td><td></td><td class="num r"><b>{{ agg.c|usd }}</b></td></tr>
     </table></div>
   </div>
 </div>
@@ -75,7 +75,7 @@
 </div>
 {% endif %}
 
-<h2 style="margin-top:28px">{{ tr('Nach Modell', 'By model') }}</h2>
+<h2 class="mt-24">{{ tr('Nach Modell', 'By model') }}</h2>
 <div class="tbl-card tbl mt-10"><table>
   <thead><tr><th>{{ tr('Modell', 'Model') }}</th><th class="r">Requests</th><th class="r">Input</th><th class="r">Cache-Read</th><th class="r">Cache-Write</th><th class="r">Cache-Hit</th><th class="r">Output</th><th class="r">Ø tok/s</th><th class="r">{{ tr('Kosten', 'Cost') }}</th></tr></thead>
   <tbody>{% for r in bymodel %}<tr><td>{% if r.model == 'manual' %}<span class="small">{{ tr('Manuelle Buchungen', 'Manual entries') }}</span>{% else %}<a class="u mono small" href="/{{ r.model }}">{{ r.model }}</a>{% endif %}</td><td class="num r">{{ r.n|int }}</td><td class="num r">{{ r.pt|tok }}</td><td class="num r">{{ r.cr|tok }}</td><td class="num r">{{ r.cw|tok }}</td><td class="num r">{{ r.hit|pct if r.hit is not none else '--' }}</td><td class="num r">{{ r.ct|tok }}</td><td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.c|usd }}</td></tr>
@@ -83,10 +83,10 @@
 {% endif %}
 
 {% if total %}
-<h2 style="margin-top:28px">Requests <span class="mut small" style="font-weight:450">{{ total|int }}</span></h2>
+<h2 class="mt-24">Requests <span class="mut small">{{ total|int }}</span></h2>
 <div class="tbl-card tbl mt-10"><table>
   <thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Modell', 'Model') }}</th><th>Provider</th><th>App</th><th class="r">Tokens</th><th class="r">tok/s</th><th class="r">TTFT</th><th class="r">{{ tr('Kosten', 'Cost') }}</th><th>Status</th></tr></thead>
-  <tbody>{% for r in rows %}<tr><td class="small fg2 num">{{ r.ts|ts }}</td><td class="mono small">{% if r.model == 'manual' %}<span class="pill">{{ tr('Buchung', 'Entry') }}</span> <span class="small" style="font-family:inherit">{{ r.error }}</span>{% else %}{{ r.model }}{% if r.stream %} <span class="pill">stream</span>{% endif %}{% if r.service_tier and r.service_tier != 'standard' %} <span class="pill {{ 'ok' if r.service_tier == 'flex' else 'warn' }}">{{ r.service_tier }}</span>{% endif %}{% endif %}</td><td class="small"{% if r.route_note %} title="{% if is_en %}{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · Cheapest would be {{ r.best_provider }} (≈{{ r.est_best|usd }} instead of ≈{{ r.est_route|usd }}){% endif %}{% else %}{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · Günstigster wäre {{ r.best_provider }} (≈{{ r.est_best|usd }} statt ≈{{ r.est_route|usd }}){% endif %}{% endif %}"{% endif %}>{{ r.provider or '–' }}{% if r.route_why and r.route_why != 'price' %} <span class="pill rwp-{{ r.route_why }}">{{ {'cache': tr('Cache-Treue', 'Cache affinity'), 'sort': tr('Tempo', 'Speed'), 'order': tr('Reihenfolge', 'Order'), 'fallback': 'Fallback', 'limit': 'Limit', 'probe': 'Test'}.get(r.route_why, r.route_why) }}</span>{% endif %}</td><td class="small fg2">{{ r.app_name or '–' }}</td>
+  <tbody>{% for r in rows %}<tr><td class="small fg2 num">{{ r.ts|ts }}</td><td class="mono small">{% if r.model == 'manual' %}<span class="pill">{{ tr('Buchung', 'Entry') }}</span> <span class="small sans">{{ r.error }}</span>{% else %}{{ r.model }}{% if r.stream %} <span class="pill">stream</span>{% endif %}{% if r.service_tier and r.service_tier != 'standard' %} <span class="pill {{ 'ok' if r.service_tier == 'flex' else 'warn' }}">{{ r.service_tier }}</span>{% endif %}{% endif %}</td><td class="small"{% if r.route_note %} title="{% if is_en %}{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · Cheapest would be {{ r.best_provider }} (≈{{ r.est_best|usd }} instead of ≈{{ r.est_route|usd }}){% endif %}{% else %}{{ r.route_note }}{% if r.best_provider and r.est_best is not none and r.est_route is not none and r.est_route > r.est_best * 1.001 %} · Günstigster wäre {{ r.best_provider }} (≈{{ r.est_best|usd }} statt ≈{{ r.est_route|usd }}){% endif %}{% endif %}"{% endif %}>{{ r.provider or '–' }}{% if r.route_why and r.route_why != 'price' %} <span class="pill rwp-{{ r.route_why }}">{{ {'cache': tr('Cache-Treue', 'Cache affinity'), 'sort': tr('Tempo', 'Speed'), 'order': tr('Reihenfolge', 'Order'), 'fallback': 'Fallback', 'limit': 'Limit', 'probe': 'Test'}.get(r.route_why, r.route_why) }}</span>{% endif %}</td><td class="small fg2">{{ r.app_name or '–' }}</td>
     {% if r.media_kind %}<td class="num r small"><span class="pill acc xs">{{ kind_label(r.media_kind) }}</span> {{ media_units_text(r.media_kind, r.media_units) }}</td>{% else %}<td class="num r small" title="Input {{ r.prompt_tokens }} (Cache-Read {{ r.cached_tokens }}, Cache-Write {{ r.cache_write_tokens }}) → Output {{ r.completion_tokens }}">{{ r.prompt_tokens|int }}{% if r.cached_tokens %} <span class="pill ok xs" title="{{ tr('aus dem Cache', 'from cache') }}">{{ (r.cached_tokens / r.prompt_tokens * 100)|round|int if r.prompt_tokens else 0 }}% Cache</span>{% endif %} → {{ r.completion_tokens|int }}</td>{% endif %}<td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.ttft_ms|ms }}</td><td class="num r" title="Input {{ r.cost_input|usd }} · Cache-Read {{ r.cost_cache_read|usd }} · Cache-Write {{ r.cost_cache_write|usd }} · Output {{ r.cost_output|usd }}">{{ r.cost|usd }}</td><td>{{ statuspill(r.status, r.rescued_by) }}</td></tr>
   {% else %}<tr><td colspan="9" class="empty">{{ tr('Noch keine Requests.', 'No requests yet.') }}</td></tr>{% endfor %}</tbody></table></div>
 <div class="row mt-10">

@@ -57,7 +57,7 @@ fn grpc_response(grpc_status: &str, payload: &[u8]) -> Response {
 pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crate::AppState>, Path(method): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
         Err(_) => return grpc_response("16", b"{\"error\":\"unauthenticated\"}"),
     };
@@ -80,27 +80,12 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             let Some(agent) = crate::db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
                 return grpc_response("5", b"{\"error\":\"agent_not_found\"}");
             };
-            if super::ephemeral::is_ephemeral_key_row(&_k) {
-                return grpc_response("7", b"{\"error\":\"ephemeral_keys_cannot_invoke_a2a\"}");
-            }
-            let is_admin = crate::db::RowExt::str(&user, "role") == "admin";
-            let kid = crate::db::RowExt::i64(&_k, "id");
-            if !is_admin && crate::db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&crate::db::RowExt::i64(&agent, "id"), &kid]).is_none() {
+            if super::a2a::may_invoke(&key, &user, &agent).is_err() {
                 return grpc_response("7", b"{\"error\":\"permission_denied\"}");
             }
-            // Datenresidenz prüfen (fail-closed bei local/eu)
             let host = crate::proxy::prepare::request_host_of(&parts.headers);
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
-            let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&_k), wish.as_deref(), &host);
-            let agent_geo = crate::db::get_setting("a2a_default_geo");
-            let ag = if agent_geo.trim().is_empty() { "global" } else { agent_geo.trim() };
-            let geo_ok = match duties.canon().as_str() {
-                "local" | "eu+local" => ag == "local",
-                "eu" => matches!(ag, "eu" | "local"),
-                "" => true,
-                other => ag == other,
-            };
-            if duties.unknown || duties.conflict || (duties.is_restricted() && !geo_ok) {
+            if super::a2a::check_residency(&key, &user, wish.as_deref(), &host).is_err() {
                 return grpc_response("7", b"{\"error\":\"data_residency_violation\"}");
             }
             // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays vollständig scannt!
@@ -109,7 +94,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             if let Some(w) = &wish {
                 probe["_lr_geo_wish"] = json!(w);
             }
-            let (checked, ge) = crate::proxy::hooks::check_input(&app_st, &user, &_k, probe, "openai", "a2a").await;
+            let (checked, ge) = crate::proxy::hooks::check_input(&app_st, &user, &key, probe, "openai", "a2a").await;
             if let Some(ge) = ge {
                 return grpc_response("3", serde_json::json!({"error": ge.message}).to_string().as_bytes());
             }
@@ -134,7 +119,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             };
             crate::db::ex(
                 "INSERT INTO a2a_logs(ts, agent_id, user_id, key_id, status, ms) VALUES(?,?,?,?,?,0)",
-                &[&crate::db::now(), &crate::db::RowExt::i64(&agent, "id"), &crate::db::RowExt::i64(&user, "id"), &kid, &(st as i64)],
+                &[&crate::db::now(), &crate::db::RowExt::i64(&agent, "id"), &crate::db::RowExt::i64(&user, "id"), &crate::db::RowExt::i64(&key, "id"), &(st as i64)],
             );
             let parsed: Value = serde_json::from_slice(&rb).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&rb)}));
             json!({"status": st, "result": parsed})

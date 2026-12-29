@@ -1,16 +1,14 @@
 //! Audit-/Usage-Log-Retention & JSONL-Export.
 
-use axum::Json;
-use axum::extract::{Query, Request};
+use axum::extract::Query;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::core::gate::Use;
 use crate::db::{self, RowExt};
-use crate::proxy::handle::authenticate_use;
-use crate::proxy::util::Rq;
+
+use super::admin_auth::Admin;
 
 /// Archiviert abgelaufene `usage`-Zeilen atomar in `usage_archive_monthly`, bevor sie gelöscht werden
 /// (verhindert "Infinite Money"-Glitch bei der Bilanzberechnung!). Mindest-Retention: **35 Tage**.
@@ -60,19 +58,7 @@ pub struct ExportQuery {
 }
 
 /// GET /api/v1/admin/export/usage?days=30&limit=5000 — Admin-JSONL-Export (API-Key **oder** Admin-Session-Cookie).
-pub async fn export_usage_jsonl(Query(q): Query<ExportQuery>, req: Request) -> Response {
-    let (parts, _) = req.into_parts();
-    let rq = Rq::from_parts(&parts);
-    let is_admin = match authenticate_use(&rq, "openai", Use::Read, false) {
-        Ok((k, user)) => !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin",
-        Err(_) => {
-            let info = crate::ui::ReqInfo::from_parts(&parts);
-            crate::ui::need_user(&info, true, None).map(|(u, _)| u.str("role") == "admin").unwrap_or(false)
-        }
-    };
-    if !is_admin {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Admin-Login oder Admin-API-Key erforderlich"}}))).into_response();
-    }
+pub async fn export_usage_jsonl(Admin(_): Admin, Query(q): Query<ExportQuery>) -> Response {
     let days = q.days.filter(|x| x.is_finite()).unwrap_or(30.0).clamp(1.0, 366.0);
     let limit = q.limit.unwrap_or(5000).clamp(1, 50_000);
     let since = db::now() - days * 86400.0;

@@ -169,8 +169,15 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
     }
     // Kanonischen Modell-Slug erst NACH pre_route() & Modell-Auflösung gegen enforce_request_policies() prüfen!
     let raw_m = b.get("model").map(pystr).unwrap_or_default();
-    let canon_m = crate::core::models::resolve_model(&raw_m).map(|(m, _)| m.str("slug").to_string()).unwrap_or(raw_m);
-    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, &canon_m, 0.0) {
+    // Kosten wie im Chat schätzen – mit 0 würden `est_cost`-Regeln nie und Budgets erst nach der Überschreitung greifen.
+    let (canon_m, est) = match crate::core::models::resolve_model(&raw_m) {
+        Some((m, _)) => {
+            let rs = core::routing::routes_for(m.i64("id"), None, Some(&user));
+            (m.str("slug").to_string(), core::limits::est_request_candidates(&b, Some(&rs)).0)
+        }
+        None => (raw_m, 0.0),
+    };
+    if let Err((sc, msg)) = crate::ext::v3::enforce_request_policies(&user, &key, &rq.headers, &b, &canon_m, est) {
         return err("openai", sc, &msg, Some("policy_blocked")).into_response();
     }
     // Saubere Klassifikation (ent-fees): clock/video_read (gebührenfrei, nur nativ) und die

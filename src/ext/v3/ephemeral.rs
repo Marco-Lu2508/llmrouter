@@ -25,11 +25,13 @@ use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 use crate::security;
 
+use super::ledger::{self, Hold};
+
 pub const EPHEMERAL_PREFIX: &str = "sk-lr-e-";
 
-/// Erzeugt einen neuen Ephemeral-Key-Rohwert.
+/// Erzeugt einen neuen Ephemeral-Key-Rohwert (256 Bit aus dem System-Zufall).
 fn gen_token() -> String {
-    format!("{EPHEMERAL_PREFIX}{}", uuid::Uuid::new_v4().simple())
+    format!("{EPHEMERAL_PREFIX}{}", security::token_hex(32))
 }
 
 /// Prüft, ob ein Roh-Key ein Ephemeral Sub-Key ist.
@@ -56,6 +58,37 @@ pub fn key_models_of(k: &Row) -> Option<Vec<String>> {
     if list.is_empty() { None } else { Some(list) }
 }
 
+/// Erlaubt `outer` alles, was `inner` erlaubt? Enthält `inner` selbst Wildcards, zählt nur Gleichheit oder ein
+/// `outer` der Form `präfix*`, dessen Präfix am Anfang von `inner` steht – im Zweifel „nein“ (keine Wildcard-Eskalation).
+fn covers(outer: &str, inner: &str) -> bool {
+    if outer == inner {
+        return true;
+    }
+    if !inner.contains(['*', '?']) {
+        return glob_match(outer, inner);
+    }
+    outer.strip_suffix('*').is_some_and(|pre| !pre.contains(['*', '?']) && inner.split(['*', '?']).next().unwrap_or("").starts_with(pre))
+}
+
+/// Passt auf kein Modell: steht für „Schnittmenge leer“ (eine leere Liste hieße sonst „alles erlaubt“).
+const NO_MODEL: &str = "(kein Modell erlaubt)";
+
+/// Was heute noch gilt, wenn sich die Freigaben des Parent-Keys nach dem Ausstellen geändert haben.
+fn live_models(parent: Option<Vec<String>>, child: Option<Vec<String>>) -> Option<Vec<String>> {
+    let (p, c) = match (parent, child) {
+        (None, x) | (x, None) => return x,
+        (Some(p), Some(c)) => (p, c),
+    };
+    let mut out: Vec<String> = c.iter().filter(|m| p.iter().any(|pm| covers(pm, m))).cloned().collect();
+    out.extend(p.iter().filter(|pm| c.iter().any(|m| covers(m, pm))).cloned());
+    out.sort();
+    out.dedup();
+    if out.is_empty() {
+        out.push(NO_MODEL.into());
+    }
+    Some(out)
+}
+
 /// Schnittmenge zweier Modell-Allowlists (`None` = unbeschränkt).
 fn intersect_models(parent: Option<Vec<String>>, child: Option<Vec<String>>) -> Result<Option<Vec<String>>, String> {
     match (parent, child) {
@@ -67,32 +100,10 @@ fn intersect_models(parent: Option<Vec<String>>, child: Option<Vec<String>>) -> 
             }
             let mut out = Vec::new();
             for m in c {
-                // Wildcard-Eskalation verhindern: enthält das Child-Pattern Wildcards ('*'/'?'),
-                // darf es nur dann akzeptiert werden, wenn ein Parent-Pattern exakt gleich ist
-                // oder auf einem '*' endet, dessen Präfix zum Child-Präfix passt!
-                let child_has_wc = m.contains('*') || m.contains('?');
-                let allowed = if child_has_wc {
-                    p.iter().any(|pm| {
-                        if pm == &m {
-                            return true;
-                        }
-                        if let Some(p_pref) = pm.strip_suffix('*')
-                            && !p_pref.contains('*')
-                            && !p_pref.contains('?')
-                        {
-                            let c_pref = m.split(['*', '?']).next().unwrap_or("");
-                            return c_pref.starts_with(p_pref);
-                        }
-                        false
-                    })
-                } else {
-                    p.iter().any(|pm| glob_match(pm, &m))
-                };
-                if allowed {
-                    out.push(m);
-                } else {
+                if !p.iter().any(|pm| covers(pm, &m)) {
                     return Err(format!("Modell '{m}' ist im Parent-Key nicht erlaubt"));
                 }
+                out.push(m);
             }
             Ok(Some(out))
         }
@@ -271,51 +282,32 @@ pub async fn revoke_handler(Path(id): Path<i64>, req: Request) -> Response {
     (StatusCode::OK, Json(json!({"id": id, "revoked": true}))).into_response()
 }
 
-static EPH_INFLIGHT: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
-    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
-
-/// RAII-Guard für laufende In-Flight-Kosten eines Ephemeral Sub-Keys (TOCTOU-Schutz).
+/// Reservierung laufender Kosten eines Ephemeral Sub-Keys (gibt beim `Drop` frei).
 pub struct EphGuard {
-    key_hash: String,
-    amount: f64,
+    _hold: Hold,
 }
 
-impl Drop for EphGuard {
-    fn drop(&mut self) {
-        let mut map = EPH_INFLIGHT.lock();
-        if let Some(v) = map.get_mut(&self.key_hash) {
-            *v = (*v - self.amount).max(0.0);
-            if *v <= 1e-9 {
-                map.remove(&self.key_hash);
-            }
-        }
-    }
-}
-
-/// Reserviert `est_cost` atomar gegen `used_cost + inflight + est_cost <= max_cost` (auch bei parallelen Requests & Admin-Parent-Keys!).
+/// Reserviert `est_cost` gegen `used_cost + laufende + est_cost <= max_cost` (auch bei parallelen Requests und
+/// Admin-Parent-Keys). Erst reservieren, dann den Stand lesen – siehe `ledger`.
 pub fn try_reserve_inflight(key_hash: &str, est_cost: f64) -> Result<EphGuard, (u16, String)> {
-    let safe_est = if est_cost.is_finite() && est_cost > 0.0 { est_cost } else { 0.0 };
-    let now = db::now();
+    let est = ledger::clean(est_cost);
+    let mut hold = Hold::default();
+    let others = hold.add(format!("eph:{key_hash}"), est);
     let Some(ek) = db::q1("SELECT revoked_at, expires_at, max_cost, used_cost FROM ephemeral_keys WHERE key_hash=?", &[&key_hash]) else {
         return Err((401, "Ephemeral Key nicht gefunden".into()));
     };
     if ek.opt_f64("revoked_at").is_some() {
         return Err((401, "Ephemeral Key wurde widerrufen".into()));
     }
-    if ek.f64("expires_at") <= now {
+    if ek.f64("expires_at") <= db::now() {
         return Err((401, "Ephemeral Key ist abgelaufen".into()));
     }
-    let mut map = EPH_INFLIGHT.lock();
-    let cur = *map.get(key_hash).unwrap_or(&0.0);
     if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
-        && ek.f64("used_cost") + cur + safe_est > mc
+        && ek.f64("used_cost") + others + est > mc
     {
-        return Err((429, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {safe_est:.4} $)")));
+        return Err((429, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {est:.4} $)")));
     }
-    if safe_est > 0.0 {
-        *map.entry(key_hash.to_string()).or_insert(0.0) += safe_est;
-    }
-    Ok(EphGuard { key_hash: key_hash.to_string(), amount: safe_est })
+    Ok(EphGuard { _hold: hold })
 }
 
 /// Prüft und reserviert atomar 1 Request auf einem Ephemeral Sub-Key.
@@ -377,14 +369,19 @@ pub fn lookup_row(raw: &str) -> Option<(Row, Row)> {
     if !is_ephemeral_raw(raw) {
         return None;
     }
-    let h = security::hash_key(raw);
+    lookup_hash(security::hash_key(raw))
+}
+
+/// Wie `lookup_row` über den Hash – lädt den heutigen Stand für lang laufende Sitzungen (WebSocket) neu.
+pub fn lookup_hash(h: String) -> Option<(Row, Row)> {
     let now = db::now();
     let erow = db::q1(
         "SELECT e.*, \
                 p.active AS p_active, p.admin_disabled AS p_admin_disabled, p.org_disabled AS p_org_disabled, \
                 p.team_disabled AS p_team_disabled, p.team_id AS p_team_id, p.no_fallback AS p_no_fallback, \
                 p.rpm AS p_rpm, p.tpm AS p_tpm, p.limit_tokens AS p_limit_tokens, p.expires_at AS p_expires_at, \
-                p.limit_cost AS p_limit_cost, p.limit_reset AS p_limit_reset \
+                p.limit_cost AS p_limit_cost, p.limit_reset AS p_limit_reset, p.allowed_models AS p_allowed_models, \
+                p.required_geo AS p_required_geo, p.ip_allowlist AS p_ip_allowlist \
          FROM ephemeral_keys e \
          JOIN api_keys p ON p.id = e.parent_key_id \
          WHERE e.key_hash=? AND e.revoked_at IS NULL AND p.active=1 AND e.expires_at > ?",
@@ -436,17 +433,51 @@ pub fn lookup_row(raw: &str) -> Option<(Row, Row)> {
         k.insert("limit_reset".into(), Value::from(v));
     }
     k.insert("expires_at".into(), Value::from(eff_exp));
-    let models = erow.str("allowed_models");
-    if !models.is_empty() {
-        k.insert("allowed_models".into(), Value::from(models));
+    // Einschränkungen immer mit dem heutigen Stand des Parent-Keys schneiden: Wird er nachträglich enger gefasst, gilt
+    // das sofort auch für laufende Sub-Keys.
+    let list = |col: &str| {
+        let mut r = Row::new();
+        r.insert("allowed_models".into(), Value::from(erow.opt_str(col).unwrap_or("")));
+        key_models_of(&r)
+    };
+    if let Some(m) = live_models(list("p_allowed_models"), list("allowed_models")) {
+        k.insert("allowed_models".into(), Value::from(serde_json::to_string(&m).unwrap_or_else(|_| format!("[\"{NO_MODEL}\"]"))));
     }
-    let rg = erow.str("required_geo");
-    if !rg.is_empty() {
-        k.insert("required_geo".into(), Value::from(rg));
+    let geos: Vec<&str> = ["p_required_geo", "required_geo"].iter().filter_map(|c| erow.opt_str(c)).map(str::trim).filter(|g| !g.is_empty()).collect();
+    if !geos.is_empty() {
+        // Widersprüche (z. B. `eu+us`) bleiben stehen – die Geo-Prüfung lehnt sie ab, statt eine Pflicht zu verlieren.
+        let both = geos.join("+");
+        let d = geo::duties_of(&both);
+        k.insert("required_geo".into(), Value::from(if d.unknown || d.conflict { both } else { d.canon().to_string() }));
     }
-    let ip = erow.str("ip_allowlist");
-    if !ip.is_empty() {
+    // Eine eigene IP-Liste hat der Sub-Key nicht (beim Ausstellen nur kopiert) → es gilt die des Parent-Keys.
+    if let Some(ip) = erow.opt_str("p_ip_allowlist").filter(|s| !s.trim().is_empty()) {
         k.insert("ip_allowlist".into(), Value::from(ip));
     }
     Some((k, user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_models_narrow_with_the_parent() {
+        let l = |v: &[&str]| Some(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(live_models(None, None), None);
+        assert_eq!(live_models(l(&["a/x"]), None), l(&["a/x"]));
+        assert_eq!(live_models(None, l(&["a/*"])), l(&["a/*"]));
+        assert_eq!(live_models(l(&["a/*"]), l(&["a/x", "b/y"])), l(&["a/x"]));
+        // Parent wurde enger als das Muster des Sub-Keys
+        assert_eq!(live_models(l(&["a/x"]), l(&["a/*"])), l(&["a/x"]));
+        assert_eq!(live_models(l(&["b/*"]), l(&["a/*"])), l(&[NO_MODEL]));
+        assert!(!glob_match(NO_MODEL, "a/x"));
+    }
+
+    #[test]
+    fn token_has_256_bits() {
+        let (a, b) = (gen_token(), gen_token());
+        assert_eq!(a.len(), EPHEMERAL_PREFIX.len() + 64);
+        assert_ne!(a, b);
+    }
 }

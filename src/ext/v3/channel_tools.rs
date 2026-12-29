@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 
 use parking_lot::RwLock;
 
+use crate::bounded::Bounded;
+
 #[derive(Debug, Clone, Default)]
 struct RouteHealth {
     samples: u64,
@@ -13,7 +15,8 @@ struct RouteHealth {
 }
 
 static HEALTH: LazyLock<RwLock<HashMap<i64, RouteHealth>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
-static AFFINITY: LazyLock<RwLock<HashMap<String, (i64, f64)>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+/// Pin je Sitzung: (Route, gültig bis).
+static AFFINITY: LazyLock<Bounded<String, (i64, f64)>> = LazyLock::new(|| Bounded::new(50_000));
 
 const MAX_HEALTH_ENTRIES: usize = 4_096;
 
@@ -54,15 +57,10 @@ pub fn route_ttft_ms(route_id: i64) -> Option<f64> {
 
 /// Setzt Sticky-Kanal-Affinität (`scope` z. B. `user:1:model` oder `session:abc`).
 pub fn pin_channel(scope: &str, route_id: i64, ttl_s: f64, now: f64) {
-    let mut map = AFFINITY.write();
-    if map.len() > 50_000 {
-        map.retain(|_, (_, exp)| *exp > now);
-    }
-    map.insert(scope.to_string(), (route_id, now + if ttl_s.is_finite() { ttl_s } else { 300.0 }.clamp(10.0, 3600.0)));
+    AFFINITY.put(scope.to_string(), (route_id, now + if ttl_s.is_finite() { ttl_s } else { 300.0 }.clamp(10.0, 3600.0)), now);
 }
 
 /// Holt den gepinnten Kanal, sofern noch nicht abgelaufen.
 pub fn pinned_channel(scope: &str, now: f64) -> Option<i64> {
-    let map = AFFINITY.read();
-    map.get(scope).filter(|(_, exp)| *exp > now).map(|(rid, _)| *rid)
+    AFFINITY.get(scope).filter(|(_, (_, exp))| *exp > now).map(|(_, (rid, _))| rid)
 }

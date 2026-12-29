@@ -1,8 +1,8 @@
 //! JWT-Prüfung für OIDC (aus dem früheren Einzel-SSO übernommen, Python: teams.py `_b64d`, `_verify_sig`).
-//! Signaturen über `ring` (RSA ≥ 2048 Bit, ECDSA P-256/P-384). Kein Netz hier – die Schlüssel liefert `disc.rs`.
+//! Signaturen über `aws-lc-rs` (RSA ≥ 2048 Bit, ECDSA P-256/P-384). Kein Netz hier – die Schlüssel liefert `disc.rs`.
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature::{self, UnparsedPublicKey};
+use aws_lc_rs::signature::{self, UnparsedPublicKey};
 use serde_json::{Map, Value};
 
 /// Erlaubte Algorithmen → (kty, Hash-/Kurven-Info) wie Python `_ALGS`.

@@ -67,7 +67,11 @@ pub async fn rerank_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
     if rs.is_empty() {
         return err(400, "Kein Provider passt zu deinen provider-Vorgaben");
     }
-    let (ok, why, _guard) = reserve(&user, &key, est_rerank(&rs[0], &body));
+    let est_max = rs.iter().map(|r| est_rerank(r, &body)).fold(0.0f64, f64::max);
+    if let Err(e) = super::policies(&rq.headers, &user, &key, &body, &mslug, est_max) {
+        return e;
+    }
+    let (ok, why, _guard) = reserve(&user, &key, est_max);
     if !ok {
         return err_code(429, &crate::brand::msg(&why), "limit_exceeded");
     }

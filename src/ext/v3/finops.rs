@@ -21,6 +21,9 @@ use crate::db::{self, RowExt};
 use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 
+use super::admin_auth::is_admin_key;
+use super::ledger::{self, Hold};
+
 /// Gültiger Tag nach Normalisierung (kleingeschrieben).
 pub fn valid_tag(t: &str) -> bool {
     !t.is_empty() && t.len() <= 48 && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
@@ -105,49 +108,76 @@ pub fn active_boost(scope: &str, now: f64) -> f64 {
 
 /// Prüft Tag- und Pro-Modell-Budgets (Tagesfenster UTC). `boost` erhöht das **Limit** (nie die Ausgaben!).
 pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, boost: f64, now: f64) -> Result<(), (u16, String)> {
+    hold_tag_and_model(&mut Hold::default(), key_id, model_slug, tags, est_cost, boost, now)
+}
+
+fn hold_tag_and_model(hold: &mut Hold, key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, boost: f64, now: f64) -> Result<(), (u16, String)> {
     let day_start = now - (now % 86400.0);
-    let safe_boost = if boost.is_finite() && boost > 0.0 { boost } else { 0.0 };
-    let safe_est = if est_cost.is_finite() && est_cost > 0.0 { est_cost } else { 0.0 };
+    let (boost, est) = (ledger::clean(boost), ledger::clean(est_cost));
     // Pro-Modell-Budget für diesen Key.
-    if let Some(b) = db::q1(
-        "SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug=?",
-        &[&key_id, &model_slug],
-    ) {
-        let lim = b.f64("max_daily_cost");
-        if lim > 0.0 {
-            let eff_lim = lim + safe_boost;
-            let live_spent = db::q1(
-                "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
-                &[&key_id, &model_slug, &day_start],
-            )
-            .map(|r| r.f64("s"))
-            .unwrap_or(0.0);
-            let carry_spent = db::q1(
-                "SELECT carry_cost FROM model_budget_carry WHERE key_id=? AND model_slug=? AND day_start >= ?",
-                &[&key_id, &model_slug, &day_start],
-            )
-            .map(|r| r.f64("carry_cost"))
-            .unwrap_or(0.0);
-            let spent = live_spent + carry_spent;
-            if spent + safe_est > eff_lim {
-                return Err((402, format!("Pro-Modell-Tagesbudget für '{model_slug}' erreicht ({spent:.4}/{eff_lim:.2} USD)")));
-            }
-        }
+    let lim = db::q1("SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug=?", &[&key_id, &model_slug])
+        .map(|b| b.f64("max_daily_cost"))
+        .unwrap_or(0.0);
+    if lim > 0.0 {
+        let others = hold.add(format!("model:{key_id}:{model_slug}"), est);
+        let live = db::q1(
+            "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
+            &[&key_id, &model_slug, &day_start],
+        );
+        let carry = db::q1(
+            "SELECT carry_cost AS s FROM model_budget_carry WHERE key_id=? AND model_slug=? AND day_start >= ?",
+            &[&key_id, &model_slug, &day_start],
+        );
+        let spent: f64 = [live, carry].iter().flatten().map(|r| r.f64("s")).sum();
+        within(spent, others, est, lim + boost, &format!("Pro-Modell-Tagesbudget für '{model_slug}'"))?;
     }
-    // Tag-Budgets.
     for tag in tags {
-        if let Some(tb) = db::q1("SELECT max_daily_cost, spent_today, day_ts FROM tag_budgets WHERE tag=?", &[tag]) {
-            let lim = tb.f64("max_daily_cost");
-            if lim > 0.0 {
-                let eff_lim = lim + safe_boost;
-                let spent = if tb.f64("day_ts") >= day_start { tb.f64("spent_today") } else { 0.0 };
-                if spent + safe_est > eff_lim {
-                    return Err((402, format!("Tag-Tagesbudget für '{tag}' erreicht ({spent:.4}/{eff_lim:.2} USD)")));
-                }
-            }
+        let lim = db::q1("SELECT max_daily_cost FROM tag_budgets WHERE tag=?", &[tag]).map(|b| b.f64("max_daily_cost")).unwrap_or(0.0);
+        if lim <= 0.0 {
+            continue;
         }
+        let others = hold.add(format!("tag:{tag}"), est);
+        let spent = db::q1("SELECT spent_today FROM tag_budgets WHERE tag=? AND day_ts >= ?", &[tag, &day_start]).map(|r| r.f64("spent_today")).unwrap_or(0.0);
+        within(spent, others, est, lim + boost, &format!("Tag-Tagesbudget für '{tag}'"))?;
     }
     Ok(())
+}
+
+/// Passt der Request noch ins Budget? `others` = Reservierungen parallel laufender Requests.
+fn within(spent: f64, others: f64, est: f64, lim: f64, what: &str) -> Result<(), (u16, String)> {
+    if spent + others + est > lim {
+        return Err((402, format!("{what} erreicht ({spent:.4}/{lim:.2} USD, laufende Requests {others:.4}, dieser bis {est:.4})")));
+    }
+    Ok(())
+}
+
+/// Reserviert die geschätzten Kosten auf allen Budgets, die für den Request gelten (Modell, Tags, Projekt, Abo), oder
+/// lehnt ihn ab. Der Halter gehört per `hold_budgets` an den Request.
+pub fn reserve_budgets(user_id: i64, key_id: i64, model_slug: &str, tags: &[String], project_id: i64, est_cost: f64, now: f64) -> Result<Hold, (u16, String)> {
+    let mut hold = Hold::default();
+    let est = ledger::clean(est_cost);
+    let boost = active_boost(&format!("user:{user_id}"), now) + active_boost(&format!("key:{key_id}"), now);
+    hold_tag_and_model(&mut hold, key_id, model_slug, tags, est, boost, now)?;
+    if project_id > 0
+        && let Some(lim) = db::q1("SELECT budget_monthly FROM projects WHERE id=?", &[&project_id]).and_then(|p| p.opt_f64("budget_monthly")).filter(|b| b.is_finite())
+    {
+        let others = hold.add(format!("project:{project_id}"), est);
+        within(project_spent(project_id), others, est, lim, "Projekt-Monatsbudget")?;
+    }
+    // Abo: Wie bisher darf der letzte Request das Kontingent anbrechen – aber nicht mehrere gleichzeitig.
+    if let Some(sub) = super::subscriptions_api::current(user_id).filter(|s| s.quota > 0.0) {
+        let others = hold.add(format!("sub:{user_id}"), est);
+        if super::subscriptions_api::current(user_id).map_or(sub.used, |s| s.used) + others >= sub.quota {
+            return Err((402, format!("Abo-Kontingent durch laufende Requests ausgeschöpft ({})", sub.plan)));
+        }
+    }
+    Ok(hold)
+}
+
+/// Ausgaben eines Projekts im laufenden Monat.
+fn project_spent(project_id: i64) -> f64 {
+    let month = chrono::Utc::now().format("%Y-%m").to_string();
+    db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&project_id, &month]).map(|r| r.f64("spent")).unwrap_or(0.0)
 }
 
 /// Verbucht Tag-Ausgaben nach abgeschlossenem Request.
@@ -183,7 +213,7 @@ pub async fn list_projects(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let rows = if !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin" {
+    let rows = if is_admin_key(&k, &user) {
         db::q("SELECT id, team_id, name, budget_monthly, allowed_models, created_at FROM projects ORDER BY id DESC", &[])
     } else {
         db::q(
@@ -301,10 +331,7 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
         return Err((403, format!("Modell '{model_slug}' ist im Projekt '{pr}' nicht erlaubt")));
     }
     if let Some(budget) = p.opt_f64("budget_monthly").filter(|b| b.is_finite() && *b >= 0.0) {
-        let month = chrono::Utc::now().format("%Y-%m").to_string();
-        let spent = db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&pid, &month])
-            .map(|r| r.f64("spent"))
-            .unwrap_or(0.0);
+        let spent = project_spent(pid);
         if spent >= budget {
             return Err((402, format!("Projekt-Monatsbudget für '{pr}' erreicht ({spent:.4}/{budget:.2} USD)")));
         }
@@ -341,7 +368,7 @@ pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response
     };
     let days = q.days.filter(|x| x.is_finite()).unwrap_or(30.0).clamp(1.0, 366.0);
     let since = db::now() - days * 86400.0;
-    let is_admin = !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin";
+    let is_admin = is_admin_key(&k, &user);
     let uid = user.i64("id");
     let group_by = q.group_by.as_deref().unwrap_or("model");
     if crate::core::features::hide_user_costs() && group_by == "key" {

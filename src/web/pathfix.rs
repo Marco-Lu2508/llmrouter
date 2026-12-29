@@ -132,7 +132,7 @@ pub async fn path_fix(mut req: Request, next: Next) -> Response {
     }
     let is_ws = req.method() == Method::GET && req.headers().contains_key("sec-websocket-key");
     let slug = ep.as_ref().map(|e| e.slug.clone());
-    let mut resp = endpoints::scope(ep, next.run(req)).await;
+    let mut resp = endpoints::scope_response(ep, next.run(req)).await;
     if !is_ws {
         if changed && let Ok(v) = HeaderValue::from_str(&new) {
             resp.headers_mut().append("x-llmrouter-path", v);

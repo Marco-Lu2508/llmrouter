@@ -1,4 +1,6 @@
 //! Access Groups — wiederverwendbare Gruppen aus Modellen + MCP-Servern + A2A-Agents.
+//!
+//! Eine Gruppe erlaubt genau das, was in ihr steht: Eine leere Liste erlaubt nichts, `*` erlaubt alles.
 
 use serde_json::Value;
 
@@ -106,7 +108,7 @@ fn group_for(key_id: i64, user_id: i64) -> Assigned {
 }
 
 fn matches_any(list: &[String], item: &str) -> bool {
-    list.is_empty() || list.iter().any(|p| p == "*" || crate::autorouter::glob_match(p, item))
+    list.iter().any(|p| p == "*" || crate::autorouter::glob_match(p, item))
 }
 
 fn allows(key_id: i64, user_id: i64, item: &str, list: impl Fn(&AccessGroup) -> &[String]) -> bool {
@@ -139,6 +141,20 @@ pub fn allows_mcp(key_id: i64, user_id: i64, server_name: &str) -> bool {
 /// Prüft, ob ein Key/User den A2A-Agent laut zugewiesener Access Group nutzen darf.
 pub fn allows_agent(key_id: i64, user_id: i64, slug: &str) -> bool {
     allows(key_id, user_id, slug, |g| &g.agents)
+}
+
+/// Bis v2.9.38 hieß eine leere Liste „alles erlaubt“. Bestehende Gruppen bekommen dafür einmalig ein sichtbares `*`,
+/// damit nach dem Update niemand ausgesperrt ist und die Freigabe in der Oberfläche auffällt.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    const DONE: &str = "access_groups_explicit";
+    if db::q1_on(c, "SELECT 1 FROM settings WHERE k=?", &[&DONE])?.is_some() {
+        return Ok(());
+    }
+    for col in ["models_json", "mcp_json", "agents_json"] {
+        c.execute(&format!("UPDATE access_groups SET {col}='[\"*\"]' WHERE TRIM(COALESCE({col},'')) IN ('', '[]')"), [])?;
+    }
+    c.execute("INSERT OR IGNORE INTO settings(k, v) VALUES(?, '1')", [DONE])?;
+    Ok(())
 }
 
 /// Speichert/aktualisiert eine Access Group.

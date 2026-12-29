@@ -2,7 +2,33 @@
 
 use rusqlite::TransactionBehavior;
 
-use crate::db;
+use crate::db::{self, RowExt};
+
+/// Stand des Abos eines Nutzers in der laufenden Periode.
+pub struct Sub {
+    pub plan: String,
+    /// 0 = kein Kontingent (unbegrenzt)
+    pub quota: f64,
+    pub used: f64,
+}
+
+impl Sub {
+    pub fn exhausted(&self) -> bool {
+        self.quota > 0.0 && self.used >= self.quota
+    }
+}
+
+/// Abo eines Nutzers; ist die Periode abgelaufen, beginnt sie vorher neu.
+pub fn current(user_id: i64) -> Option<Sub> {
+    let load = || db::q1("SELECT plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions WHERE user_id=?", &[&user_id]);
+    let mut r = load()?;
+    let now = db::now();
+    if r.f64("reset_at") <= now {
+        reset_due(now);
+        r = load()?;
+    }
+    Some(Sub { plan: r.str("plan_name").to_string(), quota: r.f64("quota_usd"), used: r.f64("used_usd") })
+}
 
 /// Weist einem User einen Abo-Plan atomar zu (`BEGIN IMMEDIATE`).
 pub fn assign_plan(user_id: i64, plan_name: &str, monthly_quota_usd: f64, period_days: f64) -> Result<f64, String> {

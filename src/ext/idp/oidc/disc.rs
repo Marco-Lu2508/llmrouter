@@ -1,10 +1,10 @@
 //! Discovery + JWKS (Cache 1 h je Issuer), URLs nur HTTPS (Loopback für Tests ausgenommen).
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::bounded::Bounded;
 use crate::db;
 
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -103,14 +103,12 @@ fn error_kind(e: &reqwest::Error) -> &'static str {
     if e.is_timeout() { "TimeoutError" } else if e.is_connect() { "ConnectError" } else { "HTTPError" }
 }
 
-#[allow(clippy::type_complexity)]
-static DISCO: LazyLock<Mutex<HashMap<String, (f64, Map<String, Value>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-#[allow(clippy::type_complexity)]
-static JWKS: LazyLock<Mutex<HashMap<String, (f64, Vec<Value>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static DISCO: LazyLock<Bounded<String, Map<String, Value>>> = LazyLock::new(|| Bounded::new(128));
+static JWKS: LazyLock<Bounded<String, Vec<Value>>> = LazyLock::new(|| Bounded::new(128));
 
 pub fn clear_caches() {
-    DISCO.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    JWKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    DISCO.clear();
+    JWKS.clear();
 }
 
 async fn fetch_json(url: &str) -> Result<Value, String> {
@@ -128,9 +126,9 @@ pub async fn discover(issuer: &str, force: bool) -> Result<Map<String, Value>, O
     let issuer = issuer.trim().trim_end_matches('/');
     if !url_ok(issuer) { return Err("Issuer-URL muss mit https:// beginnen".into()); }
     let now = db::now();
-    if !force
-        && let Some((ts, doc)) = DISCO.lock().unwrap_or_else(|e| e.into_inner()).get(issuer).cloned()
-            && now - ts < TTL { return Ok(doc); }
+    if !force && let Some(doc) = DISCO.fresh(issuer, TTL, now) {
+        return Ok(doc);
+    }
     let url = format!("{issuer}/.well-known/openid-configuration");
     let v = fetch_json(&url).await.map_err(OidcError)?;
     let Value::Object(doc) = v else { return Err("Discovery: kein gültiges Dokument".into()) };
@@ -142,18 +140,7 @@ pub async fn discover(issuer: &str, force: bool) -> Result<Map<String, Value>, O
         let val = doc.get(k).and_then(Value::as_str).unwrap_or("");
         if !url_ok(val) { return Err(OidcError(format!("Discovery: {k} fehlt oder ist keine HTTPS-URL"))); }
     }
-    {
-        let mut cache = DISCO.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() >= 128 && !cache.contains_key(issuer) {
-            cache.retain(|_, (ts, _)| now - *ts < TTL);
-            if cache.len() >= 128
-                && let Some(oldest) = cache.iter().min_by(|a, b| a.1.0.total_cmp(&b.1.0)).map(|(k, _)| k.clone())
-            {
-                cache.remove(&oldest);
-            }
-        }
-        cache.insert(issuer.to_string(), (now, doc.clone()));
-    }
+    DISCO.put(issuer.to_string(), doc.clone(), now);
     Ok(doc)
 }
 
@@ -164,7 +151,7 @@ const STALE_MAX: f64 = 86_400.0;
 pub async fn jwks(uri: &str, force: bool) -> Result<Vec<Value>, OidcError> {
     if !url_ok(uri) { return Err("JWKS-URL ungültig".into()); }
     let now = db::now();
-    let cached = JWKS.lock().unwrap_or_else(|e| e.into_inner()).get(uri).cloned();
+    let cached = JWKS.get(uri);
     if let Some((ts, keys)) = &cached
         && now - ts < TTL && !(force && now - ts > 10.0) { return Ok(keys.clone()); }
     let fetched = fetch_json(uri).await.ok().and_then(|v| match v.get("keys") {
@@ -173,16 +160,7 @@ pub async fn jwks(uri: &str, force: bool) -> Result<Vec<Value>, OidcError> {
     });
     match fetched {
         Some(keys) => {
-            let mut cache = JWKS.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.len() >= 128 && !cache.contains_key(uri) {
-                cache.retain(|_, (ts, _)| now - *ts < STALE_MAX);
-                if cache.len() >= 128
-                    && let Some(oldest) = cache.iter().min_by(|a, b| a.1.0.total_cmp(&b.1.0)).map(|(k, _)| k.clone())
-                {
-                    cache.remove(&oldest);
-                }
-            }
-            cache.insert(uri.to_string(), (now, keys.clone()));
+            JWKS.put(uri.to_string(), keys.clone(), now);
             Ok(keys)
         }
         // Anbieter kurz nicht erreichbar: alte Schlüssel höchstens 24 h weiterverwenden (widerrufene Schlüssel

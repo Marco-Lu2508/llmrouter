@@ -16,8 +16,11 @@ pub enum Use {
     Pass,
     /// Web-Playground mit Session statt API-Key: der interne Playground-Key ist absichtlich inaktiv.
     Playground,
-    /// Nur Lesen (`/v1/key`, `/v1/generation`): aktiv und nicht abgelaufen genügt.
+    /// Nur eigene Daten lesen (`/v1/key`, `/v1/generation`): aktiv und nicht abgelaufen genügt.
     Read,
+    /// Admin-APIs: wie `Read`, aber gesperrte Keys und Management-Keys sind draußen. Limits und Zahlungsstatus zählen
+    /// nicht – sie dürfen niemanden aus der Verwaltung aussperren. Die Admin-Rolle prüft der Aufrufer.
+    Admin,
 }
 
 /// Ablehnung der zentralen Prüfung: HTTP-Status, fertiger Meldungstext, Fehlerart für die API.
@@ -42,7 +45,7 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
     if u != Use::Playground && !key.bool("active") {
         return Err(deny(401, "API-Key deaktiviert".into(), "key_disabled"));
     }
-    if u == Use::Read {
+    if matches!(u, Use::Read | Use::Admin) {
         if is_expired(key) {
             return Err(deny(401, crate::brand::msg("API-Key abgelaufen"), "key_expired"));
         }
@@ -50,6 +53,19 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
             let raw = key.opt_str("ip_allowlist").unwrap_or("");
             if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
                 return Err(deny(403, "IP-Adresse nicht in der Allowlist dieses API-Keys".into(), "ip_not_allowed"));
+            }
+        }
+        if u == Use::Admin {
+            if ["admin_disabled", "org_disabled", "team_disabled"].iter().any(|f| key.bool(f)) {
+                return Err(deny(403, "API-Key ist gesperrt".into(), "key_disabled"));
+            }
+            if crate::ext::api_extra::is_mgmt(key) {
+                return Err(deny(403, crate::ext::api_extra::MGMT_BLOCK.into(), "management_key"));
+            }
+            // SSO-Pflicht (überfälliger Login) wie auf dem Inferenz-Weg.
+            let (ok, st, why) = crate::ext::org::key_check(key, user);
+            if !ok {
+                return Err(deny(st, why, if st == 401 { "sso_login_required" } else { "key_disabled" }));
             }
         }
         return Ok(());
@@ -106,12 +122,11 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
             return Err(deny(st, why, kind));
         }
         // Subscription-Quota (user_subscriptions): blockt ab Erreichen des Perioden-Kontingents.
-        if let Some(sub) = db::q1("SELECT plan_name, quota_usd, used_usd FROM user_subscriptions WHERE user_id=?", &[&user.i64("id")]) {
-            let q = sub.f64("quota_usd");
-            let used = sub.f64("used_usd");
-            if q > 0.0 && used >= q {
-                return Err(deny(402, format!("Abo-Kontingent erschöpft ({})", sub.str("plan_name")), "subscription_quota_exceeded"));
-            }
+        // Eine abgelaufene Periode wird hier sofort zurückgesetzt, nicht erst beim stündlichen Aufräumen.
+        if let Some(sub) = crate::ext::v3::subscriptions_api::current(user.i64("id"))
+            && sub.exhausted()
+        {
+            return Err(deny(402, format!("Abo-Kontingent erschöpft ({})", sub.plan), "subscription_quota_exceeded"));
         }
         // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
         if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {

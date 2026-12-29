@@ -25,14 +25,10 @@ pub async fn docs(req: ReqInfo) -> Response {
 /// (die Existenz der Seite wird nicht verraten, wie bei fremden Ressourcen).
 pub async fn docs_admin(req: ReqInfo) -> Response {
     let cur = current(&req);
-    match &cur {
-        Some((u, _)) if u.str("role") == "admin" => {}
-        _ => {
-            let (u, s) = (cur.as_ref().map(|c| &c.0), cur.as_ref().map(|c| &c.1));
-            return super::error_page(&req, u, s, 404, "Seite nicht gefunden", "Diese Seite gibt es nicht.");
-        }
-    }
-    let (u, s) = cur.as_ref().map(|c| (&c.0, &c.1)).unwrap();
+    let Some((u, s)) = cur.as_ref().filter(|(u, _)| u.str("role") == "admin") else {
+        let (u, s) = (cur.as_ref().map(|c| &c.0), cur.as_ref().map(|c| &c.1));
+        return super::error_page(&req, u, s, 404, "Seite nicht gefunden", "Diese Seite gibt es nicht.");
+    };
     ui::render(&req, "docs_admin.html", Some(u), Some(s), 200, super::ctx_of(vec![("endpoints", json!(endpoints_ctx(&req)))]))
 }
 

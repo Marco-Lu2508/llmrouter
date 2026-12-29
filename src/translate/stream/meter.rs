@@ -101,6 +101,18 @@ pub fn has_input_counters(u: &Value) -> bool {
         .any(|k| o.get(*k).is_some_and(|v| as_int(Some(v)) > 0))
 }
 
+/// Usage als Objekt – fehlt sie oder ist sie keines, beginnt ein leeres. Ein Panic beendete im Release-Build den Server.
+fn obj_mut(u: &mut Option<Value>) -> &mut Map<String, Value> {
+    let v = u.get_or_insert(Value::Null);
+    if !v.is_object() {
+        *v = Value::Object(Map::new());
+    }
+    match v {
+        Value::Object(m) => m,
+        _ => unreachable!("oben zum Objekt gemacht"),
+    }
+}
+
 impl Meter {
     pub fn new(t0: f64) -> Self {
         Meter { t0, ..Default::default() }
@@ -133,7 +145,9 @@ impl Meter {
         }
         // K4: Gebühren-Felder akkumulieren statt überschreiben – leeres {} löscht nie
         // eine gefüllte Usage, server_tool_use zählt als Maximum, iterations appenden.
-        merge_usage_into(self.usage.get_or_insert_with(|| Value::Object(Map::new())).as_object_mut().unwrap(), u.as_object().unwrap(), &mut self.iterations_seen);
+        if let Some(src) = u.as_object() {
+            merge_usage_into(obj_mut(&mut self.usage), src, &mut self.iterations_seen);
+        }
         // K4 (Block-Untergrenze): gesehene server_tool_use-Zähler nie unter die Anzahl
         // bereits gestarteter Blöcke fallen lassen (Abbruch vor dem kumulativen Delta).
         self.apply_block_floor();
@@ -182,8 +196,7 @@ impl Meter {
         if self.server_tool_blocks.is_empty() {
             return;
         }
-        let usage = self.usage.get_or_insert_with(|| Value::Object(Map::new()));
-        let stu = usage.as_object_mut().unwrap().entry("server_tool_use".to_string())
+        let stu = obj_mut(&mut self.usage).entry("server_tool_use".to_string())
             .or_insert_with(|| Value::Object(Map::new()));
         let Some(stu_o) = stu.as_object_mut() else { return };
         for (k, floor) in &self.server_tool_blocks {

@@ -237,6 +237,64 @@ pub async fn scope<F: std::future::Future>(ep: Option<Arc<Endpoint>>, f: F) -> F
     CURRENT.scope(ep, crate::ext::v3::scope_ctx(f)).await
 }
 
+/// Wie `scope` für einen ganzen HTTP-Request: Auch der Antwort-Body läuft im Kontext. Streams erzeugen und buchen ihre
+/// Kosten erst, nachdem der Handler längst zurück ist – ohne das fehlten ihnen Endpoint, Sub-Key, Tags und Projekt.
+pub async fn scope_response<F>(ep: Option<Arc<Endpoint>>, f: F) -> axum::response::Response
+where
+    F: std::future::Future<Output = axum::response::Response>,
+{
+    use axum::body::HttpBody;
+    let ctx = crate::ext::v3::Ctx::default();
+    let resp = CURRENT.scope(ep.clone(), crate::ext::v3::scope_with(ctx.clone(), f)).await;
+    if resp.body().size_hint().exact().is_some() {
+        return resp; // fertiger Body: es läuft nichts mehr nach
+    }
+    let (parts, body) = resp.into_parts();
+    axum::response::Response::from_parts(parts, axum::body::Body::new(ScopedBody { inner: Some(body), ep, ctx }))
+}
+
+/// Antwort-Body, dessen Abruf und Abbruch (`Drop`) im Kontext des Requests laufen.
+struct ScopedBody {
+    inner: Option<axum::body::Body>,
+    ep: Option<Arc<Endpoint>>,
+    ctx: crate::ext::v3::Ctx,
+}
+
+impl ScopedBody {
+    fn enter<R>(ep: &Option<Arc<Endpoint>>, ctx: &crate::ext::v3::Ctx, f: impl FnOnce() -> R) -> R {
+        CURRENT.sync_scope(ep.clone(), || crate::ext::v3::run_with_ctx(Some(ctx.clone()), f))
+    }
+}
+
+impl axum::body::HttpBody for ScopedBody {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let me = self.get_mut();
+        let Some(b) = me.inner.as_mut() else { return std::task::Poll::Ready(None) };
+        Self::enter(&me.ep, &me.ctx, || std::pin::Pin::new(b).poll_frame(cx))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.as_ref().is_none_or(|b| b.is_end_stream())
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.as_ref().map(|b| b.size_hint()).unwrap_or_default()
+    }
+}
+
+impl Drop for ScopedBody {
+    fn drop(&mut self) {
+        let inner = self.inner.take();
+        Self::enter(&self.ep, &self.ctx, || drop(inner));
+    }
+}
+
 /// Synchronen Code im Kontext eines Endpoints ausführen.
 pub fn sync_scope<R>(ep: Option<Arc<Endpoint>>, f: impl FnOnce() -> R) -> R {
     CURRENT.sync_scope(ep, || crate::ext::v3::sync_scope_ctx(f))

@@ -17,6 +17,7 @@ pub mod models;
 pub mod prepare;
 mod prepare2;
 pub mod reply;
+pub mod stages;
 pub mod stream;
 pub mod tools;
 pub mod upstream;

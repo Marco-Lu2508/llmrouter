@@ -1,10 +1,10 @@
-//! Echte Passkeys / WebAuthn (FIDO2) Verifikation via `ring`.
+//! Echte Passkeys / WebAuthn (FIDO2) Verifikation via `aws-lc-rs`.
 //!
 //! Prüft vollständig und Fail-Closed:
 //! - einmalig konsumierbare CSPRNG-Challenge (`TTL = 120 s`, gegen Replay!)
 //! - `clientDataJSON`: `type == "webauthn.get"`, exakter `challenge`-Vergleich, exakter `origin`-Vergleich
 //! - `authenticatorData`: `rpIdHash == SHA-256(rp_id)`, `UP`-Flag (`0x01`), monotoner `sign_count`-Check
-//! - echte kryptografische Signaturprüfung via `ring` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`)
+//! - echte kryptografische Signaturprüfung via `aws-lc-rs` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`)
 
 use axum::Json;
 use axum::extract::Request;
@@ -12,8 +12,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::rand::{SecureRandom, SystemRandom};
-use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -48,7 +48,7 @@ pub fn consume_challenge(challenge: &str, expected_rp_id: &str, now: f64) -> boo
     removed == 1 && row.f64("expires_at") > now && security::compare_digest(row.str("rp_id").as_bytes(), expected_rp_id.as_bytes())
 }
 
-/// Verifiziert eine WebAuthn-Assertion kryptografisch via `ring`.
+/// Verifiziert eine WebAuthn-Assertion kryptografisch via `aws-lc-rs`.
 /// Gibt den neuen `sign_count` bei Erfolg zurück.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_assertion(
@@ -138,7 +138,7 @@ pub async fn challenge_handler(req: Request) -> Response {
     (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
 }
 
-/// POST /auth/passkey/verify — verifiziert eine WebAuthn-Assertion echt via `ring`.
+/// POST /auth/passkey/verify — verifiziert eine WebAuthn-Assertion echt via `aws-lc-rs`.
 pub async fn verify_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let info = crate::ui::ReqInfo::from_parts(&parts);

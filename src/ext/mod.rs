@@ -45,6 +45,8 @@ pub fn apply_schema(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch(idp::scim::SCHEMA)?;
     }
     idp::migrate_legacy(c)?;
+    v3::access_groups::migrate(c)?;
+    v3::subscriptions::migrate(c)?;
     Ok(())
 }
 

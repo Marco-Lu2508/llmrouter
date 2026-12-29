@@ -1,4 +1,4 @@
-//! Port von app/db.py: SQLite-Schicht. r2d2-Pool, WAL, Foreign Keys, busy_timeout 30 s.
+//! Port von app/db.py: SQLite-Schicht. r2d2-Pool, WAL, Foreign Keys, bis 30 s Warten auf den Schreib-Lock.
 //!
 //! Die Helfer `q`/`q1`/`ex`/`ex_count` sind synchron und kurz (prepare_cached) und werfen nie: ein SQL-Fehler wird
 //! geloggt und liefert leer/None/0. Wo Python eine Exception fängt (z. B. IntegrityError bei UNIQUE), `try_q`/
@@ -157,6 +157,30 @@ fn note_write(sql: &str) {
     }
 }
 
+/// Blockierendes Warten aus async-Code heraus: gibt den Tokio-Worker für andere Tasks frei, solange `f` wartet.
+/// Außerhalb der Multi-Thread-Runtime (Tests, CLI) läuft `f` einfach direkt.
+fn off_worker<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
+/// Wie SQLites `busy_timeout` von 30 s (gleiche Staffelung), aber das Warten auf den Schreib-Lock hält keinen
+/// Tokio-Worker fest – laufende Streams bleiben auch unter Schreiblast flüssig.
+fn on_busy(attempt: i32) -> bool {
+    const STEPS: [u64; 12] = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
+    const FIRST: u64 = 328; // Summe der Stufen; danach je 100 ms
+    let n = usize::try_from(attempt).unwrap_or(0);
+    let waited = if n < STEPS.len() { 0 } else { FIRST + (n - STEPS.len()) as u64 * 100 };
+    if waited >= 30_000 {
+        return false;
+    }
+    let ms = STEPS.get(n).copied().unwrap_or(100);
+    off_worker(|| std::thread::sleep(std::time::Duration::from_millis(ms)));
+    true
+}
+
 static POOL: LazyLock<RwLock<Option<Pool>>> = LazyLock::new(|| RwLock::new(None));
 static PATH: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
 
@@ -164,10 +188,10 @@ static PATH: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new
 /// `synchronous=FULL` bleibt explizit gesetzt (Betreiber-Regel): Abrechnungszeilen (`usage`) dürfen auch
 /// bei Stromausfall nie verloren gehen – usage wird ohnehin erst nach dem letzten Chunk geschrieben,
 /// der fsync kostet also keine TTFT. Die übrigen Pragmas sind reine Lese-/Temp-Beschleuniger.
-pub fn setup_conn(c: &Connection) -> rusqlite::Result<()> {
-    c.busy_timeout(std::time::Duration::from_millis(30_000))?;
+pub fn setup_conn(c: &mut Connection) -> rusqlite::Result<()> {
+    c.busy_handler(Some(on_busy))?;
     c.execute_batch(
-        "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=FULL; \
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; \
          PRAGMA cache_size=-64000; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY; \
          PRAGMA journal_size_limit=67108864;",
     )?;
@@ -181,7 +205,7 @@ pub fn init(path: &str) -> Result<(), String> {
         && !d.as_os_str().is_empty() {
             std::fs::create_dir_all(d).map_err(|e| format!("DB-Verzeichnis: {e}"))?;
         }
-    let mgr = SqliteConnectionManager::file(path).with_init(|c| setup_conn(c));
+    let mgr = SqliteConnectionManager::file(path).with_init(setup_conn);
     let pool = r2d2::Pool::builder()
         .max_size(pool_size())
         .min_idle(Some(2))
@@ -207,7 +231,11 @@ pub fn pool() -> Option<Pool> {
 /// Verbindung aus dem Pool (Python: `with db() as c`).
 pub fn conn() -> Result<Pooled, rusqlite::Error> {
     let p = pool().ok_or_else(|| rusqlite::Error::InvalidParameterName("db::init wurde nicht aufgerufen".into()))?;
-    p.get().map_err(|e| rusqlite::Error::InvalidParameterName(format!("DB-Pool: {e}")))
+    if let Some(c) = p.try_get() {
+        return Ok(c);
+    }
+    // Alle Verbindungen belegt (oder der Pool wächst gerade): warten, ohne den Worker zu blockieren.
+    off_worker(|| p.get()).map_err(|e| rusqlite::Error::InvalidParameterName(format!("DB-Pool: {e}")))
 }
 
 /// Eigene Abfragen auf einer Pool-Verbindung (Python: `with db() as c: …`).

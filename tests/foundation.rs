@@ -522,6 +522,15 @@ async fn test_pagecache_fake_identities_not_cached() {
     }
     let c = llmrouter::web::pagecache::stats_for_test();
     assert!(c.0 <= 2, "Fake-Einträge im Cache: {:?}", c);
+    // Erfundene Header-Werte erzeugen keine eigenen Einträge: übrig bleiben http/https und mit/ohne anthropic-version
+    llmrouter::web::pagecache::clear();
+    for i in 0..30 {
+        for (n, v) in [("x-forwarded-proto", format!("p{i}")), ("x-lr-geo", format!("g{i}")), ("x-forwarded-host", format!("h{i}.example"))] {
+            assert_eq!(app.client.get(app.url("/v1/models")).header(n, v).send().await.expect("get").status(), 200);
+        }
+    }
+    let n = llmrouter::web::pagecache::stats_for_test().0;
+    assert!((1..=2).contains(&n), "{n} Einträge durch erfundene Header");
     // Anonyme (bekannte) Identität bleibt cachebar und korrekt
     let r = app.client.get(app.url("/v1/models")).send().await.expect("get");
     assert_eq!(r.status(), 200);

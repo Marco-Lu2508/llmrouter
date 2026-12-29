@@ -32,7 +32,7 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
     };
     let needle = query.q.unwrap_or_default().trim().to_ascii_lowercase();
     let hit = |s: &str| needle.is_empty() || s.to_ascii_lowercase().contains(&needle);
-    let is_admin = !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin";
+    let is_admin = super::admin_auth::is_admin_key(&key, &user);
     let uid = user.i64("id");
     let kid = key.i64("id");
 
@@ -58,6 +58,9 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
             if let Some(ep) = &cur_ep && !ep.allows_model(slug) {
                 return false;
             }
+            if !super::access_groups::key_allows_model(&key, slug) {
+                return false;
+            }
             if duties.is_restricted() || cur_ep.is_some() {
                 let routes = crate::core::routing::routes_for(r.i64("id"), None, Some(&user));
                 if crate::proxy::prepare::geo_filter_duties(routes, &duties, None).0.is_empty() {
@@ -72,7 +75,8 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
 
     let mcp: Vec<Value> = db::q("SELECT name, label, enabled, allow_all, allowed_user_ids FROM mcp_servers WHERE enabled=1 ORDER BY name", &[])
         .into_iter()
-        .filter(|r| (hit(r.str("name")) || hit(r.opt_str("label").unwrap_or(""))) && crate::ext::gw_mcp::may_use(r, &user))
+        .filter(|r| (hit(r.str("name")) || hit(r.opt_str("label").unwrap_or(""))) && crate::ext::gw_mcp::may_use(r, &user)
+            && (is_admin || super::access_groups::allows_mcp(kid, uid, r.str("name"))))
         .map(|r| json!({"name": r.str("name"), "label": r.opt_str("label").unwrap_or(r.str("name"))}))
         .collect();
 
@@ -85,7 +89,7 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
         )
     }
     .into_iter()
-    .filter(|r| hit(r.str("slug")) || hit(r.str("name")))
+    .filter(|r| (hit(r.str("slug")) || hit(r.str("name"))) && (is_admin || super::access_groups::allows_agent(kid, uid, r.str("slug"))))
     .map(|r| json!({"slug": r.str("slug"), "name": r.str("name")}))
     .collect();
 

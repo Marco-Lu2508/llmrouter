@@ -11,8 +11,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use ring::rand::SystemRandom;
-use ring::signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair};
 use serde_json::{Map, Value, json};
 use sha2::Digest;
 
@@ -97,7 +97,7 @@ static RSA_BAD: LazyLock<RsaKeyPair> = LazyLock::new(|| rsa(keys::BAD_DER_B64));
 static EC: LazyLock<EcdsaKeyPair> = LazyLock::new(|| {
     let rng = SystemRandom::new();
     let doc = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng).expect("EC-Schlüssel");
-    EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, doc.as_ref(), &rng).expect("EC-Schlüssel laden")
+    EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, doc.as_ref()).expect("EC-Schlüssel laden")
 });
 
 fn jwks() -> Value {
@@ -117,13 +117,13 @@ pub fn make_jwt(claims: &Map<String, Value>, alg: &str, key: Key, kid: Option<&s
     let sig: Vec<u8> = match alg {
         "RS256" => {
             let kp = if key == Key::RsaBad { &*RSA_BAD } else { &*RSA_GOOD };
-            let mut s = vec![0u8; kp.public().modulus_len()];
+            let mut s = vec![0u8; kp.public_modulus_len()];
             kp.sign(&signature::RSA_PKCS1_SHA256, &rng, si.as_bytes(), &mut s).expect("RSA-Signatur");
             s
         }
         "ES256" => EC.sign(&rng, si.as_bytes()).expect("EC-Signatur").as_ref().to_vec(),
         "none" => Vec::new(),
-        _ => ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"x"), si.as_bytes()).as_ref().to_vec(),
+        _ => aws_lc_rs::hmac::sign(&aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"x"), si.as_bytes()).as_ref().to_vec(),
     };
     format!("{si}.{}", b64e(&sig))
 }

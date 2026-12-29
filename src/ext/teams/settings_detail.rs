@@ -105,7 +105,7 @@ fn team_render(req: &ReqInfo, u: &Row, s: &security::Session, t: &Row, role: &Op
     let resp = render(req, "ext/teams/team.html", Some(u), Some(s), 200, ctx);
     if new_key.is_some() {
         let mut resp = resp;
-        resp.headers_mut().insert("cache-control", "no-store".parse().unwrap_or_else(|_| "no-store".parse().unwrap()));
+        resp.headers_mut().insert("cache-control", axum::http::HeaderValue::from_static("no-store"));
         return resp;
     }
     resp

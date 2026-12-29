@@ -256,3 +256,138 @@ async fn subscription_keeps_its_own_period() {
     assert_eq!(r.f64("used_usd"), 0.0);
     assert!((r.f64("reset_at") - (first + 14.0 * 86_400.0)).abs() < 1.0);
 }
+
+/// Jede Admin-API lehnt gesperrte Keys und Management-Keys ab – auch wenn der Besitzer Admin ist.
+#[tokio::test]
+async fn blocked_and_management_keys_cannot_use_admin_apis() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let admin = mkuser("gate-admin@example.org", "admin");
+    let (kid, key) = mkkey(admin);
+    let cl = reqwest::Client::new();
+    let calls: [(&str, &str, Value); 7] = [
+        ("GET", "/api/v1/admin/enterprise/access-groups", Value::Null),
+        ("POST", "/api/v1/admin/enterprise/tag-budgets", json!({"tag": "gate-x", "max_daily_cost": 1})),
+        ("POST", "/api/agents", json!({"slug": "gate-x", "endpoint_url": "https://example.org/a2a"})),
+        ("POST", "/api/v1/admin/export/cloud", json!({"payload": "x"})),
+        ("POST", "/api/v1/admin/email-preview", json!({"subject": "x", "body": "y"})),
+        ("GET", "/api/v1/admin/export/usage?days=1", Value::Null),
+        ("POST", "/api/v1/admin/assistant", json!({"question": "x"})),
+    ];
+    let run = async || {
+        let mut out = Vec::new();
+        for (m, p, b) in &calls {
+            let r = cl.request(m.parse().unwrap(), app.url(p)).bearer_auth(&key);
+            let r = if b.is_null() { r } else { r.json(b) };
+            out.push((*p, r.send().await.unwrap().status().as_u16()));
+        }
+        out
+    };
+    for (p, st) in run().await {
+        assert!(![401, 403, 404, 405].contains(&st), "normaler Admin-Key: {p} → {st}");
+    }
+    for flag in ["admin_disabled", "org_disabled", "team_disabled", "is_mgmt"] {
+        db::ex(&format!("UPDATE api_keys SET {flag}=1 WHERE id=?"), &[&kid]);
+        for (p, st) in run().await {
+            assert_eq!(st, 403, "{flag}: {p}");
+        }
+        db::ex(&format!("UPDATE api_keys SET {flag}=0 WHERE id=?"), &[&kid]);
+    }
+    db::ex("DELETE FROM tag_budgets WHERE tag='gate-x'", &[]);
+}
+
+#[tokio::test]
+async fn email_preview_needs_csrf_token() {
+    init_env();
+    let app = TestApp::spawn().await;
+    mkuser("mail-admin@example.org", "admin");
+    assert_eq!(app.login("mail-admin@example.org").await.status().as_u16(), 303);
+    let url = app.url("/api/v1/admin/email-preview");
+    let body = json!({"subject": "Hallo", "body": "Text"});
+    assert_eq!(app.client.post(&url).json(&body).send().await.unwrap().status().as_u16(), 403);
+    let token = TestApp::csrf_of(&app.get_text("/admin/enterprise").await).expect("csrf");
+    assert_eq!(app.client.post(&url).header("x-csrf-token", &token).json(&body).send().await.unwrap().status().as_u16(), 200);
+}
+
+/// Leere Liste = nichts erlaubt, und gRPC prüft dieselbe Freigabe wie JSON-RPC.
+#[tokio::test]
+async fn access_groups_guard_agents_on_both_transports() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let uid = mkuser("a2a-user@example.org", "user");
+    let (kid, key) = mkkey(uid);
+    // Port 9 nimmt nichts an: Wer durch die Prüfung kommt, scheitert erst danach
+    let aid = db::ex("INSERT INTO a2a_agents(slug, name, endpoint_url, enabled, created_at) VALUES('ag-agent','A','http://127.0.0.1:9/',1,?)", &[&db::now()]);
+    db::ex("INSERT INTO a2a_grants(agent_id, key_id) VALUES(?,?)", &[&aid, &kid]);
+    let cl = reqwest::Client::new();
+    // Loopback-Ziele sperrt erst der SSRF-Schutz: Diese Meldung heißt, die Freigabe wurde bestanden.
+    let both = async || {
+        let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "message/send", "params": {}});
+        let j = cl.post(app.url("/a2a/ag-agent/rpc")).bearer_auth(&key).json(&rpc).send().await.unwrap().text().await.unwrap();
+        let frame = llmrouter::ext::v3::grpc_a2a::encode_frame(json!({"agent": "ag-agent", "payload": {}}).to_string().as_bytes());
+        let g = cl.post(app.url("/a2a.v1.AgentService/Invoke")).bearer_auth(&key).body(frame).send().await.unwrap().bytes().await.unwrap();
+        (j, String::from_utf8_lossy(&g[5..]).into_owned())
+    };
+    let passed = |r: &(String, String)| (r.0.contains("SSRF"), r.1.contains("ssrf_blocked"));
+    let r = both().await;
+    assert_eq!(passed(&r), (true, true), "mit Freigabe und ohne Gruppe erlaubt: {r:?}");
+
+    db::ex("INSERT INTO access_groups(name, models_json, mcp_json, agents_json, updated_at) VALUES('nur-modelle','[\"x/*\"]','[]','[]',?)", &[&db::now()]);
+    db::set_setting(&format!("access_group_key_{kid}"), "nur-modelle");
+    assert!(access_groups::allows_model(kid, uid, "x/y"));
+    assert!(!access_groups::allows_mcp(kid, uid, "docs") && !access_groups::allows_agent(kid, uid, "ag-agent"));
+    let r = both().await;
+    assert!(r.0.contains("keine Freigabe") && r.1.contains("permission_denied"), "{r:?}");
+
+    db::ex("UPDATE access_groups SET agents_json='[\"*\"]' WHERE name='nur-modelle'", &[]);
+    assert_eq!(passed(&both().await), (true, true));
+    db::set_setting(&format!("access_group_key_{kid}"), "");
+}
+
+/// Update von v2.9.38: Leere Listen hießen „alles“ und werden genau einmal zu `*`.
+#[test]
+fn old_access_groups_keep_their_meaning() {
+    init_env();
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT); \
+         CREATE TABLE access_groups(name TEXT PRIMARY KEY, models_json TEXT, mcp_json TEXT, agents_json TEXT, updated_at REAL); \
+         INSERT INTO access_groups VALUES('alt','[\"a/*\"]','[]','',0);",
+    )
+    .unwrap();
+    let row = |n: &str| {
+        c.query_row("SELECT models_json||mcp_json||agents_json FROM access_groups WHERE name=?", [n], |r| r.get::<_, String>(0)).unwrap()
+    };
+    access_groups::migrate(&c).unwrap();
+    assert_eq!(row("alt"), "[\"a/*\"][\"*\"][\"*\"]");
+    c.execute("INSERT INTO access_groups VALUES('neu','[]','[]','[]',0)", []).unwrap();
+    access_groups::migrate(&c).unwrap();
+    assert_eq!(row("neu"), "[][][]", "neue Gruppen bleiben, wie sie sind");
+}
+
+/// Neue Installation: Zahlungs-Webhooks brauchen einen frischen, mitsignierten Zeitstempel.
+#[tokio::test]
+async fn payment_webhook_needs_a_fresh_signed_timestamp() {
+    use hmac::{Hmac, KeyInit, Mac};
+    init_env();
+    let app = TestApp::spawn().await;
+    db::set_setting("payment_webhook_secret_enc", &security::encrypt("whsec-ts"));
+    let uid = mkuser("wh-ts@example.org", "user");
+    let body = json!({"event_id": "evt-ts-1", "user_id": uid, "amount_usd": 5.0}).to_string();
+    let send = async |signed: &str, header: &str| {
+        let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"whsec-ts").unwrap();
+        mac.update(signed.as_bytes());
+        let sig = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+        let mut r = reqwest::Client::new().post(app.url("/api/v1/webhooks/payment")).header("x-lr-signature", sig).body(body.clone());
+        if !header.is_empty() {
+            r = r.header("x-lr-timestamp", header);
+        }
+        r.send().await.unwrap().status().as_u16()
+    };
+    let (ts, old) = (format!("{:.0}", db::now()), format!("{:.0}", db::now() - 900.0));
+    assert_eq!(send(&body, "").await, 401, "ohne Zeitstempel");
+    assert_eq!(send(&body, &ts).await, 401, "Zeitstempel nicht mitsigniert");
+    assert_eq!(send(&format!("{old}.{body}"), &old).await, 401, "abgelaufen");
+    assert!(db::q1("SELECT 1 FROM payments WHERE user_id=?", &[&uid]).is_none());
+    assert_eq!(send(&format!("{ts}.{body}"), &ts).await, 200);
+}

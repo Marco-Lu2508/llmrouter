@@ -17,6 +17,8 @@ use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::{Rq, read_limited};
 use crate::{net, security};
 
+use super::admin_auth::{AdminJson, is_admin_key};
+
 const MAX_AGENT_CARD_BYTES: usize = 512 * 1024;
 const MAX_AGENT_RESP_BYTES: usize = 8 * 1024 * 1024;
 
@@ -28,7 +30,7 @@ pub async fn list_agents(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let is_admin = !super::ephemeral::is_ephemeral_key_row(&k) && user.str("role") == "admin";
+    let is_admin = is_admin_key(&k, &user);
     let rows = if is_admin {
         db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents ORDER BY slug", &[])
     } else {
@@ -40,6 +42,7 @@ pub async fn list_agents(req: Request) -> Response {
     };
     let data: Vec<Value> = rows
         .into_iter()
+        .filter(|r| is_admin || super::access_groups::allows_agent(k.i64("id"), user.i64("id"), r.str("slug")))
         .map(|r| {
             let mut obj = json!({
                 "id": r.i64("id"),
@@ -61,24 +64,7 @@ pub fn valid_slug(s: &str) -> bool {
 }
 
 /// POST /api/agents — Admin registriert einen Agent (inkl. optionalem SSRF-sicheren Card-Fetch).
-pub async fn register_agent(req: Request) -> Response {
-    let (parts, body) = req.into_parts();
-    let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
-        Ok(a) => a,
-        Err(e) => return e.into_response(),
-    };
-    if super::ephemeral::is_ephemeral_key_row(&k) || user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
-    }
-    let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
-    };
-    let v: Value = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(v) if v.is_object() => v,
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response(),
-    };
+pub async fn register_agent(AdminJson(user, v): AdminJson) -> Response {
     let slug = v.get("slug").and_then(Value::as_str).unwrap_or("").trim();
     let endpoint_url = v.get("endpoint_url").and_then(Value::as_str).unwrap_or("").trim();
     if !valid_slug(slug) {
@@ -121,6 +107,40 @@ pub async fn register_agent(req: Request) -> Response {
     (StatusCode::CREATED, Json(json!({"id": id, "slug": slug, "name": name}))).into_response()
 }
 
+/// Darf der Key diesen Agent aufrufen? Eine Prüfung für JSON-RPC und gRPC.
+/// Admins mit regulärem Key brauchen keine Freigabe; alle anderen brauchen einen Grant **und** die Access Group.
+pub fn may_invoke(key: &db::Row, user: &db::Row, agent: &db::Row) -> Result<(), &'static str> {
+    if super::ephemeral::is_ephemeral_key_row(key) {
+        return Err("Ephemeral Keys erben keine A2A-Agent-Freigaben");
+    }
+    if user.str("role") == "admin" {
+        return Ok(());
+    }
+    let granted = db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_some();
+    if granted && super::access_groups::allows_agent(key.i64("id"), user.i64("id"), agent.str("slug")) {
+        Ok(())
+    } else {
+        Err("Key besitzt keine Freigabe für diesen Agent")
+    }
+}
+
+/// Erfüllen die A2A-Agents (`a2a_default_geo`) die Datenresidenz-Pflichten des Requests? Unklare Pflichten sperren.
+pub fn check_residency(key: &db::Row, user: &db::Row, wish: Option<&str>, host: &str) -> Result<(), &'static str> {
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
+    if duties.unknown || duties.conflict {
+        return Err("Ungültige Datenresidenz");
+    }
+    let geo = db::get_setting("a2a_default_geo");
+    let geo = if geo.trim().is_empty() { "global" } else { geo.trim() };
+    let ok = match duties.canon().as_str() {
+        "local" | "eu+local" => geo == "local",
+        "eu" => matches!(geo, "eu" | "local"),
+        "" => true,
+        other => geo == other,
+    };
+    if duties.is_restricted() && !ok { Err("A2A-Agent verletzt Datenresidenz-Pflicht") } else { Ok(()) }
+}
+
 /// POST /a2a/{slug}/rpc — JSON-RPC-Proxy zu einem freigegebenen A2A-Agent.
 pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -132,15 +152,8 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     let Some(agent) = db::q1("SELECT * FROM a2a_agents WHERE slug=? AND enabled=1", &[&slug]) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Agent nicht gefunden"}}))).into_response();
     };
-    if super::ephemeral::is_ephemeral_key_row(&key) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys erben keine A2A-Agent-Freigaben"}}))).into_response();
-    }
-    if user.str("role") == "admin" {
-        // Admin mit regulärem Key darf ohne Grant
-    } else if db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none()
-        || !super::access_groups::allows_agent(key.i64("id"), user.i64("id"), &slug)
-    {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key besitzt keine Freigabe für diesen Agent"}}))).into_response();
+    if let Err(why) = may_invoke(&key, &user, &agent) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": why}}))).into_response();
     }
     let raw_in = match axum::body::to_bytes(body, 2 * 1024 * 1024).await {
         Ok(b) => b,
@@ -152,21 +165,8 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     };
     let host = crate::proxy::prepare::request_host_of(&parts.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
-    let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
-    if duties.unknown || duties.conflict {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige Datenresidenz"}}))).into_response();
-    }
-    let agent_geo = db::get_setting("a2a_default_geo");
-    let ag = if agent_geo.trim().is_empty() { "global" } else { agent_geo.trim() };
-    let geo_ok = match duties.canon().as_str() {
-        "local" => ag == "local",
-        "eu" => matches!(ag, "eu" | "local"),
-        "eu+local" => ag == "local",
-        "" => true,
-        other => ag == other,
-    };
-    if duties.is_restricted() && !geo_ok {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "A2A-Agent verletzt Datenresidenz-Pflicht"}}))).into_response();
+    if let Err(why) = check_residency(&key, &user, wish.as_deref(), &host) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": why}}))).into_response();
     }
     // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays (z. B. JSON-RPC-Batches) vollständig scannt!
     let mut probe = json!({"input": {"_wrap": parsed_in}, "_lr_host": host});

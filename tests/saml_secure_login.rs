@@ -31,7 +31,7 @@ fn cookies(r: &reqwest::Response) -> Vec<String> {
 }
 
 /// Signierte Antwort; das XML steht bereits in Exclusive-C14N-Form, daher sind Text und Digest-Eingabe gleich.
-fn response(kp: &ring::signature::RsaKeyPair, irt: &str, id: &str, email: &str) -> String {
+fn response(kp: &aws_lc_rs::signature::RsaKeyPair, irt: &str, id: &str, email: &str) -> String {
     let t = |s: i64| (chrono::Utc::now() + chrono::Duration::seconds(s)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let head = format!(r#"<saml:Assertion xmlns:saml="{SAML}" ID="{id}" IssueInstant="{}" Version="2.0"><saml:Issuer>https://idp.example.org</saml:Issuer>"#, t(0));
     let tail = format!(
@@ -44,8 +44,8 @@ fn response(kp: &ring::signature::RsaKeyPair, irt: &str, id: &str, email: &str) 
         r##"<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#{id}"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></ds:Transform><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>{digest}</ds:DigestValue></ds:Reference></ds:SignedInfo>"##
     );
     let canon = format!(r#"<ds:SignedInfo xmlns:ds="{DS}">{si}"#);
-    let mut sig = vec![0; kp.public().modulus_len()];
-    kp.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), canon.as_bytes(), &mut sig).unwrap();
+    let mut sig = vec![0; kp.public_modulus_len()];
+    kp.sign(&aws_lc_rs::signature::RSA_PKCS1_SHA256, &aws_lc_rs::rand::SystemRandom::new(), canon.as_bytes(), &mut sig).unwrap();
     let xml = format!(
         r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" Destination="{ACS}"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>{head}<ds:Signature xmlns:ds="{DS}"><ds:SignedInfo>{si}<ds:SignatureValue>{}</ds:SignatureValue></ds:Signature>{tail}</samlp:Response>"#,
         B64.encode(sig)
@@ -74,7 +74,7 @@ async fn login_works_with_host_prefixed_cookies() {
     assert!(ok, "openssl");
     let pem = std::fs::read_to_string(&key).unwrap();
     let der = B64.decode(pem.lines().filter(|l| !l.starts_with("-----")).collect::<String>()).unwrap();
-    let kp = ring::signature::RsaKeyPair::from_pkcs8(&der).unwrap();
+    let kp = aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der).unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

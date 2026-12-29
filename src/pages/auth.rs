@@ -180,8 +180,7 @@ pub async fn logout(req: ReqInfo, body: Bytes) -> Response {
         }
         Ok((u, s)) => {
             if f.get("all").is_some_and(|v| !v.is_empty()) {
-                // „Überall abmelden“: Epoche hochzählen → alle bestehenden Session-Cookies ungültig
-                db::ex("UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", &[&u.i64("id")]);
+                crate::ext::security_ext::sessions::revoke_all(u.i64("id")); // „Überall abmelden“
             }
             // diese Session serverseitig widerrufen (ein kopiertes Cookie gilt danach nicht mehr)
             crate::ui::session::revoke(&s);

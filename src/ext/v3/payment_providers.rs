@@ -242,35 +242,12 @@ pub async fn sepa_webhook(req: Request) -> Response {
     if !rate_limit_webhook(&parts, "sepa") {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
     }
-    let sig = parts.headers.get("x-lr-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let ts_hdr = parts.headers.get("x-lr-timestamp").and_then(|v| v.to_str().ok()).map(str::to_string);
     let raw = match axum::body::to_bytes(body, 256 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
     };
-    let mut mac = match HmacSha256::new_from_slice(secret.as_bytes()) {
-        Ok(m) => m,
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "hmac error"}))).into_response(),
-    };
-    if let Some(ts_raw) = ts_hdr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let Ok(ts) = ts_raw.parse::<f64>() else {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sepa timestamp"}))).into_response();
-        };
-        if !ts.is_finite() || (db::now() - ts).abs() > 300.0 {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "sepa timestamp expired"}))).into_response();
-        }
-        mac.update(ts_raw.as_bytes());
-        mac.update(b".");
-    }
-    mac.update(&raw);
-    let expected = hex::encode(mac.finalize().into_bytes());
-    let provided = sig
-        .trim()
-        .strip_prefix("sha256=")
-        .unwrap_or(sig.trim())
-        .to_ascii_lowercase();
-    if !security::compare_digest(expected.as_bytes(), provided.as_bytes()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sepa signature"}))).into_response();
+    if let Err(why) = super::subscriptions::verify_webhook(&secret, &parts.headers, &raw, db::now()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": why}))).into_response();
     }
     let Ok(xml) = std::str::from_utf8(&raw) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid utf8"}))).into_response();

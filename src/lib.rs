@@ -20,6 +20,7 @@ pub mod admin_upstream;
 pub mod apipaths;
 pub mod autocache;
 pub mod autorouter;
+pub mod bounded;
 pub mod azure;
 pub mod batch;
 pub mod brand;

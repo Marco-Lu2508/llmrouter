@@ -6,6 +6,7 @@
 
 pub mod a2a;
 pub mod access_groups;
+pub mod admin_auth;
 pub mod admin_ui;
 pub mod ai_hub;
 pub mod alerts;
@@ -33,6 +34,7 @@ pub mod grpc_a2a;
 pub mod i18n_ext;
 pub mod idp_jwt;
 pub mod key_rotation;
+pub mod ledger;
 pub mod live_sessions;
 pub mod loop_breaker;
 pub mod mcp_next;
@@ -420,20 +422,39 @@ pub struct ReqCtx {
     pub ephemeral_key_hash: Option<String>,
     pub tags: Vec<String>,
     pub project_id: i64,
+    budget: BudgetHolds,
 }
 
+/// Budget-Reservierungen des laufenden Requests. Sie gehören genau einem Kontext: Eine Kopie von `ReqCtx`
+/// (WebSocket-Übergabe, Schnappschuss) übernimmt sie bewusst nicht, sonst blieben sie doppelt oder zu lange stehen.
+#[derive(Default)]
+struct BudgetHolds(Vec<ledger::Hold>);
+
+impl Clone for BudgetHolds {
+    fn clone(&self) -> Self {
+        BudgetHolds::default()
+    }
+}
+
+pub type Ctx = std::sync::Arc<parking_lot::Mutex<ReqCtx>>;
+
 tokio::task_local! {
-    static V3_CTX: std::sync::Arc<parking_lot::Mutex<ReqCtx>>;
+    static V3_CTX: Ctx;
 }
 
 /// Führt einen Future mit eigenem v3-Request-Kontext aus (in `endpoints::scope`).
 pub async fn scope_ctx<F: std::future::Future>(f: F) -> F::Output {
-    V3_CTX.scope(std::sync::Arc::new(parking_lot::Mutex::new(ReqCtx::default())), f).await
+    scope_with(Ctx::default(), f).await
+}
+
+/// Wie `scope_ctx`, mit vorgegebenem Kontext (der Antwort-Body braucht denselben noch nach dem Handler).
+pub async fn scope_with<F: std::future::Future>(ctx: Ctx, f: F) -> F::Output {
+    V3_CTX.scope(ctx, f).await
 }
 
 /// Synchroner v3-Request-Kontext (in `endpoints::sync_scope`).
 pub fn sync_scope_ctx<R>(f: impl FnOnce() -> R) -> R {
-    V3_CTX.sync_scope(std::sync::Arc::new(parking_lot::Mutex::new(ReqCtx::default())), f)
+    V3_CTX.sync_scope(Ctx::default(), f)
 }
 
 /// Zentrale v3-Policy-Kette für Nicht-Chat-Endpunkte (`/v1/responses`, WS, `/v1/batches`):
@@ -447,6 +468,29 @@ pub fn enforce_request_policies(
     est_cost: f64,
 ) -> Result<(), (u16, String)> {
     enforce_request_policies_opts(user, key, headers, body, model_slug, est_cost, true, None)
+}
+
+/// Projekt-Zugriff, Budgets und CEL-Regeln für die Medien-API (Bild, Audio, Rerank, Video). `required_params` und der
+/// Loop-Breaker bleiben außen vor: Multipart-Uploads kennen kein `metadata`, und gleiche Prompts sind bei Bildern normal.
+pub fn enforce_media_policies(
+    user: &crate::db::Row,
+    key: &crate::db::Row,
+    headers: &axum::http::HeaderMap,
+    body: &serde_json::Value,
+    model_slug: &str,
+    est_cost: f64,
+) -> Result<(), (u16, String)> {
+    use crate::db::RowExt;
+    let uid = user.i64("id");
+    let is_admin = !ephemeral::is_ephemeral_key_row(key) && user.str("role") == "admin";
+    let project_ref = headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let project = finops::check_project_access(uid, is_admin, project_ref, model_slug)?.unwrap_or(0);
+    let tags = finops::extract_tags(headers, body);
+    set_tags_and_project(&tags, project);
+    hold_budgets(finops::reserve_budgets(uid, key.i64("id"), model_slug, &tags, project, est_cost, crate::db::now())?);
+    // Nur Text zählt als Prompt, nicht die Base64-Daten von Bildern und Audio.
+    let chars = ["prompt", "input", "query"].iter().filter_map(|k| body.get(k)?.as_str()).map(|s| s.chars().count()).sum();
+    check_cel_rules(user, key, headers, model_slug, &tags, est_cost, chars)
 }
 
 /// Erweiterte Variante (z. B. für Batches: `loop_breaker` nur 1× pro Batch zählen und echte Item-`prompt_chars` übergeben).
@@ -485,9 +529,10 @@ pub fn enforce_request_policies_opts(
     .unwrap_or(0);
     let req_tags = finops::extract_tags(headers, body);
     set_tags_and_project(&req_tags, proj_id);
-    let boost = finops::active_boost(&format!("user:{}", user.i64("id")), now)
-        + finops::active_boost(&format!("key:{}", key.i64("id")), now);
-    finops::check_tag_and_model_budgets(key.i64("id"), model_slug, &req_tags, est_cost, boost, now)?;
+    if count_loop {
+        release_budgets(); // neuer Request bzw. neuer Turn; weitere Modelle eines Batches kommen dazu
+    }
+    hold_budgets(finops::reserve_budgets(user.i64("id"), key.i64("id"), model_slug, &req_tags, proj_id, est_cost, now)?);
     let pchars = prompt_chars_override.unwrap_or_else(|| body.to_string().len());
     check_cel_rules(user, key, headers, model_slug, &req_tags, est_cost, pchars)
 }
@@ -545,12 +590,12 @@ pub fn check_cel_rules(
 }
 
 /// Liefert das aktuelle `Arc<Mutex<ReqCtx>>` zum Binden an `spawn_blocking`.
-pub fn current_ctx_arc() -> Option<std::sync::Arc<parking_lot::Mutex<ReqCtx>>> {
+pub fn current_ctx_arc() -> Option<Ctx> {
     V3_CTX.try_with(Clone::clone).ok()
 }
 
 /// Führt eine Closure im gebundenen v3-Request-Kontext aus.
-pub fn run_with_ctx<R>(ctx: Option<std::sync::Arc<parking_lot::Mutex<ReqCtx>>>, f: impl FnOnce() -> R) -> R {
+pub fn run_with_ctx<R>(ctx: Option<Ctx>, f: impl FnOnce() -> R) -> R {
     match ctx {
         Some(c) => V3_CTX.sync_scope(c, f),
         None => f(),
@@ -563,6 +608,22 @@ pub fn set_ephemeral_key(key_hash: &str) {
         && let Some(c) = current_ctx_arc()
     {
         c.lock().ephemeral_key_hash = Some(key_hash.to_string());
+    }
+}
+
+/// Hängt eine Budget-Reservierung an den laufenden Request. Sie endet mit der Buchung (`on_usage`), spätestens mit dem
+/// Request selbst – bei Streams also erst mit dem letzten Byte oder dem Abbruch.
+pub fn hold_budgets(h: ledger::Hold) {
+    if let Some(c) = current_ctx_arc() {
+        c.lock().budget.0.push(h);
+    }
+}
+
+/// Reservierungen des laufenden Requests vorzeitig freigeben (neuer Versuch, Kaskade).
+pub fn release_budgets() {
+    if let Some(c) = current_ctx_arc() {
+        let old = std::mem::take(&mut c.lock().budget);
+        drop(old);
     }
 }
 
@@ -618,6 +679,8 @@ pub fn on_usage(kw: &serde_json::Value) {
     if pid > 0 {
         finops::record_project_spend(pid, cost);
     }
+    // Erst jetzt freigeben: Die Kosten stehen bereits in allen Budget-Tabellen (siehe `ledger`).
+    release_budgets();
 }
 
 /// Background-Start für v3: täglicher `retention::prune_old`-Scheduler + optionaler `pg_cluster`-Heartbeat.
@@ -641,26 +704,11 @@ pub async fn startup(_state: crate::state::AppState) {
 }
 
 /// POST /api/v1/admin/export/cloud — exportiert Usage-JSONL nach S3/R2/MinIO, Azure Blob oder GCS.
-async fn cloud_export_handler(req: axum::extract::Request) -> axum::response::Response {
+async fn cloud_export_handler(admin_auth::AdminJson(_, v): admin_auth::AdminJson) -> axum::response::Response {
     use axum::Json;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     use serde_json::{Value, json};
-    let (parts, body) = req.into_parts();
-    let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (k, user) = match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
-        Ok(a) => a,
-        Err(e) => return e.into_response(),
-    };
-    if ephemeral::is_ephemeral_key_row(&k) || crate::db::RowExt::str(&user, "role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
-    }
-    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
-        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response();
-    };
     let payload = v.get("payload").and_then(Value::as_str).unwrap_or("").as_bytes();
     let target = v.get("target").and_then(Value::as_str).unwrap_or("");
     let res = match target {
@@ -702,13 +750,8 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
         Ok(a) => a,
         Err(resp) => {
             // Erlaube auch explizite, ungesperrte Admin-API-Keys (solange nicht Ephemeral!).
-            match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
-                Ok((ak, au))
-                    if !ephemeral::is_ephemeral_key_row(&ak)
-                        && !crate::db::RowExt::bool(&ak, "admin_disabled")
-                        && !crate::db::RowExt::bool(&ak, "org_disabled")
-                        && !crate::db::RowExt::bool(&ak, "team_disabled")
-                        && crate::db::RowExt::str(&au, "role") == "admin" => (ak, au),
+            match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Admin, false) {
+                Ok((ak, au)) if admin_auth::is_admin_key(&ak, &au) => (ak, au),
                 _ => return resp,
             }
         }
@@ -736,26 +779,10 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
 }
 
 /// POST /api/v1/admin/email-preview — rendert gebrandete, HTML-escaped E-Mail-Vorschau.
-async fn email_preview_handler(req: axum::extract::Request) -> axum::response::Response {
-    use axum::Json;
+async fn email_preview_handler(admin_auth::AdminJson(_, v): admin_auth::AdminJson) -> axum::response::Response {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
-    use serde_json::{Value, json};
-    let (parts, body) = req.into_parts();
-    let info = crate::ui::ReqInfo::from_parts(&parts);
-    if crate::ui::need_user(&info, true, None).is_err() {
-        let rq = crate::proxy::util::Rq::from_parts(&parts);
-        let Ok((k, u)) = crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) else {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Admin erforderlich"}}))).into_response();
-        };
-        if ephemeral::is_ephemeral_key_row(&k) || crate::db::RowExt::str(&u, "role") != "admin" {
-            return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Admin erforderlich (keine Ephemeral Keys)"}}))).into_response();
-        }
-    }
-    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
-        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
-    };
-    let v: Value = serde_json::from_slice(&raw).unwrap_or(json!({}));
+    use serde_json::Value;
     let subj = email_brand::sanitize_header(v.get("subject").and_then(Value::as_str).unwrap_or("Test"));
     let body_t = v.get("body").and_then(Value::as_str).unwrap_or("");
     let color = v.get("color").and_then(Value::as_str).unwrap_or("#2563eb");

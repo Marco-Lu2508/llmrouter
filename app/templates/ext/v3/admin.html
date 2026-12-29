@@ -94,6 +94,14 @@
         </span>
         <input class="sw" type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}>
       </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('Zahlungs-Webhooks nur mit Zeitstempel', 'Require a timestamp on payment webhooks') }}</b>
+          <span>{{ tr('SEPA- und eigener Zahlungs-Webhook brauchen den Header X-LR-Timestamp; signiert wird „<Zeitstempel>.<Body>“. Aufzeichnungen älter als 5 Minuten werden abgelehnt.', 'The SEPA and generic payment webhooks need the X-LR-Timestamp header; the signature covers "<timestamp>.<body>". Requests older than 5 minutes are rejected.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="webhook_require_timestamp" value="1"{% if cfg.webhook_require_timestamp %} checked{% endif %}>
+      </label>
     </div>
   </section>
 
@@ -334,11 +342,12 @@
 
   <details class="mt-12">
     <summary>{{ tr('Access Groups (Modelle / MCP / A2A)', 'Access groups (Models / MCP / A2A)') }} ({{ rows.access_groups|length }})</summary>
+    <p class="set-hint">{{ tr('Eine Gruppe erlaubt nur, was in ihr steht: leeres Feld = nichts, * = alles.', 'A group only allows what it lists: empty field = nothing, * = everything.') }}</p>
     <form data-ent-api="/api/v1/admin/enterprise/access-groups" class="set-grid g2 mb-12">
       <div class="set-f"><label>Name</label><input name="name" required placeholder="restricted-team"></div>
       <div class="set-f"><label>{{ tr('Modelle (kommagetrennt)', 'Models (comma-separated)') }}</label><input name="models" data-type="list" class="mono" placeholder="openai/*,anthropic/claude-*"></div>
-      <div class="set-f"><label>MCP-Server</label><input name="mcp_servers" data-type="list" class="mono" placeholder="docs,search"></div>
-      <div class="set-f"><label>A2A-Agents</label><input name="agents" data-type="list" class="mono" placeholder="research"></div>
+      <div class="set-f"><label>MCP-Server</label><input name="mcp_servers" data-type="list" class="mono" placeholder="docs,search {{ tr('oder', 'or') }} *"></div>
+      <div class="set-f"><label>A2A-Agents</label><input name="agents" data-type="list" class="mono" placeholder="research {{ tr('oder', 'or') }} *"></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Access Group speichern', 'Save access group') }}</button></div></div>
     </form>
     {% if rows.access_groups %}<div class="tbl-wrap"><table class="ptable">

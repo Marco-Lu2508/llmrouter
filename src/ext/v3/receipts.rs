@@ -1,6 +1,6 @@
 //! Ed25519 Signed Residency Receipts (`X-LR-Receipt: 1`) + `GET /.well-known/jwks.json`.
 //!
-//! Nutzt `ring::signature::Ed25519KeyPair` (bereits in Cargo.toml vorhanden — keine neue Krypto-Crate).
+//! Nutzt `aws_lc_rs::signature::Ed25519KeyPair` – dieselbe Krypto-Bibliothek wie TLS.
 //! Der PKCS#8-Seed wird Fernet-verschlüsselt in `settings` (`receipt_ed25519_pkcs8_enc`) gespeichert.
 
 use std::sync::LazyLock;
@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use parking_lot::Mutex;
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -131,7 +131,7 @@ pub fn verify_receipt(jws: &str) -> Result<Value, String> {
     }
     let k = load_or_create()?;
     let sig_bytes = URL_SAFE_NO_PAD.decode(s_b64.as_bytes()).map_err(|_| "Signatur-Base64 ungültig")?;
-    let pk = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &k.pub_raw);
+    let pk = aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, &k.pub_raw);
     let msg = format!("{h_b64}.{p_b64}");
     pk.verify(msg.as_bytes(), &sig_bytes).map_err(|_| "Ed25519-Signatur ungültig")?;
     let payload_bytes = URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?;

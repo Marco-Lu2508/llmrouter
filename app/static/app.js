@@ -435,6 +435,7 @@
       const o = sel.options[sel.selectedIndex];
       lbl.textContent = o ? txtOf(o) : "";
       btn.disabled = sel.disabled;
+      if (sel.validity.valid) wrap.classList.remove("bad");
       if (name) btn.setAttribute("aria-label", `${name}: ${lbl.textContent}`);
     };
     sync();
@@ -448,10 +449,13 @@
       Object.defineProperty(sel, p, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, v); sync(); } });
     });
     if (sel.form) sel.form.addEventListener("reset", () => setTimeout(sync));
-    // Klick aufs <label> fokussiert das native Element → an den Button weiterreichen (nicht bei Pflichtfeld-Hinweisen).
-    let invalid = false;
-    sel.addEventListener("invalid", () => { invalid = true; setTimeout(() => { invalid = false; }, 200); });
-    sel.addEventListener("focus", () => { if (!invalid) btn.focus(); });
+    // Klick aufs <label> fokussiert das native Element → an den Button weiterreichen. Ausnahme: Fehlt eine Pflichtangabe,
+    // hängt der Browser-Hinweis am nativen Element und verschwindet, sobald es den Fokus verliert.
+    sel.addEventListener("invalid", () => wrap.classList.add("bad"));
+    sel.addEventListener("focus", () => { if (!wrap.classList.contains("bad")) btn.focus(); });
+    sel.addEventListener("keydown", (e) => {
+      if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); btn.focus(); open(); }
+    });
 
     const pick = (i) => {
       const changed = i !== sel.selectedIndex;

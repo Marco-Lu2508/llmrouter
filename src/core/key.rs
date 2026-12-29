@@ -1,6 +1,7 @@
 //! Key-Limits und Zustand (Ablauf, Limit, Modelle, RPM/TPM).
 
 use super::*;
+use crate::bounded::Bounded;
 
 pub const KEY_RESETS: &[(&str, &str)] = &[
     ("never", "nie (Gesamtlimit)"),
@@ -142,43 +143,19 @@ fn group(n: i64) -> String {
 
 /// Tokens (Prompt + Output) der letzten 60 s dieses Keys (2 s gecacht).
 pub fn key_tokens_minute(key_id: i64) -> i64 {
-    static TPM: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    static TPM: LazyLock<Bounded<i64, i64>> = LazyLock::new(|| Bounded::new(20_000));
     let now = now_ts();
-    if let Some((t, n)) = TPM.lock().get(&key_id).copied()
-        && now - t < 2.0 {
-            return n;
-        }
+    if let Some(n) = TPM.fresh(&key_id, 2.0, now) {
+        return n;
+    }
     let n = db::q1(
         "SELECT COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) n FROM usage WHERE key_id=? AND ts>=?",
         &[&key_id, &(now - 60.0)],
     )
     .map(|r| r.i64("n"))
     .unwrap_or(0);
-    let mut g = TPM.lock();
-    if g.len() > 20000 {
-        // Nur abgelaufene Einträge verwerfen (frische bleiben als Cache stehen) statt alles zu leeren –
-        // eine Komplett-Leerung würde jeden gleichzeitigen TPM-Check zu einer DB-Abfrage machen.
-        g.retain(|_, (t, _)| now - *t < 60.0);
-        if g.len() > 20000 {
-            prune_oldest(&mut g, 10000, now);
-        }
-    }
-    g.insert(key_id, (now, n));
+    TPM.put(key_id, n, now);
     n
-}
-
-/// Die ältesten `keep`-Einträge nach Zeitpunkt entfernen (letzter Ausweg bei Speichergrenze).
-fn prune_oldest<V>(m: &mut HashMap<i64, (f64, V)>, keep: usize, now: f64) {
-    let excess = m.len().saturating_sub(keep);
-    if excess == 0 {
-        return;
-    }
-    let mut times: Vec<(f64, i64)> = m.iter().map(|(k, (t, _))| (*t, *k)).collect();
-    let _ = now;
-    times.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, k) in times.into_iter().take(excess) {
-        m.remove(&k);
-    }
 }
 
 /// Mit der Hash-Funktion aus security.rs: API-Key → (Key, Nutzer), nur wenn beide aktiv.
@@ -205,26 +182,14 @@ pub fn lookup_key(raw: &str) -> Option<(Row, Row)> {
     Some((k, u))
 }
 
-/// Letzte `last_used_at`-Schreibzeit je Key (ms-Genauigkeit genügt; 60-s-Drossel siehe unten).
-static TOUCH_LAST: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Drossel für `last_used_at`.
+static TOUCHED: LazyLock<Bounded<i64, ()>> = LazyLock::new(|| Bounded::new(20_000));
 
 /// „Zuletzt benutzt“ schreiben – gedrosselt auf einmal je 60 s je Key. Jeder Inference-Request würde
 /// sonst einen synchronen WAL-Schreibzugriff (fsync) auslösen; für Anzeigezwecke genügt die grobe Zeit.
 pub fn touch_key(key_id: i64) {
-    let now = now_ts();
-    {
-        let mut g = TOUCH_LAST.lock();
-        if let Some(last) = g.get(&key_id)
-            && now - *last < 60.0 {
-                return;
-            }
-        if g.len() > 20000 {
-            g.retain(|_, t| now - *t < 120.0);
-            if g.len() > 20000 {
-                g.clear();
-            }
-        }
-        g.insert(key_id, now);
+    if !TOUCHED.once_per(key_id, 60.0, now_ts()) {
+        return;
     }
     db::ex("UPDATE api_keys SET last_used_at=? WHERE id=?", &[&now_ts(), &key_id]);
 }

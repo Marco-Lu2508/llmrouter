@@ -31,11 +31,11 @@
 <form method="post" action="/admin/users/{{ x.id }}/adjust" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="small mut mt-0">{% if is_en %}For costs outside {{ site }} (e.g. starting balance / legacy costs). Booked as usage in the current month and counts toward limits. Negative = credit.{% else %}Für Kosten außerhalb von {{ site }} (z. B. Startwert / Altkosten). Wird im aktuellen Monat als Verbrauch gebucht und zählt bei Limits mit. Negativ = Gutschrift.{% endif %}</p>
-  <div class="row wrap" style="gap:8px;align-items:flex-end">
-    <div><label>{{ tr('Betrag', 'Amount') }}</label><input name="amount" inputmode="decimal" placeholder="9,65" style="width:110px" required></div>
+  <div class="row-end">
+    <div><label>{{ tr('Betrag', 'Amount') }}</label><input name="amount" inputmode="decimal" placeholder="9,65" class="w-num" required></div>
     <div><label>{{ tr('Währung', 'Currency') }}</label><select name="currency"><option value="eur">€</option><option value="usd">$</option></select></div>
-    <div><label>{{ tr('Kurs EUR→USD', 'Rate EUR→USD') }}</label><input name="rate" value="{{ eur_usd }}" style="width:90px" inputmode="decimal"></div>
-    <div style="flex:1;min-width:200px"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
+    <div><label>{{ tr('Kurs EUR→USD', 'Rate EUR→USD') }}</label><input name="rate" value="{{ eur_usd }}" class="w-num" inputmode="decimal"></div>
+    <div class="grow-200"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
     <button class="btn pri" type="submit" data-confirm="{{ tr('Buchung anlegen?', 'Create entry?') }}">{{ tr('Buchen', 'Post') }}</button>
   </div>
   {% if manual %}<div class="tbl mt-12"><table><thead><tr><th>{{ tr('Datum', 'Date') }}</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r">{{ tr('Betrag', 'Amount') }}</th></tr></thead><tbody>
@@ -45,8 +45,8 @@
 <h2>{{ tr('Abrechnung', 'Billing') if post else tr('Monatsfreigaben', 'Monthly approvals') }}</h2>
 <div class="tbl-card tbl">
 {% if x.role == 'admin' or x.exempt %}<p class="mut mt-0">{% if is_en %}{{ 'Admin' if x.role == 'admin' else 'Exempt' }} – pays nothing.{% else %}{{ 'Admin' if x.role == 'admin' else 'Ausgenommen' }} – zahlt nichts.{% endif %}</p>{% endif %}
-<table><thead><tr>{% for m in months %}<th style="text-align:center">{{ m|month }}{% if m == now_month %} ●{% endif %}</th>{% endfor %}</tr></thead>
-<tbody><tr>{% for m in months %}{% set b = bills[m] %}<td class="mcell" style="text-align:center">
+<table><thead><tr>{% for m in months %}<th class="c">{{ m|month }}{% if m == now_month %} ●{% endif %}</th>{% endfor %}</tr></thead>
+<tbody><tr>{% for m in months %}{% set b = bills[m] %}<td class="mcell c">
   {% if post and m == now_month %}<div class="bcell run" title="{% if is_en %}so far {{ b.usd|usd }} = {{ b.net|fee }} net{% if b.vat %} + {{ b.vat|fee }} VAT{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('läuft', 'running') }}</span></div>
   {% else %}<form method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ m }}"><input type="hidden" name="back" value="/admin/users/{{ x.id }}">
   {% if m in paid %}<button class="bcell paid" type="submit" title="{% if is_en %}{{ paid[m].created_at|tsplain }} – click to revert{% else %}{{ paid[m].created_at|tsplain }} – klicken zum Zurücknehmen{% endif %}"><b>✓ {{ paid[m].amount|fee }}</b><span>{{ tr('bezahlt', 'paid') }}</span></button>
@@ -112,7 +112,7 @@
 <form method="post" action="/admin/users/{{ x.id }}" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dept_manual" value="1">
   <p class="small mut mt-0">{% if is_en %}The department currently comes from the identity provider ({{ user_dept.name if user_dept else '–' }}). Setting it manually moves it here – the provider will no longer change it.{% else %}Die Abteilung kommt aktuell vom Identitätsanbieter ({{ user_dept.name if user_dept else '–' }}). Manuell festlegen übernimmt sie hierher – der Anbieter ändert sie dann nicht mehr.{% endif %}</p>
-  <div class="row wrap" style="gap:8px;align-items:flex-end">
+  <div class="row-end">
     <div><label for="mdept">{{ tr('Abteilung', 'Department') }}</label><select id="mdept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     <button class="btn pri" type="submit" data-confirm="{{ tr('Abteilung manuell festlegen? Der Identitätsanbieter ändert sie danach nicht mehr.', 'Set department manually? The identity provider will no longer change it afterwards.') }}">{{ tr('Manuell festlegen', 'Set manually') }}</button>
   </div>

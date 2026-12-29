@@ -4,8 +4,6 @@
 
 use axum::http::HeaderMap;
 
-use crate::db::Row;
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sla {
     pub max_cost: Option<f64>,
@@ -34,19 +32,21 @@ pub fn parse(headers: &HeaderMap) -> Result<Sla, String> {
 
 /// Filtert Kandidaten-Routen anhand der SLA-Grenzen.
 /// Liefert `Ok(filtered)` oder `Err((http_status, message))` (`402` Cost, `422` TTFT).
-pub fn filter_routes(
-    routes: Vec<Row>,
+pub fn filter_routes<R>(
+    routes: Vec<R>,
     sla: &Sla,
-    est_cost_fn: impl Fn(&Row) -> f64,
-    ttft_ms_fn: impl Fn(&Row) -> Option<f64>,
-) -> Result<Vec<Row>, (u16, String)> {
+    est_cost_fn: impl Fn(&R) -> f64,
+    ttft_ms_fn: impl Fn(&R) -> Option<f64>,
+) -> Result<Vec<R>, (u16, String)> {
     if sla.max_cost.is_none() && sla.max_ttft_ms.is_none() {
         return Ok(routes);
     }
     let mut after_cost = Vec::new();
+    let mut cheapest = f64::INFINITY;
     for r in routes {
         if let Some(mc) = sla.max_cost {
             let est = est_cost_fn(&r);
+            cheapest = cheapest.min(est);
             if !est.is_finite() || est > mc {
                 continue;
             }
@@ -54,10 +54,16 @@ pub fn filter_routes(
         after_cost.push(r);
     }
     if sla.max_cost.is_some() && after_cost.is_empty() {
-        return Err((402, format!("Keine Route erfüllt X-LR-Max-Cost={:.6}", sla.max_cost.unwrap_or(0.0))));
+        return Err((
+            402,
+            format!(
+                "Keine Route erfüllt X-LR-Max-Cost={:.6} – dieser Request kostet bis zu {cheapest:.6} $ (Prompt plus max_tokens). Ein kleineres max_tokens senkt die Obergrenze.",
+                sla.max_cost.unwrap_or(0.0)
+            ),
+        ));
     }
     if let Some(mt) = sla.max_ttft_ms {
-        let after_ttft: Vec<Row> = after_cost
+        let after_ttft: Vec<R> = after_cost
             .into_iter()
             .filter(|r| ttft_ms_fn(r).is_none_or(|t| t <= mt))
             .collect();

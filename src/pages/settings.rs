@@ -531,23 +531,6 @@ pub async fn settings_password(req: ReqInfo, body: Bytes) -> Response {
     let Some(nu) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else {
         return go("/settings/account", None, None);
     };
-    let resp = set_session(go("/settings/account", Some("Passwort geändert – andere Sitzungen sind abgemeldet"), None), &nu);
-    let sess = crate::security::read_session(
-        resp.headers()
-            .get(axum::http::header::SET_COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|c| c.split(';').next())
-            .and_then(|kv| kv.split_once('=').map(|(_, v)| v.to_string()))
-            .as_deref(),
-    );
-    if let Some(s) = sess {
-        let ua: String = req.header("user-agent").unwrap_or("").chars().take(120).collect();
-        crate::ext::security_ext::sessions::register(
-            uid,
-            &crate::ext::security_ext::sessions::jti_of(&s),
-            &crate::ui::client_ip(&req),
-            &ua,
-        );
-    }
-    resp
+    // registriert die neue Session auch in der Geräteliste
+    set_session(go("/settings/account", Some("Passwort geändert – andere Sitzungen sind abgemeldet"), None), &nu)
 }

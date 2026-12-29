@@ -13,28 +13,39 @@ use crate::{db, security};
 
 type HmacSha256 = Hmac<Sha256>;
 
-fn verify_hmac(secret: &str, body: &[u8], sig_hdr: &str, ts_hdr: Option<&str>, now: f64) -> bool {
-    let provided = sig_hdr
-        .trim()
-        .strip_prefix("sha256=")
-        .unwrap_or(sig_hdr.trim())
-        .to_ascii_lowercase();
-    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
-        return false;
-    };
-    if let Some(ts_raw) = ts_hdr.map(str::trim).filter(|s| !s.is_empty()) {
-        let Ok(ts) = ts_raw.parse::<f64>() else {
-            return false;
-        };
-        if !ts.is_finite() || (now - ts).abs() > 300.0 {
-            return false;
+const REQUIRE_TS: &str = "webhook_require_timestamp";
+
+/// Zeitstempel-Pflicht für signierte Webhooks. Neue Installationen: an. Wer beim Update schon einen Webhook betreibt,
+/// behält das bisherige Verhalten (sonst kämen Zahlungen eines Absenders ohne Zeitstempel nicht mehr an) und kann die
+/// Pflicht unter Admin → Enterprise einschalten.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let in_use = db::q1_on(c, "SELECT 1 FROM settings WHERE k IN ('payment_webhook_secret_enc','sepa_webhook_secret_enc') AND COALESCE(v,'') != ''", &[])?.is_some();
+    c.execute("INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)", [REQUIRE_TS, if in_use { "0" } else { "1" }])?;
+    Ok(())
+}
+
+/// Prüft `X-LR-Signature` (HMAC-SHA256 über `<X-LR-Timestamp>.<Body>`, ±300 s). Ohne Zeitstempel zählt nur der Body –
+/// das ist nur erlaubt, wenn die Zeitstempel-Pflicht ausgeschaltet ist.
+pub(super) fn verify_webhook(secret: &str, headers: &axum::http::HeaderMap, body: &[u8], now: f64) -> Result<(), &'static str> {
+    let hdr = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::trim).unwrap_or("");
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else { return Err("Webhook-Secret ungültig") };
+    let ts_raw = hdr("x-lr-timestamp");
+    if ts_raw.is_empty() {
+        if db::get_setting(REQUIRE_TS) != "0" {
+            return Err("X-LR-Timestamp fehlt (Signatur über \"<timestamp>.<body>\")");
+        }
+    } else {
+        if !ts_raw.parse::<f64>().is_ok_and(|ts| ts.is_finite() && (now - ts).abs() <= 300.0) {
+            return Err("X-LR-Timestamp ungültig oder abgelaufen (±300 s)");
         }
         mac.update(ts_raw.as_bytes());
         mac.update(b".");
     }
     mac.update(body);
     let expected = hex::encode(mac.finalize().into_bytes());
-    security::compare_digest(expected.as_bytes(), provided.as_bytes())
+    let sig = hdr("x-lr-signature");
+    let provided = sig.strip_prefix("sha256=").unwrap_or(sig).to_ascii_lowercase();
+    if security::compare_digest(expected.as_bytes(), provided.as_bytes()) { Ok(()) } else { Err("Ungültige Signatur") }
 }
 
 /// POST /api/v1/webhooks/payment — generischer HMAC-signierter Top-Up-Webhook mit Idempotenz.
@@ -51,15 +62,13 @@ pub async fn payment_webhook(req: Request) -> Response {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "rate limited"}}))).into_response();
     }
     crate::ui::hit(&bucket);
-    let sig = parts.headers.get("x-lr-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let ts_hdr = parts.headers.get("x-lr-timestamp").and_then(|v| v.to_str().ok()).map(str::to_string);
     let raw = match axum::body::to_bytes(body, 128 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
     let now = db::now();
-    if !verify_hmac(&secret, &raw, &sig, ts_hdr.as_deref(), now) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Ungültige Signatur"}}))).into_response();
+    if let Err(why) = verify_webhook(&secret, &parts.headers, &raw, now) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": why}}))).into_response();
     }
     let v: Value = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
