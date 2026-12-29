@@ -18,7 +18,7 @@
       {% if p.pin_first %}<span class="pill ok" title="{{ tr('Immer zuerst (Abo)', 'Always first') }}">{{ tr('immer zuerst', 'always first') }}</span>{% endif %}
       {% if p.no_fallback %}<span class="pill warn" title="{{ tr('Striktes No-Failover: Kein Ausweichen auf andere Provider', 'Strict no-failover: never falls back to another provider') }}">{{ tr('kein Failover', 'no failover') }}</span>{% endif %}
     </div></div></div></td>
-  <td style="white-space:nowrap">
+  <td class="nowrap">
     <div class="row wrap" style="gap:4px">
       <span class="pill {{ 'indigo' if is_aistudio else 'warn' if p.type == 'anthropic' and not is_vertex else 'ok' if p.type in ('bedrock', 'kiro', 'openrouter', 'azure') or is_vertex else 'acc' }}">
         {%- if is_vertex -%}Vertex AI{% if p.type == 'anthropic' %} · Claude{% endif %}
@@ -36,13 +36,13 @@
     {% if p.region and p.region != p.geo %}<div class="xs mut" style="margin-top:3px">{{ p.region }}</div>{% endif %}
     {% if p.batch_api in ('openai','anthropic') %}<div class="xs mut" style="margin-top:3px">Batch −{{ ((1 - (p.batch_factor or 1)) * 100)|round|int }}%</div>{% endif %}</td>
   <td class="mono small"><span class="ell url" style="max-width:210px" title="{{ p.base_url }}">{{ p.base_url|replace('https://', '')|replace('http://', '') }}</span></td>
-  <td class="mono small" style="white-space:nowrap">{{ p.key_hint or tr('– kein Key –', '– none –') }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} {{ tr('Anbieter', 'providers') }}</div>{% else %}{{ p.nroutes }}{% endif %}</td>
-  <td style="white-space:nowrap">{% if p.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}
+  <td class="mono small nowrap">{{ p.key_hint or tr('– kein Key –', '– none –') }}</td><td class="num">{% if p.type == 'openrouter' %}{% set oi = orinfo[p.id] %}{{ oi.routes }}<div class="xs mut">{{ oi.providers }} {{ tr('Anbieter', 'providers') }}</div>{% else %}{{ p.nroutes }}{% endif %}</td>
+  <td class="nowrap">{% if p.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}
     {% set ti = testinfo[p.id] %}{% if ti %}<div class="xs" style="margin-top:4px">{% if ti.ok %}<span class="pill ok">{{ ti.latency_ms }} ms · {{ ti.models }}</span>{% else %}<span class="pill bad">HTTP {{ ti.status or '–' }}</span>{% endif %}</div>{% endif %}
     {% set ks = poolinfo[p.id] %}{% if ks %}<div class="xs mut" style="margin-top:4px">{% if is_en %}{{ ks|length }} pool keys{% else %}{{ ks|length }} Pool-Keys{% endif %}</div>{% endif %}
     {% set tpi = tpinfo[p.id] %}{% if tpi %}{% set nf = now_f[p.id] %}<div class="xs" style="margin-top:4px" title="{% if is_en %}Time-based pricing: {{ tpi.label }} = prices × {{ tpi.factor }}{% else %}Zeittarif: {{ tpi.label }} = Preise × {{ tpi.factor }}{% endif %}">
       {% if nf[1] %}<span class="pill warn">{{ nf[1] }} ×{{ '%g'|format(nf[0]) }}</span>{% else %}<span class="pill">×{{ '%g'|format(tpi.factor) }}</span>{% endif %}</div>{% endif %}</td>
-  <td class="r" style="white-space:nowrap">
+  <td class="r nowrap">
     <form method="post" action="/admin/providers/{{ p.id }}/test" class="inline-block">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn sm" type="submit" title="{{ tr('Kostenloser Verbindungs- & Key-Check (GET /models, keine Inferenz)', 'Free connection & key check (GET /models, no inference)') }}">{{ tr('Testen', 'Test') }}</button></form>
@@ -100,19 +100,19 @@
     </div>
     <label>Base-URL</label><input name="base_url" value="{{ p.base_url }}" required>
     {% if p.type == 'azure' %}<div class="xs mut">{% if is_en %}Resource host without path, e.g. <code>https://meine-resource.services.ai.azure.com</code> or <code>https://meine-resource.openai.azure.com</code>. Dialect per route (OpenAI-v1 / Claude-Messages), <code>model</code> = deployment name.{% else %}Resource-Host ohne Pfad, z. B. <code>https://meine-resource.services.ai.azure.com</code> oder <code>https://meine-resource.openai.azure.com</code>. Dialekt je Route (OpenAI-v1 / Claude-Messages), <code>model</code> = Deployment-Name.{% endif %}</div>{% endif %}
-    <label style="margin-top:10px">{{ tr('Neuer API-Key (leer = behalten)', 'New API key (empty = keep)') }}</label><input type="password" name="api_key" autocomplete="off">
-    {% if p.type in ('openai', 'anthropic') %}<label style="margin-top:10px">{{ tr('Abrechnungs-Key (nur lesen, für den Tagesabgleich', 'Billing key (read-only, for daily reconciliation') }}{% if p.type == 'openai' %} {{ tr('– Admin-Key mit api.usage.read', '– Admin key with api.usage.read') }}{% else %} {{ tr('– Admin-Key sk-ant-admin…', '– Admin key sk-ant-admin…') }}{% endif %}){% if p.billing_key_enc %} · <span class="pill ok">{{ tr('hinterlegt', 'stored') }}</span>{% endif %}</label><input type="password" name="billing_key" autocomplete="off" placeholder="{{ tr('leer = behalten, - = entfernen', 'empty = keep, - = remove') if p.billing_key_enc else 'optional' }}">{% endif %}
-    {% if p.type == 'openrouter' %}<label style="margin-top:10px">{{ tr('Gebühr beim Credits-Kauf in % (wird auf alle Preise aufgeschlagen)', 'Fee on credit purchase in % (added to all prices)') }}</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(p.fee_pct or 5.5) }}">{% endif %}
+    <label class="mt-10">{{ tr('Neuer API-Key (leer = behalten)', 'New API key (empty = keep)') }}</label><input type="password" name="api_key" autocomplete="off">
+    {% if p.type in ('openai', 'anthropic') %}<label class="mt-10">{{ tr('Abrechnungs-Key (nur lesen, für den Tagesabgleich', 'Billing key (read-only, for daily reconciliation') }}{% if p.type == 'openai' %} {{ tr('– Admin-Key mit api.usage.read', '– Admin key with api.usage.read') }}{% else %} {{ tr('– Admin-Key sk-ant-admin…', '– Admin key sk-ant-admin…') }}{% endif %}){% if p.billing_key_enc %} · <span class="pill ok">{{ tr('hinterlegt', 'stored') }}</span>{% endif %}</label><input type="password" name="billing_key" autocomplete="off" placeholder="{{ tr('leer = behalten, - = entfernen', 'empty = keep, - = remove') if p.billing_key_enc else 'optional' }}">{% endif %}
+    {% if p.type == 'openrouter' %}<label class="mt-10">{{ tr('Gebühr beim Credits-Kauf in % (wird auf alle Preise aufgeschlagen)', 'Fee on credit purchase in % (added to all prices)') }}</label><input name="fee_pct" inputmode="decimal" value="{{ '%g'|format(p.fee_pct or 5.5) }}">{% endif %}
     <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
       <div><label>{{ tr('Batch-API', 'Batch API') }}</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI batch (/v1/batches)')),('anthropic',tr('Anthropic Message-Batches', 'Anthropic Message Batches')),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if p.batch_api == v }}>{{ l }}</option>{% endfor %}</select></div>
       <div><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(p.batch_factor) if p.batch_factor else '1' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>
     </div>
-    <details style="margin-top:10px"><summary class="small">{{ tr('Erweitert (Extra-Header, Zeittarif)', 'Advanced (extra headers, time-based pricing)') }}</summary>
-      <label style="margin-top:10px">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
-      <label style="margin-top:10px">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
+    <details class="mt-10"><summary class="small">{{ tr('Erweitert (Extra-Header, Zeittarif)', 'Advanced (extra headers, time-based pricing)') }}</summary>
+      <label class="mt-10">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
+      <label class="mt-10">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
       <div class="xs mut" style="margin-top:4px">{% if is_en %}Empty = no time-based pricing. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – prices × factor apply within the windows. days: 0=Mon … 6=Sun. Holidays: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% else %}Leer = keine Zeittarife. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten Preise × factor. days: 0=Mo … 6=So. Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% endif %}</div>
     </details>
-    <div class="row" style="margin:12px 0"><label class="chk"><input type="checkbox" name="stream_usage" value="1" {{ 'checked' if p.stream_usage }}> stream_options.include_usage</label>
+    <div class="chk-wrap"><label class="chk"><input type="checkbox" name="stream_usage" value="1" {{ 'checked' if p.stream_usage }}> stream_options.include_usage</label>
       <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if p.enabled }}> {{ tr('aktiv', 'active') }}</label>
       <label class="chk"><input type="checkbox" name="private" value="1" {{ 'checked' if p.owner_user_id }}> {{ tr('privat (nur ich, ohne Abrechnung)', 'private (only me, no billing)') }}</label>
       <label class="chk" title="{{ tr('Gleicher Preis wie ein anderer Provider → dieser Provider zuerst (z. B. Abo mit festen Kosten)', 'Same price as another provider → this provider first (e.g. subscription with fixed costs)') }}"><input type="checkbox" name="tie_prefer" value="1" {{ 'checked' if p.tie_prefer }}> {{ tr('bei gleichem Preis bevorzugen', 'prefer on a price tie') }}</label>
@@ -133,9 +133,12 @@
 </dialog>
 {% endfor %}
 
+{% if rows %}
+<details class="mt-24">
+  <summary>{% if is_en %}Pool keys per provider ({{ rows|length }}){% else %}Pool-Keys pro Provider ({{ rows|length }}){% endif %}</summary>
 {% for p in rows %}
-<section style="margin-top:36px">
-  <h2>{% if is_en %}Pool keys – {{ p.label or p.name }}{% else %}Pool-Keys – {{ p.label or p.name }}{% endif %}</h2>
+<section class="mt-16">
+  <h3 class="sub-h">{% if is_en %}Pool keys – {{ p.label or p.name }}{% else %}Pool-Keys – {{ p.label or p.name }}{% endif %}</h3>
   <p class="mut small">{{ tr('Zusätzliche Keys dieses Providers (verschlüsselt gespeichert, nie angezeigt). Mit Einträgen hier rotiert der Router gewichtet über alle gesunden Pool-Keys plus dem primären Key; ohne Einträge gilt nur der primäre Key. Bei 429 kühlt ein Key ab (60–300 s), bei 401/403 wird er nach 3 Fehlern deaktiviert.', 'Additional keys for this provider (stored encrypted, never shown). With entries here, the router rotates with weights across all healthy pool keys plus the primary key; with no entries, only the primary key applies. On 429 a key cools down (60–300 s); on 401/403 it is disabled after 3 errors.') }}</p>
   {% set ks = poolinfo[p.id] %}
   {% if ks %}<div class="tbl-card tbl"><table class="ptable">
@@ -149,7 +152,7 @@
     <td class="num">{{ k.fail_count }}</td>
     <td class="num">{{ k.weight }}</td>
     <td class="small mut">{{ k.last_error or '–' }}</td>
-    <td class="r" style="white-space:nowrap">
+    <td class="r nowrap">
       <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/toggle" class="inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if k.enabled else tr('Aktivieren', 'Enable') }}</button></form>
       <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/delete" class="inline-block" data-confirm="{% if is_en %}Delete pool key {{ k.label or k.mask }}?{% else %}Pool-Key {{ k.label or k.mask }} löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
     </td>
@@ -157,7 +160,7 @@
   {% endfor %}
   </tbody></table></div>
   {% else %}<p class="mut small">{{ tr('Noch keine Pool-Keys – es gilt der primäre Key.', 'No pool keys yet – the primary key applies.') }}</p>{% endif %}
-  <form method="post" action="/admin/providers/{{ p.id }}/keys" class="card pad" style="margin-top:16px">
+  <form method="post" action="/admin/providers/{{ p.id }}/keys" class="card pad mt-16">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
       <div><label>{{ tr('Label (optional)', 'Label (optional)') }}</label><input name="label" placeholder="{{ tr('z. B. Zweiter Key', 'e.g. Backup key') }}"></div>
@@ -168,8 +171,10 @@
   </form>
 </section>
 {% endfor %}
+</details>
+{% endif %}
 
-<h2 style="margin-top:36px">{{ tr('Provider hinzufügen', 'Add provider') }}</h2>
+<h2 class="mt-36">{{ tr('Provider hinzufügen', 'Add provider') }}</h2>
 <form method="post" action="/admin/providers" class="card pad" id="newp">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="preset">{{ tr('Vorlage', 'Preset') }}</label>
@@ -205,22 +210,22 @@
       <div><label>{{ tr('Resource-Group (optional)', 'Resource group (optional)') }}</label><input name="resource_group" autocomplete="off"></div>
       <div><label>{{ tr('Account-Name (optional)', 'Account name (optional)') }}</label><input name="account_name" autocomplete="off"></div>
     </div>
-    <div class="xs mut" style="margin-bottom:12px">{% if is_en %}Base URL = resource host without path (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> is the deployment name. Deployments are loaded via ARM (only with Entra + Subscription/RG/Account), prices automatically from the Azure Retail API; no import without a price.{% else %}Base-URL = Resource-Host ohne Pfad (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> ist der Deployment-Name. Deployments werden über ARM geladen (nur mit Entra + Subscription/RG/Account), Preise automatisch aus der Azure-Retail-API; ohne Preis kein Import.{% endif %}</div>
+    <div class="xs mut mb-12">{% if is_en %}Base URL = resource host without path (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> is the deployment name. Deployments are loaded via ARM (only with Entra + Subscription/RG/Account), prices automatically from the Azure Retail API; no import without a price.{% else %}Base-URL = Resource-Host ohne Pfad (<code>https://&lt;resource&gt;.services.ai.azure.com</code>). <code>model</code> ist der Deployment-Name. Deployments werden über ARM geladen (nur mit Entra + Subscription/RG/Account), Preise automatisch aus der Azure-Retail-API; ohne Preis kein Import.{% endif %}</div>
   </div>
   <div class="fields" style="grid-template-columns:2fr 2fr">
     <div><label for="pu">Base-URL</label><input id="pu" name="base_url" placeholder="https://api.openai.com/v1" required></div>
     <div><label for="pk">API-Key</label><input id="pk" type="password" name="api_key" autocomplete="off" placeholder="sk-…"></div>
   </div>
-  <details style="margin-bottom:12px"><summary>{{ tr('Erweitert', 'Advanced') }}</summary>
-    <div style="margin-top:10px"><label for="ph">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
+  <details class="mb-12"><summary>{{ tr('Erweitert', 'Advanced') }}</summary>
+    <div class="mt-10"><label for="ph">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
     {% set P = none %}<div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
           <div><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI Batch (/v1/batches)')),('anthropic','Anthropic Message-Batches'),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if v == 'local' }}>{{ l }}</option>{% endfor %}</select></div>
           <div><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(P.batch_factor) if P and P.batch_factor else '0.5' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>
         </div>
     <div class="xs mut">{{ tr('Bei OpenAI, Anthropic, Groq, Mistral, Together und xAI wird die native Batch-API mit 50 % automatisch gesetzt.', 'For OpenAI, Anthropic, Groq, Mistral, Together and xAI, the native batch API is automatically set to 50%.') }}</div>
-    <label for="ptp" style="margin-top:10px">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea id="ptp" name="time_pricing" class="mono" rows="3" placeholder="{{ tr('leer = keine; bei DeepSeek wird der offizielle Peak-Tarif automatisch gesetzt', 'empty = none; for DeepSeek, the official peak pricing is set automatically') }}"></textarea>
+    <label for="ptp" class="mt-10">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea id="ptp" name="time_pricing" class="mono" rows="3" placeholder="{{ tr('leer = keine; bei DeepSeek wird der offizielle Peak-Tarif automatisch gesetzt', 'empty = none; for DeepSeek, the official peak pricing is set automatically') }}"></textarea>
     <div class="xs mut" style="margin-top:4px">{% if is_en %}Empty = no time-based pricing. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – within the windows, model prices × factor apply (2 = double, 0.5 = half). days: 0=Mon … 6=Sun. Windows can span midnight (22:00–06:00). Holidays: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = never apply the factor on holidays, on = apply the factor all day; date in the pricing time zone). For DeepSeek, pricing + Chinese holidays 2026/27 are prefilled.{% else %}Leer = keine Zeittarife. JSON: <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten die Modellpreise × factor (2 = doppelt, 0.5 = halb). days: 0=Mo … 6=So. Fenster über Mitternacht gehen (22:00–06:00). Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code> (off = an Feiertagen nie Faktor, on = ganztägig Faktor; Datum in der Tarif-Zeitzone). Bei DeepSeek sind Tarif + chinesische Feiertage 2026/27 vorausgefüllt.{% endif %}</div>
-    <label class="chk" style="margin-top:10px"><input type="checkbox" name="stream_usage" value="1" checked> <code>stream_options.include_usage</code> {{ tr('senden (exakte Token-Zahlen bei Streams; abschalten, falls der Provider das Feld ablehnt)', 'send (exact token counts for streams; turn off if the provider rejects the field)') }}</label>
+    <label class="chk mt-10"><input type="checkbox" name="stream_usage" value="1" checked> <code>stream_options.include_usage</code> {{ tr('senden (exakte Token-Zahlen bei Streams; abschalten, falls der Provider das Feld ablehnt)', 'send (exact token counts for streams; turn off if the provider rejects the field)') }}</label>
   </details>
   <label class="chk" style="margin:4px 0 6px"><input type="checkbox" name="tie_prefer" value="1" id="ptie"> {{ tr('bei gleichem Preis bevorzugen – kostet ein anderer Provider genau gleich viel, kommt dieser zuerst (sinnvoll bei Abos mit festen Kosten)', 'prefer on a price tie – if another provider costs exactly the same, this one comes first (useful for subscriptions with fixed costs)') }}</label>
   <label class="chk" style="margin:0 0 6px"><input type="checkbox" name="pin_first" value="1"> {{ tr('immer zuerst – egal wie billig andere sind (Abo), auch gegen Client-Vorgaben (only/ignore/order); fällt er aus oder ist das Kontingent leer, übernehmen die anderen', 'always first – no matter how cheap others are (subscription), even against client settings (only/ignore/order); if it fails or the quota is exhausted, the others take over') }}</label>
@@ -237,7 +242,7 @@
   <button class="btn pri" type="submit">{{ tr('Speichern & Modelle holen', 'Save & fetch models') }}</button>
 </form>
 
-<h2 id="vertex-setup" style="margin-top:36px">{{ tr('Google Vertex AI einrichten (GCP Service-Account)', 'Set up Google Vertex AI (GCP Service Account)') }}</h2>
+<h2 id="vertex-setup" class="mt-36">{{ tr('Google Vertex AI einrichten (GCP Service-Account)', 'Set up Google Vertex AI (GCP Service Account)') }}</h2>
 <form method="post" action="/admin/providers/vertex" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="small mut" style="margin-top:0;line-height:1.5">
@@ -262,7 +267,7 @@
       <input id="vx-proj" name="project" placeholder="my-gcp-project-123" autocomplete="off">
     </div>
   </div>
-  <label for="vx-sa" style="margin-top:10px">{{ tr('Service-Account-JSON (verschlüsselt gespeichert, nie wieder angezeigt)', 'Service Account JSON (stored encrypted, never shown again)') }}</label>
+  <label for="vx-sa" class="mt-10">{{ tr('Service-Account-JSON (verschlüsselt gespeichert, nie wieder angezeigt)', 'Service Account JSON (stored encrypted, never shown again)') }}</label>
   <textarea id="vx-sa" name="service_account_json" class="mono" rows="5" required placeholder='{"type": "service_account", "project_id": "...", "client_email": "...", "private_key": "..."}'></textarea>
   <label class="chk" style="margin:10px 0 12px"><input type="checkbox" name="private" value="1"> {{ tr('privat – nur ich sehe und nutze diesen Vertex-Zugang (ohne Abrechnung)', 'private – only visible and usable by me (unbilled)') }}</label>
   <button class="btn pri" type="submit">{{ tr('Google Vertex AI einrichten & Katalog synchronisieren', 'Set up Google Vertex AI & sync catalog') }}</button>

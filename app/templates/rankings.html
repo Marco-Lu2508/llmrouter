@@ -16,18 +16,18 @@
     <p class="small mut">{% if is_en %}Data through {{ updated|ts if updated else '–' }}{% else %}Daten bis {{ updated|ts if updated else '–' }}{% endif %}</p>
 
     <section class="msec" id="top" style="margin-top:28px">
-      <div class="row between wrap"><div><div class="sec-h">{{ icon('trend') }}<h2>{{ tr('Top-Modelle', 'Top models') }}</h2></div><p class="sec-p" style="margin:0">{% if is_en %}Weekly usage via {{ site }}{% else %}Wöchentliche Nutzung über {{ site }}{% endif %}</p></div>
+      <div class="row between wrap"><div><div class="sec-h">{{ icon('trend') }}<h2>{{ tr('Top-Modelle', 'Top models') }}</h2></div><p class="sec-p m-0">{% if is_en %}Weekly usage via {{ site }}{% else %}Wöchentliche Nutzung über {{ site }}{% endif %}</p></div>
         <div class="seg">{% for k, l in [('model',tr('Modell', 'Model')),('author',tr('Autor', 'Author')),('provider','Provider'),('app','App')] %}<a href="?by={{ k }}&range={{ range }}#top" class="{{ 'on' if by == k }}">{{ l }}</a>{% endfor %}</div></div>
-      <div class="card pad" style="margin-top:14px">
+      <div class="card pad mt-14">
         <div class="bars" id="wk" style="height:260px" role="img" aria-label="{{ tr('Tokens pro Woche', 'Tokens per week') }}"></div>
         <div class="axis" style="display:grid;grid-template-columns:repeat({{ weekly.labels|length }},1fr);gap:3px;text-align:center">{% for l in weekly.labels %}<span>{{ l if loop.index0 % 2 == 1 or loop.last else '' }}</span>{% endfor %}</div>
-        <div class="legend-row" style="margin-top:12px">{% for s in weekly.series %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% else %}<span class="mut">{{ tr('Noch keine Daten.', 'No data yet.') }}</span>{% endfor %}</div>
+        <div class="legend-row mt-12">{% for s in weekly.series %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% else %}<span class="mut">{{ tr('Noch keine Daten.', 'No data yet.') }}</span>{% endfor %}</div>
       </div>
     </section>
 
     <section class="msec" id="leaderboard">
       <div class="row between wrap">
-        <div><div class="sec-h">{{ icon('trophy') }}<h2>{{ tr('LLM-Leaderboard', 'LLM leaderboard') }}</h2></div><p class="sec-p" style="margin:0">{% if is_en %}The most popular models on {{ site }}{% else %}Die beliebtesten Modelle auf {{ site }}{% endif %}</p></div>
+        <div><div class="sec-h">{{ icon('trophy') }}<h2>{{ tr('LLM-Leaderboard', 'LLM leaderboard') }}</h2></div><p class="sec-p m-0">{% if is_en %}The most popular models on {{ site }}{% else %}Die beliebtesten Modelle auf {{ site }}{% endif %}</p></div>
         <form method="get" class="row"><input type="hidden" name="by" value="{{ by }}"><label class="sr" for="rng">{{ tr('Zeitraum', 'Time period') }}</label>
           <select id="rng" name="range" data-autosubmit style="width:150px">{% for k, l in [('today',tr('Heute', 'Today')),('week',tr('Diese Woche', 'This week')),('month',tr('Diesen Monat', 'This month')),('all',tr('Gesamt', 'All time'))] %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select></form>
       </div>
@@ -44,7 +44,7 @@
       <div class="sec-h">{{ icon('pie') }}<h2>{{ tr('Marktanteil', 'Market share') }}</h2></div><p class="sec-p">{{ tr('Token-Anteil nach Modell-Autor, letzte 30 Tage', 'Token share by model author, last 30 days') }}</p>
       <div class="card pad">
         <div style="display:flex;height:28px;border-radius:6px;overflow:hidden;gap:2px" role="img" aria-label="{{ tr('Marktanteile', 'Market shares') }}">{% for s in share %}<div style="flex:{{ s.share }};background:{{ s.color }}" title="{{ s.author }} {{ s.share|pct }}"></div>{% else %}<div style="flex:1;background:var(--line)"></div>{% endfor %}</div>
-        <div class="tbl" style="margin-top:12px"><table><tbody>{% for s in share %}<tr><td><div class="row">{{ alogo(s.author, 20) }}{{ s.author }}</div></td><td class="num r">{{ s.tokens|tok }}</td><td class="num r" style="width:90px"><b>{{ s.share|pct }}</b></td></tr>{% endfor %}</tbody></table></div>
+        <div class="tbl mt-12"><table><tbody>{% for s in share %}<tr><td><div class="row">{{ alogo(s.author, 20) }}{{ s.author }}</div></td><td class="num r">{{ s.tokens|tok }}</td><td class="num r" style="width:90px"><b>{{ s.share|pct }}</b></td></tr>{% endfor %}</tbody></table></div>
       </div>
     </section>
 

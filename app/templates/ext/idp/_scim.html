@@ -1,8 +1,8 @@
 {# SCIM-Bereich im IdP-Bearbeiten-Formular. Kein eigenes Formular-Element (Partial wird INNERHALB von B1s
    Formular eingebunden) – Aktionen sind submit-Knöpfe mit formaction/formmethod auf die Token-Routen.
    Kontext: `i` = Idp::public_json(), `csrf`, `base_url`, `scim_status` ({users, groups, token_set}). #}
-<section style="margin-top:32px">
-  <h3 style="margin-bottom:8px">{{ tr('SCIM-Provisionierung', 'SCIM provisioning') }}</h3>
+<section class="mt-32">
+  <h3 class="mb-8">{{ tr('SCIM-Provisionierung', 'SCIM provisioning') }}</h3>
   <p class="small mut">{{ tr('Benutzer und Gruppen automatisch aus dem Identitätsanbieter übernehmen (Microsoft Entra ID, Authentik, Okta). Tenant-URL:', 'Automatically import users and groups from the identity provider (Microsoft Entra ID, Authentik, Okta). Tenant URL:') }}
   <code id="scimtenant{{ i.id }}">{{ base_url }}/scim/v2/{{ i.slug }}</code>
   <button class="btn sm" type="button" data-copy="#scimtenant{{ i.id }}">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button></p>
@@ -22,8 +22,8 @@
       {{ tr('Token entfernen', 'Remove token') }}</button>
     {% endif %}
   </div>
-  <p class="small mut" style="margin-top:8px">{{ tr('Das neue Token wird nur einmal angezeigt – danach einfach beim Identitätsanbieter eintragen. Ein neues Token ersetzt das alte sofort.', 'The new token is shown only once – then simply enter it in the identity provider. A new token immediately replaces the old one.') }}</p>
-  <ul class="small mut" style="margin-top:8px">
+  <p class="small mut mt-8">{{ tr('Das neue Token wird nur einmal angezeigt – danach einfach beim Identitätsanbieter eintragen. Ein neues Token ersetzt das alte sofort.', 'The new token is shown only once – then simply enter it in the identity provider. A new token immediately replaces the old one.') }}</p>
+  <ul class="small mut mt-8">
     <li>{% if is_en %}<b>Entra ID:</b> Enterprise app → Provisioning → Mode “Synchronize”, enter the tenant URL and token as above, enable mapping for users and groups.{% else %}<b>Entra ID:</b> Enterprise-App → Bereitstellung (Provisioning) → Modus „Synchronisieren“, Tenant-URL und Token wie oben eintragen, Zuordnung für Nutzer und Gruppen aktivieren.{% endif %}</li>
     <li>{% if is_en %}<b>Authentik:</b> Create a SCIM provider with the tenant URL and bearer token, assign user and group mapping.{% else %}<b>Authentik:</b> SCIM-Provider mit Tenant-URL und Bearer-Token anlegen, Nutzer- und Gruppen-Zuordnung zuweisen.{% endif %}</li>
     <li>{% if is_en %}<b>Okta:</b> Provisioning via SCIM 2.0 app: base URL as above, authentication “Bearer Token”, then enable mapping for people and groups.{% else %}<b>Okta:</b> Provisioning per SCIM-2.0-App: Base-URL wie oben, Authentifizierung „Bearer Token“, dann Zuordnung für Personen und Gruppen aktivieren.{% endif %}</li>

@@ -11,17 +11,17 @@
     {% if mode == 'closed' %}
       <h1>{{ tr('Registrierung geschlossen', 'Registration closed') }}</h1><p class="fg2">{{ tr('Neue Accounts gibt\'s gerade nicht. Frag den Admin.', 'New accounts aren\'t available right now. Ask the admin.') }}</p>
       {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{% if is_en %}{{ icon('lock','s14') }} Sign in with {{ b.label }}{% else %}{{ icon('lock','s14') }} Mit {{ b.label }} anmelden{% endif %}</a>{% endif %}{% endfor %}
-      <a class="btn" href="/login" style="width:100%">{{ tr('Zum Login', 'Go to login') }}</a>
+      <a class="btn w-full" href="/login">{{ tr('Zum Login', 'Go to login') }}</a>
     {% elif mode == 'signup' %}
       <h1>{{ tr('Admin-Account anlegen', 'Create Admin Account') if first else tr('Account erstellen', 'Create Account') }}</h1>
       <p class="fg2" style="margin-top:0">{% if first %}{{ tr('Du bist der Erste – dieser Account wird', 'You are the first — this account becomes') }} <b>Admin</b>.{% elif buttons %}{{ tr('Melde dich mit deinem Firmen-Account an, um API-Keys zu verwalten und deinen eigenen Verbrauch zu sehen.', 'Sign in with your organization account to manage API keys and track your own usage.') }}{% else %}{{ tr('Danach kannst du API-Keys erstellen und deinen Verbrauch einsehen.', 'Create your account to manage API keys and track your usage.') }}{% endif %}</p>
       {% if buttons and not first %}
         {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn pri" href="/auth/oidc/{{ b.slug }}/start" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} {% if is_en %}Sign in with {{ b.label }}{% else %}Mit {{ b.label }} anmelden{% endif %}</a>{% endif %}{% endfor %}
-        {% for b in buttons %}{% if b.kind == 'ldap' %}<details style="margin-bottom:10px"><summary class="small mut">{% if is_en %}Sign in with {{ b.label }} (LDAP){% else %}Mit {{ b.label }} (LDAP){% endif %}</summary>
-          <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack" style="margin-top:10px">
+        {% for b in buttons %}{% if b.kind == 'ldap' %}<details class="mb-10"><summary class="small mut">{% if is_en %}Sign in with {{ b.label }} (LDAP){% else %}Mit {{ b.label }} (LDAP){% endif %}</summary>
+          <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack mt-10">
             <div><label for="ldap-su-{{ b.slug }}">{{ tr('Benutzername', 'Username') }}</label><input id="ldap-su-{{ b.slug }}" type="text" name="username" autocomplete="username" required></div>
             <div><label for="ldap-sp-{{ b.slug }}">{{ tr('Passwort', 'Password') }}</label><input id="ldap-sp-{{ b.slug }}" type="password" name="password" autocomplete="current-password" required></div>
-            <button class="btn" type="submit" style="width:100%">{{ tr('Anmelden', 'Sign in') }}</button>
+            <button class="btn w-full" type="submit">{{ tr('Anmelden', 'Sign in') }}</button>
           </form></details>{% endif %}{% endfor %}
         {% if pw_allowed %}<p class="small mut" style="text-align:center;margin:12px 0">{{ tr('oder mit E-Mail und Passwort', 'or with email and password') }}</p>{% endif %}
       {% endif %}
@@ -46,16 +46,16 @@
     {% else %}
       <h1>{{ tr('Anmelden', 'Sign in') }}</h1><p class="fg2" style="margin-top:0">{{ tr('Willkommen zurück.', 'Welcome back.') }}</p>
       {% for b in buttons %}{% if b.kind == 'oidc' %}<a class="btn{{ '' if pw_allowed else ' pri' }}" href="/auth/oidc/{{ b.slug }}/start?next={{ next|urlencode }}" style="width:100%;height:38px;margin-bottom:10px">{{ icon('lock','s14') }} {% if is_en %}Sign in with {{ b.label }}{% else %}Mit {{ b.label }} anmelden{% endif %}</a>{% endif %}{% endfor %}
-      {% for b in buttons %}{% if b.kind == 'ldap' %}<details style="margin-bottom:10px"><summary class="small mut">{% if is_en %}Sign in with {{ b.label }} (LDAP){% else %}Mit {{ b.label }} (LDAP){% endif %}</summary>
-        <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack" style="margin-top:10px">
+      {% for b in buttons %}{% if b.kind == 'ldap' %}<details class="mb-10"><summary class="small mut">{% if is_en %}Sign in with {{ b.label }} (LDAP){% else %}Mit {{ b.label }} (LDAP){% endif %}</summary>
+        <form method="post" action="/auth/ldap/{{ b.slug }}" class="stack mt-10">
           <input type="hidden" name="next" value="{{ next }}">
           <div><label for="ldap-u-{{ b.slug }}">{{ tr('Benutzername', 'Username') }}</label><input id="ldap-u-{{ b.slug }}" type="text" name="username" autocomplete="username" required></div>
           <div><label for="ldap-p-{{ b.slug }}">{{ tr('Passwort', 'Password') }}</label><input id="ldap-p-{{ b.slug }}" type="password" name="password" autocomplete="current-password" required></div>
-          <button class="btn" type="submit" style="width:100%">{{ tr('Anmelden', 'Sign in') }}</button>
+          <button class="btn w-full" type="submit">{{ tr('Anmelden', 'Sign in') }}</button>
         </form></details>{% endif %}{% endfor %}
       {% if buttons and pw_allowed %}<p class="small mut" style="text-align:center;margin:12px 0">{{ tr('oder mit E-Mail und Passwort', 'or with email and password') }}</p>
-      {% elif buttons and not pw_allowed %}<details style="margin-top:14px"><summary class="small mut">{{ tr('Admin-Login mit Passwort', 'Admin sign-in with password') }}</summary>{% endif %}
-      <form method="post" action="/login" class="stack"{% if buttons and not pw_allowed %} style="margin-top:10px"{% endif %}>
+      {% elif buttons and not pw_allowed %}<details class="mt-14"><summary class="small mut">{{ tr('Admin-Login mit Passwort', 'Admin sign-in with password') }}</summary>{% endif %}
+      <form method="post" action="/login" class="stack mt-10"{% if buttons and not pw_allowed %}{% endif %}>
         <input type="hidden" name="next" value="{{ next }}">
         <div><label for="e">{{ tr('E-Mail', 'Email') }}</label><input id="e" type="email" name="email" autocomplete="email" required autofocus></div>
         <div><label for="p">{{ tr('Passwort', 'Password') }}</label><input id="p" type="password" name="password" autocomplete="current-password" required></div>

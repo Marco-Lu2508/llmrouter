@@ -7,7 +7,7 @@
       <label for="tn">Name</label><input id="tn" name="name" maxlength="60" placeholder="{{ tr('z. B. Familie, Projekt X', 'e.g. Family, Project X') }}" required autofocus>
       <button class="btn pri" type="submit" style="margin-top:12px;width:100%">{{ tr('Erstellen', 'Create') }}</button></form></div></div>
 </div>
-<div class="tbl-card tbl" style="margin-top:16px"><table>
+<div class="tbl-card tbl mt-16"><table>
   <thead><tr><th>Team</th><th>{{ tr('Deine Rolle', 'Your role') }}</th><th class="r">{{ tr('Mitglieder', 'Members') }}</th><th class="r">{% if is_en %}Usage {{ now_month|month }}{% else %}Verbrauch {{ now_month|month }}{% endif %}</th><th>Budget</th><th></th></tr></thead>
   <tbody>
   {% for r in rows %}{% set t = r.t %}{% set us = r.usage %}
@@ -23,5 +23,5 @@
     <td class="r"><a class="btn sm" href="/settings/teams/{{ t.id }}">{{ tr('Öffnen', 'Open') }}</a></td></tr>
   {% else %}<tr><td colspan="6" class="empty">{% if is_en %}<b class="fg2">You're not in a team yet.</b> Create one via <b>Create team</b> – or ask a team owner to add you by email.{% else %}<b class="fg2">Du bist noch in keinem Team.</b> Erstell eins über <b>Team erstellen</b> – oder lass dich von einem Team-Owner per E-Mail hinzufügen.{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-<p class="small mut" style="margin-top:8px">{% if is_en %}Team owners and admins manage members, budget, and keys. Members create their own team keys and see the usage breakdown. Once the team budget is reached, all team keys respond with <code>429</code>. <a class="link" href="/docs#teams">Learn more</a>{% else %}Owner und Admins eines Teams verwalten Mitglieder, Budget und Keys. Mitglieder erstellen eigene Team-Keys und sehen die Auswertung. Ist das Team-Budget erreicht, antworten alle Team-Keys mit <code>429</code>. <a class="link" href="/docs#teams">Mehr dazu</a>{% endif %}</p>
+<p class="small mut mt-8">{% if is_en %}Team owners and admins manage members, budget, and keys. Members create their own team keys and see the usage breakdown. Once the team budget is reached, all team keys respond with <code>429</code>. <a class="link" href="/docs#teams">Learn more</a>{% else %}Owner und Admins eines Teams verwalten Mitglieder, Budget und Keys. Mitglieder erstellen eigene Team-Keys und sehen die Auswertung. Ist das Team-Budget erreicht, antworten alle Team-Keys mit <code>429</code>. <a class="link" href="/docs#teams">Mehr dazu</a>{% endif %}</p>
 {% endblock %}

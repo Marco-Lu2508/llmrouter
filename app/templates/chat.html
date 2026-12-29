@@ -10,7 +10,7 @@
     <div class="rooms" id="rooms" role="list"></div>
     <div class="chatundo small" id="undo" hidden></div>
     <div class="chatcost small mut" id="roomcost"></div>
-    {% if not ok %}<div class="flash bad small" style="margin:0">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
+    {% if not ok %}<div class="flash bad small m-0">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
   </aside>
   <section class="chatmain" id="chatmain">
     <div class="chatbar">
@@ -30,7 +30,7 @@
             <div><label for="reff">Reasoning</label><select id="reff" data-setting="reasoning"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
             <div><label for="tier">{{ tr('Service-Tier', 'Service tier') }}</label><select id="tier" data-setting="tier"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
           </div>
-          <div class="xs mut" style="margin-top:8px">{{ tr('Gilt nur für diesen Chat. Reasoning wird je Modell auf die nächste unterstützte Stufe gesetzt; Tiers gibt es nur, wenn alle Modelle sie können (Flex = günstiger & langsamer, Fast = schneller & teurer).', 'Applies to this chat only. Reasoning is set to the closest level each model supports; tiers are offered only if every model supports them (Flex = cheaper & slower, Fast = faster & pricier).') }}</div>
+          <div class="xs mut mt-8">{{ tr('Gilt nur für diesen Chat. Reasoning wird je Modell auf die nächste unterstützte Stufe gesetzt; Tiers gibt es nur, wenn alle Modelle sie können (Flex = günstiger & langsamer, Fast = schneller & teurer).', 'Applies to this chat only. Reasoning is set to the closest level each model supports; tiers are offered only if every model supports them (Flex = cheaper & slower, Fast = faster & pricier).') }}</div>
           <div class="row" style="margin-top:10px;justify-content:flex-end"><button type="button" class="btn ghost sm" id="resetset">{{ tr('Zurücksetzen', 'Reset') }}</button></div>
         </div></div>
     </div>

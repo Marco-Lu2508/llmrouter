@@ -5,7 +5,7 @@
 <p class="lead">{% if is_en %}Tools the admin has enabled for you. Connect your client using the URL and your API key for {{ site }} (<a class="link" href="/settings/keys">API keys</a>) – the admin provides access to the actual server. MCP calls cost nothing.{% else %}Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. MCP-Aufrufe kosten nichts.{% endif %}</p>
 {% for r in rows %}{% set url = base ~ '/mcp/' ~ r.name %}
 <h2>{{ r.label or r.name }} <span class="xs mut mono">{{ r.name }}</span></h2>
-<div class="tbl-card" style="margin-bottom:12px"><table><tbody>
+<div class="tbl-card mb-12"><table><tbody>
   <tr><td style="width:180px"><b>URL</b></td><td><code>{{ url }}</code></td></tr>
   <tr><td><b>Transport</b></td><td>Streamable HTTP</td></tr>
   <tr><td><b>Header</b></td><td><code>Authorization: Bearer sk-lr-…</code></td></tr>
@@ -35,9 +35,9 @@
   }
 }</code></pre></div>
 {% else %}
-<div class="card pad" style="margin-top:16px">{% if is_en %}<b class="fg2">No MCP servers have been approved for you yet.</b> <span class="mut">The admin can add and approve servers under Admin → MCP Servers.</span>{% else %}<b class="fg2">Noch keine MCP-Server für dich freigegeben.</b> <span class="mut">Der Admin kann Server unter Admin → MCP-Server hinterlegen und freigeben.</span>{% endif %}</div>
+<div class="card pad mt-16">{% if is_en %}<b class="fg2">No MCP servers have been approved for you yet.</b> <span class="mut">The admin can add and approve servers under Admin → MCP Servers.</span>{% else %}<b class="fg2">Noch keine MCP-Server für dich freigegeben.</b> <span class="mut">Der Admin kann Server unter Admin → MCP-Server hinterlegen und freigeben.</span>{% endif %}</div>
 {% endfor %}
-{% if rows %}<p class="small mut" style="margin-top:12px">{% if is_en %}First set the key as an environment variable: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% else %}Vorher den Key als Umgebungsvariable setzen: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% endif %}</p>{% endif %}
+{% if rows %}<p class="small mut mt-12">{% if is_en %}First set the key as an environment variable: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% else %}Vorher den Key als Umgebungsvariable setzen: <code>export {{ key_env() }}="sk-lr-v1-…"</code>{% endif %}</p>{% endif %}
 
 <h2>{{ tr('Deine letzten Aufrufe', 'Your recent calls') }}</h2>
 <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>Server</th><th>{{ tr('Methode', 'Method') }}</th><th class="r">Status</th><th class="r">{{ tr('Dauer', 'Duration') }}</th></tr></thead><tbody>

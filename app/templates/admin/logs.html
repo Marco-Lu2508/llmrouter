@@ -29,7 +29,7 @@
   </div>
 </form>
 
-<div class="tbl-card tbl logs-tbl na-card" style="margin-top:14px"><table>
+<div class="tbl-card tbl logs-tbl na-card mt-14"><table>
 <thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>Provider</th><th>{{ tr('Abteilung', 'Department') if strict_cost_privacy else tr('Nutzer', 'User') }}</th><th>{{ tr('Modell', 'Model') }}</th><th class="num">Stream</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th><th>Timing</th><th>Details</th></tr></thead>
 <tbody>
 {% for r in rows %}
@@ -51,7 +51,7 @@
 {% else %}<tr><td colspan="9" class="mut">{{ tr('Keine Einträge.', 'No entries.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 
-<nav class="logs-pager row" style="margin-top:12px" aria-label="{{ tr('Seitennavigation', 'Pagination') }}">
+<nav class="logs-pager row mt-12" aria-label="{{ tr('Seitennavigation', 'Pagination') }}">
 {% set pages = ((total + per - 1) // per) if per else 1 %}
 {% if page > 1 %}<a class="btn sm" href="?user={{ f_user }}&amp;model={{ f_model|urlencode }}&amp;provider={{ f_provider|urlencode }}&amp;errors={{ f_errors }}&amp;from={{ f_from }}&amp;to={{ f_to }}&amp;page={{ page - 1 }}">{{ icon('chevl','s14') }} {{ tr('neuer', 'newer') }}</a>{% endif %}
 {% if pages > 1 %}

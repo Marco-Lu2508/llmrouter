@@ -2,7 +2,7 @@
 {% block atitle %}{{ tr('Anbieter bearbeiten', 'Edit provider') }}{% endblock %}
 {% block admincontent %}
 <p class="lead">{% if is_en %}<a class="link" href="/admin/idp">← All providers</a> · <b>{{ i.label }}</b> <span class="mut">({{ i.slug }} · {{ 'LDAP' if i.kind == 'ldap' else 'OIDC' }} · {{ i.preset }})</span>{% else %}<a class="link" href="/admin/idp">← Alle Anbieter</a> · <b>{{ i.label }}</b> <span class="mut">({{ i.slug }} · {{ 'LDAP' if i.kind == 'ldap' else 'OIDC' }} · {{ i.preset }})</span>{% endif %}</p>
-{% if preset_hint %}<p class="small mut" style="margin-top:8px">{{ preset_hint }}</p>{% endif %}
+{% if preset_hint %}<p class="small mut mt-8">{{ preset_hint }}</p>{% endif %}
 
 {% if i.kind == 'oidc' and redirect_uri %}
 <div class="card pad" style="margin-top:32px;padding:14px 16px">
@@ -12,17 +12,17 @@
 </div>
 {% endif %}
 
-<form method="post" action="/admin/idp/{{ i.id }}" class="card pad" style="margin-top:32px" autocomplete="off">
+<form method="post" action="/admin/idp/{{ i.id }}" class="card pad mt-32" autocomplete="off">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h2 style="margin-top:0">{{ tr('Allgemein', 'General') }}</h2>
   <div class="fields">
     <div><label for="lb">Name</label><input id="lb" name="label" maxlength="60" required value="{{ i.label }}"></div>
     <div><label for="ps">Position</label><input id="ps" type="number" name="position" min="-1000" max="1000" step="1" value="{{ i.position }}"></div>
     <div><label for="km">{{ tr('API-Key-Alter (Tage, 0 = kein Limit)', 'API key age (days, 0 = no limit)') }}</label><input id="km" type="number" name="key_max_age_days" min="0" max="3650" step="1" value="{{ i.key_max_age_days }}"></div>
-    <div style="grid-column:1/-1"><label for="dm">{{ tr('Erlaubte E-Mail-Domains (optional, leer = alle)', 'Allowed email domains (optional, empty = all)') }}</label><input id="dm" name="domains" value="{{ i.domains }}" placeholder="{{ tr('leer = alle · z. B. firma.de', 'empty = all · e.g. firma.de') }}"></div>
-    <div style="grid-column:1/-1"><label for="rg">{{ tr('Freigegebene Gruppen (eine pro Zeile, leer = alle)', 'Allowed groups (one per line, empty = all)') }}</label><textarea id="rg" name="required_groups" rows="3" style="width:100%">{{ i.required_groups }}</textarea></div>
+    <div class="col-full"><label for="dm">{{ tr('Erlaubte E-Mail-Domains (optional, leer = alle)', 'Allowed email domains (optional, empty = all)') }}</label><input id="dm" name="domains" value="{{ i.domains }}" placeholder="{{ tr('leer = alle · z. B. firma.de', 'empty = all · e.g. firma.de') }}"></div>
+    <div class="col-full"><label for="rg">{{ tr('Freigegebene Gruppen (eine pro Zeile, leer = alle)', 'Allowed groups (one per line, empty = all)') }}</label><textarea id="rg" name="required_groups" rows="3" class="w-full">{{ i.required_groups }}</textarea></div>
   </div>
-  <div class="stack" style="margin-top:14px">
+  <div class="stack mt-14">
     <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if i.enabled }}> <span>{{ tr('Aktiv', 'Active') }}</span></label>
     <label class="chk"><input type="checkbox" name="autocreate" value="1" {{ 'checked' if i.autocreate }}> <span>{{ tr('Neue Nutzer beim ersten Login automatisch anlegen', 'Automatically create new users on first sign-in') }}</span></label>
     <label class="chk"><input type="checkbox" name="link_by_email" value="1" {{ 'checked' if i.link_by_email }}> <span>{% if is_en %}Link existing accounts by verified email <span class="xs mut">(Caution: anyone who can change their email at the provider themselves could take over other people's accounts. Admins are never linked by email.)</span>{% else %}Bestehende Accounts per bestätigter E-Mail verknüpfen <span class="xs mut">(Vorsicht: Wer seine E-Mail beim Anbieter selbst ändern kann, könnte fremde Accounts übernehmen. Admins werden nie per E-Mail verknüpft.)</span>{% endif %}</span></label>
@@ -34,7 +34,7 @@
   </div>
 
   {% if i.kind == 'oidc' %}
-  <h2 style="margin-top:32px">OpenID Connect</h2>
+  <h2 class="mt-32">OpenID Connect</h2>
   <div class="fields">
     <div><label for="oi">Issuer-URL</label><input id="oi" name="oidc_issuer" value="{{ i.config.issuer or '' }}" placeholder="https://id.example.org/application/o/app/"></div>
     <div><label for="oc">Client-ID</label><input id="oc" name="oidc_client_id" value="{{ i.config.client_id or '' }}"></div>
@@ -52,10 +52,10 @@
     <div><label for="oor">{% if is_en %}OU root <span class="xs mut">(optional; only OUs below it become departments, e.g. OU=Firma,DC=firma,DC=local)</span>{% else %}OU-Wurzel <span class="xs mut">(optional; nur OUs darunter werden Abteilungen, z. B. OU=Firma,DC=firma,DC=local)</span>{% endif %}</label><input id="oor" name="oidc_ou_root" value="{{ i.config.ou_root or '' }}" placeholder="{{ tr('leer = alle OU-Ebenen', 'empty = all OU levels') }}"></div>
     <div><label for="ogb">{{ tr('Graph-Basis (nur Tests)', 'Graph base (tests only)') }}</label><input id="ogb" name="oidc_graph_base" value="{{ i.config.graph_base or '' }}" placeholder="{{ tr('Standard: Microsoft Graph', 'Default: Microsoft Graph') }}"></div>
   </div>
-  <label class="chk" style="margin-top:12px"><input type="checkbox" name="oidc_graph_overage" value="1" {{ 'checked' if i.config.graph_overage }}> <span>{{ tr('Bei Entra-Gruppen-Überlauf Gruppen über Microsoft Graph laden', 'Load groups via Microsoft Graph on Entra group overage') }}</span></label>
-  <label class="chk" style="margin-top:8px"><input type="checkbox" name="oidc_graph_dn" value="1" {{ 'checked' if i.config.graph_dn }}> <span>{% if is_en %}Load DN via Microsoft Graph (Entra hybrid: <span class="xs mut">onPremisesDistinguishedName</span>){% else %}DN über Microsoft Graph laden (Entra hybrid: <span class="xs mut">onPremisesDistinguishedName</span>){% endif %}</span></label>
+  <label class="chk mt-12"><input type="checkbox" name="oidc_graph_overage" value="1" {{ 'checked' if i.config.graph_overage }}> <span>{{ tr('Bei Entra-Gruppen-Überlauf Gruppen über Microsoft Graph laden', 'Load groups via Microsoft Graph on Entra group overage') }}</span></label>
+  <label class="chk mt-8"><input type="checkbox" name="oidc_graph_dn" value="1" {{ 'checked' if i.config.graph_dn }}> <span>{% if is_en %}Load DN via Microsoft Graph (Entra hybrid: <span class="xs mut">onPremisesDistinguishedName</span>){% else %}DN über Microsoft Graph laden (Entra hybrid: <span class="xs mut">onPremisesDistinguishedName</span>){% endif %}</span></label>
   {% else %}
-  <h2 style="margin-top:32px">LDAP</h2>
+  <h2 class="mt-32">LDAP</h2>
   {% include "ext/idp/_ldap_fields.html" %}
   {% endif %}
 
@@ -73,7 +73,7 @@
   <span class="small mut">{{ tr('lädt Discovery und Signaturschlüssel des Anbieters (gespeicherte Einstellungen)', 'loads the provider\'s discovery document and signing keys (saved settings)') if i.kind == 'oidc' else tr('prüft die Verbindung zum Verzeichnis', 'checks the connection to the directory') }}</span>
 </form>
 
-<form method="post" action="/admin/idp/{{ i.id }}/delete" class="row" style="margin-top:16px" data-confirm="{% if is_en %}Delete provider &quot;{{ i.label }}&quot;? Linked sign-ins will be removed; accounts will remain.{% else %}Anbieter „{{ i.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.{% endif %}">
+<form method="post" action="/admin/idp/{{ i.id }}/delete" class="row mt-16" data-confirm="{% if is_en %}Delete provider &quot;{{ i.label }}&quot;? Linked sign-ins will be removed; accounts will remain.{% else %}Anbieter „{{ i.label }}“ löschen? Verknüpfte Anmeldungen werden entfernt, Accounts bleiben.{% endif %}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="btn danger" type="submit">{{ tr('Löschen', 'Delete') }}</button>
   <span class="small mut">{{ tr('Nutzer bleiben erhalten, nur die verknüpften Anmeldungen werden entfernt.', 'Users are kept; only the linked sign-ins are removed.') }}</span>

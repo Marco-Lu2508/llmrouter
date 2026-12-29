@@ -3,7 +3,7 @@
 {% block admincontent %}
 <form method="post" action="/admin/models/bulk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="row" style="margin-bottom:12px">
+<div class="row mb-12">
   <label class="sr" for="mq">{{ tr('Filtern', 'Filter') }}</label><input id="mq" placeholder="{{ tr('filtern …', 'filter …') }}" style="max-width:280px" data-filter-rows="tbody tr[data-id]">
   <label class="sr" for="ba">{{ tr('Aktion', 'Action') }}</label><select id="ba" name="action" style="width:auto"><option value="enable">{{ tr('aktivieren', 'enable') }}</option><option value="disable">{{ tr('deaktivieren', 'disable') }}</option><option value="delete">{{ tr('löschen', 'delete') }}</option></select>
   <button class="btn sm" type="submit" data-confirm-if-delete="{{ tr('Ausgewählte Modelle löschen?', 'Delete selected models?') }}">{{ tr('Auf Auswahl anwenden', 'Apply to selection') }}</button>
@@ -24,8 +24,8 @@
 </tbody></table></div>
 </form>
 
-<details style="margin-top:20px"><summary>{{ tr('Modell manuell anlegen', 'Create model manually') }}</summary>
-<form method="post" action="/admin/models" class="card pad" style="margin-top:10px">
+<details class="mt-20"><summary>{{ tr('Modell manuell anlegen', 'Create model manually') }}</summary>
+<form method="post" action="/admin/models" class="card pad mt-10">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
     <div><label for="ms">{{ tr('Slug (autor/modell)', 'Slug (author/model)') }}</label><input id="ms" name="slug" placeholder="openai/gpt-5" required></div>

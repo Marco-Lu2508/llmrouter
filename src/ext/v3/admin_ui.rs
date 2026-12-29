@@ -59,6 +59,7 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "access_groups": db::q("SELECT name, models_json, mcp_json, agents_json FROM access_groups ORDER BY name ASC LIMIT 50", &[]),
             "subscriptions": db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions ORDER BY user_id ASC LIMIT 50", &[]),
             "team_keys": db::q("SELECT team_id, provider, updated_at FROM team_provider_keys ORDER BY team_id ASC, provider ASC LIMIT 50", &[]),
+            "shadow_results": db::q("SELECT id, ts, primary_model, shadow_model, primary_ms, shadow_ms, primary_cost, shadow_cost, shadow_status FROM shadow_results ORDER BY ts DESC LIMIT 20", &[]),
             "deliveries": super::alerts::recent_deliveries().into_iter().take(20).collect::<Vec<_>>(),
         }),
     );
@@ -481,4 +482,34 @@ pub async fn delete_shadow_rule(axum::extract::Path(id): axum::extract::Path<i64
     }
     db::audit("shadow_rule_delete", json!({"id": id}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/access-groups/{name}
+pub async fn delete_access_group(axum::extract::Path(name): axum::extract::Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM access_groups WHERE name=?", &[&name]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("access_group_delete", json!({"name": name}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": name}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/team-keys/{team_id}/{provider}
+pub async fn delete_team_key_api(axum::extract::Path((team_id, provider)): axum::extract::Path<(i64, String)>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM team_provider_keys WHERE team_id=? AND provider=?", &[&team_id, &provider]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("team_byok_delete", json!({"team_id": team_id, "provider": provider}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "team_id": team_id, "provider": provider}))).into_response()
 }

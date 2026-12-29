@@ -1,6 +1,6 @@
 [package]
 name = "llmrouter"
-version = "2.9.34"
+version = "2.9.35"
 edition = "2024"
 license = "Apache-2.0"
 description = "OpenRouter-kompatibler LLM-Router mit OpenAI- und Anthropic-API, Abrechnung und Firmenfunktionen"
@@ -71,6 +71,7 @@ symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "a
 wasmi = "2.0"
 # Optionales PostgreSQL Active-Active-Clustering Backend (SQLite bleibt Zero-Dependency-Default)
 tokio-postgres = "0.7"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 # Pure-Rust XML-DOM-Parser für echtes SAML 2.0 XMLDSig (zero C-Libs, distroless-tauglich)
 roxmltree = "0.21"
 

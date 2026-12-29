@@ -4,11 +4,11 @@
 {% set c = cur.cfg if cur else {} %}{% set pv = c.provider or {} %}
 <h1>Presets</h1>
 <p class="lead">{{ tr('Gespeicherte Kombis aus Modell, Fallback-Modellen, Provider-Vorgaben, Parametern und System-Prompt. Was im Request steht, gewinnt.', 'Saved combinations of model, fallback models, provider defaults, parameters, and system prompt. What is in the request wins.') }}</p>
-<div class="codebox" style="margin-top:10px"><pre><code>"model": "@preset/coding"                     // Modell + alles aus dem Preset
+<div class="codebox mt-10"><pre><code>"model": "@preset/coding"                     // Modell + alles aus dem Preset
 "model": "openai/gpt-6.2@preset/coding"       // eigenes Modell, Rest aus dem Preset
 "preset": "coding"                            // als eigenes Feld</code></pre></div>
 
-<div class="tbl-card tbl" style="margin-top:16px"><table>
+<div class="tbl-card tbl mt-16"><table>
   <thead><tr><th>Preset</th><th>{{ tr('Modell', 'Model') }}</th><th>Provider</th><th>{{ tr('Parameter', 'Parameters') }}</th><th class="r">{{ tr('Genutzt', 'Used') }}</th><th></th></tr></thead>
   <tbody>{% for x in rows %}{% set r = x.r %}{% set cf = x.cfg %}
   <tr><td><code>@preset/{{ r.slug }}</code>{% if r.name and r.name != r.slug %}<div class="xs mut">{{ r.name }}</div>{% endif %}</td>
@@ -16,7 +16,7 @@
     <td class="small">{% set p = cf.provider or {} %}{% if p.sort %}<span class="pill">{{ {'price':tr('Preis', 'Price'),'throughput':tr('Tempo', 'Speed'),'latency':tr('Latenz', 'Latency')}[p.sort] }}</span> {% endif %}{% if p.order %}{{ tr('Reihenfolge', 'Order') }} {{ p.order|join(' → ') }} {% endif %}{% if p.only %}{{ tr('nur', 'only') }} {{ p.only|join(', ') }} {% endif %}{% if p.ignore %}{{ tr('ohne', 'without') }} {{ p.ignore|join(', ') }} {% endif %}{% if p.max_price %}max. {{ p.max_price.prompt or '–' }}/{{ p.max_price.completion or '–' }} $/M {% endif %}{% if p.data_collection %}<span class="pill">{{ tr('kein Training', 'no training') }}</span> {% endif %}{% if p.zdr %}<span class="pill">ZDR</span>{% endif %}{% if not p %}<span class="mut">Standard</span>{% endif %}</td>
     <td class="small mono">{{ x.json or '' }}{% if cf.system %}<div class="xs mut">{% if is_en %}+ System prompt ({{ cf.system|length }} characters){% else %}+ System-Prompt ({{ cf.system|length }} Zeichen){% endif %}</div>{% endif %}</td>
     <td class="num r small">{{ r.uses or 0 }}{% if r.last_used_at %}<div class="xs mut">{{ r.last_used_at|ts }}</div>{% endif %}</td>
-    <td class="r" style="white-space:nowrap"><a class="btn sm" href="/settings/presets?edit={{ r.slug }}#form">{{ tr('Bearbeiten', 'Edit') }}</a>
+    <td class="r nowrap"><a class="btn sm" href="/settings/presets?edit={{ r.slug }}#form">{{ tr('Bearbeiten', 'Edit') }}</a>
       <form class="inline" method="post" action="/settings/presets/{{ r.slug }}/delete" data-confirm="{% if is_en %}Delete preset @preset/{{ r.slug }}?{% else %}Preset @preset/{{ r.slug }} löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
   {% else %}<tr><td colspan="6" class="empty">{{ tr('Noch keine Presets.', 'No presets yet.') }}</td></tr>{% endfor %}</tbody></table></div>
 
@@ -47,7 +47,7 @@
   </div>
   <h3 style="margin:18px 0 10px">{{ tr('Parameter & System-Prompt', 'Parameters & System prompt') }}</h3>
   <label>{{ tr('Parameter (JSON)', 'Parameters (JSON)') }}</label><textarea name="params" rows="3" class="mono" style="min-height:76px" placeholder='{"temperature": 0.2, "reasoning": {"effort": "high"}}'>{{ cur.json if cur else '' }}</textarea>
-  <label style="margin-top:10px">{{ tr('System-Prompt (kommt vor einen vorhandenen)', 'System prompt (prepended to an existing one)') }}</label><textarea name="system" rows="4" style="min-height:110px">{{ c.system or '' }}</textarea>
+  <label class="mt-10">{{ tr('System-Prompt (kommt vor einen vorhandenen)', 'System prompt (prepended to an existing one)') }}</label><textarea name="system" rows="4" style="min-height:110px">{{ c.system or '' }}</textarea>
   <div class="row" style="gap:8px;margin-top:14px"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>{% if cur %}<a class="btn" href="/settings/presets">{{ tr('Abbrechen', 'Cancel') }}</a>{% endif %}</div>
 </form>
 {% endblock %}

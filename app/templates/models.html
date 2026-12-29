@@ -27,7 +27,7 @@
                  data-ctx-slider="{{ ctx_steps|join(',') }}">
           <div class="rangeval"><span>{{ {0:tr('alle','any'),4000:'4K',16000:'16K',32000:'32K',64000:'64K',128000:'128K',256000:'256K',1000000:'1M'}[ctx_min] if ctx_min in ctx_steps else tr('alle','any') }}</span><span>1M</span></div>
           <input type="hidden" id="ctxv" name="ctx" value="{{ ctx_min or '' }}">
-          <label class="flab" for="outmin" style="margin-top:10px">{{ tr('Max. Output mindestens', 'Min max output') }}</label>
+          <label class="flab mt-10" for="outmin">{{ tr('Max. Output mindestens', 'Min max output') }}</label>
           <select id="outmin" name="outmin" data-autosubmit><option value="">{{ tr('beliebig', 'any') }}</option>{% for v, l in [(16000,'16K'),(32000,'32K'),(64000,'64K'),(128000,'128K')] %}<option value="{{ v }}" {{ 'selected' if outmin == v }}>≥ {{ l }}</option>{% endfor %}</select>
         </div>
       </details>
@@ -97,7 +97,7 @@
           {% for a, c in authors %}<label class="fopt"><input type="checkbox" name="author" value="{{ a }}" {{ 'checked' if a in f_auth }} data-autosubmit> {{ alogo(a, 16) }} {{ a }}<span class="c">{{ c }}</span></label>{% endfor %}
         </div>
       </details>
-      {% if active %}<a class="btn sm" href="/models" style="margin-top:12px">{{ tr('Filter zurücksetzen', 'Reset filters') }} ({{ active }})</a>{% endif %}
+      {% if active %}<a class="btn sm mt-12" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }} ({{ active }})</a>{% endif %}
     </form>
   </aside>
 
@@ -148,20 +148,20 @@
     {% set vis_tabs = tabs|rejectattr(2, 'equalto', 0)|list %}
     {% set vis_tabs = vis_tabs|selectattr(0, 'equalto', 'all')|list + vis_tabs|rejectattr(0, 'equalto', 'all')|rejectattr(2, 'equalto', tot_tab)|list if tab == 'all' else vis_tabs %}
     {% if vis_tabs|length > 1 %}
-    <nav class="tabs" style="margin-top:16px" aria-label="{{ tr('Eingabe', 'Input') }}">
+    <nav class="tabs mt-16" aria-label="{{ tr('Eingabe', 'Input') }}">
       {% for k, l, c in vis_tabs %}<a href="{{ qstr({'q': q, 'sort': sort, 'view': view, 'kind': kind}, tab=k) }}" class="{{ 'on' if tab == k }}">{{ icon({'all':'layers','text':'text','image':'image','file':'file','audio':'audio','video':'image'}[k],'s14') }} {{ tr('Alle Eingaben', 'All inputs') if k == 'all' else l }} <span class="cnt">{{ c }}</span></a>{% endfor %}
     </nav>
     {% endif %}
     <p class="small mut" style="margin:12px 0 0">{{ rows|length }} {{ tr('von', 'of') }} {{ total }} {{ tr('Modellen', 'models') }}{% if q %} {{ tr('für', 'for') }} „{{ q }}“{% endif %}{% if kind in ('image', 'video', 'speech', 'transcription', 'rerank') %} · {{ tr('Preise vom günstigsten Anbieter pro Einheit · Requests = letzte 7 Tage', 'Cheapest provider price per unit · Requests = last 7 days') }}{% else %} · {{ tr('Preise pro 1 Mio. Tokens beim bevorzugten Provider, Effektiv = typischer Request inkl. Cache · Tokens = letzte 7 Tage', 'Prices per 1M tokens at preferred provider, Effective = typical cached request · Tokens = last 7 days') }}{% endif %}{% if rows|selectattr('aa')|list %} · AA-Index: <a class="link" href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a>{% endif %}</p>
 
     {% if view == 'grid' %}
-    <div class="mgrid" style="margin-top:12px">
+    <div class="mgrid mt-12">
       {% for r in rows %}{{ gridcard(r, me) }}{% else %}
-      <div class="card empty" style="grid-column:1/-1">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
+      <div class="card empty col-full">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
       {% endfor %}
     </div>
     {% elif view == 'table' %}
-    <div class="tbl-card tbl" style="margin-top:12px"><table class="mtable">
+    <div class="tbl-card tbl mt-12"><table class="mtable">
       {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr" aria-hidden="true">{{ icon('sort','s12') }}</span>{% endif %}</a></th>{% endmacro %}
       <thead><tr>{{ sh('popular', tr('Modell', 'Model'), '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', tr('Effektiv $/M', 'Effective $/M')) }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', tr('Effizienz', 'Efficiency')) }}{{ sh('context', tr('Kontext', 'Context')) }}{{ sh('throughput', tr('Durchsatz', 'Throughput')) }}{{ sh('latency', tr('Latenz', 'Latency')) }}</tr></thead>
       <tbody>{% for r in rows %}<tr data-href="/{{ r.slug }}" style="cursor:pointer">
@@ -176,9 +176,9 @@
         <td class="num r">{{ r.tps|tps }}</td><td class="num r">{{ r.latency|ms }}</td></tr>
       {% else %}<tr><td colspan="11" class="empty">{{ tr('Keine Modelle gefunden.', 'No models found.') }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}
-    <div style="margin-top:12px">
+    <div class="mt-12">
       {% for r in rows %}{{ modelcard(r) }}{% else %}
-      <div class="card empty" style="margin-top:8px">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
+      <div class="card empty mt-8">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
       {% endfor %}
     </div>
     {% endif %}

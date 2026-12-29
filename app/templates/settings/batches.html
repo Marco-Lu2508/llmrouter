@@ -3,7 +3,7 @@
 {% block settings %}
 <h1>Batches</h1>
 <p class="lead">{% if is_en %}Submit many requests at once, results within 24 h – with providers with a Batch API usually <b>50% cheaper</b>. Without a native Batch API, {{ site }} processes the requests itself (standard price).{% else %}Viele Requests auf einmal einreichen, Ergebnis innerhalb von 24 h – bei Providern mit Batch-API meist <b>50 % günstiger</b>. Ohne native Batch-API arbeitet {{ site }} die Requests selbst ab (Normalpreis).{% endif %}</p>
-<div class="tbl-card tbl" style="margin-top:16px" id="sw-batches" data-swap><table>
+<div class="tbl-card tbl mt-16" id="sw-batches" data-swap><table>
   <thead><tr><th>Batch</th><th>API</th><th>{{ tr('Erstellt', 'Created') }}</th><th>Status</th><th class="r">Requests</th><th class="r">{{ tr('Kosten', 'Cost') }}</th><th></th></tr></thead>
   <tbody>{% for x in rows %}{% set b = x.b %}{% set c = x.c %}
   <tr><td class="mono small">{{ b.id }}</td><td class="small">{{ 'Anthropic' if b.api == 'anthropic' else 'OpenAI' }}</td><td class="small fg2">{{ b.created_at|ts }}</td>

@@ -2,7 +2,7 @@
 {% block title %}Admin · {{ site }}{% endblock %}
 {% block content %}
 <div class="console-body">
-  {% if broke %}<div class="flash warn" role="status" style="margin-bottom:16px"><b>{{ tr('Guthaben leer:', 'Out of credits:') }}</b> {% for b in broke %}{{ b.label or b.name }}{% if b.funds_info %} ({{ b.funds_info }}){% endif %}{{ ', ' if not loop.last }}{% endfor %} – {{ tr('diese Routen werden nicht benutzt und die Modelle, die nur dort laufen, sind ausgeblendet. Nach dem Aufladen geht es innerhalb von 5 Minuten automatisch weiter.', 'these routes are skipped and models exclusively on them are hidden. Service resumes within 5 minutes after topping up.') }}</div>{% endif %}
+  {% if broke %}<div class="flash warn mb-16" role="status"><b>{{ tr('Guthaben leer:', 'Out of credits:') }}</b> {% for b in broke %}{{ b.label or b.name }}{% if b.funds_info %} ({{ b.funds_info }}){% endif %}{{ ', ' if not loop.last }}{% endfor %} – {{ tr('diese Routen werden nicht benutzt und die Modelle, die nur dort laufen, sind ausgeblendet. Nach dem Aufladen geht es innerhalb von 5 Minuten automatisch weiter.', 'these routes are skipped and models exclusively on them are hidden. Service resumes within 5 minutes after topping up.') }}</div>{% endif %}
   <div class="console-head">
     <h1>{% block atitle %}Admin{% endblock %}</h1>
   </div>

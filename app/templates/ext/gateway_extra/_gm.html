@@ -1,7 +1,7 @@
 {# Gemeinsame Bausteine der Gateway-Extras. cfg = Roh-Konfiguration EINER Ebene; inherit = „erben“ anbieten #}
 {% macro grfields(cfg, inherit=True, parent=None, uid='g') %}
   {% set pii = cfg.pii or {} %}
-  <div class="small" style="margin-bottom:6px"><b>{{ tr('Sensible Daten (PII)', 'Sensitive data (PII)') }}</b></div>
+  <div class="small mb-6"><b>{{ tr('Sensible Daten (PII)', 'Sensitive data (PII)') }}</b></div>
   <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
     {% for k in kinds %}
     <div><label for="pii_{{ k }}_{{ uid }}">{{ kind_label[k] }}</label>
@@ -23,7 +23,7 @@
     <div><label for="mc_{{ uid }}">{{ tr('Max. Eingabe (Zeichen)', 'Max. input (characters)') }}</label>
       <input id="mc_{{ uid }}" name="max_input_chars" inputmode="numeric" value="{{ cfg.max_input_chars or '' }}" placeholder="{{ ('erben' ~ (' (' ~ parent.max_input_chars ~ ')' if parent and parent.max_input_chars else '')) if inherit else tr('kein Limit', 'no limit') }}"></div>
   </div>
-  <label for="bt_{{ uid }}" style="margin-top:12px">{% if is_en %}Blocked terms <span class="xs mut">(one per line, case-insensitive; lists accumulate across all levels)</span>{% else %}Gesperrte Begriffe <span class="xs mut">(einer pro Zeile, Groß-/Kleinschreibung egal; Listen addieren sich über alle Ebenen)</span>{% endif %}</label>
+  <label for="bt_{{ uid }}" class="mt-12">{% if is_en %}Blocked terms <span class="xs mut">(one per line, case-insensitive; lists accumulate across all levels)</span>{% else %}Gesperrte Begriffe <span class="xs mut">(einer pro Zeile, Groß-/Kleinschreibung egal; Listen addieren sich über alle Ebenen)</span>{% endif %}</label>
   <textarea id="bt_{{ uid }}" name="blocked_terms" rows="3" placeholder="{{ tr('z. B. Projekt Phoenix', 'e.g. Project Phoenix') }}">{{ (cfg.blocked_terms or [])|join('\n') }}</textarea>
 {% endmacro %}
 

@@ -11,11 +11,11 @@ use serde_json::{Map, Value};
 
 use crate::brand;
 
-use crate::harnesses_auto::ENTRIES_JSON as AUTO;
-use crate::harnesses_chat::ENTRIES_JSON as CHAT;
-use crate::harnesses_cli::ENTRIES_JSON as CLI;
-use crate::harnesses_ide::ENTRIES_JSON as IDE;
-use crate::harnesses_sdk::ENTRIES_JSON as SDK;
+const AUTO: &str = include_str!("harnesses/auto.json");
+const CHAT: &str = include_str!("harnesses/chat.json");
+const CLI: &str = include_str!("harnesses/cli.json");
+const IDE: &str = include_str!("harnesses/ide.json");
+const SDK: &str = include_str!("harnesses/sdk.json");
 
 pub type Harness = Map<String, Value>;
 

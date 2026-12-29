@@ -10,10 +10,10 @@
       <div class="fg2">{% if is_en %}Try images, videos, speech output, transcription and rerank – billed as via the API (<a class="link" href="/settings/activity">Activity</a>). Text models are available in the <a class="link" href="/chat">Chat</a>.{% else %}Bilder, Videos, Sprachausgabe, Transkription und Rerank ausprobieren – abgerechnet wie über die API (<a class="link" href="/settings/activity">Aktivität</a>). Text-Modelle gibt es im <a class="link" href="/chat">Chat</a>.{% endif %}</div>
     </div>
   </div>
-  <nav class="tabs" style="margin-top:14px" aria-label="{{ tr('Medien-Art', 'Media type') }}">
+  <nav class="tabs mt-14" aria-label="{{ tr('Medien-Art', 'Media type') }}">
     {% for k, l, ic in tabs %}<a href="/playground?kind={{ k }}" class="{{ 'on' if kind == k }}" data-kind="{{ k }}">{{ icon(ic, 's14') }} {{ l }} <span class="cnt">{{ pg.models[k]|length }}</span></a>{% endfor %}
   </nav>
-  {% if not ok %}<div class="flash bad small" style="margin-top:12px">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
+  {% if not ok %}<div class="flash bad small mt-12">{{ tr('Gesperrt', 'Blocked') }}: {{ why }}</div>{% endif %}
   <div class="mpg">
     <form class="card mpg-form" id="mform" autocomplete="off">
       <div>

@@ -1,7 +1,7 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
 <div class="row between wrap" style="gap:12px">
-  <h1 style="margin:0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
+  <h1 class="m-0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
   <form method="get" action="/org" class="row" style="gap:8px;align-items:flex-end">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
     <a class="btn" href="/org?m={{ prev_m }}">{{ icon('chevl','s14') }} {{ tr('Vormonat', 'Previous') }}</a>
@@ -9,7 +9,7 @@
   </form>
 </div>
 
-<div class="grid g4" style="margin-top:20px">
+<div class="grid g4 mt-20">
   <div class="card stat"><div class="k">{{ tr('Gesamtkosten', 'Total spend') }} {{ month|month }}</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_cost|usd }}{% endif %}</div></div>
   <div class="card stat"><div class="k">Requests</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_requests|int }}{% endif %}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{% if tot_masked %}–{% else %}{{ tot_tokens|short }}{% endif %}</div></div>
@@ -17,14 +17,14 @@
 </div>
 
 {% if not detail_allowed %}
-<div class="flash ok" role="status" style="margin-top:16px">
+<div class="flash ok mt-16" role="status">
   {{ tr('Kosten-Datenschutz aktiv: Es werden nur Summen je Abteilung und Gesamtkosten gezeigt – keine Einzelpersonen-Kosten. Jeder Nutzer sieht nur seine eigenen Kosten unter Mein Budget.',
         'Cost privacy active: Only per-department and total spend are shown — never individual user costs. Each user sees only their own spend under My Budget.') }}
   {% if min_group %} {{ tr('Abteilungen mit weniger als', 'Departments with fewer than') }} {{ min_group }} {{ tr('Personen zeigen keine Zahlen', 'members are masked') }}{% if tot_masked %}, {{ tr('deshalb auch keine Gesamtsumme', 'therefore no total sum either') }}{% endif %}.{% endif %}
 </div>
 {% endif %}
 
-<p style="margin-top:24px">
+<p class="mt-24">
   <a class="btn" href="/org/export.csv?m={{ month }}">{{ tr('CSV exportieren', 'Export CSV') }} ({{ month|month }})</a>
   <span class="small mut">{{ tr('Format: Semikolon-getrennt mit UTF-8-BOM für Excel, Dezimalpunkt bei Beträgen.', 'Format: semicolon-separated UTF-8 BOM for Excel, dot decimals.') }} {% if not detail_allowed %}{{ tr('Ohne Personen-Spalten.', 'No user columns.') }}{% endif %}</span>
 </p>
@@ -33,24 +33,24 @@
 {% for c in cards %}{% if not c.masked and c.series_max > ns.gmax %}{% set ns.gmax = c.series_max %}{% endif %}{% endfor %}
 {% if no_dept and no_dept.series_max > ns.gmax %}{% set ns.gmax = no_dept.series_max %}{% endif %}
 
-<div class="grid g2" style="margin-top:24px">
+<div class="grid g2 mt-24">
 {% for c in cards %}
   <div class="card pad na-card">
     <div class="row between">
-      <h3 style="margin:0"><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }} {{ icon('chevr','s14') }}</a></h3>
+      <h3 class="m-0"><a class="link" href="/org/d/{{ c.d.id }}?m={{ month }}">{{ c.d.name }} {{ icon('chevr','s14') }}</a></h3>
       {% if c.d.cost_center %}<span class="pill mono">{{ c.d.cost_center }}</span>{% endif %}
     </div>
     {% if c.masked %}
     <p class="small mut" style="margin:14px 0 0">{{ c.members }} {{ tr('Person', 'member') if c.members == 1 else tr('Personen', 'members') }} – {{ tr('zu wenige für eine Auswertung im Datenschutz-Modus (mindestens', 'below privacy threshold (minimum') }} {{ c.min }}).</p>
     {% else %}
-    <div class="grid g2" style="margin-top:14px">
+    <div class="grid g2 mt-14">
       <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div style="font-weight:700;font-size:20px" class="num">${{ '%.2f'|format(c.cost or 0) }}</div>
         <div class="small mut">{% if c.delta_pct is not none %}{{ '%+.1f%%'|format(c.delta_pct) }} {{ tr('zum Vormonat', 'vs previous month') }}{% else %}– {{ tr('zum Vormonat', 'vs previous month') }}{% endif %}</div></div>
       <div><div class="k small mut">Requests · Tokens</div><div style="font-weight:700;font-size:20px" class="num">{{ c.requests|int }}</div>
         <div class="small mut">{{ c.tokens|short }} Tokens · {{ c.members }} {{ tr('Mitglieder', 'members') }}</div></div>
     </div>
     {% if c.budget_pct is not none %}
-    <div style="margin-top:14px">
+    <div class="mt-14">
       <div class="row between small"><span>Budget{% if c.limit_cost %} · ${{ '%.0f'|format(c.limit_cost) }}/{{ tr('Monat', 'mo') }}{% elif c.limit_tokens %} · {{ c.limit_tokens|short }} Tokens{% endif %}</span><span class="num">{{ '%.0f'|format(c.budget_pct) }}%</span></div>
       <div style="height:8px;background:var(--line);border-radius:99px;margin-top:6px;overflow:hidden"><div style="height:100%;width:{{ c.budget_bar }}%;background:{{ '#dc2626' if c.budget_pct >= 100 else ('#f59e0b' if c.budget_warn else 'var(--acc)') }}"></div></div>
     </div>
@@ -70,8 +70,8 @@
 {% endfor %}
 {% if no_dept %}
   <div class="card pad na-card">
-    <h3 style="margin:0">{{ tr('Ohne Abteilung', 'Unassigned') }}</h3>
-    <div class="grid g2" style="margin-top:14px">
+    <h3 class="m-0">{{ tr('Ohne Abteilung', 'Unassigned') }}</h3>
+    <div class="grid g2 mt-14">
       <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div style="font-weight:700;font-size:20px" class="num">${{ '%.2f'|format(no_dept.cost or 0) }}</div></div>
       <div><div class="k small mut">Requests · Tokens</div><div style="font-weight:700;font-size:20px" class="num">{{ no_dept.requests|int }}</div>
         <div class="small mut">{{ no_dept.tokens|short }} Tokens · {{ no_dept.members }} {{ tr('Mitglieder', 'members') }}</div></div>

@@ -4,19 +4,19 @@
 {% block admincontent %}
 <p><a class="link" href="/admin/users">{{ tr('← alle Nutzer', '← all users') }}</a></p>
 <div class="row between">
-  <div><h2 style="margin:0">{{ x.name or x.email }}</h2><div class="mut">{% if is_en %}{{ x.email }} · since {{ x.created_at|ts }} · last sign-in {{ x.last_login_at|ago }}{% else %}{{ x.email }} · seit {{ x.created_at|ts }} · letzter Login {{ x.last_login_at|ago }}{% endif %}</div></div>
+  <div><h2 class="m-0">{{ x.name or x.email }}</h2><div class="mut">{% if is_en %}{{ x.email }} · since {{ x.created_at|ts }} · last sign-in {{ x.last_login_at|ago }}{% else %}{{ x.email }} · seit {{ x.created_at|ts }} · letzter Login {{ x.last_login_at|ago }}{% endif %}</div></div>
   {% if ok %}<span class="pill ok">{% if is_en %}Access active · {{ why }}{% else %}Zugang aktiv · {{ why }}{% endif %}</span>{% else %}<span class="pill bad">{% if is_en %}blocked · {{ why }}{% else %}gesperrt · {{ why }}{% endif %}</span>{% endif %}
 </div>
 
 {% if hide_costs %}
-<div class="flash ok" style="margin-top:16px">
+<div class="flash ok mt-16">
   {{ tr('Kosten-Datenschutz ist an: Verbrauch und Kosten dieses Nutzers sind ausgeblendet. Jeder sieht nur seine eigenen Kosten.',
         'Cost privacy is on: spend and usage of this user are hidden. Everyone only sees their own spend.') }}
   {% if mods.departments %}{{ tr('Abteilungs- und Gesamtkosten stehen unter Organisation.', 'Department and total spend are available under Organization.') }}{% else %}{{ tr('Gesamtkosten stehen unter Analysen.', 'Total spend is available under Analytics.') }}{% endif %}
 </div>
 
 {% else %}
-<div class="grid g4" style="margin-top:16px">
+<div class="grid g4 mt-16">
   <div class="card stat"><div class="k">Requests {{ now_month|month }}</div><div class="v">{{ usage.requests|int }}</div></div>
   <div class="card stat"><div class="k">Tokens</div><div class="v">{{ usage.tokens|short }}</div><div class="small mut">{{ usage.input_plain|short }} in · {{ usage.cache_read|short }} Cache-Read · {{ usage.cache_write|short }} Cache-Write · {{ usage.completion|short }} out</div></div>
   <div class="card stat"><div class="k">{{ tr('Verbrauch', 'Usage') }}</div><div class="v">{{ usage.cost|cost }}</div><div class="small mut">Input {{ usage.cost_input|cost }} · Cache {{ (usage.cost_cache_read + usage.cost_cache_write)|cost }} · Output {{ usage.cost_output|cost }}</div></div>
@@ -38,7 +38,7 @@
     <div style="flex:1;min-width:200px"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
     <button class="btn pri" type="submit" data-confirm="{{ tr('Buchung anlegen?', 'Create entry?') }}">{{ tr('Buchen', 'Post') }}</button>
   </div>
-  {% if manual %}<div class="tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Datum', 'Date') }}</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r">{{ tr('Betrag', 'Amount') }}</th></tr></thead><tbody>
+  {% if manual %}<div class="tbl mt-12"><table><thead><tr><th>{{ tr('Datum', 'Date') }}</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r">{{ tr('Betrag', 'Amount') }}</th></tr></thead><tbody>
   {% for r in manual %}<tr><td class="small">{{ r.ts|ts }}</td><td class="small">{{ r.error }}</td><td class="num r">{{ r.cost|usd }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 </form>
 
@@ -78,11 +78,11 @@
   </div>
   <label for="am">{{ tr('Erlaubte Modelle (nichts gewählt = alle)', 'Allowed models (nothing selected = all)') }}</label>
   <select id="am" name="allowed_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in allowed }}>{{ m.slug }}</option>{% endfor %}</select>
-  <label for="bm" style="margin-top:16px">{% if is_en %}Blocked models <span class="xs mut">(in addition to "Allowed models" and department rules)</span>{% else %}Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span>{% endif %}</label>
+  <label for="bm" class="mt-16">{% if is_en %}Blocked models <span class="xs mut">(in addition to "Allowed models" and department rules)</span>{% else %}Gesperrte Modelle <span class="xs mut">(zusätzlich zu „Erlaubte Modelle“ und Abteilungs-Regeln)</span>{% endif %}</label>
   <select id="bm" name="blocked_models" multiple size="{{ [all_models|length, 8]|min or 2 }}">{% for m in all_models %}<option value="{{ m.slug }}" {{ 'selected' if m.slug in blocked }}>{{ m.slug }}</option>{% endfor %}</select>
-  <div style="margin-top:12px"><label for="bp">{% if is_en %}Block patterns <span class="xs mut">(one per line, `*` at the end = prefix, e.g. <span class="mono">anthropic/*</span>)</span>{% else %}Sperr-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span>{% endif %}</label><textarea id="bp" name="blocked_patterns" rows="4" style="width:100%" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
+  <div class="mt-12"><label for="bp">{% if is_en %}Block patterns <span class="xs mut">(one per line, `*` at the end = prefix, e.g. <span class="mono">anthropic/*</span>)</span>{% else %}Sperr-Muster <span class="xs mut">(eins pro Zeile, `*` am Ende = Präfix, z. B. <span class="mono">anthropic/*</span>)</span>{% endif %}</label><textarea id="bp" name="blocked_patterns" rows="4" class="w-full" placeholder="anthropic/claude-sonnet*">{{ blocked_text }}</textarea></div>
   {% set at = (x.allowed_tiers|fromjson) if x.allowed_tiers else ['standard', 'flex'] %}
-  <label style="margin-top:12px">{% if is_en %}Allowed service tiers <span class="xs mut">(Standard always · admins may use all)</span>{% else %}Erlaubte Service-Tiers <span class="xs mut">(Standard immer · Admins dürfen alle)</span>{% endif %}</label>
+  <label class="mt-12">{% if is_en %}Allowed service tiers <span class="xs mut">(Standard always · admins may use all)</span>{% else %}Erlaubte Service-Tiers <span class="xs mut">(Standard immer · Admins dürfen alle)</span>{% endif %}</label>
   <div class="row" style="gap:16px;margin-bottom:4px">
     <label class="chk"><input type="checkbox" name="allowed_tiers" value="flex" {{ 'checked' if 'flex' in at }}> Flex <span class="xs mut">{{ tr('– günstiger, langsamer', '– cheaper, slower') }}</span></label>
     <label class="chk"><input type="checkbox" name="allowed_tiers" value="fast" {{ 'checked' if 'fast' in at }}> Fast / Priority <span class="xs mut">{{ tr('– 1,5–2,5× Preis', '– 1.5–2.5× price') }}</span></label>
@@ -94,10 +94,10 @@
   </div>
   <button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button>
 </form>
-{% if x.id != me.id %}<form method="post" action="/admin/users/{{ x.id }}/delete" data-confirm="{% if is_en %}Really delete {{ x.email }}? Keys and payments will be lost.{% else %}{{ x.email }} wirklich löschen? Keys und Zahlungen gehen verloren.{% endif %}" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Nutzer löschen', 'Delete user') }}</button></form>{% endif %}
+{% if x.id != me.id %}<form method="post" action="/admin/users/{{ x.id }}/delete" data-confirm="{% if is_en %}Really delete {{ x.email }}? Keys and payments will be lost.{% else %}{{ x.email }} wirklich löschen? Keys und Zahlungen gehen verloren.{% endif %}" class="mt-10"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Nutzer löschen', 'Delete user') }}</button></form>{% endif %}
 
 {% if x.dept_src and x.dept_src.startswith('idp:') %}
-<h2 style="margin-top:32px">{{ tr('Abteilung manuell festlegen', 'Set department manually') }}</h2>
+<h2 class="mt-32">{{ tr('Abteilung manuell festlegen', 'Set department manually') }}</h2>
 <form method="post" action="/admin/users/{{ x.id }}" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dept_manual" value="1">
   <p class="small mut" style="margin-top:0">{% if is_en %}The department currently comes from the identity provider ({{ user_dept.name if user_dept else '–' }}). Setting it manually moves it here – the provider will no longer change it.{% else %}Die Abteilung kommt aktuell vom Identitätsanbieter ({{ user_dept.name if user_dept else '–' }}). Manuell festlegen übernimmt sie hierher – der Anbieter ändert sie dann nicht mehr.{% endif %}</p>
@@ -108,19 +108,19 @@
 </form>
 {% endif %}
 
-<h2 style="margin-top:32px">{{ tr('Abteilung, Rollen und Herkunft', 'Department, roles, and origin') }}</h2>
+<h2 class="mt-32">{{ tr('Abteilung, Rollen und Herkunft', 'Department, roles, and origin') }}</h2>
 <div class="card pad">
   <p class="small" style="margin-top:0">{{ tr('Abteilung:', 'Department:') }} <b>{{ user_dept.name if user_dept else '–' }}</b>{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· Cost center') }} {{ user_dept.cost_center }}{% endif %}
     {{ tr('· Herkunft:', '· Origin:') }} {% if x.dept_src and x.dept_src.startswith('idp:') %}<span class="pill">{{ tr('aus IdP', 'from IdP') }}</span> <span class="mono small">{{ x.dept_src }}</span>{% elif x.dept_src %}<span class="pill">{{ tr('manuell', 'manual') }}</span>{% else %}–{% endif %}<br>
   {{ tr('Globale Rolle:', 'Global role:') }} <b>{% if x.role == 'admin' %}Admin{% elif x.role == 'finance' %}{{ tr('Finanzen', 'Finance') }}{% else %}{{ tr('Nutzer', 'User') }}{% endif %}</b>{% if x.role_src %} {{ tr('· Rollen-Herkunft', '· Role origin') }} <span class="mono small">{{ x.role_src }}</span>{% endif %}
     {{ tr('· Anmeldung:', '· Sign-in:') }} {{ auth_label }}{% if x.auth_source %} (<span class="mono small">{{ x.auth_source }}</span>){% endif %}</p>
   {% if dept_roles %}
-  <div class="tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th>{{ tr('Rolle', 'Role') }}</th><th>{{ tr('Herkunft', 'Origin') }}</th></tr></thead><tbody>
+  <div class="tbl mt-12"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th>{{ tr('Rolle', 'Role') }}</th><th>{{ tr('Herkunft', 'Origin') }}</th></tr></thead><tbody>
   {% for r in dept_roles %}<tr><td>{{ r.dname }}</td><td>{% if r.role == 'manager' %}{{ tr('Abteilungs-Admin', 'Department admin') }}{% else %}{{ tr('Kosten ansehen', 'View costs') }}{% endif %}</td><td>{% if r.source == 'manual' %}<span class="pill">{{ tr('manuell', 'manual') }}</span>{% else %}<span class="pill">{{ tr('aus IdP', 'from IdP') }}</span>{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-  {% else %}<p class="small mut" style="margin-top:12px">{{ tr('Keine Abteilungsrollen.', 'No department roles.') }}</p>{% endif %}
+  {% else %}<p class="small mut mt-12">{{ tr('Keine Abteilungsrollen.', 'No department roles.') }}</p>{% endif %}
   <p class="small mut" style="margin:12px 0 0">{% if is_en %}Assign/remove department roles: <a class="link" href="/admin/org">Organization</a> (Department roles section).{% else %}Abteilungsrollen vergeben/entfernen: <a class="link" href="/admin/org">Organisation</a> (Abschnitt Abteilungsrollen).{% endif %}</p>
-  <h3 style="margin-top:20px">{{ tr('Verknüpfte Anmeldungen', 'Linked sign-ins') }}</h3>
+  <h3 class="mt-20">{{ tr('Verknüpfte Anmeldungen', 'Linked sign-ins') }}</h3>
   {% if identities %}
   <div class="tbl"><table><thead><tr><th>{{ tr('Anbieter', 'Provider') }}</th><th>{{ tr('E-Mail beim Anbieter', 'Email at provider') }}</th><th>{{ tr('Letzter Login', 'Last sign-in') }}</th></tr></thead><tbody>
   {% for i in identities %}<tr><td>{{ i.idp_label }} <span class="xs mut">({{ i.idp_kind }})</span></td><td class="small">{{ i.email or '–' }}</td><td class="small">{{ i.last_login_at|ago if i.last_login_at else '–' }}</td></tr>{% endfor %}
@@ -135,7 +135,7 @@
 {% else %}<tr><td colspan="5" class="mut">{{ tr('Keine Keys.', 'No keys.') }}</td></tr>{% endfor %}</tbody></table></div>
 
 {% if not hide_costs %}
-<div class="grid g2" style="margin-top:14px">
+<div class="grid g2 mt-14">
 <div class="tbl-card tbl"><div class="pad-s"><b>{{ tr('Verlauf', 'History') }}</b></div><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Req</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
 {% for h in hist %}<tr><td>{{ h.month|month }}</td><td class="num">{{ h.n|int }}</td><td class="num">{{ h.t|short }}</td><td class="num">{{ h.c|cost }}</td></tr>{% else %}<tr><td colspan="4" class="mut">–</td></tr>{% endfor %}</tbody></table></div>
 <div class="tbl-card tbl"><div class="pad-s"><b>{{ tr('Letzte Requests', 'Recent requests') }}</b></div><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Modell', 'Model') }}</th><th class="num">tok/s</th><th>Status</th></tr></thead><tbody>

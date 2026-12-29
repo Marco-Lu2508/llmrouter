@@ -2,9 +2,108 @@
 //!
 //! SQLite bleibt immer der Zero-Dependency-Default. Ist `LR_PG_URL` gesetzt, synchronisiert
 //! dieses Backend Knoten-Heartbeats, Cache-/Loop-Breaker-Invalidierungen und atomare
-//! Multi-Node-Rate-Limits über PostgreSQL.
+//! Multi-Node-Rate-Limits über PostgreSQL — inklusive nativem `rustls`-TLS für AWS RDS,
+//! Azure Postgres und Google Cloud SQL (ohne neue Abhängigkeiten).
 
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, RootCertStore};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_postgres::tls::{ChannelBinding, MakeTlsConnect, TlsConnect, TlsStream};
 use tokio_postgres::{Client, NoTls};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream as RustlsStream;
+
+/// Eigener `rustls`-TLS-Stream-Wrapper für `tokio-postgres` (0 zusätzliche Crates).
+pub struct PgTlsStream<S>(RustlsStream<S>);
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for PgTlsStream<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for PgTlsStream<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream for PgTlsStream<S> {
+    fn channel_binding(&self) -> ChannelBinding {
+        ChannelBinding::none()
+    }
+}
+
+pub struct PgTlsConnect {
+    cfg: Arc<ClientConfig>,
+    domain: String,
+}
+
+impl<S> TlsConnect<S> for PgTlsConnect
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = PgTlsStream<S>;
+    type Error = io::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Stream, Self::Error>> + Send>>;
+
+    fn connect(self, stream: S) -> Self::Future {
+        Box::pin(async move {
+            let server = ServerName::try_from(self.domain)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid TLS server name"))?;
+            let connector = TlsConnector::from(self.cfg);
+            let tls = connector.connect(server, stream).await?;
+            Ok(PgTlsStream(tls))
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct PgMakeTlsConnect(Arc<ClientConfig>);
+
+impl PgMakeTlsConnect {
+    fn with_native_roots() -> Result<Self, String> {
+        let mut roots = RootCertStore::empty();
+        let loaded = rustls_native_certs::load_native_certs();
+        for cert in loaded.certs {
+            let _ = roots.add(cert);
+        }
+        if roots.is_empty() {
+            return Err("Keine System-Root-Zertifikate für PostgreSQL-TLS gefunden".into());
+        }
+        let cfg = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("rustls Protokoll-Setup fehlgeschlagen: {e}"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok(Self(Arc::new(cfg)))
+    }
+}
+
+impl<S> MakeTlsConnect<S> for PgMakeTlsConnect
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = PgTlsStream<S>;
+    type TlsConnect = PgTlsConnect;
+    type Error = io::Error;
+
+    fn make_tls_connect(&mut self, hostname: &str) -> Result<Self::TlsConnect, Self::Error> {
+        Ok(PgTlsConnect { cfg: self.0.clone(), domain: hostname.to_string() })
+    }
+}
 
 pub const PG_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS lr_cluster_nodes(
@@ -27,14 +126,27 @@ CREATE TABLE IF NOT EXISTS lr_shared_rate_limits(
 "#;
 
 /// Verbindet sich mit PostgreSQL (`LR_PG_URL`) und startet den Background-Connection-Task.
-/// Verweigert `NoTls` auf nicht-lokalen Hosts oder nicht-URL libpq-Strings ohne explizites `LR_PG_ALLOW_PLAINTEXT=1`.
+/// Nutzt echtes `rustls`-TLS bei `LR_PG_TLS=1`, `sslmode=require|verify-ca|verify-full` oder auf
+/// nicht-lokalen Hosts (außer wenn `LR_PG_ALLOW_PLAINTEXT=1` explizit für VPN/Tunnel gesetzt ist).
 pub async fn connect(url: &str) -> Result<Client, String> {
-    let is_local = match url::Url::parse(url) {
-        Ok(u) => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "::1")),
-        Err(_) => false,
-    };
-    if !is_local && std::env::var("LR_PG_ALLOW_PLAINTEXT").as_deref() != Ok("1") {
-        return Err("PostgreSQL NoTls auf nicht-lokalem oder nicht-URL Host blockiert (setze LR_PG_ALLOW_PLAINTEXT=1 für TLS-Tunnel/WireGuard)".into());
+    let parsed = url::Url::parse(url).ok();
+    let is_local = parsed.as_ref().is_some_and(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "::1")));
+    let ssl_req = parsed.as_ref().is_some_and(|u| {
+        u.query_pairs().any(|(k, v)| k == "sslmode" && matches!(v.as_ref(), "require" | "verify-ca" | "verify-full"))
+    });
+    let use_tls = ssl_req || std::env::var("LR_PG_TLS").as_deref() == Ok("1")
+        || (!is_local && std::env::var("LR_PG_ALLOW_PLAINTEXT").as_deref() != Ok("1"));
+    if use_tls {
+        let tls = PgMakeTlsConnect::with_native_roots()?;
+        let (client, conn) = tokio_postgres::connect(url, tls)
+            .await
+            .map_err(|e| format!("PostgreSQL-TLS-Verbindung fehlgeschlagen: {e}"))?;
+        tokio::spawn(async move {
+            if let Err(e) = conn.await {
+                tracing::error!("PostgreSQL-TLS-Verbindung getrennt: {e}");
+            }
+        });
+        return Ok(client);
     }
     let (client, conn) = tokio_postgres::connect(url, NoTls).await.map_err(|e| format!("PostgreSQL-Verbindung fehlgeschlagen: {e}"))?;
     tokio::spawn(async move {

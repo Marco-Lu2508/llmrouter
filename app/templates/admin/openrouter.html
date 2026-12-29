@@ -5,7 +5,7 @@
 {% set n_on = prov|selectattr('excluded', 'equalto', false)|list|length %}
 <div class="card pad">
   <div class="row between wrap" style="gap:12px;align-items:center">
-    <h2 style="margin:0">{{ tr('Zugang', 'Access') }}</h2>
+    <h2 class="m-0">{{ tr('Zugang', 'Access') }}</h2>
     <div class="row wrap" style="gap:8px">
       <form method="post" action="/admin/providers/{{ p.id }}/openrouter/sync"><input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn pri" type="submit" {{ 'disabled' if running or not p.enabled or not p.api_key_enc }}>{{ tr('Jetzt abgleichen', 'Sync now') }}</button></form>
@@ -15,7 +15,7 @@
         <button class="btn {{ 'danger' if p.enabled }}" type="submit">{{ tr('Not-Aus', 'Emergency stop') if p.enabled else tr('Wieder einschalten', 'Turn back on') }}</button></form>
     </div>
   </div>
-  <div class="kvgrid" style="margin-top:16px">
+  <div class="kvgrid mt-16">
     <div class="k">Status</div><div>{% if p.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill bad">{{ tr('Not-Aus – alle OpenRouter-Routen aus', 'Emergency stop – all OpenRouter routes off') }}</span>{% endif %}
       {% if running %} <span class="pill warn">{{ tr('Abgleich läuft …', 'Sync running …') }}</span> <a class="link small" href="/admin/providers/{{ p.id }}/openrouter">{{ tr('neu laden', 'reload') }}</a>{% endif %}</div>
     <div class="k">Key</div><div><span class="mono small">{{ p.key_hint or tr('– kein Key –', '– no key –') }}</span>
@@ -29,7 +29,7 @@
     {% if st.models %}<div class="k">{{ tr('Ergebnis', 'Result') }}</div><div>{{ st.models }} {{ tr('Modelle geprüft', 'models checked') }}{% if st.models_failed %} ({{ st.models_failed }} {{ tr('nicht abrufbar)', 'unreachable)') }}{% endif %} ·
       {{ st.routes }} {{ tr('Routen aktiv ·', 'routes active ·') }} {{ st.new_routes }} {{ tr('neu ·', 'new ·') }} {{ st.price_changes }} {{ tr('Preisänderungen ·', 'price changes ·') }} {{ st.off }} {{ tr('abgeschaltet ·', 'disabled ·') }} {{ st.new_models }} {{ tr('neue Modelle', 'new models') }}{% if st.tier_variants %} · {{ st.tier_variants }} {{ tr('Flex/Fast-Varianten', 'Flex/Fast variants') }}{% endif %}</div>{% endif %}
   </div>
-  <details style="margin-top:16px"><summary>{{ tr('So läuft es', 'How it works') }}</summary>
+  <details class="mt-16"><summary>{{ tr('So läuft es', 'How it works') }}</summary>
     <ul style="margin:10px 0 0;padding-left:18px;line-height:1.65">
       <li>{{ tr('Jeder Anbieter hinter OpenRouter ist bei uns ein eigener Provider – mit echtem Namen und Logo. OpenRouter selbst taucht öffentlich nirgends auf.', 'Every provider behind OpenRouter is a separate provider here – with its real name and logo. OpenRouter itself never appears publicly.') }}</li>
       <li>{% if is_en %}Every request is pinned to exactly one endpoint (<code>provider.order</code> + <code>allow_fallbacks: false</code>). If it fails, {{ site }} itself falls back to the next route.{% else %}Jeder Request wird auf genau einen Endpoint festgenagelt (<code>provider.order</code> + <code>allow_fallbacks: false</code>). Fällt er aus, weicht {{ site }} selbst auf die nächste Route aus.{% endif %}</li>
@@ -51,7 +51,7 @@
         <option value="all" {{ 'selected' if (p.or_scope or 'all') == 'all' }}>{{ tr('Alle Modelle von OpenRouter übernehmen (neue Modelle werden angelegt)', 'Import all models from OpenRouter (new models will be created)') }}</option>
         <option value="existing" {{ 'selected' if p.or_scope == 'existing' }}>{{ tr('Nur Modelle, die es bei uns schon gibt (zusätzliche Anbieter)', 'Only models that already exist here (additional providers)') }}</option></select></div>
     </div>
-    <label class="chk" style="margin-top:12px"><input type="checkbox" name="no4bit" value="1" {{ 'checked' if oo.no4bit }}> {{ tr('4-Bit-Endpoints (fp4, nvfp4, mxfp4, int4) weglassen – sind oft die billigsten und würden dann zuerst genommen, rechnen aber ungenauer', 'Skip 4-bit endpoints (fp4, nvfp4, mxfp4, int4) – they are often the cheapest and would be picked first, but compute less accurately') }}</label>
+    <label class="chk mt-12"><input type="checkbox" name="no4bit" value="1" {{ 'checked' if oo.no4bit }}> {{ tr('4-Bit-Endpoints (fp4, nvfp4, mxfp4, int4) weglassen – sind oft die billigsten und würden dann zuerst genommen, rechnen aber ungenauer', 'Skip 4-bit endpoints (fp4, nvfp4, mxfp4, int4) – they are often the cheapest and would be picked first, but compute less accurately') }}</label>
   </div>
   <h2>{% if is_en %}Providers <span class="mut small">({{ n_on }} of {{ prov|length }} active)</span>{% else %}Anbieter <span class="mut small">({{ n_on }} von {{ prov|length }} aktiv)</span>{% endif %}</h2>
   {% if prov %}
@@ -69,7 +69,7 @@
     {% endfor %}
     </tbody></table></div>
   {% else %}<p class="mut">{{ tr('Noch kein Abgleich – nach dem ersten Abgleich stehen hier alle Anbieter.', 'No sync yet – after the first sync, all providers will appear here.') }}</p>{% endif %}
-  <div style="margin-top:14px"><button class="btn pri" type="submit">{{ tr('Speichern & abgleichen', 'Save & reconcile') }}</button></div>
+  <div class="mt-14"><button class="btn pri" type="submit">{{ tr('Speichern & abgleichen', 'Save & reconcile') }}</button></div>
 </form>
 
 <dialog id="pedit{{ p.id }}" class="dlg" style="width:min(520px,94vw)">

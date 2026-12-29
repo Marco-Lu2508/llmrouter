@@ -2,7 +2,7 @@
 {% block atitle %}{% if not personal_billing %}{{ tr('Abrechnung', 'Billing') }}{% elif post %}{{ tr('Abrechnung', 'Billing') }}{% else %}{{ tr('Monatsfreigaben', 'Monthly approvals') }}{% endif %}{% endblock %}
 {% block admincontent %}
 {% if not personal_billing %}
-<div class="flash ok" role="status" style="margin-bottom:16px">
+<div class="flash ok mb-16" role="status">
   {{ tr('Abrechnung über Kostenstellen: Private Rechnungen, Zahlungssperren und Einlösecodes gibt es dabei nicht.', 'Cost-center billing: there are no personal invoices, payment locks or redemption codes.') }}
   {% if mods.departments %}{{ tr('Budgets und Kostenstellen stehen unter', 'Budgets and cost centers live under') }} <a class="link" href="/org"><b>{{ tr('Organisation', 'Organization') }}</b></a>.{% else %}<a class="link" href="/admin/settings#billing">{{ tr('Abrechnung ändern', 'Change billing') }}</a>{% endif %}
 </div>
@@ -45,7 +45,7 @@
     <div><label for="pa">{{ tr('Betrag (€)', 'Amount (€)') }}</label><input id="pa" name="amount" inputmode="decimal" placeholder="{{ tr('leer = Rechnungsbetrag', 'empty = invoice amount') }}"></div>
     <div><label for="pn">{{ tr('Notiz', 'Note') }}</label><input id="pn" name="note" placeholder="{{ tr('PayPal, bar …', 'PayPal, cash …') }}"></div>
   </div>
-  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Als bezahlt markieren / zurücknehmen', 'Mark as paid / undo') }}</button>
+  <button class="btn mt-12" type="submit">{{ tr('Als bezahlt markieren / zurücknehmen', 'Mark as paid / undo') }}</button>
 </form>
 
 <h2 style="margin-top:28px">{{ tr('Letzte Zahlungen', 'Recent payments') }}</h2>
@@ -55,7 +55,7 @@
 <h2 style="margin-top:28px">{{ tr('Einlöse-Codes', 'Redemption codes') }}</h2>
 {% if codes_on %}
 {% if new_codes %}
-<div class="keybox" role="status" style="margin-bottom:12px">
+<div class="keybox mb-12" role="status">
   <b>{{ tr('Neue Codes – nur jetzt sichtbar, bitte sofort kopieren!', 'New codes – visible only now, please copy them immediately!') }}</b>
   <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in new_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
 </div>
@@ -70,15 +70,15 @@
     <div><label for="cu">{{ tr('Max. Einlösungen je Code', 'Max. redemptions per code') }}</label><input id="cu" name="max_uses" inputmode="numeric" value="1"></div>
     <div><label for="ce">{{ tr('Gültig (Tage, leer = unbegrenzt)', 'Valid for (days, empty = unlimited)') }}</label><input id="ce" name="expires_days" inputmode="numeric" placeholder="leer"></div>
   </div>
-  <button class="btn" type="submit" style="margin-top:12px">{{ tr('Codes erzeugen', 'Generate codes') }}</button>
+  <button class="btn mt-12" type="submit">{{ tr('Codes erzeugen', 'Generate codes') }}</button>
 </form>
-<div class="tbl-card tbl" style="margin-top:12px"><table><thead><tr><th>{{ tr('Präfix', 'Prefix') }}</th><th>{{ tr('Bezeichnung', 'Label') }}</th><th class="num">{{ tr('Betrag', 'Amount') }}</th><th>{{ tr('Monat', 'Month') }}</th><th class="num">{{ tr('Genutzt', 'Used') }}</th><th>{{ tr('Läuft ab', 'Expires') }}</th><th>Status</th><th><span class="sr">{{ tr('Aktion', 'Action') }}</span></th></tr></thead><tbody>
+<div class="tbl-card tbl mt-12"><table><thead><tr><th>{{ tr('Präfix', 'Prefix') }}</th><th>{{ tr('Bezeichnung', 'Label') }}</th><th class="num">{{ tr('Betrag', 'Amount') }}</th><th>{{ tr('Monat', 'Month') }}</th><th class="num">{{ tr('Genutzt', 'Used') }}</th><th>{{ tr('Läuft ab', 'Expires') }}</th><th>Status</th><th><span class="sr">{{ tr('Aktion', 'Action') }}</span></th></tr></thead><tbody>
 {% for c in codes %}<tr><td class="mono small">{{ c.prefix }}-…</td><td>{{ c.label or '–' }}</td><td class="num">{{ c.amount_usd|usd if c.amount_usd else '–' }}</td><td>{{ c.month_grant or '–' }}</td><td class="num">{{ c.used_count }} / {{ c.max_uses }}</td><td class="small">{{ c.expires_at|ago if c.expires_at and c.expires_at > now_ts else ('abgelaufen' if c.expires_at else '–') }}</td>
 <td>{% if c.active %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('deaktiviert', 'disabled') }}</span>{% endif %}</td>
-<td class="r" style="white-space:nowrap"><form class="inline" method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if c.active else tr('Aktivieren', 'Enable') }}</button></form>
+<td class="r nowrap"><form class="inline" method="post" action="/admin/codes/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Deaktivieren', 'Disable') if c.active else tr('Aktivieren', 'Enable') }}</button></form>
 <form class="inline" method="post" action="/admin/codes/{{ c.id }}/delete" data-confirm="{% if is_en %}Delete code {{ c.prefix }}-…?{% else %}Code {{ c.prefix }}-… löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
 {% else %}<tr><td colspan="8" class="mut">{{ tr('Noch keine Codes.', 'No codes yet.') }}</td></tr>{% endfor %}</tbody></table></div>
-<p class="small mut" style="margin-top:8px">{{ tr('Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.', 'Codes are only shown once when generated – only the hash and prefix are stored.') }}</p>
+<p class="small mut mt-8">{{ tr('Codes werden nur einmalig bei der Erzeugung angezeigt – gespeichert sind nur Hash und Präfix.', 'Codes are only shown once when generated – only the hash and prefix are stored.') }}</p>
 {% else %}
 <p class="mut">{{ tr('Einlösecodes sind ausgeschaltet.', 'Redemption codes are turned off.') }} <a class="link" href="/admin/settings#billing">{{ tr('Einschalten', 'Turn on') }}</a></p>
 {% endif %}

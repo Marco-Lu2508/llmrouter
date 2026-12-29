@@ -19,7 +19,7 @@
   <td>{% if r.by_admin %}<span class="pill acc">Admin</span>{% else %}<span class="pill">{{ tr('Nutzer (nur strenger)', 'User (stricter only)') }}</span>{% endif %}</td>
   <td class="small">{{ summary(r.cfg) }}</td>
   <td class="small fg2">{{ r.updated_at|ago }}</td>
-  <td class="r" style="white-space:nowrap">
+  <td class="r nowrap">
     <button class="btn sm" type="button" data-open-dialog="gr-{{ loop.index }}">{{ tr('Bearbeiten', 'Edit') }}</button>
     <form class="inline" method="post" action="/admin/guardrails/delete" data-confirm="{% if is_en %}Remove override for {{ r.label }}?{% else %}Override für {{ r.label }} entfernen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}"><button class="btn sm danger" type="submit">{{ tr('Entfernen', 'Remove') }}</button></form>
     <dialog id="gr-{{ loop.index }}" class="dlg" style="width:min(680px,94vw);text-align:left">
@@ -28,12 +28,12 @@
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}">
         {{ gm.grfields(r.cfg, inherit=True, uid='o' ~ loop.index) }}
         {% if not r.by_admin %}<p class="xs mut">{{ tr('Vom Nutzer gesetzt. Speicherst du hier, wird daraus ein Admin-Override (überschreibt, der Nutzer kann ihn nicht mehr ändern).', 'Set by the user. If you save here, it becomes an admin override (overrides, the user can no longer change it).') }}</p>{% endif %}
-        <button class="btn pri" type="submit" style="margin-top:12px">{{ tr('Speichern', 'Save') }}</button>
+        <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
       </form></dialog>
   </td></tr>
 {% else %}<tr><td colspan="5" class="mut">{{ tr('Keine Overrides – für alle gilt die globale Vorgabe.', 'No overrides – the global default applies to everyone.') }}</td></tr>{% endfor %}
 </tbody></table></div>
-<div class="row" style="margin-top:12px"><button class="btn" type="button" data-open-dialog="gr-new">{% if is_en %}{{ icon('plus','s14') }} Create override{% else %}{{ icon('plus','s14') }} Override anlegen{% endif %}</button></div>
+<div class="row mt-12"><button class="btn" type="button" data-open-dialog="gr-new">{% if is_en %}{{ icon('plus','s14') }} Create override{% else %}{{ icon('plus','s14') }} Override anlegen{% endif %}</button></div>
 <dialog id="gr-new" class="dlg" style="width:min(680px,94vw)">
   <form method="post" action="/admin/guardrails/save">
     <div class="dlg-h"><b>{{ tr('Override anlegen', 'Create override') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
@@ -44,8 +44,8 @@
       <optgroup label="{{ tr('Nutzer', 'Users') }}">{% for x in users %}<option value="user:{{ x.id }}">{{ x.email }}</option>{% endfor %}</optgroup>
       <optgroup label="{{ tr('API-Keys', 'API keys') }}">{% for k in keys %}<option value="key:{{ k.id }}">{{ k.email }} – {{ k.name or k.prefix }}</option>{% endfor %}</optgroup>
     </select>
-    <div style="margin-top:12px">{{ gm.grfields({}, inherit=True, parent=eff, uid='new') }}</div>
-    <button class="btn pri" type="submit" style="margin-top:12px">{{ tr('Anlegen', 'Create') }}</button>
+    <div class="mt-12">{{ gm.grfields({}, inherit=True, parent=eff, uid='new') }}</div>
+    <button class="btn pri mt-12" type="submit">{{ tr('Anlegen', 'Create') }}</button>
   </form></dialog>
 
 <h2>Moderation</h2>
@@ -69,5 +69,5 @@
   <td class="small mono mut">{{ ev.detail }}</td></tr>
 {% else %}<tr><td colspan="6" class="mut">–</td></tr>{% endfor %}
 </tbody></table></div>
-<p class="xs mut" style="margin-top:8px">{% if is_en %}Only type, action, and counters (e.g. <code>email:2</code>) are stored – never content.{% else %}Gespeichert werden nur Art, Aktion und Zähler (z. B. <code>email:2</code>) – nie Inhalte.{% endif %}</p>
+<p class="xs mut mt-8">{% if is_en %}Only type, action, and counters (e.g. <code>email:2</code>) are stored – never content.{% else %}Gespeichert werden nur Art, Aktion und Zähler (z. B. <code>email:2</code>) – nie Inhalte.{% endif %}</p>
 {% endblock %}
