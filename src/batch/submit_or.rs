@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use super::common::{batch_host, batch_no_fallback, effective_geo, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
 use super::worker::kick;
 use crate::db::{self, Row, RowExt};
-use crate::proxy;
 use crate::state::AppState;
 
 /// `model@provider/…` → (Basismodell, Anbieter-Tag). Python `_or_split`.
@@ -67,7 +66,7 @@ pub async fn submit_openrouter(app: &AppState, b: &Row, rid: i64, items: &[Row])
         body.insert("completion_window".into(), json!("24h"));
         body.insert("requests".into(), Value::Array(reqs));
         let base = route.base_url.trim_end_matches('/').to_string();
-        let mut hdr = proxy::upstream::route_headers(&route, None);
+        let mut hdr = crate::proxy::credentials::fixed_headers(&route, None).await;
         hdr.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
         hdr.push(("Content-Type".into(), "application/json".into()));
         let raw_body = crate::pyjson::dumps(&Value::Object(body));

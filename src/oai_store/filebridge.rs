@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::Engine;
 use serde_json::Value;
 
 use crate::core::Route;
@@ -59,14 +58,13 @@ pub fn mapped_upstream(router_id: &str, provider_id: i64, purpose: &str) -> Opti
     .map(|r| r.str("upstream_id").to_string())
 }
 
-/// Inhalt einer Router-Datei als rohe Bytes (BLOB kommt als Base64-String).
-/// None = Datei existiert nicht (mehr).
+/// Uploads halten die ganze Datei im Speicher (bis 100 MB) – nur wenige gleichzeitig.
+static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// Inhalt einer Router-Datei, direkt aus dem BLOB gelesen (ohne Umweg über Base64). None = gibt es nicht (mehr).
 pub fn file_bytes(router_id: &str) -> Option<Vec<u8>> {
-    let r = db::q1("SELECT content, filename FROM files WHERE id=?", &[&router_id])?;
-    match r.get("content") {
-        Some(Value::String(b64)) => base64::engine::general_purpose::STANDARD.decode(b64).ok(),
-        _ => None,
-    }
+    let c = db::conn().ok()?;
+    c.query_row("SELECT content FROM files WHERE id=?", [router_id], |r| Ok(r.get_ref(0)?.as_bytes().ok().map(<[u8]>::to_vec))).ok().flatten()
 }
 
 fn file_name(router_id: &str) -> String {
@@ -85,7 +83,7 @@ async fn upload_upstream(state: &AppState, route: &Route, router_id: &str, purpo
     let form = reqwest::multipart::Form::new().part("file", part).text("purpose", purpose.to_string());
     let url = format!("{}/files", route.base_url.trim_end_matches('/'));
     let mut rb = state.client.post(&url).timeout(Duration::from_secs(120)).multipart(form);
-    for (k, v) in crate::proxy::upstream::route_headers(route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let resp = rb.send().await.map_err(|e| format!("Upload nicht erreichbar: {e}"))?;
@@ -112,6 +110,11 @@ pub async fn ensure_upstream(
     purpose: &str,
 ) -> Result<String, String> {
     let provider_id = provider_id_of(route.route_id);
+    if let Some(up) = mapped_upstream(router_id, provider_id, purpose) {
+        return Ok(up);
+    }
+    let _slot = UPLOADS.acquire().await.map_err(|e| e.to_string())?;
+    // Beim Warten kann ein paralleler Request dieselbe Datei schon hochgeladen haben.
     if let Some(up) = mapped_upstream(router_id, provider_id, purpose) {
         return Ok(up);
     }
@@ -352,7 +355,7 @@ pub async fn delete_upstream_copy(state: &AppState, provider_id: i64, upstream_i
     let Some(route) = route_by_id(route_id) else { return false; };
     let url = format!("{}/files/{upstream_id}", route.base_url.trim_end_matches('/'));
     let mut rb = state.client.delete(&url).timeout(Duration::from_secs(60));
-    for (k, v) in crate::proxy::upstream::route_headers(&route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(&route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     match rb.send().await {

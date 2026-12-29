@@ -5,7 +5,6 @@ use super::bill::ceil8;
 use crate::core::{self, Route};
 use crate::db::{self, Row, RowExt};
 use crate::media_direct::py::{py_float, truthy};
-use crate::proxy;
 use crate::ui::pyfmt::round_py;
 
 /// Route samt Provider-/Zugangsdaten (Python-SQL aus `reconcile_once`).
@@ -39,7 +38,7 @@ pub async fn reconcile_once(client: &reqwest::Client, limit: i64) -> i64 {
         let enc: String = url::form_urlencoded::byte_serialize(c.str("upstream_gen").as_bytes()).collect();
         let url = format!("{}/generation?id={enc}", route.str("base_url").trim_end_matches('/'));
         let mut rb = client.get(url).timeout(std::time::Duration::from_secs(30));
-        for (k, v) in proxy::route_headers(&rt, None) {
+        for (k, v) in crate::proxy::credentials::fixed_headers(&rt, None).await {
             rb = rb.header(k, v);
         }
         let Ok(resp) = rb.send().await else { continue };

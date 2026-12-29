@@ -9,6 +9,7 @@ use crate::core::Route;
 use crate::db::{Row, RowExt};
 use crate::media_direct as md;
 use crate::openrouter::split_up;
+use crate::proxy::credentials::{self, Credentials};
 use crate::proxy::{self, OR_RETRY, PROVIDER_ACCOUNT, RETRY_STATUS};
 
 /// Fertiger Upstream-Request: OpenRouter (Pfad + JSON) oder direkter Provider.
@@ -67,7 +68,7 @@ fn exc_name(e: &reqwest::Error) -> &'static str {
 }
 
 /// Request an einen direkten Provider (nur dessen feste API-Adresse – nie an beliebige URLs mit unserem Key).
-async fn send_direct(client: &reqwest::Client, route: &Row, req: &md::Req, timeout: f64) -> Result<reqwest::Response, String> {
+async fn send_direct(client: &reqwest::Client, route: &Row, creds: &Credentials, req: &md::Req, timeout: f64) -> Result<reqwest::Response, String> {
     let api = md::api_of(route);
     let allowed = match api.as_str() {
         "deepinfra" => format!("{}/", md::di_api()),
@@ -78,18 +79,18 @@ async fn send_direct(client: &reqwest::Client, route: &Row, req: &md::Req, timeo
     if !req.url.starts_with(&allowed) {
         return Err("InvalidURL".into());
     }
-    let mut h = proxy::route_headers(&Route::from_row(route), None);
+    let mut h = proxy::upstream::route_headers_key(&Route::from_row(route), None, creds.key());
     if api == "google" {
         // native Gemini-API: Key im Header x-goog-api-key, kein Bearer
-        h = vec![("content-type".into(), "application/json".into()), ("x-goog-api-key".into(), md::route_key(route))];
+        h = vec![("content-type".into(), "application/json".into()), ("x-goog-api-key".into(), creds.key().map_or_else(|| md::route_key(route), str::to_string))];
     }
     req.send(client, &h, timeout).await.map_err(|e| exc_name(&e).to_string())
 }
 
-async fn send_or(client: &reqwest::Client, route: &Row, path: &str, body: &Value, timeout: f64) -> Result<reqwest::Response, String> {
+async fn send_or(client: &reqwest::Client, route: &Row, creds: &Credentials, path: &str, body: &Value, timeout: f64) -> Result<reqwest::Response, String> {
     let url = format!("{}{path}", route.str("base_url").trim_end_matches('/'));
     let mut rb = client.post(url).timeout(std::time::Duration::from_secs_f64(timeout));
-    for (k, v) in proxy::route_headers(&Route::from_row(route), None) {
+    for (k, v) in proxy::upstream::route_headers_key(&Route::from_row(route), None, creds.key()) {
         rb = rb.header(k, v);
     }
     rb.json(body).send().await.map_err(|e| exc_name(&e).to_string())
@@ -134,10 +135,13 @@ pub async fn run(
                 continue;
             }
         };
+        // Videos holt später ein anderer Aufruf ab, dafür muss das Konto feststehen.
+        let rt = Route::from_row(route);
+        let creds = if kind == "video" { credentials::resolve_fixed(&rt).await } else { credentials::resolve(&rt, credentials::team_key(key, user, &rt), None).await };
         let t0 = std::time::Instant::now();
         let sent = match &req {
-            Made::Direct(r) => send_direct(client, route, r, 600.0).await,
-            Made::Or(path, body) => send_or(client, route, path, body, 600.0).await,
+            Made::Direct(r) => send_direct(client, route, &creds, r, 600.0).await,
+            Made::Or(path, body) => send_or(client, route, &creds, path, body, 600.0).await,
         };
         let got = match sent {
             Ok(r) => collect(r).await,
@@ -162,6 +166,9 @@ pub async fn run(
             b.status = i64::from(r.status);
             b.error = Some(msg.clone());
             book(b);
+            if let Some(p) = creds.picked.as_ref().filter(|p| p.id > 0 && (r.status == 429 || PROVIDER_ACCOUNT.contains(&r.status))) {
+                crate::provider_keys::report_key_error(p.id, r.status, &format!("HTTP {}", r.status));
+            }
             if PROVIDER_ACCOUNT.contains(&r.status) {
                 last = (502, format!("{}: Provider gerade nicht nutzbar", label_of(route)));
             } else {

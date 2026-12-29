@@ -606,6 +606,11 @@ pub fn current_ctx_arc() -> Option<Ctx> {
     V3_CTX.try_with(Clone::clone).ok()
 }
 
+/// Kontext für Buchungen außerhalb eines Requests (Batch-Worker).
+pub fn ctx_of(tags: Vec<String>, project_id: i64) -> Ctx {
+    Ctx::new(parking_lot::Mutex::new(ReqCtx { tags, project_id, ..Default::default() }))
+}
+
 /// Führt eine Closure im gebundenen v3-Request-Kontext aus.
 pub fn run_with_ctx<R>(ctx: Option<Ctx>, f: impl FnOnce() -> R) -> R {
     match ctx {

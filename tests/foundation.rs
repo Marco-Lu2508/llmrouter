@@ -163,6 +163,8 @@ fn init_db_schema_identical_to_python() {
     // feat-routing: routes.weight kommt per EXTRA_MIGRATIONS (die älteren EXTRA-Einträge stehen schon im Python-SQL).
     added.push(("routes".into(), ", weight INTEGER NOT NULL DEFAULT 1".into()));
     added.push(("batches".into(), ", lr_no_fallback INTEGER NOT NULL DEFAULT 0".into()));
+    added.push(("batches".into(), ", lr_tags TEXT NOT NULL DEFAULT ''".into()));
+    added.push(("batches".into(), ", lr_project INTEGER NOT NULL DEFAULT 0".into()));
     let got: BTreeSet<(String, String, String)> = db::q("SELECT type, name, COALESCE(sql, '') sql, tbl_name FROM sqlite_master", &[])
         .iter()
         .filter(|r| !r.str("name").starts_with("h_t") && !r.str("name").starts_with("mig_t")) // Probe-Tabellen anderer Tests

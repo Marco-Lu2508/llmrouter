@@ -149,7 +149,7 @@ pub fn route_of_job(job: &Row) -> Option<Route> {
 pub async fn fetch_upstream(state: &AppState, route: &Route, rid: &str) -> Option<Value> {
     let url = format!("{}/responses/{}", route.base_url.trim_end_matches('/'), rid);
     let mut rb = state.client.get(&url).timeout(Duration::from_secs(60));
-    for (k, v) in crate::proxy::upstream::route_headers(route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let resp = rb.send().await.ok()?;
@@ -164,7 +164,7 @@ pub async fn fetch_upstream(state: &AppState, route: &Route, rid: &str) -> Optio
 pub async fn delete_upstream(state: &AppState, route: &Route, rid: &str) -> Option<Value> {
     let url = format!("{}/responses/{}", route.base_url.trim_end_matches('/'), rid);
     let mut rb = state.client.delete(&url).timeout(Duration::from_secs(60));
-    for (k, v) in crate::proxy::upstream::route_headers(route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let resp = rb.send().await.ok()?;

@@ -62,6 +62,7 @@ pub async fn run_once() {
 /// Wie `run_once`, aber mit explizitem App-State (Tests laufen ohne `start`).
 pub async fn run_once_with(app: &AppState) {
     recover();
+    super::create::release_finished();
     recover_submit::resolve_orphans(app).await;
     let open = db::q(
         "SELECT * FROM batches WHERE status IN ('validating','in_progress','cancelling','finalizing') ORDER BY created_at",

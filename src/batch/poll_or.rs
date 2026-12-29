@@ -18,7 +18,7 @@ pub async fn poll_openrouter(app: &AppState, b: &Row, j: &Row) {
         return;
     }
     let base = route.base_url.trim_end_matches('/').to_string();
-    let hdr = proxy::upstream::route_headers(&route, None);
+    let hdr = crate::proxy::credentials::fixed_headers(&route, None).await;
     db::ex("UPDATE batch_jobs SET checked_at=? WHERE id=?", &[&now(), &j.i64("id")]);
     let Ok(r) = super::common::with_headers(app.client.get(format!("{base}/batches/{upstream}")), &hdr)
         .timeout(std::time::Duration::from_secs(120))
@@ -130,8 +130,7 @@ fn or_floor(b: &Row, j: &Row, route: &crate::core::Route, d: &Value, gens: &[Str
         let model = db::q1("SELECT model FROM batch_items WHERE job_id=? LIMIT 1", &[&j.i64("id")])
             .map(|r| r.str("model").to_string())
             .unwrap_or_default();
-        crate::core::cost::record_usage(
-            [
+        let floor_row = [
                 ("gen_id", Value::from(super::common::oid("gen"))),
                 ("user_id", Value::from(b.i64("user_id"))),
                 ("key_id", Value::from(b.i64("key_id"))),
@@ -151,8 +150,8 @@ fn or_floor(b: &Row, j: &Row, route: &crate::core::Route, d: &Value, gens: &[Str
             ]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
-            .collect(),
-        );
+            .collect();
+        super::booktx::in_batch_ctx(b.str("id"), || crate::core::cost::record_usage(floor_row));
     }
     crate::db::audit("batch_or_floor", serde_json::json!({"batch": b.str("id"), "or_cost": or_cost, "ours": ours, "floor": floor}).to_string(), None);
 }

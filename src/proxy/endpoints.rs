@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use super::handle::{MAX_BODY, authenticate_any, handle, parse_body};
 use super::models::models_bytes_key;
-use super::upstream::route_headers;
 use super::util::{Rq, Rsp, err, json_response, raw_key, truthy};
 use crate::core;
 use crate::db::{self, Row, RowExt};
@@ -205,7 +204,7 @@ async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
             let url = format!("{}/messages/count_tokens", r.base_url.trim_end_matches('/'));
             let beta = rq.header("anthropic-beta");
             let mut rb = st.client.post(url).timeout(Duration::from_secs(30)).body(serde_json::to_vec(&Value::Object(p)).unwrap_or_default());
-            for (k, v) in route_headers(&r, Some(beta).filter(|b| !b.is_empty())) {
+            for (k, v) in crate::proxy::credentials::fixed_headers(&r, Some(beta).filter(|b| !b.is_empty())).await {
                 rb = rb.header(k, v);
             }
             if let Ok(resp) = rb.send().await

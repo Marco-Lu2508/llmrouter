@@ -23,7 +23,7 @@ use crate::db::{self, Row, RowExt};
 use crate::proxy::attempt::{Call, handle_routes};
 use crate::proxy::billing::estimate;
 use crate::proxy::util::{Reply, Rq, Rsp, clean_title, clean_url, err, json_response, pystr, truthy, ua_app};
-use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare, provider_headers, route_headers};
+use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare, provider_headers};
 use crate::state::AppState;
 use crate::{autorouter, presets};
 
@@ -1075,7 +1075,7 @@ async fn resume_sse(st: &AppState, user: &Row, rid: &str, rq: &Rq) -> Response {
         url = format!("{url}?{q}");
     }
     let mut rb = st.client.get(&url).timeout(Duration::from_secs(300));
-    for (k, v) in crate::proxy::upstream::route_headers(&route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(&route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein SSE", None).into_response() };
@@ -1128,7 +1128,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
         };
         let url = format!("{}/responses/{}/cancel", route.base_url.trim_end_matches('/'), rid);
         let mut rb = st.client.post(&url).timeout(Duration::from_secs(60));
-        for (k, v) in crate::proxy::upstream::route_headers(&route, None) {
+        for (k, v) in crate::proxy::credentials::fixed_headers(&route, None).await {
             rb = rb.header(k.as_str(), v.as_str());
         }
         let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };
@@ -1262,7 +1262,7 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
             p.insert("model".into(), json!(r.upstream_model));
             let url = format!("{}/responses/input_tokens", r.base_url.trim_end_matches('/'));
             let mut rb = st.client.post(url).timeout(Duration::from_secs(30)).body(serde_json::to_vec(&Value::Object(p)).unwrap_or_default());
-            for (k, v) in route_headers(&r, None) {
+            for (k, v) in crate::proxy::credentials::fixed_headers(&r, None).await {
                 rb = rb.header(k.as_str(), v.as_str());
             }
             if let Ok(x) = rb.send().await

@@ -101,7 +101,7 @@ pub async fn poll(st: &AppState, v: Row) -> (Row, Option<Value>) {
     let rt = Route::from_row(&route);
     let url = format!("{}/videos/{}", route.str("base_url").trim_end_matches('/'), v.str("upstream_id"));
     let mut rb = st.client.get(url).timeout(std::time::Duration::from_secs(60));
-    for (k, val) in proxy::route_headers(&rt, None) {
+    for (k, val) in crate::proxy::credentials::fixed_headers(&rt, None).await {
         rb = rb.header(k, val);
     }
     let Ok(r) = rb.send().await else { return (v, None) };

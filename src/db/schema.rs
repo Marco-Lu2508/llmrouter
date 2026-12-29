@@ -358,6 +358,9 @@ pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("routes", "weight", "INTEGER NOT NULL DEFAULT 1"),
     // Striktor No-Failover je Batch (Annahmezeit festgehalten, Worker respektiert sie).
     ("batches", "lr_no_fallback", "INTEGER NOT NULL DEFAULT 0"),
+    // Tags (JSON-Liste) und Projekt des Requests, damit der Worker auf deren Budgets bucht.
+    ("batches", "lr_tags", "TEXT NOT NULL DEFAULT ''"),
+    ("batches", "lr_project", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Nach dem Python-Stand dazugekommen (eigene Liste, damit der Schema-Abgleich sie herausrechnen kann).

@@ -114,7 +114,7 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
     let mut last = json!({"type": "api_error", "message": "kein Provider erreichbar"});
     for route in routes {
         let Some((url, mut payload, extra_hdrs)) = upstream_body_hdrs(&api, &endpoint, it, &route) else { continue };
-        let mut hdr = proxy::upstream::route_headers(&route, None);
+        let mut hdr = crate::proxy::credentials::fixed_headers(&route, None).await;
         hdr.extend(extra_hdrs);
         // Service-Tier lokal wie live anwenden (Normalpreis): Body-Feld fuer Fast/Flex setzen.
         if endpoint != "embeddings"

@@ -50,6 +50,19 @@ impl<K: Eq + Hash + Clone, V: Clone> Bounded<K, V> {
         f(&mut e.1)
     }
 
+    /// Eintrag lesen, ohne ihn zu kopieren.
+    pub fn read<Q: Eq + Hash + ?Sized, T>(&self, k: &Q, f: impl FnOnce(&V) -> T) -> Option<T>
+    where
+        K: Borrow<Q>,
+    {
+        self.map.lock().get(k).map(|(_, v)| f(v))
+    }
+
+    /// Einträge verwerfen, die älter als `max_age` Sekunden sind.
+    pub fn purge(&self, max_age: f64, now: f64) {
+        self.map.lock().retain(|_, (t, _)| now - *t <= max_age);
+    }
+
     /// Vorhandenen Eintrag ändern, ohne sein Alter zurückzusetzen; fehlt er, passiert nichts.
     pub fn edit<Q: Eq + Hash + ?Sized>(&self, k: &Q, f: impl FnOnce(&mut V))
     where

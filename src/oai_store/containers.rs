@@ -77,6 +77,9 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     }
     // Budget/Limit vorab (DB-Werte VOR dem Lock laden; kein SQL unter MEDIA_INFLIGHT-Mutex).
     let price = core::fees::oai_container_price(gb);
+    if let Err((status, why)) = crate::ext::v3::enforce_media_policies(&user, &key, &parts.headers, &body_v, "container", price) {
+        return err(status, &why);
+    }
     let uid = user.i64("id");
     let is_admin = user.str("role") == "admin";
     let mcl = user.opt_f64("monthly_cost_limit").unwrap_or(0.0);
@@ -261,7 +264,7 @@ pub async fn file_create(State(st): State<AppState>, Path(id): Path<String>, req
     let ct_low = ct.to_ascii_lowercase();
     let url = format!("{}/containers/{id}/files", route.base_url.trim_end_matches('/'));
     let mut rb = st.client.post(&url).timeout(Duration::from_secs(120));
-    for (k, v) in crate::proxy::upstream::route_headers(&route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(&route, None).await {
         if !k.eq_ignore_ascii_case("content-type") {
             rb = rb.header(k.as_str(), v.as_str());
         }

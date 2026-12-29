@@ -188,6 +188,12 @@ fn pick_from_candidates(_provider_id: i64, candidates: &[(i64, String, i64)], cn
     Some(PickedKey { id: *id, plain })
 }
 
+/// Erster aktiver Pool-Key ohne Rotation und Cooldown (Daten beim Anbieter hängen am Konto).
+pub fn first_key(provider_id: i64) -> Option<PickedKey> {
+    let r = db::q1("SELECT id, api_key_enc FROM provider_keys WHERE provider_id=? AND enabled=1 ORDER BY id LIMIT 1", &[&provider_id])?;
+    Some(PickedKey { id: r.i64("id"), plain: security::decrypt(r.opt_str("api_key_enc")) }).filter(|k| !k.plain.is_empty())
+}
+
 /// Nächster gesunder Key eines Providers, der NICHT der gerade fehlgeschlagene ist
 /// (für den sofortigen Key-Failover innerhalb derselben Route). `exclude_id = 0` = primärer Key.
 pub fn pick_next_key(provider_id: i64, primary_plain: Option<&str>, exclude_id: i64) -> Option<PickedKey> {

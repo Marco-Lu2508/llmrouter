@@ -1771,6 +1771,10 @@
 ["Search-Provider verletzt Datenresidenz-Pflicht", "Search provider violates the data residency requirement"],
 ["A2A-Agent verletzt Datenresidenz-Pflicht", "A2A agent violates the data residency requirement"],
 ["MCP-Server verletzt Datenresidenz-Pflicht", "MCP server violates the data residency requirement"],
-["IdP-JWT-Anmeldung braucht JWKS-URL, Issuer und Audience", "IdP JWT sign-in needs a JWKS URL, issuer, and audience"]
+["IdP-JWT-Anmeldung braucht JWKS-URL, Issuer und Audience", "IdP JWT sign-in needs a JWKS URL, issuer, and audience"],
+["Ephemeral Keys dürfen keine Container oder Vector Stores nutzen", "Ephemeral keys cannot use containers or vector stores"],
+["Dieser Monat ist schon vollständig bezahlt – der Code bleibt gültig", "This month is already fully paid – the code remains valid"],
+["Batch würde das Budget der Abteilung „{name}“ überschreiten (geschätzt bis {est_cost:.2} $)", "Batch would exceed the budget of department “{name}” (estimated up to {est_cost:.2} $)", 1],
+["Batch würde das Token-Budget der Abteilung „{name}“ überschreiten", "Batch would exceed the token budget of department “{name}”", 1]
 ]
 }

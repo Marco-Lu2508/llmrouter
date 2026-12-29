@@ -49,7 +49,11 @@ pub async fn check_all(user: &Row, key: &Row, body: &Value) -> Result<(), GuardE
         };
         if let Some((status, message)) = failed {
             tracing::warn!("Externes Guardrail {} ({engine}): {message}", r.i64("id"));
-            if r.str("on_error") != "allow" {
+            // Auch wenn `allow` durchlässt: Eine ausgelassene Prüfung muss im Protokoll stehen.
+            let blocks = r.str("on_error") != "allow";
+            let why = if fits { "check_failed" } else { "residency_mismatch" };
+            crate::ext::gw_guard::store::log_event(Some(user.i64("id")), Some(key.i64("id")), "external", if blocks { "block" } else { "skipped" }, &format!("{engine}: {why}"));
+            if blocks {
                 return block(status, message);
             }
         }

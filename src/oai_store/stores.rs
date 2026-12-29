@@ -129,6 +129,10 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
         Ok(v) => v,
         Err(e) => return e,
     };
+    // Anlegen selbst ist kostenlos, der Speicher wird später gebucht – hier greifen erschöpfte Budgets und CEL-Regeln.
+    if let Err((status, why)) = crate::ext::v3::enforce_media_policies(&user, &key, &parts.headers, &body_v, "vector_store", 0.0) {
+        return err(status, &why);
+    }
     let uid = user.i64("id");
     let Some(_vs_guard) = VsCreateGuard::try_reserve(uid) else {
         return err(429, "Vector-Store-Kontingent erreicht (max. 50 aktive Stores pro Account)");

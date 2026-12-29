@@ -19,7 +19,12 @@ pub const GIB: f64 = 1_073_741_824.0;
 
 /// Auth wie /v1/files (Zentrale Key-Prüfung, Management-Key-Sperre & RPM-Tracking inklusive).
 pub fn auth(rq: &Rq) -> Result<(Row, Row), Response> {
-    crate::proxy::handle::authenticate_use(rq, "openai", core::gate::Use::Files, true).map_err(|e| e.into_response())
+    let (key, user) = crate::proxy::handle::authenticate_use(rq, "openai", core::gate::Use::Files, true).map_err(|e| e.into_response())?;
+    // Laufen weiter und kosten Speicher, wenn der Sub-Key längst abgelaufen ist (wie Batches und Videos).
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return Err(err(403, "Ephemeral Keys dürfen keine Container oder Vector Stores nutzen"));
+    }
+    Ok((key, user))
 }
 
 pub fn err(status: u16, msg: &str) -> Response {
@@ -195,7 +200,7 @@ pub struct Up {
 pub async fn call_json(state: &AppState, route: &Route, method: reqwest::Method, path: &str, body: Option<&Value>, query: &str) -> Result<Up, String> {
     let url = format!("{}{}{}", route.base_url.trim_end_matches('/'), path, if query.is_empty() { String::new() } else { format!("?{query}") });
     let mut rb = state.client.request(method, &url).timeout(Duration::from_secs(120));
-    for (k, v) in crate::proxy::upstream::route_headers(route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     if let Some(b) = body {

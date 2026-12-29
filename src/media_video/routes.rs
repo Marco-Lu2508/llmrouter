@@ -179,7 +179,7 @@ pub async fn video_content(st: AppState, _rq: Rq, auth: Auth, vid: String, index
         return err(409, &format!("Video ist noch nicht fertig (Status: {})", v.str("status")));
     }
     let Some(route) = route_by_id(v.i64("route_id")) else { return err(410, "Provider nicht mehr verfügbar") };
-    let hdrs = crate::proxy::route_headers(&Route::from_row(&route), None);
+    let hdrs = crate::proxy::credentials::fixed_headers(&Route::from_row(&route), None).await;
     if v.str("upstream_id").starts_with("di-") || v.str("upstream_id").starts_with("ds-") {
         // Ergebnis-URL aus der Provider-Antwort: nur über den öffentlichen Client (DNS-Guard,
         // Redirect-Prüfung), Provider-Header NUR bei exakt gleichem Host (R2-3).

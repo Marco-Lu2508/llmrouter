@@ -71,6 +71,8 @@ pub enum RedeemOutcome {
     Disabled,
     Exhausted,
     AlreadyUsed,
+    /// Monat ist schon komplett bezahlt (`payments.amount` = NULL); der Code bleibt unverbraucht.
+    MonthPaid,
 }
 
 /// Atomar einlösen (Transaktion). Schreibt `redemption_uses` + ggf. `payments`-Eintrag.
@@ -95,15 +97,18 @@ pub fn redeem(user_id: i64, raw_code: &str) -> Result<RedeemOutcome, rusqlite::E
         if seen.is_some() {
             return Ok(RedeemOutcome::AlreadyUsed);
         }
-        db::ex_count_on(c, "INSERT INTO redemption_uses(code_id, user_id, used_at) VALUES(?,?,?)", rusqlite::params![id, user_id, now])?;
-        db::ex_count_on(c, "UPDATE redemption_codes SET used_count=used_count+1 WHERE id=?", rusqlite::params![id])?;
         let amount = cd.f64("amount_usd");
         let month_grant = cd.opt_str("month_grant").filter(|s| !s.trim().is_empty()).map(str::to_string);
+        let month = month_grant.clone().unwrap_or_else(|| crate::core::month_of(None));
+        let existing = db::q1_on(c, "SELECT id, amount FROM payments WHERE user_id=? AND month=?", rusqlite::params![user_id, month])?;
+        if existing.as_ref().is_some_and(|p| p.opt_f64("amount").is_none()) {
+            return Ok(RedeemOutcome::MonthPaid);
+        }
+        db::ex_count_on(c, "INSERT INTO redemption_uses(code_id, user_id, used_at) VALUES(?,?,?)", rusqlite::params![id, user_id, now])?;
+        db::ex_count_on(c, "UPDATE redemption_codes SET used_count=used_count+1 WHERE id=?", rusqlite::params![id])?;
         if amount > 0.0 {
-            let month = month_grant.clone().unwrap_or_else(|| crate::core::month_of(None));
             let note = format!("Einlöse-Code {}", cd.opt_str("prefix").unwrap_or("LR-"));
             // payments hat UNIQUE(user_id, month) → bestehenden Eintrag auf-addieren
-            let existing = db::q1_on(c, "SELECT id, amount FROM payments WHERE user_id=? AND month=?", rusqlite::params![user_id, month])?;
             match existing {
                 Some(p) => {
                     let neu = p.f64("amount") + amount;
@@ -120,7 +125,6 @@ pub fn redeem(user_id: i64, raw_code: &str) -> Result<RedeemOutcome, rusqlite::E
         } else if let Some(m) = &month_grant {
             // reine Monats-Freischaltung ohne Betrag: Zahlungszeile mit 0 (Freigabe trägt)
             let note = format!("Einlöse-Code {}", cd.opt_str("prefix").unwrap_or("LR-"));
-            let existing = db::q1_on(c, "SELECT id FROM payments WHERE user_id=? AND month=?", rusqlite::params![user_id, m])?;
             if existing.is_none() {
                 let _ = db::ex_count_on(
                     c,
@@ -193,6 +197,7 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
                 hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code bereits vollständig eingelöst"))
             }
+            RedeemOutcome::MonthPaid => go("/settings/credits", None, Some("Dieser Monat ist schon vollständig bezahlt – der Code bleibt gültig")),
             RedeemOutcome::AlreadyUsed => {
                 hit(&bucket);
                 hit(&acct_bucket);

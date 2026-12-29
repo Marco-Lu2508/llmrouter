@@ -110,6 +110,8 @@ pub struct Env {
 }
 
 pub async fn setup() -> Env {
+    // Die Fake-Ziele laufen auf 127.0.0.1
+    unsafe { std::env::set_var("LR_FETCH_ALLOW_HOSTS", "127.0.0.1") };
     let app = TestApp::spawn().await;
     // Hinweis: /login ist im Port noch nicht portiert (pages.rs = W6-Stub) → Session direkt signieren.
     let fake = FakeUpstream::spawn(fake_router()).await;

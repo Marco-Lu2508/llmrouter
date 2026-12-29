@@ -85,7 +85,7 @@ fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &st
     }
     tx.execute(
         "INSERT INTO payments(user_id, month, amount, note, created_at) VALUES(?,?,?,?,?) \
-         ON CONFLICT(user_id, month) DO UPDATE SET amount = COALESCE(amount, 0) + excluded.amount, note = excluded.note",
+         ON CONFLICT(user_id, month) DO UPDATE SET amount = amount + excluded.amount, note = excluded.note",
         rusqlite::params![user_id, month, amount_usd, format!("{provider} ({event_id})"), now],
     )
     .map_err(|e| e.to_string())?;

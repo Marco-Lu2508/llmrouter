@@ -30,23 +30,47 @@ pub fn team_key(key: &Row, user: &Row, route: &Route) -> Option<String> {
 
 /// `retry` = beim Key-Failover schon feststehender nächster Pool-Key.
 pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedKey>) -> Credentials {
-    crate::vertex::warm(route.api_key_enc.as_deref()).await;
-    crate::azure::warm(route.api_key_enc.as_deref()).await;
     if team.is_some() {
         return Credentials { picked: None, over: team };
     }
-    let primary = crate::security::decrypt(route.api_key_enc.as_deref());
-    if let Some(res) = oauth_token(&primary).await {
-        // Ohne Token nie auf den hinterlegten Wert zurückfallen: Das ist die JSON-Konfiguration samt Client-Secret. Mit dem
-        // Platzhalter antwortet der Anbieter mit 401, und der Request geht zur nächsten Route.
-        let tok = res.unwrap_or_else(|e| {
-            tracing::warn!("OAuth-Token für {}: {e}", route.pname);
-            "oauth-token-unavailable".into()
-        });
-        return Credentials { picked: None, over: Some(tok) };
+    let (primary, minted) = account(route).await;
+    if minted.is_some() {
+        return Credentials { picked: None, over: minted };
     }
     let picked = retry.cloned().or_else(|| pick_key(route.provider_id, Some(&primary)));
     Credentials { picked, over: None }
+}
+
+/// Wie `resolve`, aber immer dasselbe Konto: primärer Key, ohne ihn der erste Pool-Key. Für alles, was beim Anbieter liegen
+/// bleibt (Dateien, Vector Stores, Container, Batches, Videos, Responses) – ein anderer Key fände es nicht wieder.
+pub async fn resolve_fixed(route: &Route) -> Credentials {
+    let (primary, minted) = account(route).await;
+    if minted.is_some() || !primary.is_empty() {
+        return Credentials { picked: None, over: minted };
+    }
+    Credentials { picked: crate::provider_keys::first_key(route.provider_id), over: None }
+}
+
+/// Header zu `resolve_fixed`.
+pub async fn fixed_headers(route: &Route, client_beta: Option<&str>) -> super::upstream::Hdrs {
+    let creds = resolve_fixed(route).await;
+    super::upstream::route_headers_key(route, client_beta, creds.key())
+}
+
+/// Vertex-/Entra-Token vorwärmen; liefert den primären Provider-Key und bei OAuth2 das Token.
+async fn account(route: &Route) -> (String, Option<String>) {
+    crate::vertex::warm(route.api_key_enc.as_deref()).await;
+    crate::azure::warm(route.api_key_enc.as_deref()).await;
+    let primary = crate::security::decrypt(route.api_key_enc.as_deref());
+    // Ohne Token nie auf den hinterlegten Wert zurückfallen: Das ist die JSON-Konfiguration samt Client-Secret. Mit dem
+    // Platzhalter antwortet der Anbieter mit 401, und der Request geht zur nächsten Route.
+    let minted = oauth_token(&primary).await.map(|res| {
+        res.unwrap_or_else(|e| {
+            tracing::warn!("OAuth-Token für {}: {e}", route.pname);
+            "oauth-token-unavailable".into()
+        })
+    });
+    (primary, minted)
 }
 
 /// Auth-Header für einen Anbieter ohne Route (Passthrough, Modellliste, Verbindungstest) – mit denselben Zugangsdaten wie

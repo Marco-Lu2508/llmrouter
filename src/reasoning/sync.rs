@@ -36,8 +36,9 @@ pub fn parse_allowed(text: &str) -> Option<Vec<String>> {
 }
 
 /// Header für den Probe-Request (Python `proxy._headers` für Dialekt openai/mimo): Bearer + extra_headers.
-fn probe_headers(route: &Route) -> Vec<(String, String)> {
-    crate::proxy::upstream::route_headers(route, None)
+async fn probe_headers(route: &Route) -> Vec<(String, String)> {
+    crate::proxy::credentials::fixed_headers(route, None)
+        .await
         .into_iter()
         .filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")) // reqwest setzt es über `.json()`
         .collect()
@@ -57,7 +58,7 @@ pub async fn probe(client: &reqwest::Client, route: &Route) -> Option<Vec<String
     });
     let url = format!("{}/chat/completions", route.base_url.trim_end_matches('/'));
     let mut req = client.post(url).timeout(Duration::from_secs(20)).json(&body);
-    for (k, v) in probe_headers(route) {
+    for (k, v) in probe_headers(route).await {
         req = req.header(k, v);
     }
     let r = req.send().await.ok()?;

@@ -1,9 +1,11 @@
 //! Batch anlegen (Python `_create`): Items validieren, Routen wählen, Budget gegen Limits prüfen, speichern.
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::common::{MAX_ITEMS, batch_factor, check_item_host_wish, pick_route_host_wish, validate_item_pricing};
 use crate::core::key::key_usage;
-use crate::core::limits::est_request;
+use crate::core::limits::{est_request, load_dept_lims};
 use crate::core::{Route, limit_state, month_usage};
 use crate::db::{self, Row, RowExt};
 use crate::proxy;
@@ -150,36 +152,67 @@ pub async fn check_guardrails_geo(
     Ok(())
 }
 
-type BatchRes = (i64, i64, i64, f64, f64); // (uid, kid, tid, est_cost, est_tok)
-static BATCH_RESERVATIONS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, BatchRes>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+/// Was ein offener Batch noch kosten kann. Bleibt stehen, bis er fertig ist (`release_finished`).
+struct Reservation {
+    uid: i64,
+    kid: i64,
+    tid: i64,
+    /// Abteilung des Nutzers samt übergeordneten
+    depts: Vec<i64>,
+    cost: f64,
+    tok: f64,
+    /// Tag-, Modell-, Projekt- und Abo-Budgets (`v3::ledger`)
+    _budgets: crate::ext::v3::BudgetHolds,
+}
 
-fn open_batch_totals(uid: i64, kid: i64, tid: i64) -> (f64, f64, f64, f64, f64, f64) {
+static BATCH_RESERVATIONS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Reservation>>> = std::sync::LazyLock::new(Default::default);
+
+/// Reservierungen abgeschlossener Batches freigeben (Worker-Takt und vor jeder Budget-Prüfung).
+pub fn release_finished() {
     let mut map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
-    let active: std::collections::HashSet<String> = db::q(
-        "SELECT id FROM batches WHERE status IN ('validating','in_progress','finalizing','submitting')",
-        &[],
-    )
-    .into_iter()
-    .map(|r| r.str("id").to_string())
-    .collect();
+    if map.is_empty() {
+        return;
+    }
+    let active: std::collections::HashSet<String> =
+        db::q("SELECT id FROM batches WHERE status IN ('validating','in_progress','finalizing','submitting','cancelling')", &[])
+            .into_iter()
+            .map(|r| r.str("id").to_string())
+            .collect();
     map.retain(|bid, _| active.contains(bid));
-    let (mut uc, mut ut, mut kc, mut kt, mut tc, mut tt) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    for &(ru, rk, rt, c, t) in map.values() {
-        if ru == uid {
-            uc += c;
-            ut += t;
+}
+
+/// Reservierte (Kosten, Tokens) offener Batches.
+#[derive(Default)]
+struct Open {
+    user: (f64, f64),
+    key: (f64, f64),
+    team: (f64, f64),
+    depts: HashMap<i64, (f64, f64)>,
+}
+
+fn open_batch_totals(uid: i64, kid: i64, tid: i64) -> Open {
+    release_finished();
+    let map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut o = Open::default();
+    let add = |t: &mut (f64, f64), r: &Reservation| {
+        t.0 += r.cost;
+        t.1 += r.tok;
+    };
+    for r in map.values() {
+        if r.uid == uid {
+            add(&mut o.user, r);
         }
-        if rk == kid {
-            kc += c;
-            kt += t;
+        if r.kid == kid {
+            add(&mut o.key, r);
         }
-        if tid > 0 && rt == tid {
-            tc += c;
-            tt += t;
+        if tid > 0 && r.tid == tid {
+            add(&mut o.team, r);
+        }
+        for d in &r.depts {
+            add(o.depts.entry(*d).or_default(), r);
         }
     }
-    (uc, ut, kc, kt, tc, tt)
+    o
 }
 
 fn estimate_rows(rows: &[Item]) -> (f64, f64) {
@@ -193,9 +226,9 @@ fn estimate_rows(rows: &[Item]) -> (f64, f64) {
 }
 
 /// Geschätzte Batch-Kosten (inkl. `batch_factor`) und Prompt-Zeichen je kanonischem Modell-Slug.
-pub fn estimate_by_model(rows: &[Item]) -> (std::collections::HashMap<String, f64>, std::collections::HashMap<String, usize>) {
-    let mut costs: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    let mut chars: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+pub fn estimate_by_model(rows: &[Item]) -> (HashMap<String, f64>, HashMap<String, usize>) {
+    let mut costs: HashMap<String, f64> = HashMap::new();
+    let mut chars: HashMap<String, usize> = HashMap::new();
     for it in rows {
         let (c1, _) = est_request(&it.body, Some(&it.route));
         *costs.entry(it.slug.clone()).or_insert(0.0) += c1 * batch_factor(&it.route);
@@ -214,7 +247,8 @@ fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
     let uid = user.i64("id");
     let kid = key.i64("id");
     let tid = key.i64("team_id");
-    let (bu_c, bu_t, bk_c, bk_t, bt_c, bt_t) = open_batch_totals(uid, kid, tid);
+    let open = open_batch_totals(uid, kid, tid);
+    let ((bu_c, bu_t), (bk_c, bk_t), (bt_c, bt_t)) = (open.user, open.key, open.team);
     let media_in = crate::core::limits::media_inflight_cost(uid);
     let user_in = crate::core::limits::INFLIGHT.lock().get(&uid).cloned().unwrap_or_default();
     if user.str("role") != "admin" {
@@ -228,6 +262,17 @@ fn budget(user: &Row, key: &Row, rows: &[Item]) -> Result<(), String> {
         let tl = user.f64("monthly_token_limit");
         if tl != 0.0 && mu.f64("tokens") + (user_in.tok as f64) + bu_t + est_tok > tl {
             return Err("Batch würde dein Token-Limit überschreiten".into());
+        }
+        // Abteilung und alle übergeordneten
+        for (did, name, lc, lt, used_c, used_t) in load_dept_lims(user.opt_i64("department_id")).1 {
+            let (in_c, in_t) = crate::core::limits::dept_inflight(did);
+            let (bd_c, bd_t) = open.depts.get(&did).copied().unwrap_or_default();
+            if lc.is_some_and(|l| used_c + in_c + bd_c + est_cost > l) {
+                return Err(format!("Batch würde das Budget der Abteilung „{name}“ überschreiten (geschätzt bis {est_cost:.2} $)"));
+            }
+            if lt.is_some_and(|l| (used_t + in_t) as f64 + bd_t + est_tok > l as f64) {
+                return Err(format!("Batch würde das Token-Budget der Abteilung „{name}“ überschreiten"));
+            }
         }
     }
     if key.f64("limit_cost") != 0.0 || key.f64("limit_tokens") != 0.0 {
@@ -319,10 +364,10 @@ pub fn insert_host_wish(
     let hex = uuid::Uuid::new_v4().simple().to_string();
     let bid = format!("{prefix}{}", &hex[..24]);
     let (est_cost, est_tok) = estimate_rows(rows);
-    {
-        let mut map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(bid.clone(), (user.i64("id"), key.i64("id"), key.i64("team_id"), est_cost, est_tok));
-    }
+    // Tags und Projekt am Batch festhalten: Der Worker bucht später ohne den Kontext dieses Requests.
+    let ctx = crate::ext::v3::current_ctx_arc().map(|c| c.lock().clone()).unwrap_or_default();
+    let (tags, project) = (ctx.tags, ctx.project_id);
+    let tags = if tags.is_empty() { String::new() } else { serde_json::json!(tags).to_string() };
     let now = super::common::now();
     let status = if api == "openai" { "validating" } else { "in_progress" };
     let empty = Value::Object(Default::default());
@@ -334,8 +379,8 @@ pub fn insert_host_wish(
     // serverseitig gestempelten Felder – hier nur DB-Wahrheit).
     let strict_fb = key.opt_i64("no_fallback").unwrap_or(0) != 0 || user.opt_i64("no_fallback").unwrap_or(0) != 0;
     db::ex(
-        "INSERT INTO batches(id, user_id, key_id, api, endpoint, status, input_file_id, metadata, total, created_at, expires_at, lr_host, lr_geo, lr_no_fallback) \
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO batches(id, user_id, key_id, api, endpoint, status, input_file_id, metadata, total, created_at, expires_at, lr_host, lr_geo, lr_no_fallback, lr_tags, lr_project) \
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[
             &bid,
             &user.i64("id"),
@@ -351,8 +396,21 @@ pub fn insert_host_wish(
             &host,
             &geo_saved,
             &(strict_fb as i64),
+            &tags,
+            &project,
         ],
     );
+    // Erst nach dem Anlegen eintragen, sonst hält `release_finished` den Batch für erledigt.
+    let res = Reservation {
+        uid: user.i64("id"),
+        kid: key.i64("id"),
+        tid: key.i64("team_id"),
+        depts: load_dept_lims(user.opt_i64("department_id")).0,
+        cost: est_cost,
+        tok: est_tok,
+        _budgets: crate::ext::v3::take_budgets(),
+    };
+    BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).insert(bid.clone(), res);
     for it in rows {
         let req = crate::pyjson::dumps(&it.body);
         db::ex(

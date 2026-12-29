@@ -114,7 +114,7 @@ async fn find_upstream(app: &AppState, o: &OrphanJob) -> Option<String> {
     }
     let (base, hdr) = if o.kind == "openrouter" {
         let r = route_of(o.route_id)?;
-        (r.base_url.trim_end_matches('/').to_string(), proxy::upstream::route_headers(&r, None))
+        (r.base_url.trim_end_matches('/').to_string(), crate::proxy::credentials::fixed_headers(&r, None).await)
     } else {
         let p = db::q1("SELECT * FROM providers WHERE id=?", &[&o.provider_id])?;
         (p.str("base_url").trim_end_matches('/').to_string(), proxy::upstream::provider_headers(&p))

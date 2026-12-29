@@ -18,7 +18,6 @@ use crate::core::{self, Route};
 use crate::db::{self, Row, RowExt};
 use crate::proxy::billing::{bill_tokens, cost_cols, cost_details, tps};
 use crate::proxy::stream::err_name;
-use crate::proxy::upstream::route_headers;
 use crate::proxy::util::{Reply, Rsp, err, err_body_bytes, now, redact, redact_cut, truthy};
 use crate::proxy::RETRY_STATUS;
 use crate::state::AppState;
@@ -263,10 +262,9 @@ pub async fn call(c: NativeCall<'_>) -> Native {
         ("app_name", opt_s(c.app_name)),
         ("app_url", opt_s(c.app_url)),
     ]);
-    crate::vertex::warm(route.api_key_enc.as_deref()).await;
     let t0 = now();
     let mut rb = c.state.client.post(&url).body(serde_json::to_vec(&payload).unwrap_or_default());
-    for (k, v) in route_headers(route, None) {
+    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let resp = match rb.send().await {

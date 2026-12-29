@@ -457,7 +457,7 @@ pub fn prepare_native_gate(route: &Route, b: &Value) -> Option<String> {
 /// PCM: aus sample_rate + Base64-Länge; sonst: symphonia-Dekodierung (WAV/MP3/M4A/FLAC/OGG).
 /// Unbekannt (kaputt/fremd) → None für dieses Item (Floor greift dann nicht – Gate hat vorher geprüft).
 pub fn audio_seconds(b: &Value) -> Vec<f64> {
-    fn walk(v: &Value, out: &mut Vec<f64>, user_id: i64) {
+    fn walk(v: &Value, out: &mut Vec<f64>) {
         match v {
             Value::Object(m) => {
                 if m.get("type").and_then(Value::as_str) == Some("input_audio") {
@@ -466,30 +466,21 @@ pub fn audio_seconds(b: &Value) -> Vec<f64> {
                             out.push(secs);
                         }
                     } else if let Some(fid) = m.get("file_id").filter(|x| truthy(Some(x))).map(pystr)
-                        && let Some(bytes) = file_bytes(&fid, user_id)
+                        && let Some(bytes) = crate::oai_store::filebridge::file_bytes(&fid)
                         && let Some(secs) = duration_of_bytes(&bytes, m.get("format"))
                     {
                         out.push(secs);
                     }
                 }
-                for x in m.values() { walk(x, out, user_id); }
+                for x in m.values() { walk(x, out); }
             }
-            Value::Array(a) => a.iter().for_each(|x| walk(x, out, user_id)),
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
             _ => {}
         }
     }
-    let uid_hint = 0i64; // file_bytes unten löst user_id über den Eigentümer auf (s.u.)
     let mut out = Vec::new();
-    if let Some(i) = b.get("input") { walk(i, &mut out, uid_hint); }
+    if let Some(i) = b.get("input") { walk(i, &mut out); }
     out
-}
-
-fn file_bytes(fid: &str, _user_id: i64) -> Option<Vec<u8>> {
-    let r = db::q1("SELECT content FROM files WHERE id=?", &[&fid])?;
-    match r.get("content") {
-        Some(Value::String(s)) => base64::engine::general_purpose::STANDARD.decode(s).ok(),
-        _ => None,
-    }
 }
 
 fn duration_of_data_url(u: &str, fmt: Option<&Value>) -> Option<f64> {
