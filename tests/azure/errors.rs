@@ -101,6 +101,7 @@ async fn test_azure_content_filter_and_limits() {
     // Capacity-429: Route gekühlt, Fallback greift, Konto NICHT gesperrt.
     st.set_mode("capacity429");
     heal(azpid);
+    let t0 = llmrouter::core::now_ts(); // die 200 ms können auf langsamen Rechnern vor der Prüfung um sein
     let r = run(&app, &key).await;
     assert_eq!(r.status(), 200, "Fallback nach Capacity-429");
     assert_eq!(r.json::<Value>().await.unwrap_or(Value::Null)["choices"][0]["message"]["content"], "fallback");
@@ -108,7 +109,7 @@ async fn test_azure_content_filter_and_limits() {
     let down: HashMap<i64, f64> = llmrouter::proxy::upstream::ACCOUNT_DOWN.lock().clone();
     assert!(!down.contains_key(&azpid), "Capacity-429 darf das Konto nicht sperren: {down:?}");
     let cool: HashMap<i64, f64> = llmrouter::proxy::upstream::RATE_COOL.lock().clone();
-    assert!(cool.values().any(|u| *u > llmrouter::core::now_ts()), "Route muss gekühlt sein: {cool:?}");
+    assert!(cool.values().any(|u| *u > t0), "Route muss gekühlt sein: {cool:?}");
     // Cooldown aus retry-after-ms=200 → kurz (nicht das 60s-Minimum): < 5s ab jetzt.
     let arid = db::q1("SELECT id FROM routes WHERE provider_id=?", &[&azpid]).unwrap().i64("id");
     let until = cool.get(&arid).copied().unwrap_or(0.0);
