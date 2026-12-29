@@ -108,18 +108,18 @@ pub fn active_boost(scope: &str, now: f64) -> f64 {
 
 /// Prüft Tag- und Pro-Modell-Budgets (Tagesfenster UTC). `boost` erhöht das **Limit** (nie die Ausgaben!).
 pub fn check_tag_and_model_budgets(key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, boost: f64, now: f64) -> Result<(), (u16, String)> {
-    hold_tag_and_model(&mut Hold::default(), key_id, model_slug, tags, est_cost, boost, now)
+    hold_tag_and_model(&mut Hold::default(), key_id, model_slug, tags, Est { cost: est_cost, capped: true }, boost, now)
 }
 
-fn hold_tag_and_model(hold: &mut Hold, key_id: i64, model_slug: &str, tags: &[String], est_cost: f64, boost: f64, now: f64) -> Result<(), (u16, String)> {
+fn hold_tag_and_model(hold: &mut Hold, key_id: i64, model_slug: &str, tags: &[String], est: Est, boost: f64, now: f64) -> Result<(), (u16, String)> {
     let day_start = now - (now % 86400.0);
-    let (boost, est) = (ledger::clean(boost), ledger::clean(est_cost));
+    let boost = ledger::clean(boost);
     // Pro-Modell-Budget für diesen Key.
     let lim = db::q1("SELECT max_daily_cost FROM model_budgets WHERE key_id=? AND model_slug=?", &[&key_id, &model_slug])
         .map(|b| b.f64("max_daily_cost"))
         .unwrap_or(0.0);
     if lim > 0.0 {
-        let others = hold.add(format!("model:{key_id}:{model_slug}"), est);
+        let others = hold.add(format!("model:{key_id}:{model_slug}"), est.cost);
         let live = db::q1(
             "SELECT COALESCE(SUM(cost), 0) AS s FROM usage WHERE key_id=? AND model=? AND ts >= ?",
             &[&key_id, &model_slug, &day_start],
@@ -136,37 +136,59 @@ fn hold_tag_and_model(hold: &mut Hold, key_id: i64, model_slug: &str, tags: &[St
         if lim <= 0.0 {
             continue;
         }
-        let others = hold.add(format!("tag:{tag}"), est);
+        let others = hold.add(format!("tag:{tag}"), est.cost);
         let spent = db::q1("SELECT spent_today FROM tag_budgets WHERE tag=? AND day_ts >= ?", &[tag, &day_start]).map(|r| r.f64("spent_today")).unwrap_or(0.0);
         within(spent, others, est, lim + boost, &format!("Tag-Tagesbudget für '{tag}'"))?;
     }
     Ok(())
 }
 
+/// Geschätzte Obergrenze eines Requests.
+#[derive(Clone, Copy)]
+pub struct Est {
+    pub cost: f64,
+    /// Hat der Request seine Ausgabe selbst begrenzt? Sonst steht in `cost` das Maximum des Modells – bei 128k
+    /// Ausgabe-Tokens schnell mehrere Dollar, die fast nie anfallen.
+    pub capped: bool,
+}
+
+impl Est {
+    pub fn of(cost: f64, body: &Value) -> Est {
+        Est { cost, capped: crate::core::limits::caps_output(body) }
+    }
+}
+
 /// Passt der Request noch ins Budget? `others` = Reservierungen parallel laufender Requests.
-fn within(spent: f64, others: f64, est: f64, lim: f64, what: &str) -> Result<(), (u16, String)> {
-    if spent + others + est > lim {
-        return Err((402, format!("{what} erreicht ({spent:.4}/{lim:.2} USD, laufende Requests {others:.4}, dieser bis {est:.4})")));
+///
+/// Wie bei Konto- und Key-Limits (`core::limits`): Ohne eigenes `max_tokens` darf ein einzelner Request starten, solange
+/// das Budget nicht erreicht ist – sonst sperrte ein kleines Budget ab dem ersten Request. Parallele Requests und
+/// solche mit eigener Grenze müssen mit ihrer Schätzung hineinpassen.
+fn within(spent: f64, others: f64, est: Est, lim: f64, what: &str) -> Result<(), (u16, String)> {
+    if spent >= lim {
+        return Err((402, format!("{what} erreicht ({spent:.4}/{lim:.2} USD)")));
+    }
+    if (est.capped || others > 0.0) && spent + others + est.cost > lim {
+        return Err((402, format!("{what} reicht nicht ({spent:.4}/{lim:.2} USD, laufende Requests {others:.4}, dieser bis {:.4}) – ein kleineres max_tokens senkt die Schätzung", est.cost)));
     }
     Ok(())
 }
 
 /// Reserviert die geschätzten Kosten auf allen Budgets, die für den Request gelten (Modell, Tags, Projekt, Abo), oder
 /// lehnt ihn ab. Der Halter gehört per `hold_budgets` an den Request.
-pub fn reserve_budgets(user_id: i64, key_id: i64, model_slug: &str, tags: &[String], project_id: i64, est_cost: f64, now: f64) -> Result<Hold, (u16, String)> {
+pub fn reserve_budgets(user_id: i64, key_id: i64, model_slug: &str, tags: &[String], project_id: i64, est: Est, now: f64) -> Result<Hold, (u16, String)> {
     let mut hold = Hold::default();
-    let est = ledger::clean(est_cost);
+    let est = Est { cost: ledger::clean(est.cost), ..est };
     let boost = active_boost(&format!("user:{user_id}"), now) + active_boost(&format!("key:{key_id}"), now);
     hold_tag_and_model(&mut hold, key_id, model_slug, tags, est, boost, now)?;
     if project_id > 0
         && let Some(lim) = db::q1("SELECT budget_monthly FROM projects WHERE id=?", &[&project_id]).and_then(|p| p.opt_f64("budget_monthly")).filter(|b| b.is_finite())
     {
-        let others = hold.add(format!("project:{project_id}"), est);
+        let others = hold.add(format!("project:{project_id}"), est.cost);
         within(project_spent(project_id), others, est, lim, "Projekt-Monatsbudget")?;
     }
     // Abo: Wie bisher darf der letzte Request das Kontingent anbrechen – aber nicht mehrere gleichzeitig.
     if let Some(sub) = super::subscriptions_api::current(user_id).filter(|s| s.quota > 0.0) {
-        let others = hold.add(format!("sub:{user_id}"), est);
+        let others = hold.add(format!("sub:{user_id}"), est.cost);
         if super::subscriptions_api::current(user_id).map_or(sub.used, |s| s.used) + others >= sub.quota {
             return Err((402, format!("Abo-Kontingent durch laufende Requests ausgeschöpft ({})", sub.plan)));
         }
@@ -209,7 +231,7 @@ pub fn group_ratio(group_name: &str) -> f64 {
 pub async fn list_projects(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -362,7 +384,7 @@ pub struct SpendQuery {
 pub async fn spend_report(Query(q): Query<SpendQuery>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

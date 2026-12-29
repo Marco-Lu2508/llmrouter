@@ -1,0 +1,34 @@
+{# Gateways: externe Guardrails, A2A-Agents – eingebunden von ext/v3/admin.html #}
+  <details class="mt-12">
+    <summary>{{ tr('Externe Guardrails & A2A-Agents', 'External guardrails & A2A agents') }} ({{ rows.ext_guardrails|length }} / {{ rows.a2a_agents|length }})</summary>
+    <form data-ent-api="/api/v1/admin/enterprise/external-guardrails" class="set-grid g2 mb-12">
+      <div class="set-f"><label>Engine</label><select name="engine"><option value="webhook">webhook</option><option value="presidio">presidio</option><option value="lakera">lakera</option><option value="azure_content_safety">azure_content_safety</option></select></div>
+      <div class="set-f"><label>{{ tr('Bei Fehler', 'On Error') }}</label><select name="on_error"><option value="block">block (fail-closed)</option><option value="allow">allow</option></select></div>
+      <div class="set-f"><label>URL</label><input name="url" type="url" required placeholder="https://guard.example.org/check"></div>
+      <div class="set-f"><label>Secret (optional)</label><input name="secret" type="password" autocomplete="new-password"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Guardrail anlegen', 'Add guardrail') }}</button></div></div>
+    </form>
+    {% if rows.ext_guardrails %}<div class="tbl-wrap mb-12"><table class="ptable">
+      <thead><tr><th>Engine</th><th>URL</th><th>On Error</th><th class="r"></th></tr></thead>
+      <tbody>{% for g in rows.ext_guardrails %}<tr><td>{{ g.engine }}</td><td class="mono xs">{{ g.url }}</td><td>{{ g.on_error }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/external-guardrails/{{ g.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    <form data-ent-api="/api/v1/admin/enterprise/a2a-agents" class="set-grid g3 mb-12">
+      <div class="set-f"><label>Slug</label><input name="slug" class="mono" required placeholder="research-bot"></div>
+      <div class="set-f"><label>Name</label><input name="name" required placeholder="Research Agent"></div>
+      <div class="set-f"><label>Endpoint URL</label><input name="endpoint_url" type="url" required placeholder="https://agent.example.org/a2a"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('A2A-Agent anlegen', 'Add A2A agent') }}</button></div></div>
+    </form>
+    {% if rows.a2a_agents %}<div class="tbl-wrap mb-12"><table class="ptable">
+      <thead><tr><th>ID</th><th>Slug</th><th>Endpoint</th><th class="r"></th></tr></thead>
+      <tbody>{% for a in rows.a2a_agents %}<tr><td class="num">{{ a.id }}</td><td class="mono">{{ a.slug }}</td><td class="mono xs">{{ a.endpoint_url }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/a2a-agents/{{ a.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    <form data-ent-api="/api/v1/admin/enterprise/a2a-grants" class="set-grid g3 mb-12">
+      <div class="set-f"><label>{{ tr('Agent-ID', 'Agent ID') }}</label><input name="agent_id" type="number" min="1" data-type="num" required></div>
+      <div class="set-f"><label>{{ tr('Key-ID', 'Key ID') }}</label><input name="key_id" type="number" min="1" data-type="num" required></div>
+      <div class="set-f"><button class="btn pri" type="submit">{{ tr('Grant hinzufügen', 'Add grant') }}</button></div>
+    </form>
+    {% if rows.a2a_grants %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Agent-ID</th><th>Key-ID</th><th class="r"></th></tr></thead>
+      <tbody>{% for gr in rows.a2a_grants %}<tr><td class="num">{{ gr.agent_id }}</td><td class="num">{{ gr.key_id }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/a2a-grants/{{ gr.agent_id }}/{{ gr.key_id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+  </details>

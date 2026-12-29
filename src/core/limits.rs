@@ -119,6 +119,11 @@ fn max_of(body: &Value) -> Option<i64> {
     None
 }
 
+/// Begrenzt der Request seine Ausgabe selbst (`max_tokens` & Co.)?
+pub fn caps_output(body: &Value) -> bool {
+    max_of(body).is_some()
+}
+
 /// Obergrenze (Kosten, Tokens) für einen Request: Prompt grob aus Zeichen, Output aus max_tokens × n.
 /// Prompt-Quellen in dieser Reihenfolge (Responses-korrekt): messages, input (+ instructions/tools), system, prompt.
 /// H1: Output-Obergrenze ohne explizites max_tokens aus `max_output`/Kontext der teuersten
@@ -200,13 +205,10 @@ pub fn est_request_candidates(body: &Value, routes: Option<&[Route]>) -> (f64, i
     let n = n_count(body);
     let out_tok = mt.saturating_mul(n);
     let rs = routes.unwrap_or(&[]);
-    if rs.is_empty() {
-        return (0.0, pt + out_tok);
-    }
     // H1: teuerste Kandidaten-Route (Input+Output-Summe) als Preisgrundlage.
-    let r = rs.iter().max_by(|a, b| {
-        (a.price_in + a.price_out).partial_cmp(&(b.price_in + b.price_out)).unwrap_or(std::cmp::Ordering::Equal)
-    }).unwrap();
+    let Some(r) = rs.iter().max_by(|a, b| (a.price_in + a.price_out).total_cmp(&(b.price_in + b.price_out))) else {
+        return (0.0, pt + out_tok);
+    };
     let mut cost = (pt as f64 * r.price_in + out_tok as f64 * r.price_out) / 1_000_000.0;
     // Gebühren-Schätzung (ent-fees): mögliche Hosted-/Server-Tool-Gebühren vorab einpreisen,
     // damit Limits nicht überrannt werden (max_tool_calls bzw. konservativer Standard, s. fees::estimate_fee).

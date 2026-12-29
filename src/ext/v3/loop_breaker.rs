@@ -86,6 +86,7 @@ pub fn check_before(key_id: i64, fingerprint: &str, est_cost: f64, pol: &Policy,
         return Err("agent_loop_detected");
     }
     st.fingerprints.push_back((now, fingerprint.to_string()));
+    super::pg_cluster::note_loop(1, || format!("loop:{key_id}:{fingerprint}"));
     if st.fingerprints.len() > 256 {
         st.fingerprints.pop_front();
     }
@@ -116,6 +117,22 @@ pub fn record_spend(key_id: i64, cost: f64, now: f64) {
     if key_id <= 0 || !cost.is_finite() || cost <= 0.0 {
         return;
     }
+    super::pg_cluster::note_loop((cost * 1e6).min(f64::from(u32::MAX)) as u32, || format!("spend:{key_id}"));
+    spend_remote(key_id, cost, now);
+}
+
+/// Gleiche Requests, die ein anderer Knoten gesehen hat (ohne erneute Weitergabe).
+pub fn seen_remote(key_id: i64, fingerprint: &str, n: u32, ts: f64) {
+    let mut map = STATE.lock();
+    let q = &mut map.entry(key_id).or_default().fingerprints;
+    q.extend(std::iter::repeat_n((ts, fingerprint.to_string()), n.min(100) as usize));
+    while q.len() > 256 {
+        q.pop_front();
+    }
+}
+
+/// Kosten im Velocity-Fenster zählen (eigene nach `record_spend`, fremde direkt vom Cluster-Bus).
+pub fn spend_remote(key_id: i64, cost: f64, now: f64) {
     let mut map = STATE.lock();
     let st = map.entry(key_id).or_default();
     st.spend_window.push_back((now, cost));

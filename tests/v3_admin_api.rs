@@ -391,3 +391,84 @@ async fn payment_webhook_needs_a_fresh_signed_timestamp() {
     assert!(db::q1("SELECT 1 FROM payments WHERE user_id=?", &[&uid]).is_none());
     assert_eq!(send(&format!("{ts}.{body}"), &ts).await, 200);
 }
+
+/// Ein gesperrter Key ist überall tot: weder eigene Daten lesen noch Sub-Keys oder Sitzungen verändern.
+#[tokio::test]
+async fn blocked_keys_can_neither_read_nor_change_own_resources() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let (kid, key) = mkkey(mkuser("tot@example.org", "user"));
+    let cl = reqwest::Client::new();
+    let calls = [
+        ("GET", "/v1/key"),
+        ("DELETE", "/v1/keys/ephemeral/999999"),
+        ("DELETE", "/v1/live/sessions/gibtsnicht"),
+        ("GET", "/api/agents"),
+        ("GET", "/api/v1/projects"),
+        ("GET", "/api/v1/prompts"),
+    ];
+    let run = async |m: &str, p: &str| cl.request(m.parse().unwrap(), app.url(p)).bearer_auth(&key).send().await.unwrap().status().as_u16();
+    for (m, p) in calls {
+        let st = run(m, p).await;
+        assert!(st == 200 || (m == "DELETE" && st == 404), "{m} {p}: {st}");
+    }
+    for flag in ["admin_disabled", "org_disabled", "team_disabled"] {
+        db::ex(&format!("UPDATE api_keys SET {flag}=1 WHERE id=?"), &[&kid]);
+        for (m, p) in calls {
+            assert_eq!(run(m, p).await, 403, "{flag}: {m} {p}");
+        }
+        db::ex(&format!("UPDATE api_keys SET {flag}=0 WHERE id=?"), &[&kid]);
+    }
+    // Management-Keys verwalten Keys und sehen ihren eigenen Stand, sonst nichts
+    db::ex("UPDATE api_keys SET is_mgmt=1 WHERE id=?", &[&kid]);
+    assert_eq!(run("GET", "/v1/key").await, 200);
+    assert_eq!(run("DELETE", "/v1/live/sessions/gibtsnicht").await, 403);
+}
+
+/// `key-rotate` nimmt wie jede Admin-API auch die Browser-Sitzung – mit CSRF-Token.
+#[tokio::test]
+async fn key_rotation_works_with_admin_session() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let uid = mkuser("rot-admin@example.org", "admin");
+    let (kid, _) = mkkey(uid);
+    assert_eq!(app.login("rot-admin@example.org").await.status().as_u16(), 303);
+    let url = app.url("/api/v1/admin/key-rotate");
+    let body = json!({"key_id": kid});
+    assert_eq!(app.client.post(&url).json(&body).send().await.unwrap().status().as_u16(), 403);
+    let token = TestApp::csrf_of(&app.get_text("/admin/enterprise").await).expect("csrf");
+    let r = app.client.post(&url).header("x-csrf-token", &token).json(&body).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert!(r.json::<Value>().await.unwrap()["new_key_id"].as_i64().unwrap() > kid);
+    let (_, plain) = mkkey(mkuser("rot-user@example.org", "user"));
+    assert_eq!(reqwest::Client::new().post(&url).bearer_auth(&plain).json(&body).send().await.unwrap().status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn enterprise_page_saves_and_checks_the_cascade() {
+    init_env();
+    let app = TestApp::spawn().await;
+    mkuser("casc-admin@example.org", "admin");
+    assert_eq!(app.login("casc-admin@example.org").await.status().as_u16(), 303);
+    db::ex("INSERT INTO models(slug,name,author,enabled,created_at) VALUES('casc/ui','U','t',1,?)", &[&db::now()]);
+    let page = app.get_text("/admin/enterprise").await;
+    for part in ["cel-rules", "team-keys", "tag-budgets", "a2a-grants", "cascade_models"] {
+        assert!(page.contains(part), "{part} fehlt auf der Seite");
+    }
+    let token = TestApp::csrf_of(&page).expect("csrf");
+    let save = async |v: &str| {
+        app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&[("csrf", token.as_str()), ("cascade_models", v), ("webhook_require_timestamp", "1")]).send().await.unwrap().status().as_u16()
+    };
+    let r = app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).header("accept-language", "en")
+        .form(&[("csrf", token.as_str()), ("cascade_models", "gibts/nicht")]).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 400);
+    let html = r.text().await.unwrap();
+    assert!(html.contains("flash bad") && html.contains("Cascade: model") && html.contains("does not exist"), "Fehlermeldung fehlt oder ist nicht übersetzt");
+    assert_eq!(save("casc/ui, gibts/nicht").await, 400);
+    assert_eq!(db::get_setting("cascade_models"), "");
+    assert_eq!(save(" casc/ui ,casc/ui").await, 200);
+    assert_eq!(db::get_setting("cascade_models"), "casc/ui");
+    let r = app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&[("csrf", token.as_str())]).send().await.unwrap();
+    assert!(r.text().await.unwrap().contains("flash ok"), "Bestätigung fehlt");
+    db::set_setting("cascade_models", "");
+}

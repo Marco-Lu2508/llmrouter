@@ -41,7 +41,7 @@ pub fn check_policies(rq: &Rq, in_fmt: &str, key: &Row, user: &Row, pr: &Prepare
     v3::set_tags_and_project(&tags, project);
     let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
     v3::release_budgets(); // Reservierung eines vorherigen Versuchs (Modell-Fallback, Kaskade)
-    let hold = finops::reserve_budgets(user.i64("id"), key.i64("id"), slug, &tags, project, est, now())
+    let hold = finops::reserve_budgets(user.i64("id"), key.i64("id"), slug, &tags, project, finops::Est::of(est, &pr.body), now())
         .map_err(|(st, msg)| err(in_fmt, st, &msg, Some("budget_exceeded")))?;
     v3::hold_budgets(hold);
     v3::check_cel_rules(user, key, &rq.headers, slug, &tags, est, pr.body.to_string().len()).map_err(|(st, msg)| err(in_fmt, st, &msg, Some("policy_block")))
@@ -284,15 +284,21 @@ impl StreamFilter {
         let mut start = 0;
         let buf = std::mem::take(&mut self.buf);
         while let Some(n) = buf[start..].iter().position(|b| *b == b'\n') {
+            Self::check_len(n)?; // vor dem Parsen, auch wenn der Umbruch im selben Chunk steht
             self.line(&buf[start..start + n], &mut out)?;
             start += n + 1;
         }
+        Self::check_len(buf.len() - start)?;
         self.buf = buf[start..].to_vec();
-        if self.buf.len() > MAX_SSE_LINE {
-            v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse buffer limit exceeded".into());
-            return Err("stream blocked: line too large");
-        }
         Ok(out)
+    }
+
+    fn check_len(n: usize) -> Result<(), &'static str> {
+        if n <= MAX_SSE_LINE {
+            return Ok(());
+        }
+        v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse line limit exceeded".into());
+        Err("stream blocked: line too large")
     }
 
     /// Ende des Upstreams: letzte Zeile ohne Umbruch und zurückgehaltene Reste.
@@ -374,6 +380,14 @@ mod tests {
         }
         out.push_str(&f.finish().unwrap());
         assert_eq!(out.trim_end(), ev);
+    }
+
+    #[test]
+    fn oversized_line_is_refused_before_parsing() {
+        let long = format!("data: {{\"x\":\"{}\"}}\n", "a".repeat(MAX_SSE_LINE));
+        assert_eq!(filter().push(long.as_bytes()), Err("stream blocked: line too large")); // mit Umbruch im selben Chunk
+        assert_eq!(filter().push(&long.as_bytes()[..long.len() - 1]), Err("stream blocked: line too large"));
+        assert!(filter().push(b"data: {}\n").is_ok());
     }
 
     #[test]

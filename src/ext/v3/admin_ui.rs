@@ -7,7 +7,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use crate::db::{self, RowExt};
+use crate::db::{self, Row, RowExt};
+use crate::security::Session;
 use crate::ui::{self, ReqInfo};
 
 use super::admin_auth::{Admin, AdminJson};
@@ -26,7 +27,7 @@ const SECRET_FIELDS: [(&str, &str); 9] = [
     ("saml_idp_cert", "saml_idp_pubkey_der_b64"),
 ];
 
-fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
+fn ctx_for() -> Map<String, Value> {
     let conn = db::conn().ok();
     let chain = conn.as_deref().map(audit_chain::verify_conn);
     let cnt = |tbl: &str| -> i64 {
@@ -36,7 +37,6 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
     let mut ctx = Map::new();
     ctx.insert("title".into(), json!("Enterprise"));
     ctx.insert("active".into(), json!("enterprise"));
-    ctx.insert("msg".into(), json!(msg.unwrap_or("")));
     ctx.insert("chain_ok".into(), json!(chain.as_ref().is_some_and(|c| c.ok)));
     ctx.insert("chain_checked".into(), json!(chain.as_ref().map(|c| c.checked).unwrap_or(0)));
     ctx.insert("chain_error".into(), json!(chain.and_then(|c| c.first_error).unwrap_or_default()));
@@ -112,6 +112,7 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "vault_addr": db::get_setting("vault_addr"),
             "lan_allowlist": db::get_setting("lan_allowlist"),
             "routing_mode": db::get_setting("routing_mode"),
+            "cascade_models": db::get_setting("cascade_models"),
             "mail_api_url": db::get_setting("mail_api_url"),
             "mail_from": db::get_setting("mail_from"),
             "mail_alert_to": db::get_setting("mail_alert_to"),
@@ -135,7 +136,7 @@ pub async fn page(req: Request) -> Response {
     if u.str("role") != "admin" {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
     }
-    ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx_for(None))
+    ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx_for())
 }
 
 fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
@@ -159,6 +160,13 @@ fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
         return Err(format!("{key}: muss ein reiner Origin ohne Pfad/Query/Fragment sein"));
     }
     Ok(())
+}
+
+/// Formular abgelehnt: Seite mit Fehlermeldung.
+fn refuse(info: &ReqInfo, u: &Row, s: &Session, why: &str) -> Response {
+    let mut ctx = ctx_for();
+    ctx.insert("errmsg".into(), json!(why));
+    ui::render(info, "ext/v3/admin.html", Some(u), Some(s), 400, ctx)
 }
 
 /// POST /admin/enterprise
@@ -185,7 +193,7 @@ pub async fn save(req: Request) -> Response {
         if let Some(v) = pairs.get(k) {
             let trimmed = v.trim();
             if let Err(err_msg) = validate_setting_url(k, trimmed) {
-                return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some(&err_msg)));
+                return refuse(&info, &u, &s, &err_msg);
             }
         }
     }
@@ -193,13 +201,20 @@ pub async fn save(req: Request) -> Response {
     let saml_cert = match pairs.get("saml_idp_cert").map(|x| x.trim()).filter(|x| !x.is_empty() && *x != "-") {
         Some(raw) => match super::saml::normalize_idp_key(raw) {
             Ok(b64) => Some(b64),
-            Err(m) => return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some(m))),
+            Err(m) => return refuse(&info, &u, &s, m),
         },
         None => None,
     };
     let eur = pairs.get("sepa_eur_to_usd_rate").map(|x| x.trim().replace(',', ".")).unwrap_or_default();
     if !eur.is_empty() && !eur.parse::<f64>().is_ok_and(|r| r.is_finite() && r > 0.0 && r < 10.0) {
-        return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some("sepa_eur_to_usd_rate: ungültiger Kurs")));
+        return refuse(&info, &u, &s, "sepa_eur_to_usd_rate: ungültiger Kurs");
+    }
+    let cascade = match super::cascade::parse_list(pairs.get("cascade_models").map(String::as_str).unwrap_or("")) {
+        Ok(l) => l.join(", "),
+        Err(m) => return refuse(&info, &u, &s, &m),
+    };
+    if pairs.contains_key("cascade_models") {
+        db::set_setting("cascade_models", &cascade);
     }
     if pairs.contains_key("sepa_eur_to_usd_rate") {
         db::set_setting("sepa_eur_to_usd_rate", &eur);
@@ -269,7 +284,9 @@ pub async fn save(req: Request) -> Response {
     }
     db::audit("enterprise_settings_save", "v3 switches updated", Some(u.i64("id")));
     crate::web::pagecache::clear();
-    ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx_for(Some("Gespeichert.")))
+    let mut ctx = ctx_for();
+    ctx.insert("msg".into(), json!("Gespeichert."));
+    ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx)
 }
 
 fn bad(msg: impl Into<String>) -> Response {
@@ -281,7 +298,7 @@ fn not_found(msg: &str) -> Response {
 }
 
 /// Ergebnis eines Schreibzugriffs: DB-Fehler (Duplikat, fehlende Referenz) nie als Erfolg melden.
-fn written<T>(r: rusqlite::Result<T>, conflict: &str) -> Result<T, Response> {
+pub(super) fn written<T>(r: rusqlite::Result<T>, conflict: &str) -> Result<T, Response> {
     r.map_err(|e| match e {
         rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
             (StatusCode::CONFLICT, axum::Json(json!({"error": conflict}))).into_response()

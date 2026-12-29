@@ -26,7 +26,7 @@ pub struct HubQuery {
 pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

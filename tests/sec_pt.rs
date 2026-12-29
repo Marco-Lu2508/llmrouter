@@ -159,10 +159,12 @@ async fn models_list_respects_key_allowed_models() {
     let ids: Vec<&str> = j["data"].as_array().expect("data").iter().filter_map(|m| m["id"].as_str()).collect();
     assert!(ids.contains(&"pt/eins"), "{ids:?}");
     assert!(!ids.contains(&"pt/zwei"), "nicht freigegebenes Modell gelistet: {ids:?}");
-    // /v1/key: Abteilungs-Sperre wird als „kein Zugang“ gemeldet
+    // Ein gesperrter Key ist überall tot, auch für die eigene Statusabfrage – der Grund steht in der Antwort
     db::ex("UPDATE api_keys SET org_disabled=1 WHERE key_hash=?", &[&security::hash_key(&raw)]);
-    let k: Value = app.client.get(app.url("/v1/key")).header("authorization", format!("Bearer {raw}")).send().await.expect("GET").json().await.expect("json");
-    assert_eq!(k["data"]["access"], false, "{k}");
+    let r = app.client.get(app.url("/v1/key")).header("authorization", format!("Bearer {raw}")).send().await.expect("GET");
+    assert_eq!(r.status().as_u16(), 403);
+    let k: Value = r.json().await.expect("json");
+    assert_eq!(k["error"]["type"], "key_disabled", "{k}");
 }
 
 /// PT-B B-03 + Login-Pflicht: App-Namen nur für Angemeldete; „Nur für angemeldete Nutzer“ sperrt Seiten, nicht die API.
@@ -191,6 +193,7 @@ async fn anonymous_views_and_login_wall() {
     assert!(loc(&r).starts_with("/login?next="), "{}", loc(&r));
     assert_eq!(anon.get(app.url("/api/live")).send().await.expect("GET").status(), 401);
     assert_eq!(anon.get(app.url("/login")).send().await.expect("GET").status(), 200);
+    assert_ne!(anon.get(app.url("/metrics")).send().await.expect("GET").status(), 303, "/metrics darf nicht auf /login umleiten");
     assert_eq!(anon.get(app.url("/v1/models")).send().await.expect("GET").status(), 401, "bei login_required=1 sind auch Katalog-Endpunkte geschützt");
     let me = app.new_client(false);
     let r = me.post(app.url("/login")).form(&[("email", "pt-wall@example.org"), ("password", PW)]).send().await.expect("login");

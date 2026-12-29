@@ -291,8 +291,8 @@ impl<'a> Parser<'a> {
     fn parse_add(&mut self, depth: usize) -> Result<Val, String> {
         self.step()?;
         let mut lhs = self.parse_mul(depth + 1)?;
-        while matches!(self.peek(), Some(Tok::Plus | Tok::Minus)) {
-            let op = self.eat().unwrap();
+        while let Some(op) = self.peek().filter(|t| matches!(t, Tok::Plus | Tok::Minus)).cloned() {
+            self.eat();
             let rhs = self.parse_mul(depth + 1)?;
             let res = if matches!(op, Tok::Plus) { as_num(&lhs)? + as_num(&rhs)? } else { as_num(&lhs)? - as_num(&rhs)? };
             if !res.is_finite() {
@@ -306,8 +306,8 @@ impl<'a> Parser<'a> {
     fn parse_mul(&mut self, depth: usize) -> Result<Val, String> {
         self.step()?;
         let mut lhs = self.parse_unary(depth + 1)?;
-        while matches!(self.peek(), Some(Tok::Star | Tok::Slash)) {
-            let op = self.eat().unwrap();
+        while let Some(op) = self.peek().filter(|t| matches!(t, Tok::Star | Tok::Slash)).cloned() {
+            self.eat();
             let rhs = self.parse_unary(depth + 1)?;
             let rn = as_num(&rhs)?;
             let res = if matches!(op, Tok::Star) {

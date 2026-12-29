@@ -1,9 +1,6 @@
 //! Channel-Affinity (Sticky-Pinning), Adaptive Load Balancing & `ignore_provider_cost`.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
-
-use parking_lot::RwLock;
 
 use crate::bounded::Bounded;
 
@@ -14,34 +11,26 @@ struct RouteHealth {
     ewma_ttft_ms: f64,
 }
 
-static HEALTH: LazyLock<RwLock<HashMap<i64, RouteHealth>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+static HEALTH: LazyLock<Bounded<i64, RouteHealth>> = LazyLock::new(|| Bounded::new(4096));
 /// Pin je Sitzung: (Route, gültig bis).
 static AFFINITY: LazyLock<Bounded<String, (i64, f64)>> = LazyLock::new(|| Bounded::new(50_000));
 
-const MAX_HEALTH_ENTRIES: usize = 4_096;
-
 /// Meldet ein Ergebnis einer Route für das adaptive Load Balancing.
 pub fn record_route_stat(route_id: i64, ok: bool, ttft_ms: Option<f64>) {
-    let mut map = HEALTH.write();
-    if map.len() >= MAX_HEALTH_ENTRIES && !map.contains_key(&route_id)
-        && let Some(drop_id) = map.iter().min_by_key(|(_, v)| v.samples).map(|(k, _)| *k)
-    {
-        map.remove(&drop_id);
-    }
-    let st = map.entry(route_id).or_default();
-    st.samples = st.samples.saturating_add(1);
-    if !ok {
-        st.errors = st.errors.saturating_add(1);
-    }
-    if let Some(t) = ttft_ms.filter(|x| x.is_finite() && *x > 0.0) {
-        st.ewma_ttft_ms = if st.ewma_ttft_ms <= 0.0 { t } else { 0.8 * st.ewma_ttft_ms + 0.2 * t };
-    }
+    HEALTH.update(route_id, crate::db::now(), |st| {
+        st.samples = st.samples.saturating_add(1);
+        if !ok {
+            st.errors = st.errors.saturating_add(1);
+        }
+        if let Some(t) = ttft_ms.filter(|x| x.is_finite() && *x > 0.0) {
+            st.ewma_ttft_ms = if st.ewma_ttft_ms <= 0.0 { t } else { 0.8 * st.ewma_ttft_ms + 0.2 * t };
+        }
+    });
 }
 
 /// Berechnet einen dynamischen Health-Score (höher = besser) für Adaptive LB.
 pub fn route_score(route_id: i64) -> f64 {
-    let map = HEALTH.read();
-    let Some(st) = map.get(&route_id) else {
+    let Some((_, st)) = HEALTH.get(&route_id) else {
         return 1.0;
     };
     let err_rate = if st.samples == 0 { 0.0 } else { st.errors as f64 / st.samples as f64 };
@@ -51,8 +40,7 @@ pub fn route_score(route_id: i64) -> f64 {
 
 /// Liest die zuletzt gemessene EWMA-TTFT einer Route (für `X-LR-Max-TTFT-Ms`).
 pub fn route_ttft_ms(route_id: i64) -> Option<f64> {
-    let map = HEALTH.read();
-    map.get(&route_id).map(|s| s.ewma_ttft_ms).filter(|x| *x > 0.0)
+    HEALTH.get(&route_id).map(|(_, s)| s.ewma_ttft_ms).filter(|x| *x > 0.0)
 }
 
 /// Setzt Sticky-Kanal-Affinität (`scope` z. B. `user:1:model` oder `session:abc`).

@@ -462,6 +462,20 @@ pub fn build_upstream(in_fmt: &str, body: &Value, route: &Route, endpoint: &str,
     Ok((url, Value::Object(p)))
 }
 
+/// Fertiger Upstream-Aufruf: (URL, Payload, läuft über die Responses-API). Modelle, die ein Anbieter nur dort anbietet,
+/// werden übersetzt.
+pub fn build_call(in_fmt: &str, body: &Value, route: &Route, endpoint: &str, tier: Option<&str>) -> Result<(String, Value, bool), String> {
+    let via_resp = endpoint == "chat" && (via_responses(route, tier, Some(body)) || route.upstream_api.as_deref() == Some("azure-responses"));
+    let (url, payload) = build_upstream(in_fmt, body, route, endpoint, tier)?;
+    if !via_resp {
+        return Ok((url, payload, false));
+    }
+    let mut rr = route.clone();
+    rr.upstream_api = Some("responses".into()); // Reasoning mit den Responses-Stufen (inkl. max)
+    let (_, p2) = build_upstream(in_fmt, body, &rr, endpoint, tier)?;
+    Ok((format!("{}/responses", route.base_url.trim_end_matches('/')), crate::responses::chat_to_responses(&p2), true))
+}
+
 /// OpenAI Responses-only-Modelle: Chat-Request muss über die Responses-API (Modell nur dort, Ultrafast, Tools bei
 /// Modellen ohne Chat-Tools).
 pub fn via_responses(route: &Route, tier: Option<&str>, body: Option<&Value>) -> bool {

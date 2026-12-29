@@ -1,12 +1,11 @@
 //! Port von core.py: Route-Statistiken (Durchsatz, Latenz, Uptime, Fehlerserien), Prompt-Profile und
 //! Kosten-Schätzung. Caches wie Python (10 s / 10 min / 1 h), in-memory, Schlüssel = Route bzw. Modell.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::core::prices::effective_prices_r;
 use crate::core::route::Route;
 use crate::core::now_ts;
@@ -56,29 +55,28 @@ pub fn median(xs: &[f64]) -> Option<f64> {
     Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
 }
 
-static STATS_CACHE: LazyLock<Mutex<HashMap<i64, (f64, RouteStats)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static STATS_CACHE: LazyLock<Bounded<i64, RouteStats>> = LazyLock::new(|| Bounded::new(8192));
 
 /// Cache leeren. Der 10-s-TTL in `route_stats` steuert die Frische – `record_usage` ruft das hier
 /// NICHT mehr komplett auf, sondern nur `invalidate_route` für die geschriebene Route (vorher
 /// entwertete jede Buchung den Cache aller Routen und machte die TTL wirkungslos).
 pub fn clear_cache() {
-    STATS_CACHE.lock().clear();
+    STATS_CACHE.clear();
 }
 
 /// Nur den Eintrag einer Route verwerfen (nach einer Buchung auf dieser Route).
 pub fn invalidate_route(route_id: Option<i64>) {
     if let Some(id) = route_id.filter(|r| *r != 0) {
-        STATS_CACHE.lock().remove(&id);
+        STATS_CACHE.remove(&id);
     }
 }
 
 /// Throughput, Latenz (TTFT), Uptime, Fehlerserie aus den letzten 24 h echter Requests (10 s gecacht).
 pub fn route_stats(route_id: i64) -> RouteStats {
     let now = now_ts();
-    if let Some((t, s)) = STATS_CACHE.lock().get(&route_id)
-        && now - t < 10.0 {
-            return s.clone();
-        }
+    if let Some(s) = STATS_CACHE.fresh(&route_id, 10.0, now) {
+        return s;
+    }
     let rows = db::q(
         "SELECT ts, status, tps, ttft_ms, latency_ms, completion_tokens, stream FROM usage \
          WHERE route_id=? AND ts>=? ORDER BY id DESC LIMIT 2000",
@@ -135,7 +133,7 @@ pub fn route_stats(route_id: i64) -> RouteStats {
         fail_lat: None,
     };
     st.fail_lat = fail_latency(route_id, now);
-    STATS_CACHE.lock().insert(route_id, (now, st.clone()));
+    STATS_CACHE.put(route_id, st.clone(), now);
     st
 }
 
@@ -166,27 +164,25 @@ pub struct History {
 }
 
 type CrateKey = (String, Option<i64>);
-type CrateVal = (f64, (f64, &'static str));
-static CR: LazyLock<Mutex<HashMap<CrateKey, CrateVal>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static TF: LazyLock<Mutex<HashMap<String, (f64, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static CR: LazyLock<Bounded<CrateKey, (f64, &'static str)>> = LazyLock::new(|| Bounded::new(8192));
+static TF: LazyLock<Bounded<String, f64>> = LazyLock::new(|| Bounded::new(4096));
 
 /// Alle Statistik-Caches leeren (Tests: Python `_stats_cache/_crate/_hist/_tokf.clear()`).
 pub fn clear_all() {
-    STATS_CACHE.lock().clear();
-    HIST.lock().clear();
-    CR.lock().clear();
-    TF.lock().clear();
+    STATS_CACHE.clear();
+    HIST.clear();
+    CR.clear();
+    TF.clear();
 }
 
-static HIST: LazyLock<Mutex<HashMap<String, (f64, History)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static HIST: LazyLock<Bounded<String, History>> = LazyLock::new(|| Bounded::new(4096));
 
 pub fn model_history(slug: Option<&str>) -> History {
     let Some(slug) = slug.filter(|s| !s.is_empty()) else { return History::default() };
     let now = now_ts();
-    if let Some((t, h)) = HIST.lock().get(slug)
-        && now - t < 600.0 {
-            return h.clone();
-        }
+    if let Some(h) = HIST.fresh(slug, 600.0, now) {
+        return h;
+    }
     let rows = db::q(
         "SELECT prompt_tokens p, completion_tokens c FROM usage WHERE model=? AND status<400 AND completion_tokens>0 \
          ORDER BY ts DESC LIMIT 300",
@@ -199,7 +195,7 @@ pub fn model_history(slug: Option<&str>) -> History {
         h.prompt = median(&ps);
         h.out = median(&cs);
     }
-    HIST.lock().insert(slug.to_string(), (now, h.clone()));
+    HIST.put(slug.to_string(), h.clone(), now);
     h
 }
 
@@ -207,10 +203,9 @@ pub fn model_history(slug: Option<&str>) -> History {
 pub fn measured_cache_rate(slug: Option<&str>, user_id: Option<i64>) -> (f64, &'static str) {
     let now = now_ts();
     let key = (slug.unwrap_or("").to_string(), user_id);
-    if let Some((t, v)) = CR.lock().get(&key)
-        && now - t < 600.0 {
-            return *v;
-        }
+    if let Some(v) = CR.fresh(&key, 600.0, now) {
+        return v;
+    }
     let mut res = (cache_rate(), "annahme");
     if let Some(slug) = slug {
         let rows = db::q(
@@ -234,7 +229,7 @@ pub fn measured_cache_rate(slug: Option<&str>, user_id: Option<i64>) -> (f64, &'
             res = (v, "modell");
         }
     }
-    CR.lock().insert(key, (now, res));
+    CR.put(key, res, now);
     res
 }
 
@@ -242,10 +237,9 @@ pub fn measured_cache_rate(slug: Option<&str>, user_id: Option<i64>) -> (f64, &'
 pub fn tok_factor(slug: Option<&str>) -> f64 {
     let Some(slug) = slug.filter(|s| !s.is_empty()) else { return 1.0 };
     let now = now_ts();
-    if let Some((t, f)) = TF.lock().get(slug)
-        && now - t < 600.0 {
-            return *f;
-        }
+    if let Some(f) = TF.fresh(slug, 600.0, now) {
+        return f;
+    }
     let rows = db::q(
         "SELECT prompt_tokens p, prompt_est e FROM usage WHERE model=? AND status<400 AND prompt_est>0 AND prompt_tokens>0 \
          ORDER BY ts DESC LIMIT 300",
@@ -258,7 +252,7 @@ pub fn tok_factor(slug: Option<&str>) -> f64 {
             f = m.clamp(0.5, 2.0);
         }
     }
-    TF.lock().insert(slug.to_string(), (now, f));
+    TF.put(slug.to_string(), f, now);
     f
 }
 

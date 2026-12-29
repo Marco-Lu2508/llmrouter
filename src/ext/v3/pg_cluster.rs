@@ -1,8 +1,8 @@
 //! Optionales PostgreSQL Active-Active-Clustering Backend (`tokio-postgres`).
 //!
 //! SQLite bleibt immer der Zero-Dependency-Default. Ist `LR_PG_URL` gesetzt, synchronisiert
-//! dieses Backend Knoten-Heartbeats, Cache-/Loop-Breaker-Invalidierungen und atomare
-//! Multi-Node-Rate-Limits über PostgreSQL — inklusive nativem `rustls`-TLS für AWS RDS,
+//! dieses Backend Knoten-Heartbeats, Cache-Invalidierungen, Abmeldungen, gestörte Routen sowie die
+//! Zähler von Rate-Limits und Loop-Breaker (alle 2 s) über PostgreSQL — inklusive nativem `rustls`-TLS für AWS RDS,
 //! Azure Postgres und Google Cloud SQL (ohne neue Abhängigkeiten).
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -51,13 +51,24 @@ pub fn broadcast_event(event_type: &str, payload: &str) {
 /// Meldet einen lokalen Rate-Limit-Treffer an die anderen Knoten (No-Op ohne `LR_PG_URL`).
 /// Der Abgleich läuft alle 2 s: Limits gelten clusterweit, dürfen in diesem Fenster aber kurz überschritten werden.
 pub fn note_hit(bucket: impl FnOnce() -> String) {
+    note_hits(1, MAX_BUCKETS, bucket);
+}
+
+/// Beobachtung des Loop-Breakers an die anderen Knoten (`loop:<key>:<fingerprint>` oder `spend:<key>` in Mikro-Dollar).
+/// Belegt höchstens die halbe Liste, damit für die Rate-Limits immer Platz bleibt.
+pub fn note_loop(n: u32, bucket: impl FnOnce() -> String) {
+    note_hits(n, MAX_BUCKETS / 2, bucket);
+}
+
+fn note_hits(n: u32, cap: usize, bucket: impl FnOnce() -> String) {
     if EVENT_TX.get().is_none() {
         return;
     }
     let mut g = HITS.lock();
     let b = bucket();
-    if g.len() < MAX_BUCKETS || g.contains_key(&b) {
-        *g.entry(b).or_insert(0) += 1;
+    if g.len() < cap || g.contains_key(&b) {
+        let e = g.entry(b).or_insert(0);
+        *e = e.saturating_add(n);
     }
 }
 
@@ -116,6 +127,7 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
                 st.seen.clear();
             }
             apply_invalidation();
+            crate::ui::session::reload_revoked(); // im Betrieb kommt jede Abmeldung als eigenes Event
         }
     }
     tracing::info!("PG-Cluster verbunden (Knoten {node_id})");
@@ -188,6 +200,11 @@ async fn receive(client: &Client, node_id: &str, st: &mut Session) -> Result<(),
         match ev.kind.as_str() {
             "settings_changed" | "cache_clear" | "provider_changed" => invalidate = true,
             "hits" => apply_hits(&ev.payload, ev.ts),
+            "route_down" => {
+                if let Ok(rid) = ev.payload.parse() {
+                    super::channel_health::disable_until(rid, ev.ts + 60.0, crate::db::now());
+                }
+            }
             "session_revoked" => crate::ui::session::revoke_remote(&ev.payload),
             _ => {}
         }
@@ -207,15 +224,18 @@ fn apply_invalidation() {
     crate::core::endpoints::invalidate();
     crate::ext::gw_guard::store::invalidate();
     crate::web::pagecache::clear();
-    crate::ui::session::reload_revoked();
 }
 
 fn apply_hits(payload: &str, ts: f64) {
     let Ok(hits) = serde_json::from_str::<HashMap<String, u32>>(payload) else { return };
     for (bucket, n) in hits {
-        match bucket.strip_prefix("rpm:").and_then(|id| id.parse::<i64>().ok()) {
-            Some(key_id) => crate::core::limits::rpm_remote(key_id, ts, n),
-            None => crate::ui::session::hit_remote(&bucket, ts, n),
+        let (kind, rest) = bucket.split_once(':').unwrap_or((&bucket, ""));
+        let (id, fp) = rest.split_once(':').unwrap_or((rest, ""));
+        match (kind, id.parse::<i64>()) {
+            ("rpm", Ok(key_id)) => crate::core::limits::rpm_remote(key_id, ts, n),
+            ("loop", Ok(key_id)) => super::loop_breaker::seen_remote(key_id, fp, n, ts),
+            ("spend", Ok(key_id)) => super::loop_breaker::spend_remote(key_id, f64::from(n) / 1e6, ts),
+            _ => crate::ui::session::hit_remote(&bucket, ts, n),
         }
     }
 }
@@ -457,6 +477,19 @@ mod tests {
         assert!(tls("postgres://u:p@10.0.0.5/db?sslmode=verify-full", false, true));
         assert!(tls("postgres://u:p@localhost/db?sslmode=verify-ca", false, false));
         assert!(tls("host=db.example.org user=u dbname=d", false, false));
+    }
+
+    #[test]
+    fn loop_breaker_counts_hits_of_other_nodes() {
+        use super::super::loop_breaker::{Policy, check_before};
+        let pol = Policy { enabled: true, max_identical_calls: 3, loop_window_s: 60.0, max_cost_per_min: 1.0, max_consecutive_errors: 5 };
+        let now = 1_000.0;
+        assert!(check_before(990_001, "fp", 0.0, &pol, now).is_ok());
+        apply_hits(r#"{"loop:990001:fp":2}"#, now);
+        assert_eq!(check_before(990_001, "fp", 0.0, &pol, now), Err("agent_loop_detected"));
+        assert!(check_before(990_001, "anderer", 0.0, &pol, now).is_ok());
+        apply_hits(r#"{"spend:990002:x":5,"spend:990002":1500000}"#, now);
+        assert_eq!(check_before(990_002, "fp", 0.0, &pol, now), Err("spend_velocity_exceeded"));
     }
 
     #[test]

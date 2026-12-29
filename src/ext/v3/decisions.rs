@@ -61,7 +61,7 @@ pub fn classify(prompt: &str, has_tools: bool, has_images: bool) -> Complexity {
 pub async fn decisions_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

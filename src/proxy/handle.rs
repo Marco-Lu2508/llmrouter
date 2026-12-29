@@ -271,6 +271,17 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         Ok(b) => b,
         Err(e) => return e,
     };
+    // Kaskade: `router/cascade` beginnt mit der ersten erlaubten Stufe; fällt sie aus, übernimmt die nächste.
+    let mut cascade = endpoint == "chat" && !matches!(api_label, Some("cascade" | "shadow")) && rq.header("x-lr-cascade") == "1";
+    if endpoint == "chat" && body.get("model").and_then(Value::as_str) == Some(v3::cascade::MODEL) && core::models::resolve_model(v3::cascade::MODEL).is_none() {
+        let steps = v3::cascade::steps(user, key);
+        let Some(first) = steps.first() else {
+            return err(in_fmt, 404, "router/cascade: kein Modell eingerichtet oder für diesen Key freigegeben (Admin → Enterprise)", Some("no_endpoints"));
+        };
+        body["model"] = json!(first);
+        body["models"] = json!(steps);
+        cascade = true;
+    }
     if in_fmt == "anthropic" && !rq.header("anthropic-beta").is_empty() {
         body["_lr_betas"] = json!(rq.header("anthropic-beta")); // welche Betas ankommen, entscheidet build_upstream
     }
@@ -280,6 +291,16 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         rc = None;
     }
     let want_stream = truthy(body.get("stream"));
+    let mut stream_opts = None;
+    if cascade {
+        // Bewerten lässt sich nur eine vollständige Antwort: am Stück holen und am Ende als Stream ausspielen. Der
+        // Antwort-Cache bleibt außen vor – er könnte eine schon einmal verworfene Antwort liefern.
+        rc = None;
+        if let Some(o) = body.as_object_mut().filter(|_| want_stream) {
+            stream_opts = o.shift_remove("stream_options");
+            o.insert("stream".into(), json!(false));
+        }
+    }
     let mut rkeys: Option<(String, String, String)> = None;
     let mut emb: Option<Vec<f64>> = None;
     if let Some(rc) = &rc {
@@ -420,9 +441,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         // Kaskade und Shadow schicken den Request noch einmal los – mit dem Body von vor `prepare`: ohne Canary-Marker und
         // Tresor-Platzhalter, aber mit allen Vorgaben des Clients (`provider`, Geo-Suffix, Host).
-        let cascade_to = if api_label.is_none_or(|l| l != "cascade" && l != "shadow") { rq.header("x-lr-cascade-model") } else { "" };
         let may_mirror = api_label != Some("shadow") && in_fmt == "openai" && endpoint == "chat" && v3::shadow::any_rule();
-        let original = (!cascade_to.is_empty() || may_mirror).then(|| b.clone());
+        let original = (cascade || may_mirror).then(|| b.clone());
         let mut pr = match prepare(in_fmt, endpoint, key, user, b) {
             Ok(p) => p,
             Err(e) => {
@@ -470,20 +490,20 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
                 }
                 let model_slug = pr.model.str("slug").to_string();
-                if let Some(reason) = cascade_verdict(rq, api_label, &model_slug, &pr.body, &r.body) {
-                    if let Some(orig) = original.as_ref().filter(|_| !cascade_to.is_empty() && cascade_to != model_slug) {
-                        // Der erste Versuch ist gebucht: Slot und Reservierungen freigeben, sonst zählt er doppelt.
-                        drop((slot, eph_guard));
-                        v3::release_budgets();
-                        let mut b = orig.clone();
-                        stages::switch_model(&mut b, cascade_to);
-                        if want_stream {
-                            b["stream"] = json!(true); // der Antwort-Cache hatte auf „am Stück“ umgestellt
-                        }
-                        let mut out = Box::pin(handle(state, rq, in_fmt, endpoint, Some((key.clone(), user.clone())), Some(b), None, Some("cascade"))).await;
+                if cascade && let Some(reason) = cascade_verdict(&pr.body, &r.body) {
+                    // Der erste Versuch ist gebucht: Slot und Reservierungen freigeben, sonst zählt er doppelt.
+                    slot = core::limits::SlotGuard::new(None);
+                    drop(eph_guard.take());
+                    v3::release_budgets();
+                    let next = v3::cascade::next_steps(rq.header("x-lr-cascade-model"), &model_slug, user, key);
+                    let last_stream = want_stream.then(|| stream_opts.clone());
+                    if let Some(orig) = &original
+                        && let Some(mut out) = escalate(&call, orig, &next, last_stream).await
+                    {
                         out.set_header("x-lr-cascade-escalated", reason);
                         return out;
                     }
+                    // Keine weitere Stufe oder alle ausgefallen: Die vorhandene Antwort ist besser als keine.
                     r.headers.push(("x-lr-cascade-verdict".into(), reason.into()));
                 }
                 let hdr = |r: &Reply, n: &str| r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| v.clone());
@@ -530,6 +550,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             r_owned.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("x-llmrouter-geo") && !k.eq_ignore_ascii_case("x-llmrouter-geo-also"));
             return cache_store(state, rq, r_owned, rc, ks, emb, in_fmt, key, user, want_stream, &mslug, serving_geo.as_deref(), serving_geo_also.as_deref()).await;
         }
+        if cascade && want_stream && resp.status() < 400 {
+            return as_stream(resp, in_fmt);
+        }
         if matches!(resp, Rsp::Stream(_)) || resp.status() < 400 || i == cands.len() - 1 || !model_fallback_ok(&resp) {
             return resp;
         }
@@ -538,11 +561,50 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
     last.unwrap_or_else(|| err(in_fmt, 502, "kein Provider erreichbar", None))
 }
 
-/// Kaskade (`X-LR-Cascade: 1`): Ist die Antwort leer, kaputt oder eine Verweigerung? Liefert den Grund.
-fn cascade_verdict(rq: &Rq, api_label: Option<&str>, model: &str, req: &Value, resp: &Value) -> Option<&'static str> {
-    if matches!(api_label, Some("cascade" | "shadow")) || !(rq.header("x-lr-cascade") == "1" || model == "router/cascade") {
-        return None;
+/// Kaskade: die nächsten Stufen der Reihe nach, bis eine Antwort taugt. Die letzte Stufe wird nicht mehr bewertet und darf
+/// direkt streamen (`stream` = der Client will einen Stream, samt seinen `stream_options`). None = alle ausgefallen.
+async fn escalate(c: &Call<'_>, orig: &Value, next: &[String], stream: Option<Option<Value>>) -> Option<Rsp> {
+    let mut best = None;
+    for (i, model) in next.iter().enumerate() {
+        let last = i + 1 == next.len();
+        let mut b = orig.clone();
+        stages::switch_model(&mut b, model);
+        if let Some(o) = b.as_object_mut() {
+            o.shift_remove("models"); // genau diese Stufe, keine Fallback-Liste
+            if let Some(opts) = stream.as_ref().filter(|_| last) {
+                o.insert("stream".into(), json!(true));
+                if let Some(so) = opts {
+                    o.insert("stream_options".into(), so.clone());
+                }
+            }
+        }
+        let auth = Some((c.key.clone(), c.user.clone()));
+        let out = Box::pin(handle(c.state, c.rq, c.in_fmt, c.endpoint, auth, Some(b.clone()), None, Some("cascade"))).await;
+        if out.status() >= 400 {
+            continue;
+        }
+        let good = last || matches!(&out, Rsp::Json(r) if cascade_verdict(&b, &r.body).is_none());
+        best = Some(out);
+        if good {
+            break;
+        }
     }
+    best.map(|r| if stream.is_some() { as_stream(r, c.in_fmt) } else { r })
+}
+
+/// Fertige JSON-Antwort als SSE ausspielen (Streams und Fehler bleiben, wie sie sind).
+fn as_stream(resp: Rsp, in_fmt: &str) -> Rsp {
+    match resp {
+        Rsp::Json(r) if r.status < 400 => {
+            let hdr: Vec<(String, String)> = r.headers.into_iter().filter(|(k, _)| k.to_ascii_lowercase().starts_with("x-")).collect();
+            Rsp::Stream(replay_stream(sse_chunks(&r.body, in_fmt), &hdr))
+        }
+        other => other,
+    }
+}
+
+/// Kaskade: Ist die Antwort leer, kaputt oder eine Verweigerung? Liefert den Grund.
+fn cascade_verdict(req: &Value, resp: &Value) -> Option<&'static str> {
     let (text, has_tools) = if let Some(msg) = resp.pointer("/choices/0/message") {
         let tools = msg.get("tool_calls").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
         (msg.get("content").and_then(Value::as_str).unwrap_or("").to_string(), tools)
@@ -552,8 +614,7 @@ fn cascade_verdict(rq: &Rq, api_label: Option<&str>, model: &str, req: &Value, r
         let text: String = blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
         (text, blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")))
     };
-    let wants_json = req.pointer("/response_format/type").and_then(Value::as_str) == Some("json_object");
-    match v3::cascade::evaluate(&text, wants_json, has_tools) {
+    match v3::cascade::evaluate(&text, v3::cascade::wants_json(req), has_tools) {
         v3::cascade::Verdict::Escalate(reason) => Some(reason),
         _ => None,
     }

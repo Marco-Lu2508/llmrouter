@@ -32,10 +32,11 @@ pub fn deny(status: StatusCode, msg: &str) -> Response {
 pub fn is_admin_key(key: &Row, user: &Row) -> bool {
     user.str("role") == "admin"
         && !super::ephemeral::is_ephemeral_key_row(key)
-        && crate::core::gate::gate(key, user, Use::Admin, None, false).is_ok()
+        && crate::core::gate::gate(key, user, Use::Manage, None, false).is_ok()
 }
 
-fn check(parts: &Parts) -> Result<Row, Response> {
+/// Rolle, Sperren und CSRF prüfen – für Handler, die noch einen zweiten Zugang erlauben (`key-rotate`).
+pub fn check(parts: &Parts) -> Result<Row, Response> {
     let info = ReqInfo::from_parts(parts);
     let rq = Rq::from_parts(parts);
     // Ein explizit mitgeschickter API-Key gewinnt: den kann eine fremde Seite nicht automatisch anhängen.
@@ -54,7 +55,7 @@ fn check(parts: &Parts) -> Result<Row, Response> {
         }
         return Ok(u);
     }
-    match authenticate_use(&rq, "openai", Use::Admin, false) {
+    match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok((k, u)) if u.str("role") == "admin" && !super::ephemeral::is_ephemeral_key_row(&k) => Ok(u),
         Ok(_) => Err(deny(StatusCode::FORBIDDEN, "Admin erforderlich (keine Ephemeral Keys)")),
         Err(e) => Err(e.into_response()),

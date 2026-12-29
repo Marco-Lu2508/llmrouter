@@ -101,16 +101,14 @@ pub fn has_input_counters(u: &Value) -> bool {
         .any(|k| o.get(*k).is_some_and(|v| as_int(Some(v)) > 0))
 }
 
-/// Usage als Objekt – fehlt sie oder ist sie keines, beginnt ein leeres. Ein Panic beendete im Release-Build den Server.
-fn obj_mut(u: &mut Option<Value>) -> &mut Map<String, Value> {
-    let v = u.get_or_insert(Value::Null);
-    if !v.is_object() {
-        *v = Value::Object(Map::new());
-    }
-    match v {
-        Value::Object(m) => m,
-        _ => unreachable!("oben zum Objekt gemacht"),
-    }
+/// Usage als Objekt bearbeiten – fehlt sie oder ist sie keines, beginnt ein leeres.
+fn with_obj(u: &mut Option<Value>, f: impl FnOnce(&mut Map<String, Value>)) {
+    let mut m = match u.take() {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    f(&mut m);
+    *u = Some(Value::Object(m));
 }
 
 impl Meter {
@@ -146,7 +144,7 @@ impl Meter {
         // K4: Gebühren-Felder akkumulieren statt überschreiben – leeres {} löscht nie
         // eine gefüllte Usage, server_tool_use zählt als Maximum, iterations appenden.
         if let Some(src) = u.as_object() {
-            merge_usage_into(obj_mut(&mut self.usage), src, &mut self.iterations_seen);
+            with_obj(&mut self.usage, |dst| merge_usage_into(dst, src, &mut self.iterations_seen));
         }
         // K4 (Block-Untergrenze): gesehene server_tool_use-Zähler nie unter die Anzahl
         // bereits gestarteter Blöcke fallen lassen (Abbruch vor dem kumulativen Delta).
@@ -196,14 +194,16 @@ impl Meter {
         if self.server_tool_blocks.is_empty() {
             return;
         }
-        let stu = obj_mut(&mut self.usage).entry("server_tool_use".to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        let Some(stu_o) = stu.as_object_mut() else { return };
-        for (k, floor) in &self.server_tool_blocks {
-            let cur = stu_o.get(k).map_or(0, |v| as_int(Some(v)));
-            if *floor > cur {
-                stu_o.insert(k.clone(), Value::from(*floor));
+        let blocks = &self.server_tool_blocks;
+        with_obj(&mut self.usage, |u| {
+            let stu = u.entry("server_tool_use".to_string()).or_insert_with(|| Value::Object(Map::new()));
+            let Some(stu_o) = stu.as_object_mut() else { return };
+            for (k, floor) in blocks {
+                let cur = stu_o.get(k).map_or(0, |v| as_int(Some(v)));
+                if *floor > cur {
+                    stu_o.insert(k.clone(), Value::from(*floor));
+                }
             }
-        }
+        });
     }
 }

@@ -1,0 +1,54 @@
+//! Zugangsdaten für einen Upstream-Versuch – eine Stelle für echte Requests und Shadow-Traffic.
+//! Reihenfolge: Team-Key (BYOK) → OAuth2 client_credentials → Key-Pool bzw. primärer Provider-Key. Vertex- und
+//! Entra-Tokens werden hier vorab async geholt; in den Header setzt sie `route_headers_key`.
+use serde_json::Value;
+
+use crate::core::Route;
+use crate::db::{Row, RowExt};
+use crate::ext::v3::{byok_teams, oauth_mint};
+use crate::provider_keys::{PickedKey, pick_key};
+
+pub struct Credentials {
+    /// Gewählter Pool-Key (für Fehlerzähler und Key-Failover); None bei BYOK und OAuth
+    pub picked: Option<PickedKey>,
+    over: Option<String>,
+}
+
+impl Credentials {
+    /// Schlüssel, der den in der Route hinterlegten ersetzt.
+    pub fn key(&self) -> Option<&str> {
+        self.over.as_deref().or_else(|| self.picked.as_ref().map(|p| p.plain.as_str()))
+    }
+}
+
+/// Eigener Provider-Key des Teams, zu dem dieser API-Key gehört.
+pub fn team_key(key: &Row, user: &Row, route: &Route) -> Option<String> {
+    let tid = key.opt_i64("team_id").filter(|t| *t > 0)?;
+    let uid = user.i64("id");
+    byok_teams::get_team_key(tid, &route.ptype, uid).or_else(|| byok_teams::get_team_key(tid, &route.pname, uid))
+}
+
+/// `retry` = beim Key-Failover schon feststehender nächster Pool-Key.
+pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedKey>) -> Credentials {
+    crate::vertex::warm(route.api_key_enc.as_deref()).await;
+    crate::azure::warm(route.api_key_enc.as_deref()).await;
+    if team.is_some() {
+        return Credentials { picked: None, over: team };
+    }
+    let primary = crate::security::decrypt(route.api_key_enc.as_deref());
+    if let Some(tok) = oauth_token(&primary).await {
+        return Credentials { picked: None, over: Some(tok) };
+    }
+    let picked = retry.cloned().or_else(|| pick_key(route.provider_id, Some(&primary)));
+    Credentials { picked, over: None }
+}
+
+/// Provider-Key als JSON mit `token_url`, `client_id`, `client_secret` → Token holen (gecacht).
+async fn oauth_token(primary: &str) -> Option<String> {
+    if !primary.trim_start().starts_with('{') {
+        return None;
+    }
+    let cfg: Value = serde_json::from_str(primary).ok()?;
+    let f = |k: &str| cfg.get(k).and_then(Value::as_str);
+    oauth_mint::mint_client_credentials(f("token_url")?, f("client_id")?, f("client_secret")?, f("scope").unwrap_or("")).await.ok()
+}

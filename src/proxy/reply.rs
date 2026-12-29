@@ -35,20 +35,79 @@ fn first_choice(data: &Value) -> Value {
     data.get("choices").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or_else(|| json!({}))
 }
 
+/// Rohe Upstream-Antwort → JSON im Format des Anbieters (Responses-API und Kiro schon als Chat-Antwort).
+fn parse_upstream(route: &Route, body: &Value, slug: &str, raw: &[u8], via_resp: bool) -> Result<Value, String> {
+    if route.ptype == "kiro" {
+        let est = estimate(body.get("messages"));
+        return kiro::collect(raw, slug, route.context_length, route.powner.is_none(), est).map_err(|e| e.to_string());
+    }
+    match serde_json::from_slice::<Value>(raw) {
+        Ok(v) if v.is_object() && via_resp => Ok(crate::responses::responses_to_chat(&v, &route.upstream_model)),
+        Ok(v) if v.is_object() => Ok(v),
+        _ => Err("Upstream lieferte kein JSON".to_string()),
+    }
+}
+
+/// (Prompt-, Output-Tokens, geschätzt?) einer Chat-Antwort. Ohne `usage` (Fremd-Proxy) zählt eine Obergrenze, nie 0 $.
+fn count_tokens(route: &Route, body: &Value, data: &Value) -> (i64, i64, bool) {
+    let anthropic = route.ptype == "anthropic";
+    if let Some(u) = data.get("usage").filter(|v| truthy(Some(v))) {
+        let (p, c) = if anthropic { tr::an_usage(u) } else { tr::oa_usage(u) };
+        return (p, c, false);
+    }
+    let p = body.get("messages").map(|m| tok_estimate(m, IMG_TOK_MAX)).unwrap_or(0);
+    let c = if anthropic { estimate(data.get("content")) } else { estimate(first_choice(data).get("message")) };
+    (p, c, true)
+}
+
+struct Priced {
+    b: core::cost::Breakdown,
+    fees: core::fees::Fees,
+    /// tatsächlich gelieferter Service-Tier
+    stier: String,
+    /// vom Provider selbst gemeldete Kosten
+    upc: Option<f64>,
+    /// Cache: gelesen, geschrieben 5 min, geschrieben 1 h
+    cache: (i64, i64, i64),
+}
+
+/// Kosten einer Antwort: Token-Preise samt Cache und Tier, Tool-Gebühren, Geo-Aufschlag – nie unter dem, was der Provider meldet.
+#[allow(clippy::too_many_arguments)]
+fn price(route: &Route, body: &Value, data: &Value, (pt, ct): (i64, i64), tier: Option<&str>, gemini_tier: Option<String>, t0: f64, lat: f64) -> Priced {
+    let usage = data.get("usage");
+    let (rd, w5, w1) = tr::cache_counts(usage);
+    let text = |v: Option<&Value>| v.filter(|v| truthy(Some(v))).and_then(Value::as_str).map(String::from);
+    let rep = text(data.get("service_tier")).or(gemini_tier).or_else(|| text(usage.and_then(|u| u.get("speed"))));
+    let stier = match tier {
+        Some(t) if t != "standard" => tiers::served(rep.as_deref(), Some(t)),
+        _ => "standard".to_string(),
+    };
+    let b = core::cost::cost_breakdown_r(route, pt, ct, rd, w5, w1, Some(t0), false, Some(&stier));
+    // Gebühren (ent-fees): Anthropic-Antwort (server_tool_use + iterations) bzw. Geo-Faktor 1,1×.
+    let (geo_f, fees) = if route.ptype == "anthropic" {
+        let g = core::fees::geo_us_factor_of(body).unwrap_or(1.0);
+        // H4: gemessene Request-Dauer (lat) als Untergrenze der Code-Execution-Zeit.
+        (g, super::billing::an_fees_d(route, usage, Some(body), Some(t0), g, Some(lat)))
+    } else {
+        (1.0, core::fees::Fees::default())
+    };
+    let b = core::cost::apply_geo_us(core::cost::apply_fees(b, &fees), geo_f);
+    let upc = core::upstream_cost(route, usage.unwrap_or(&Value::Null));
+    Priced { b: core::floor_upstream(b, upc), fees, stier, upc, cache: (rd, w5, w1) }
+}
+
+/// Echte Kosten einer Chat-Antwort, ohne sie zu buchen (Shadow-Traffic). Err = Antwort nicht lesbar.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_cost(route: &Route, body: &Value, slug: &str, raw: &[u8], via_resp: bool, tier: Option<&str>, gemini_tier: Option<String>, t0: f64, lat: f64) -> Result<f64, String> {
+    let data = parse_upstream(route, body, slug, raw, via_resp)?;
+    let (pt, ct, _) = count_tokens(route, body, &data);
+    Ok(price(route, body, &data, (pt, ct), tier, gemini_tier, t0, lat).b.total)
+}
+
 /// Verarbeitet eine erfolgreiche Nicht-Stream-Antwort; `log` ist die Basis der usage-Zeile.
 pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
     let JsonIn { in_fmt, endpoint, route, body, slug, gen_id, user_id, raw, gemini_tier, tier, via_resp, t0, lat } = i;
-    let parsed: Result<Value, String> = if route.ptype == "kiro" {
-        let est = estimate(body.get("messages"));
-        kiro::collect(raw, slug, route.context_length, route.powner.is_none(), est).map_err(|e| e.to_string())
-    } else {
-        match serde_json::from_slice::<Value>(raw) {
-            Ok(v) if v.is_object() => Ok(v),
-            _ => Err("Upstream lieferte kein JSON".to_string()),
-        }
-    };
-    let mut data = match parsed {
-        Ok(d) if via_resp => crate::responses::responses_to_chat(&d, &route.upstream_model),
+    let mut data = match parse_upstream(route, body, slug, raw, via_resp) {
         Ok(d) => d,
         Err(why) => {
             core::live::live_end(gen_id, row(&[("status", json!(502))]));
@@ -74,14 +133,8 @@ pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
         data["model"] = json!(slug);
         out = data.clone();
     } else if route.ptype == "anthropic" {
-        let an_u = usage.clone().filter(truthy_v);
-        let (p, c) = tr::an_usage(&an_u.clone().unwrap_or_else(|| json!({})));
-        let (mut p, mut c) = (p, c);
-        if an_u.is_none() {
-            // M5: Antwort ohne usage (Fremd-Proxy) – wie im OpenAI-Zweig schätzen,
-            // als Schätzung markieren (nie 0 $ Prompt).
-            p = body.get("messages").map(|m| tok_estimate(m, IMG_TOK_MAX)).unwrap_or(0);
-            c = estimate(data.get("content"));
+        let (p, c, guessed) = count_tokens(route, body, &data);
+        if guessed {
             log.insert("cost_src".into(), json!("est"));
         }
         pt = p;
@@ -102,13 +155,8 @@ pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
             reasoning::normalize_out(&mut out, excl(body), "message");
         }
     } else {
-        let u = usage.clone().filter(truthy_v);
-        let (p, c) = tr::oa_usage(&u.clone().unwrap_or_else(|| json!({})));
-        let (mut p, mut c) = (p, c);
-        if u.is_none() {
-            // Antwort ohne usage (selten): Obergrenze, als Schätzung markiert
-            p = body.get("messages").map(|m| tok_estimate(m, IMG_TOK_MAX)).unwrap_or(0);
-            c = estimate(first_choice(&data).get("message"));
+        let (p, c, guessed) = count_tokens(route, body, &data);
+        if guessed {
             log.insert("cost_src".into(), json!("est"));
         }
         pt = p;
@@ -132,31 +180,7 @@ pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
         }
     }
     let ntools = count_tools(&out, in_fmt);
-    let (rd, w5, w1) = tr::cache_counts(usage.as_ref());
-    let rep = data
-        .get("service_tier")
-        .filter(|v| truthy(Some(v)))
-        .and_then(Value::as_str)
-        .map(String::from)
-        .or(gemini_tier)
-        .or_else(|| usage.as_ref().and_then(|u| u.get("speed")).filter(|v| truthy(Some(v))).and_then(Value::as_str).map(String::from));
-    let stier = match tier {
-        Some(t) if t != "standard" => tiers::served(rep.as_deref(), Some(t)),
-        _ => "standard".to_string(),
-    };
-    let b = core::cost::cost_breakdown_r(route, pt, ct, rd, w5, w1, Some(t0), false, Some(&stier));
-    // Gebühren (ent-fees): Anthropic-Antwort (server_tool_use + iterations) bzw. Geo-Faktor 1,1×.
-    let geo_f = if route.ptype == "anthropic" {
-        crate::core::fees::geo_us_factor_of(body).unwrap_or(1.0)
-    } else { 1.0 };
-    let fees = if route.ptype == "anthropic" {
-        // H4: gemessene Request-Dauer (lat) als Untergrenze der Code-Execution-Zeit.
-        super::billing::an_fees_d(route, usage.as_ref(), Some(body), Some(t0), geo_f, Some(lat))
-    } else { crate::core::fees::Fees::default() };
-    let b = core::cost::apply_fees(b, &fees);
-    let b = core::cost::apply_geo_us(b, geo_f);
-    let upc = core::upstream_cost(route, usage.as_ref().unwrap_or(&Value::Null));
-    let b = core::floor_upstream(b, upc);
+    let Priced { b, fees, stier, upc, cache: (rd, w5, w1) } = price(route, body, &data, (pt, ct), tier, gemini_tier, t0, lat);
     if in_fmt == "openai" && out.get("usage").is_some_and(Value::is_object) {
         let u = &mut out["usage"];
         if let Some(o) = u.as_object_mut() {
@@ -195,8 +219,4 @@ pub fn finish_json(i: JsonIn, mut log: Row) -> Rsp {
         headers.push(("x-llmrouter-geo".into(), g));
     }
     Rsp::Json(Reply { status: 200, body: out, headers })
-}
-
-fn truthy_v(v: &Value) -> bool {
-    truthy(Some(v))
 }

@@ -76,7 +76,7 @@ pub fn resolve_for_user(user_id: i64, spec: &Value) -> Result<String, String> {
 pub async fn list_handler(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

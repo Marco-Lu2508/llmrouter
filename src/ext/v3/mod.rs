@@ -31,7 +31,6 @@ pub mod ext_guardrails;
 pub mod finops;
 pub mod gemini_in;
 pub mod grpc_a2a;
-pub mod i18n_ext;
 pub mod idp_jwt;
 pub mod key_rotation;
 pub mod ledger;
@@ -394,7 +393,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/enterprise/a2a-agents/{id}", delete(admin_ui::delete_a2a_agent))
         .route("/api/v1/admin/enterprise/a2a-grants", post(admin_ui::create_a2a_grant))
         .route("/api/v1/admin/enterprise/a2a-grants/{agent_id}/{key_id}", delete(admin_ui::delete_a2a_grant))
-        .route("/api/v1/i18n/{lang}", get(i18n_handler))
         .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
         .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
         .route("/api/v1/cli/manifest", get(cli_skill::manifest_handler))
@@ -428,7 +426,7 @@ pub struct ReqCtx {
 /// Budget-Reservierungen des laufenden Requests. Sie gehören genau einem Kontext: Eine Kopie von `ReqCtx`
 /// (WebSocket-Übergabe, Schnappschuss) übernimmt sie bewusst nicht, sonst blieben sie doppelt oder zu lange stehen.
 #[derive(Default)]
-struct BudgetHolds(Vec<ledger::Hold>);
+pub struct BudgetHolds(Vec<ledger::Hold>);
 
 impl Clone for BudgetHolds {
     fn clone(&self) -> Self {
@@ -487,7 +485,7 @@ pub fn enforce_media_policies(
     let project = finops::check_project_access(uid, is_admin, project_ref, model_slug)?.unwrap_or(0);
     let tags = finops::extract_tags(headers, body);
     set_tags_and_project(&tags, project);
-    hold_budgets(finops::reserve_budgets(uid, key.i64("id"), model_slug, &tags, project, est_cost, crate::db::now())?);
+    hold_budgets(finops::reserve_budgets(uid, key.i64("id"), model_slug, &tags, project, finops::Est { cost: est_cost, capped: true }, crate::db::now())?);
     // Nur Text zählt als Prompt, nicht die Base64-Daten von Bildern und Audio.
     let chars = ["prompt", "input", "query"].iter().filter_map(|k| body.get(k)?.as_str()).map(|s| s.chars().count()).sum();
     check_cel_rules(user, key, headers, model_slug, &tags, est_cost, chars)
@@ -532,7 +530,9 @@ pub fn enforce_request_policies_opts(
     if count_loop {
         release_budgets(); // neuer Request bzw. neuer Turn; weitere Modelle eines Batches kommen dazu
     }
-    hold_budgets(finops::reserve_budgets(user.i64("id"), key.i64("id"), model_slug, &req_tags, proj_id, est_cost, now)?);
+    // Batches (`prompt_chars_override`) schätzen viele Requests auf einmal – die Summe muss immer hineinpassen.
+    let est = finops::Est { cost: est_cost, capped: prompt_chars_override.is_some() || crate::core::limits::caps_output(body) };
+    hold_budgets(finops::reserve_budgets(user.i64("id"), key.i64("id"), model_slug, &req_tags, proj_id, est, now)?);
     let pchars = prompt_chars_override.unwrap_or_else(|| body.to_string().len());
     check_cel_rules(user, key, headers, model_slug, &req_tags, est_cost, pchars)
 }
@@ -621,10 +621,12 @@ pub fn hold_budgets(h: ledger::Hold) {
 
 /// Reservierungen des laufenden Requests vorzeitig freigeben (neuer Versuch, Kaskade).
 pub fn release_budgets() {
-    if let Some(c) = current_ctx_arc() {
-        let old = std::mem::take(&mut c.lock().budget);
-        drop(old);
-    }
+    drop(take_budgets());
+}
+
+/// Reservierungen aus dem Kontext herausnehmen – sie gelten, solange der Rückgabewert lebt.
+pub fn take_budgets() -> BudgetHolds {
+    current_ctx_arc().map(|c| std::mem::take(&mut c.lock().budget)).unwrap_or_default()
 }
 
 /// Setzt Tags & autorisierte `project_id` für den laufenden Request (aus `proxy/handle.rs`).
@@ -644,11 +646,18 @@ pub fn on_usage(kw: &serde_json::Value) {
     if let Some(rid) = kw.get("route_id").and_then(serde_json::Value::as_i64) && rid > 0 {
         let st = kw.get("status").and_then(serde_json::Value::as_i64).unwrap_or(200);
         let ttft = kw.get("ttft_ms").and_then(serde_json::Value::as_f64);
-        channel_health::record(rid, st < 500, 3, 60.0, now);
+        if channel_health::record(rid, st < 500, 3, 60.0, now) {
+            pg_cluster::broadcast_event("route_down", &rid.to_string()); // andere Knoten müssen nicht selbst dreimal scheitern
+        }
         channel_tools::record_route_stat(rid, st < 500, ttft);
     }
     let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
     if !cost.is_finite() || cost <= 0.0 {
+        // Kostenloser Erfolg: fertig. Ein gescheiterter Versuch bucht ebenfalls 0 $, danach läuft der Request aber auf der
+        // nächsten Route weiter – seine Reservierung muss stehen bleiben.
+        if kw.get("status").and_then(serde_json::Value::as_i64).unwrap_or(200) < 400 {
+            release_budgets();
+        }
         return;
     }
     if let Some(uid) = kw.get("user_id").and_then(serde_json::Value::as_i64) && uid > 0 {
@@ -744,25 +753,23 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     use serde_json::{Value, json};
+    use crate::db::RowExt;
     let (parts, body) = req.into_parts();
+    // Management-Keys sind genau dafür da; sonst gilt derselbe Zugang wie für alle Admin-APIs (Session + CSRF oder Key).
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (k, user) = match crate::ext::api_extra::keys::mgmt_auth(&rq) {
-        Ok(a) => a,
-        Err(resp) => {
-            // Erlaube auch explizite, ungesperrte Admin-API-Keys (solange nicht Ephemeral!).
-            match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Admin, false) {
-                Ok((ak, au)) if admin_auth::is_admin_key(&ak, &au) => (ak, au),
-                _ => return resp,
-            }
-        }
+    let user = match crate::ext::api_extra::keys::mgmt_auth(&rq) {
+        Ok((k, _)) if ephemeral::is_ephemeral_key_row(&k) => return admin_auth::deny(StatusCode::FORBIDDEN, "Ephemeral Keys dürfen keine Keys rotieren"),
+        Ok((_, u)) => u,
+        Err(not_mgmt) => match admin_auth::check(&parts) {
+            Ok(u) => u,
+            // Bei Keys sagt die Management-Meldung, was fehlt; ohne Key gilt die der Admin-API.
+            Err(r) => return if crate::proxy::util::raw_key(&rq).is_empty() { r } else { not_mgmt },
+        },
     };
-    if ephemeral::is_ephemeral_key_row(&k) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Ephemeral Keys dürfen keine Keys rotieren"}}))).into_response();
-    }
-    if crate::db::RowExt::str(&user, "role") != "admin"
+    if user.str("role") != "admin"
         && let Err(msg) = crate::core::geo::check_key_create(&user)
     {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": msg}}))).into_response();
+        return admin_auth::deny(StatusCode::FORBIDDEN, &msg);
     }
     let Ok(raw) = axum::body::to_bytes(body, 16 * 1024).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response();
@@ -772,7 +779,7 @@ async fn key_rotate_handler(req: axum::extract::Request) -> axum::response::Resp
     };
     let key_id = v.get("key_id").and_then(Value::as_i64).unwrap_or(0);
     let grace = v.get("grace_seconds").and_then(Value::as_f64).unwrap_or(3600.0);
-    match key_rotation::rotate_key(key_id, crate::db::RowExt::i64(&user, "id"), grace) {
+    match key_rotation::rotate_key(key_id, user.i64("id"), grace) {
         Ok(r) => (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"new_key_id": r.new_key_id, "new_key": r.new_key_raw, "grace_until": r.grace_until}))).into_response(),
         Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": m}}))).into_response(),
     }
@@ -788,16 +795,4 @@ async fn email_preview_handler(admin_auth::AdminJson(_, v): admin_auth::AdminJso
     let color = v.get("color").and_then(Value::as_str).unwrap_or("#2563eb");
     let html = email_brand::render_html(&subj, body_t, color);
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html).into_response()
-}
-
-/// GET /api/v1/i18n/{lang} — liefert verfügbare UI-Sprachpakete (FR/ES/ZH/JA).
-async fn i18n_handler(axum::extract::Path(lang): axum::extract::Path<String>) -> axum::response::Response {
-    use axum::Json;
-    use axum::http::StatusCode;
-    use axum::response::IntoResponse;
-    use serde_json::json;
-    if !i18n_ext::is_supported(&lang) {
-        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Sprache nicht unterstützt"}}))).into_response();
-    }
-    (StatusCode::OK, Json(json!({"lang": lang, "labels": i18n_ext::labels(&lang)}))).into_response()
 }

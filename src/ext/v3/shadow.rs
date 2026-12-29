@@ -156,34 +156,48 @@ pub fn mirror(state: &AppState, p: Primary<'_>) {
 
 #[allow(clippy::too_many_arguments)]
 async fn run(state: &AppState, key: &Row, user: &Row, body: Value, rule: &Rule, model: &str, served_geo: &str, ms: i64, cost: f64) {
-    let started = now();
+    use crate::proxy::{credentials, reply, upstream, util};
     let Ok(pr) = crate::proxy::prepare::prepare("openai", "chat", key, user, body) else { return };
-    // prepare() reserviert Slot + Budget: ohne Wächter blieben beide nach jedem Shadow-Request für immer belegt.
-    let _slot = core::limits::SlotGuard::new(pr.ticket);
+    // Den Vergleich bezahlt der Betreiber: Platz und Budget des Nutzers sofort wieder freigeben.
+    drop(core::limits::SlotGuard::new(pr.ticket));
     let Some(route) = pr.routes.into_iter().find(|r| route_ok(r, served_geo, &rule.target_geo)) else { return };
+    // Teams mit eigenem Provider-Key (BYOK): Ihr Key soll keine Tests bezahlen, und ihre Prompts gehören nicht auf das
+    // Konto des Betreibers → kein Vergleich.
+    if credentials::team_key(key, user, &route).is_some() {
+        return;
+    }
     let est = core::limits::est_request_candidates(&pr.body, Some(std::slice::from_ref(&route))).0;
     let mut hold = Hold::default();
     let others = hold.add(format!("shadow:{}", rule.target_model), est);
-    if rule.max_daily_cost > 0.0 && spent_today(&rule.target_model) + others >= rule.max_daily_cost {
+    // Harter Deckel: auch der erste Request des Tages muss mit seiner Obergrenze hineinpassen.
+    if rule.max_daily_cost > 0.0 && spent_today(&rule.target_model) + others + est > rule.max_daily_cost {
+        tracing::info!("Shadow-Vergleich mit {} übersprungen: Tageslimit {:.2} $, dieser Request bis {est:.2} $", rule.target_model, rule.max_daily_cost);
         return;
     }
-    let Ok((url, payload)) = crate::proxy::upstream::build_upstream("openai", &pr.body, &route, "chat", None) else { return };
-    let plain = crate::security::decrypt(route.api_key_enc.as_deref());
-    let mut rb = state.client.post(&url).timeout(Duration::from_secs(30)).json(&payload);
-    for (k, v) in crate::proxy::upstream::route_headers_key(&route, None, Some(plain.as_str()).filter(|p| !p.is_empty())) {
-        rb = rb.header(&k, &v);
+    let tier = pr.body.get("_lr_tier").and_then(Value::as_str);
+    let Ok((url, mut payload, via_resp)) = upstream::build_call("openai", &pr.body, &route, "chat", tier) else { return };
+    let cred = credentials::resolve(&route, None, None).await;
+    let mut hdrs = upstream::route_headers_key(&route, None, cred.key());
+    upstream::take_extra_betas(&mut payload, &mut hdrs);
+    let t0 = now();
+    let mut rb = state.client.post(&url).timeout(Duration::from_secs(60)).body(serde_json::to_vec(&payload).unwrap_or_default());
+    for (k, v) in &hdrs {
+        rb = rb.header(k.as_str(), v.as_str());
     }
     let (status, shadow_cost) = match rb.send().await {
-        Ok(resp) => {
+        Ok(resp) if resp.status().is_success() => {
             let code = i64::from(resp.status().as_u16());
-            let bytes = crate::proxy::util::read_limited(resp, 2 * 1024 * 1024).await.unwrap_or_default();
-            let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            let tok = |p: &str| v.pointer(p).and_then(Value::as_f64).unwrap_or(0.0);
-            (code, (tok("/usage/prompt_tokens") * route.price_in + tok("/usage/completion_tokens") * route.price_out) / 1_000_000.0)
+            let gemini_tier = resp.headers().get("x-gemini-service-tier").and_then(|v| v.to_str().ok()).map(String::from);
+            let raw = util::read_limited(resp, 16 * 1024 * 1024).await;
+            // Nicht lesbar heißt nicht kostenlos: Dann zählt die Schätzung gegen das Tageslimit.
+            let c = raw.and_then(|b| reply::chat_cost(&route, &pr.body, &rule.target_model, &b, via_resp, tier, gemini_tier, t0, now() - t0));
+            (code, c.unwrap_or(est))
         }
+        Ok(resp) => (i64::from(resp.status().as_u16()), 0.0),
+        Err(e) if e.is_timeout() => (504, est),
         Err(_) => (502, 0.0),
     };
-    let shadow_ms = ((now() - started) * 1000.0).max(0.0) as i64;
+    let shadow_ms = ((now() - t0) * 1000.0).max(0.0) as i64;
     record_result(model, &rule.target_model, ms, shadow_ms, cost, shadow_cost, status);
 }
 

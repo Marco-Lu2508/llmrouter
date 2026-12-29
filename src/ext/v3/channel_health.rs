@@ -35,6 +35,13 @@ pub fn record(provider_id: i64, ok: bool, fail_threshold: u32, cooldown_s: f64, 
     })
 }
 
+/// Von einem anderen Knoten als gestört gemeldet.
+pub fn disable_until(provider_id: i64, until: f64, now: f64) {
+    if until > now {
+        STATES.update(provider_id, now, |st| st.disabled_until = st.disabled_until.max(until));
+    }
+}
+
 /// Prüft, ob ein Provider aktuell im Auto-Disable-Cooldown ist.
 pub fn is_auto_disabled(provider_id: i64, now: f64) -> bool {
     STATES.get(&provider_id).is_some_and(|(_, s)| s.disabled_until > now)

@@ -4,16 +4,17 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::core::conv::{conv_turn, Ctx, CONV_KEEP, EXPLICIT_TTL, STICKY_TTL};
 use crate::core::now_ts;
 use crate::db::{self, RowExt};
 
-type UserGaps = HashMap<(i64, String), HashMap<i64, f64>>;
-pub(crate) static ULAST: LazyLock<Mutex<UserGaps>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-pub(crate) static STICKY: LazyLock<Mutex<HashMap<String, (i64, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// (Nutzer, Modell) → letzte Nutzung je Route
+pub(crate) static ULAST: LazyLock<Bounded<(i64, String), HashMap<i64, f64>>> = LazyLock::new(|| Bounded::new(5000));
+/// Gespräch → (Route, Zeitpunkt). Verdrängte Einträge kommen aus der Tabelle `sticky` zurück.
+pub(crate) static STICKY: LazyLock<Bounded<String, (i64, f64)>> = LazyLock::new(|| Bounded::new(20_000));
 
 /// Fingerabdruck eines Gesprächs (Nutzer + Modell + System + erste Nachricht) für Cache-Treue.
 pub fn conv_key(user_id: Option<i64>, slug: &str, body: Option<&Value>, endpoint: &str) -> Option<String> {
@@ -48,7 +49,7 @@ pub fn conv_key(user_id: Option<i64>, slug: &str, body: Option<&Value>, endpoint
 /// Sticky-Anbieter nur innerhalb STICKY_TTL (Prompt-Caches halten typischerweise ≥ 5 min).
 pub fn sticky_get(ck: Option<&str>) -> Option<i64> {
     let ck = ck.filter(|c| !c.is_empty())?;
-    let mem = STICKY.lock().get(ck).copied();
+    let mem = STICKY.get(ck).map(|(_, v)| v);
     let v = match mem {
         Some(v) => v,
         None => {
@@ -64,21 +65,21 @@ pub fn sticky_info(ck: Option<&str>) -> Option<(i64, f64)> {
     let ck = ck?;
     let now = now_ts();
     // Lock vor dem `match` freigeben: der Scrutinee-Temporary würde sonst im None-Zweig den zweiten `lock()` blockieren
-    let mem = STICKY.lock().get(ck).copied();
+    let mem = STICKY.get(ck).map(|(_, v)| v);
     let v = match mem {
         Some(v) => v,
         None => {
             let row = db::q1("SELECT route_id, ts FROM sticky WHERE ck=?", &[&ck])?;
             let v = (row.i64("route_id"), row.f64("ts"));
-            STICKY.lock().insert(ck.to_string(), v);
+            STICKY.put(ck.to_string(), v, now);
             v
         }
     };
     (now - v.1 < CONV_KEEP).then_some(v)
 }
 
-/// Letzte DB-Schreibzeit je Gespräch (für die 60-s-Drossel in `sticky_set`).
-pub(crate) static STICKY_LAST_WRITE: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Drossel: höchstens ein DB-Schreibzugriff je Gespräch und Minute.
+static STICKY_WRITTEN: LazyLock<Bounded<String, ()>> = LazyLock::new(|| Bounded::new(20_000));
 
 /// Sticky setzen (Speicher + DB), gelegentlich alte Einträge räumen.
 /// Die DB-Schreibzeit wird auf einmal je 60 s je Gespräch gedrosselt: der Speicher-Cache ist sofort
@@ -87,38 +88,16 @@ pub(crate) static STICKY_LAST_WRITE: LazyLock<Mutex<HashMap<String, f64>>> = Laz
 pub fn sticky_set(ck: Option<&str>, route_id: i64) {
     let Some(ck) = ck.filter(|c| !c.is_empty()) else { return };
     let now = now_ts();
-    let big = {
-        let mut g = STICKY.lock();
-        g.insert(ck.to_string(), (route_id, now));
-        g.len() > 20000
-    };
-    let due = {
-        let mut w = STICKY_LAST_WRITE.lock();
-        if w.len() > 20000 {
-            w.retain(|_, t| now - *t < CONV_KEEP);
-            if w.len() > 20000 {
-                w.clear();
-            }
-        }
-        match w.get(ck) {
-            Some(last) if now - *last < 60.0 => false,
-            _ => {
-                w.insert(ck.to_string(), now);
-                true
-            }
-        }
-    };
+    STICKY.put(ck.to_string(), (route_id, now), now);
+    let due = STICKY_WRITTEN.once_per(ck.to_string(), 60.0, now);
     if due {
         db::ex(
             "INSERT INTO sticky(ck, route_id, ts) VALUES(?,?,?) ON CONFLICT(ck) DO UPDATE SET route_id=excluded.route_id, ts=excluded.ts",
             &[&ck, &route_id, &now],
         );
     }
-    if big || now as i64 % 97 == 0 {
-        let cut = now - CONV_KEEP;
-        db::ex("DELETE FROM sticky WHERE ts<?", &[&cut]);
-        STICKY.lock().retain(|_, v| v.1 >= cut);
-        STICKY_LAST_WRITE.lock().retain(|_, t| *t >= cut);
+    if due && now as i64 % 97 == 0 {
+        db::ex("DELETE FROM sticky WHERE ts<?", &[&(now - CONV_KEEP)]);
     }
 }
 
@@ -126,11 +105,7 @@ pub fn sticky_set(ck: Option<&str>, route_id: i64) {
 pub fn user_route_gaps(uid: Option<i64>, slug: Option<&str>) -> HashMap<i64, f64> {
     let (Some(uid), Some(slug)) = (uid, slug.filter(|s| !s.is_empty())) else { return HashMap::new() };
     let k = (uid, slug.to_string());
-    let d = {
-        let g = ULAST.lock();
-        g.get(&k).cloned()
-    };
-    let d = match d {
+    let d = match ULAST.get(&k).map(|(_, m)| m) {
         Some(d) => d,
         None => {
             let rows = db::q(
@@ -138,7 +113,7 @@ pub fn user_route_gaps(uid: Option<i64>, slug: Option<&str>) -> HashMap<i64, f64
                 &[&uid, &slug, &(now_ts() - CONV_KEEP)],
             );
             let m: HashMap<i64, f64> = rows.iter().map(|r| (r.i64("route_id"), r.f64("t"))).collect();
-            ULAST.lock().insert(k, m.clone());
+            ULAST.put(k, m.clone(), now_ts());
             m
         }
     };
@@ -180,9 +155,6 @@ pub fn conv_context(uid: Option<i64>, slug: Option<&str>, body: Option<&Value>, 
 /// Merkt die Nutzung einer Route (für user_route_gaps ohne DB-Abfrage).
 pub fn note_use(uid: Option<i64>, slug: Option<&str>, route_id: i64) {
     let (Some(uid), Some(slug)) = (uid, slug.filter(|s| !s.is_empty())) else { return };
-    let mut g = ULAST.lock();
-    g.entry((uid, slug.to_string())).or_default().insert(route_id, now_ts());
-    if g.len() > 5000 {
-        g.clear();
-    }
+    let now = now_ts();
+    ULAST.update((uid, slug.to_string()), now, |m| m.insert(route_id, now));
 }

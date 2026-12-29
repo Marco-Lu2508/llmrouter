@@ -168,8 +168,12 @@ pub fn render_v(req: &ReqInfo, tpl: &str, user: Option<&Row>, sess: Option<&Sess
     set(&mut ctx, "query_string", Value::from(req.raw_query.clone()));
     set(&mut ctx, "org_nav", Value::from(user.is_some_and(crate::ext::org::has_scope)));
     set(&mut ctx, "csrf", Value::from(sess.map(|s| s.csrf.clone()).unwrap_or_default()));
-    set(&mut ctx, "msg", req.query_param("msg").map(Value::from).unwrap_or(Value::from(())));
-    set(&mut ctx, "errmsg", req.query_param("err").map(Value::from).unwrap_or(Value::from(())));
+    // Meldungen der Seite selbst gehen vor, sonst gilt die aus der Weiterleitung (`?msg=` / `?err=`).
+    for (k, q) in [("msg", "msg"), ("errmsg", "err")] {
+        if !ctx.contains_key(k) {
+            set(&mut ctx, k, req.query_param(q).map(Value::from).unwrap_or(Value::from(())));
+        }
+    }
     set(&mut ctx, "site", Value::from(site));
     set(&mut ctx, "now_month", Value::from(crate::core::month_of(None)));
     set(&mut ctx, "path", Value::from(req.path.clone()));

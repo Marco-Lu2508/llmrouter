@@ -16,11 +16,12 @@ pub enum Use {
     Pass,
     /// Web-Playground mit Session statt API-Key: der interne Playground-Key ist absichtlich inaktiv.
     Playground,
-    /// Nur eigene Daten lesen (`/v1/key`, `/v1/generation`): aktiv und nicht abgelaufen genügt.
+    /// Nur eigene Daten lesen (`/v1/key`, `/v1/generation`, Modellliste): aktiv, nicht abgelaufen, nicht gesperrt.
     Read,
-    /// Admin-APIs: wie `Read`, aber gesperrte Keys und Management-Keys sind draußen. Limits und Zahlungsstatus zählen
-    /// nicht – sie dürfen niemanden aus der Verwaltung aussperren. Die Admin-Rolle prüft der Aufrufer.
-    Admin,
+    /// Eigene Ressourcen verwalten (Sub-Keys, Sitzungen, Projekte, Prompts …) und Admin-APIs: wie `Read`, aber ohne
+    /// Management-Keys und mit SSO-Pflicht. Limits und Zahlungsstatus zählen nicht – sie dürfen niemanden aus der
+    /// Verwaltung aussperren. Eine nötige Admin-Rolle prüft der Aufrufer.
+    Manage,
 }
 
 /// Ablehnung der zentralen Prüfung: HTTP-Status, fertiger Meldungstext, Fehlerart für die API.
@@ -45,7 +46,7 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
     if u != Use::Playground && !key.bool("active") {
         return Err(deny(401, "API-Key deaktiviert".into(), "key_disabled"));
     }
-    if matches!(u, Use::Read | Use::Admin) {
+    if matches!(u, Use::Read | Use::Manage) {
         if is_expired(key) {
             return Err(deny(401, crate::brand::msg("API-Key abgelaufen"), "key_expired"));
         }
@@ -55,10 +56,10 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
                 return Err(deny(403, "IP-Adresse nicht in der Allowlist dieses API-Keys".into(), "ip_not_allowed"));
             }
         }
-        if u == Use::Admin {
-            if ["admin_disabled", "org_disabled", "team_disabled"].iter().any(|f| key.bool(f)) {
-                return Err(deny(403, "API-Key ist gesperrt".into(), "key_disabled"));
-            }
+        if ["admin_disabled", "org_disabled", "team_disabled"].iter().any(|f| key.bool(f)) {
+            return Err(deny(403, "API-Key ist gesperrt".into(), "key_disabled"));
+        }
+        if u == Use::Manage {
             if crate::ext::api_extra::is_mgmt(key) {
                 return Err(deny(403, crate::ext::api_extra::MGMT_BLOCK.into(), "management_key"));
             }

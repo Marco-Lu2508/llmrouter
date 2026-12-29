@@ -26,7 +26,7 @@ const MAX_AGENT_RESP_BYTES: usize = 8 * 1024 * 1024;
 pub async fn list_agents(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -96,13 +96,13 @@ pub async fn register_agent(AdminJson(user, v): AdminJson) -> Response {
         .filter(|s| !s.trim().is_empty())
         .map(security::encrypt)
         .unwrap_or_default();
-    let id = db::ex(
+    let id = match super::admin_ui::written(db::try_ex(
         "INSERT INTO a2a_agents(slug, name, endpoint_url, auth_header_enc, card_json, enabled, created_at) VALUES(?,?,?,?,?,1,?)",
         &[&slug, &name, &endpoint_url, &auth_enc, &card_json, &db::now()],
-    );
-    if id <= 0 {
-        return (StatusCode::CONFLICT, Json(json!({"error": {"message": "Agent-Slug existiert bereits"}}))).into_response();
-    }
+    ), "Agent-Slug existiert bereits") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
     db::audit("a2a_agent_create", json!({"id": id, "slug": slug}), Some(user.i64("id")));
     (StatusCode::CREATED, Json(json!({"id": id, "slug": slug, "name": name}))).into_response()
 }

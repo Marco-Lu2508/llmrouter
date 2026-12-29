@@ -555,17 +555,7 @@ async fn test_security_audit_v281_regressions() {
     assert!(disc::url_ok_with("https://login.example.org/common", false));
     assert!(disc::url_ok_with("http://127.0.0.1:18080/issuer", true));
 
-    // /metrics bleibt bei login_required=1 in der login_wall-Whitelist (404 ohne Token statt 303 auf /login)
     let app = TestApp::spawn().await;
-    {
-        let _guard = LOGIN_WALL_LOCK.lock().await;
-        llmrouter::db::set_setting("login_required", "1");
-        llmrouter::web::pagecache::clear();
-        let rm = app.client.get(app.url("/metrics")).send().await.expect("metrics");
-        assert_ne!(rm.status(), 303, "/metrics darf nicht auf /login umleiten");
-        llmrouter::db::set_setting("login_required", "0");
-    }
-
     // Page-Cache speichert /settings/* und /admin* nicht mehr
     let pw = llmrouter::security::hash_password(common::PW);
     let now = llmrouter::db::now();

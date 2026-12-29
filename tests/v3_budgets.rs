@@ -292,3 +292,194 @@ async fn media_requests_follow_budgets_and_rules() {
     assert!(![402, 403].contains(&st), "{st} {body}");
     assert_eq!(seen.lock().unwrap().len(), 1, "erlaubter Request geht raus: {st} {body}");
 }
+
+/// Upstream mit festem Antworttext (oder Status) und Zähler.
+fn says(status: u16, text: &'static str) -> (Router, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = n.clone();
+    let r = Router::new().fallback(post(move |axum::Json(b): axum::Json<Value>| {
+        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            let usage = json!({"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200});
+            if status == 200 && b["stream"] == json!(true) {
+                let c1 = json!({"id": "x", "object": "chat.completion.chunk", "model": "up", "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]});
+                let c2 = json!({"id": "x", "object": "chat.completion.chunk", "model": "up", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage});
+                return ([("content-type", "text/event-stream")], format!("data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n")).into_response();
+            }
+            let body = json!({"id": "x", "object": "chat.completion", "model": "up", "usage": usage,
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}]});
+            (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body)).into_response()
+        }
+    }));
+    (r, n)
+}
+
+/// Ein kleines Budget sperrt nicht ab dem ersten Request, nur weil der Client kein `max_tokens` nennt.
+#[tokio::test]
+async fn small_budget_allows_requests_without_max_tokens() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let up = FakeUpstream::spawn(upstream()).await;
+    mkmodel("bud/klein1", &up.base); // max. Ausgabe 1000 Tokens = 1 $
+    let (_, key) = mkkey(mkuser("bud-klein1@example.org", "user"));
+    db::ex("INSERT INTO tag_budgets(tag, max_daily_cost, spent_today, day_ts) VALUES('bud-klein1',0.3,0,0)", &[]);
+    let send = async |max: Option<i64>| {
+        let mut b = json!({"model": "bud/klein1", "messages": [{"role": "user", "content": format!("hi {max:?}")}]});
+        if let Some(m) = max {
+            b["max_tokens"] = json!(m);
+        }
+        let r = reqwest::Client::new().post(app.url("/v1/chat/completions")).bearer_auth(&key).header("x-lr-tags", "bud-klein1").json(&b).send().await.unwrap();
+        r.status().as_u16()
+    };
+    assert_eq!(send(Some(1000)).await, 402, "eigene Obergrenze passt nicht ins Budget");
+    assert_eq!(send(None).await, 200);
+    assert_eq!(send(None).await, 200, "0,20 von 0,30 $ verbraucht");
+    assert_eq!(send(None).await, 402, "Budget erreicht");
+}
+
+/// Shadow: harter Tagesdeckel ab dem ersten Request, echte Kosten auch bei Anthropic-Zielen, kein Vergleich für BYOK-Teams.
+#[tokio::test]
+async fn shadow_budget_is_strict_and_counts_anthropic_usage() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let main = FakeUpstream::spawn(upstream()).await;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let l = seen.clone();
+    let an = FakeUpstream::spawn(Router::new().fallback(post(move |h: axum::http::HeaderMap, axum::Json(b): axum::Json<Value>| {
+        l.lock().unwrap().push(format!("{} {}", h.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or("-"), b["messages"][0]["content"]));
+        async { axum::Json(json!({"id": "m", "type": "message", "role": "assistant", "model": "up", "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 100, "output_tokens": 100}})) }
+    }))).await;
+    mkmodel("sh/quelle", &main.base);
+    mkmodel("sh/ziel", &an.base);
+    db::ex("UPDATE providers SET type='anthropic' WHERE name='sh/ziel'", &[]);
+    let uid = mkuser("sh-an@example.org", "user");
+    let (kid, key) = mkkey(uid);
+    db::ex("INSERT INTO shadow_rules(source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled) VALUES('sh/quelle','sh/ziel','global',100,0.05,1)", &[]);
+    let send = async |text: &str| assert_eq!(req(&app, &key, "sh/quelle", text).send().await.unwrap().status().as_u16(), 200);
+
+    send("zu teuer").await; // max_tokens 100 = mindestens 0,10 $ bei 0,05 $ Deckel
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(seen.lock().unwrap().is_empty(), "Deckel übergangen");
+
+    db::ex("UPDATE shadow_rules SET max_daily_cost=5 WHERE source_model='sh/quelle'", &[]);
+    send("passt").await;
+    let cost = || db::q1("SELECT shadow_cost c FROM shadow_results WHERE shadow_model='sh/ziel'", &[]).map(|r| r.f64("c"));
+    wait_for("Shadow-Ergebnis", || cost().is_some()).await;
+    assert!((cost().unwrap() - 0.2).abs() < 1e-6, "{:?}", cost());
+    assert!(seen.lock().unwrap()[0].starts_with("sk-up "), "{:?}", seen.lock().unwrap());
+
+    db::ex("UPDATE api_keys SET team_id=987001 WHERE id=?", &[&kid]);
+    db::ex("INSERT INTO teams(id, name, slug, created_at) VALUES(987001,'sh-team','sh-team',?)", &[&db::now()]);
+    db::ex("INSERT INTO team_members(team_id, user_id, role, added_at) VALUES(987001,?,'member',?)", &[&uid, &db::now()]);
+    db::ex("INSERT INTO team_provider_keys(team_id, provider, key_enc, updated_at) VALUES(987001,'anthropic',?,?)", &[&security::encrypt("sk-team"), &db::now()]);
+    send("team").await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(seen.lock().unwrap().len(), 1, "BYOK-Team darf nicht gespiegelt werden");
+    db::ex("DELETE FROM shadow_rules WHERE source_model='sh/quelle'", &[]);
+}
+
+/// `router/cascade` arbeitet die eingerichtete Liste ab – ohne Zusatz-Header, auch als Stream.
+#[tokio::test]
+async fn router_cascade_walks_the_configured_steps() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let (_, key) = mkkey(mkuser("casc-liste@example.org", "user"));
+    assert_eq!(req(&app, &key, "router/cascade", "leer").send().await.unwrap().status().as_u16(), 404, "nicht eingerichtet");
+    let mut hits = Vec::new();
+    let mut ups = Vec::new();
+    for (slug, st, text) in [("ca/tot", 500, ""), ("ca/leer", 200, ""), ("ca/nein", 200, "I cannot fulfill this request."), ("ca/gut", 200, "Antwort")] {
+        let (r, n) = says(st, text);
+        let up = FakeUpstream::spawn(r).await;
+        mkmodel(slug, &up.base);
+        hits.push(n);
+        ups.push(up);
+    }
+    db::set_setting("cascade_models", "ca/tot, ca/leer, ca/nein, ca/gut");
+    let count = || hits.iter().map(|h| h.load(std::sync::atomic::Ordering::SeqCst)).collect::<Vec<_>>();
+
+    let r = req(&app, &key, "router/cascade", "eins").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(r.headers()["x-lr-cascade-escalated"], "empty_response");
+    let v: Value = r.json().await.unwrap();
+    assert_eq!((v["model"].as_str(), v["choices"][0]["message"]["content"].as_str()), (Some("ca/gut"), Some("Antwort")));
+    assert_eq!(count()[1..], [1, 1, 1]);
+
+    let stream = async |model: &str, text: &str| {
+        let r = reqwest::Client::new().post(app.url("/v1/chat/completions")).bearer_auth(&key).header("x-lr-cascade", "1");
+        let r = r.json(&json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}], "max_tokens": 100})).send().await.unwrap();
+        assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/event-stream"));
+        let verdict = r.headers().get("x-lr-cascade-verdict").map(|v| v.to_str().unwrap().to_string());
+        (r.text().await.unwrap(), verdict)
+    };
+    let (t, _) = stream("router/cascade", "zwei").await;
+    assert!(t.contains("Antwort") && t.contains("[DONE]") && !t.contains("cannot fulfill"), "{t}");
+    // Taugt schon die erste Antwort, wird sie nachträglich als Stream ausgespielt und nichts eskaliert
+    let before = count();
+    let (t, v) = stream("ca/gut", "drei").await;
+    assert!(t.contains("Antwort") && t.contains("[DONE]") && v.is_none(), "{t}");
+    assert_eq!(count()[3], before[3] + 1);
+    assert_eq!(count()[..3], before[..3]);
+    // Alle weiteren Stufen fallen aus: lieber die erste Antwort als ein Fehler
+    db::set_setting("cascade_models", "ca/nein, ca/tot");
+    let r = req(&app, &key, "router/cascade", "vier").send().await.unwrap();
+    assert_eq!((r.status().as_u16(), r.headers()["x-lr-cascade-verdict"].to_str().unwrap()), (200, "low_confidence_or_refusal"));
+    // Nur freigegebene Modelle
+    db::ex("UPDATE api_keys SET allowed_models='[\"ca/gut\"]' WHERE key_hash=?", &[&security::hash_key(&key)]);
+    assert_eq!(req(&app, &key, "router/cascade", "fünf").send().await.unwrap().status().as_u16(), 404);
+    db::set_setting("cascade_models", "");
+}
+
+/// Hält ein anderer Prozess den Schreib-Lock, warten Schreibzugriffe – die Tokio-Worker (und damit Streams) nicht.
+#[test]
+fn write_lock_does_not_stall_async_workers() {
+    init_env();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let path = common::db_dir().join("t.db");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let c = rusqlite::Connection::open(path).unwrap();
+        c.busy_timeout(std::time::Duration::from_secs(30)).unwrap();
+        c.execute_batch("BEGIN IMMEDIATE").unwrap();
+        tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        c.execute_batch("COMMIT").unwrap();
+    });
+    rx.recv().unwrap();
+    let gap = rt.block_on(async {
+        // Mehr wartende Schreiber als Worker
+        let t0 = std::time::Instant::now();
+        let writers: Vec<_> = (0..6).map(|i| tokio::spawn(async move { db::set_setting(&format!("lock_test_{i}"), "1") })).collect();
+        let tick = tokio::spawn(async move {
+            let (mut last, mut max) = (std::time::Instant::now(), std::time::Duration::ZERO);
+            while t0.elapsed() < std::time::Duration::from_millis(1000) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                max = max.max(last.elapsed());
+                last = std::time::Instant::now();
+            }
+            max
+        });
+        let max = tick.await.unwrap();
+        for w in writers {
+            w.await.unwrap();
+        }
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(900), "Schreiber mussten nicht warten – Test prüft nichts");
+        max
+    });
+    holder.join().unwrap();
+    println!("größte Pause des Tickers: {gap:?}");
+    assert!(gap < std::time::Duration::from_millis(250), "Worker blockiert: {gap:?}");
+}
+
+/// Meldungen der Enterprise-Module kommen bei englischen Clients auf Englisch an, auch mit eingesetzten Werten.
+#[test]
+fn enterprise_messages_are_translated() {
+    let en = |s: &str| llmrouter::ui::msgs::to_en(s).unwrap_or_default();
+    assert_eq!(en("Tag-Tagesbudget für 'team-a' erreicht (1.0000/1.00 USD)"), "Daily tag budget for 'team-a' reached (1.0000/1.00 USD)");
+    assert_eq!(
+        en("Pro-Modell-Tagesbudget für 'a/b' reicht nicht (0.1000/0.30 USD, laufende Requests 0.0000, dieser bis 1.0000) – ein kleineres max_tokens senkt die Schätzung"),
+        "Daily model budget for 'a/b' is not sufficient (0.1000/0.30 USD, running requests 0.0000, this one up to 1.0000) – a smaller max_tokens lowers the estimate"
+    );
+    assert_eq!(en("API-Key ist gesperrt"), "API key is blocked");
+    assert_eq!(en("CEL-Regel 'x' ist fehlerhaft und blockiert den Request: Ungültige Zahl"), "CEL rule 'x' is faulty and blocks the request: Invalid number");
+}

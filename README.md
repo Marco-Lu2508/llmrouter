@@ -124,6 +124,10 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   (Intelligence Index), and throughput; machine-readable via `GET /api/v1/models`.
 - **Presets and auto-router:** model + fallbacks + provider preferences under one name
   (`@preset/coding`); `router/auto` estimates the difficulty and picks a suitable model.
+- **Cascade:** `router/cascade` starts with the first model of a list the admin sets (cheapest first)
+  and moves on when a reply is empty, invalid JSON although JSON was requested, or a refusal. Every
+  step is billed; streaming clients get the accepted reply as a stream. For any other model, send
+  `X-LR-Cascade: 1`, optionally with `X-LR-Cascade-Model: <slug>` as the only escalation target.
 - **Fallbacks, multi-key pooling, and weighted routing:** if a provider fails (429/5xx/timeout,
   including rejection with 400), the request automatically moves on to the next one; **multi-key
   pools** per provider rotate keys with automatic 429 cooldown and 401/403 auto-disable;

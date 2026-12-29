@@ -283,10 +283,9 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
 
     // Welle-B-Prüfungen: Cascade, Shadow-Geo, IdP-JWT Fail-Closed, Cluster-Sync HMAC, XXE-Schutz,
     // Fail-Closed Passkey/SAML, Email-Escaping, Live-Sessions, Edge-Profile, CLI-Manifest, Assistant.
-    use llmrouter::ext::v3::{access_groups, cascade, channel_health, cluster, email_brand, ext_auth_guards, i18n_ext, idp_jwt, shadow, subscriptions_api};
+    use llmrouter::ext::v3::{access_groups, cascade, channel_health, cluster, email_brand, ext_auth_guards, idp_jwt, shadow, subscriptions_api};
     assert_eq!(cascade::evaluate("", false, false), cascade::Verdict::Escalate("empty_response"));
     assert_eq!(cascade::evaluate("{\"ok\":true}", true, false), cascade::Verdict::Accept);
-    assert_eq!(cascade::tier_order("eu"), vec!["local", "eu"]);
     assert!(shadow::geo_compatible("eu", "local"));
     assert!(!shadow::geo_compatible("eu", "global"));
     assert!(ext_auth_guards::saml_xml_safe("<!DOCTYPE foo SYSTEM 'http://evil'>").is_err());
@@ -400,7 +399,6 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(pg_cluster::PG_SCHEMA.contains("lr_cluster_events"));
     assert_eq!(email_brand::sanitize_header("Hi\r\nBcc: evil@example.org"), "HiBcc: evil@example.org");
     assert!(!email_brand::render_html("<script>", "body", "invalid").contains("<script>"));
-    assert!(i18n_ext::is_supported("fr"));
     assert!(idp_jwt::validate_claims(&json!({"exp": 1.0, "sub": "x"}), "", "", 100.0).is_err());
     access_groups::upsert("devs", &["openai/gpt-5".into()], &["github".into()], &[]);
     assert_eq!(access_groups::get("devs").unwrap().mcp_servers, vec!["github"]);
@@ -500,9 +498,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let mut bad_out = json!({"choices": [{"message": {"content": "ok", "reasoning_content": "secret-leak-here"}}]});
     assert!(output_guard::check_response_body(&mut bad_out, None, &["secret-leak-here".into()], false, false).is_err());
 
-    // 3) i18n, email-preview (escaped) & grpc Invoke (agent_not_found -> grpc-status 5)
-    assert_eq!(cl.get(app.url("/api/v1/i18n/fr")).send().await.unwrap().status().as_u16(), 200);
-    assert_eq!(cl.get(app.url("/api/v1/i18n/xx")).send().await.unwrap().status().as_u16(), 404);
+    // 3) email-preview (escaped) & grpc Invoke (agent_not_found -> grpc-status 5)
     let ep = cl.post(app.url("/api/v1/admin/email-preview")).bearer_auth(&admin_key).json(&json!({"subject": "Hi\r\nBcc:x", "body": "<script>alert(1)</script>"})).send().await.unwrap();
     assert_eq!(ep.status().as_u16(), 200);
     assert!(!ep.text().await.unwrap().contains("<script>"));

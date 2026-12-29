@@ -155,8 +155,8 @@ pub fn cache_curves() -> Curves {
 /// Kurven, Sticky und Nutzer-Pausen im Speicher leeren (Tests: Python `_curves/_ulast/_sticky.clear()`).
 pub fn clear_all() {
     *CURVES.lock() = None;
-    crate::core::sticky::ULAST.lock().clear();
-    crate::core::sticky::STICKY.lock().clear();
+    crate::core::sticky::ULAST.clear();
+    crate::core::sticky::STICKY.clear();
 }
 
 /// Kurz-Bucket der Pause (Sekunden), None wenn jenseits der letzten Kurve.

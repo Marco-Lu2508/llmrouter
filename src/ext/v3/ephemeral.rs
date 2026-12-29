@@ -265,7 +265,7 @@ pub async fn create_handler(req: Request) -> Response {
 pub async fn revoke_handler(Path(id): Path<i64>, req: Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -305,7 +305,7 @@ pub fn try_reserve_inflight(key_hash: &str, est_cost: f64) -> Result<EphGuard, (
     if let Some(mc) = ek.opt_f64("max_cost").filter(|m| m.is_finite() && *m >= 0.0)
         && ek.f64("used_cost") + others + est > mc
     {
-        return Err((429, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {est:.4} $)")));
+        return Err((429, format!("Würde das Ephemeral-Key-Kostenlimit überschreiten (geschätzt bis {est:.4} $) – max_tokens setzen oder senken")));
     }
     Ok(EphGuard { _hold: hold })
 }

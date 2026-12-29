@@ -397,11 +397,9 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
     let mut resp = if let Some(cid) = &conv_id {
         // Nur OpenAI-direkt-Routen (kein Azure-Beleg für `conversation`): Provider des
         // Eigentums muss zum nativen Konto passen und die Route dazu nativ sein.
-        let nat: Vec<_> = routes.iter().filter(|r| is_native(r) && !is_azure(r)).cloned().collect();
-        if nat.is_empty() {
+        let Some(route) = routes.iter().find(|r| is_native(r) && !is_azure(r)).cloned() else {
             return bad(400, &format!("`conversation` geht nur bei Anbietern mit nativer Responses-Unterstützung (OpenAI direkt) – für '{slug}' nicht verfügbar"));
-        }
-        let route = nat.into_iter().next().unwrap();
+        };
         conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket, &dec).await
     } else {
         run(st, rq, key, user, &model, &b, routes, ticket, &dec).await

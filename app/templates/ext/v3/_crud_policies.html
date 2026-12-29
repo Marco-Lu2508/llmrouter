@@ -1,0 +1,83 @@
+{# Regeln: CEL, Shadow, Alerts, Access Groups – eingebunden von ext/v3/admin.html #}
+  <details class="mt-16" open>
+    <summary>{{ tr('CEL-Policy-Regeln', 'CEL policy rules') }} ({{ rows.cel|length }})</summary>
+    <form data-ent-api="/api/v1/admin/enterprise/cel-rules" class="set-grid g2 mb-12">
+      <div class="set-f"><label>Name</label><input name="name" required placeholder="block-expensive"></div>
+      <div class="set-f"><label>Action</label><select name="action"><option value="block">block</option><option value="log">log</option><option value="allow">allow</option></select></div>
+      <div class="set-f col-full"><label>{{ tr('Ausdruck', 'Expression') }}</label><input name="expr" class="mono" required placeholder="est_cost > 10.0">
+        <p class="set-hint">{{ tr('Variablen', 'Variables') }}: <code>model, user_id, key_id, est_cost, role, geo, tag, prompt_chars</code> · {{ tr('allow beendet die Prüfung, log schreibt nur ins Guardrail-Protokoll.', 'allow stops evaluation, log only writes to the guardrail log.') }}</p></div>
+      <div class="set-f"><label>{{ tr('Priorität', 'Priority') }}</label><input name="priority" type="number" data-type="num" value="100"></div>
+      <div class="set-f"><button class="btn pri" type="submit">{{ tr('CEL-Regel anlegen', 'Add CEL rule') }}</button></div>
+    </form>
+    {% if rows.cel %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Name</th><th>Expr</th><th>Action</th><th class="r">Prio</th><th class="r"></th></tr></thead>
+      <tbody>{% for r in rows.cel %}<tr><td>{{ r.name }}</td><td class="mono xs">{{ r.expr }}</td><td><span class="pill">{{ r.action }}</span></td><td class="r num">{{ r.priority }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/cel-rules/{{ r.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+  </details>
+
+  <details class="mt-12">
+    <summary>{{ tr('Shadow-Traffic-Regeln & Ergebnisse', 'Shadow traffic rules & results') }} ({{ rows.shadow|length }})</summary>
+    <form data-ent-api="/api/v1/admin/enterprise/shadow-rules" class="set-grid g3 mb-12">
+      <div class="set-f"><label>{{ tr('Source-Modell', 'Source model') }}</label><input name="source_model" class="mono" required placeholder="openai/gpt-4o"></div>
+      <div class="set-f"><label>{{ tr('Target-Modell', 'Target model') }}</label><input name="target_model" class="mono" required placeholder="openai/gpt-4o-mini"></div>
+      <div class="set-f"><label>Geo</label><select name="target_geo"><option value="global">global</option><option value="eu">eu</option><option value="local">local</option></select></div>
+      <div class="set-f"><label>Sample %</label><input name="sample_pct" type="number" step="0.1" min="0" max="100" data-type="num" value="10"></div>
+      <div class="set-f"><label>{{ tr('Max. $/Tag', 'Max. $/day') }}</label><input name="max_daily_cost" type="number" step="0.01" min="0.01" data-type="num" value="1" required></div>
+      <div class="set-f"><button class="btn pri" type="submit">{{ tr('Shadow-Regel anlegen', 'Add shadow rule') }}</button></div>
+      <p class="set-hint col-full">{{ tr('Das Tageslimit ist hart: Requests ohne max_tokens zählen vorab mit der größten Ausgabe des Zielmodells und werden bei kleinem Limit nicht gespiegelt. Teams mit eigenem Provider-Key sind ausgenommen.', 'The daily cap is strict: requests without max_tokens count up front with the target model\'s maximum output and are not mirrored under a small cap. Teams with their own provider key are excluded.') }}</p>
+    </form>
+    {% if rows.shadow %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Source</th><th>Target</th><th>Geo</th><th class="r">%</th><th class="r">Cap $/d</th><th class="r"></th></tr></thead>
+      <tbody>{% for r in rows.shadow %}<tr><td class="mono xs">{{ r.source_model }}</td><td class="mono xs">{{ r.target_model }}</td><td>{{ r.target_geo }}</td><td class="r num">{{ r.sample_pct }}</td><td class="r num">{{ r.max_daily_cost }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/shadow-rules/{{ r.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    {% if rows.shadow_results %}<h3 class="sub-h">{{ tr('Letzte Shadow-Vergleiche', 'Recent shadow comparisons') }}</h3>
+    <div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Primary</th><th>Shadow</th><th class="r">ms P/S</th><th class="r">$ P/S</th><th class="r">HTTP</th></tr></thead>
+      <tbody>{% for s in rows.shadow_results %}<tr><td class="mono xs">{{ s.primary_model }}</td><td class="mono xs">{{ s.shadow_model }}</td><td class="r num">{{ s.primary_ms }}/{{ s.shadow_ms }}</td><td class="r num">{{ '%.4f'|format(s.primary_cost or 0) }}/{{ '%.4f'|format(s.shadow_cost or 0) }}</td><td class="r num">{{ s.shadow_status }}</td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+  </details>
+
+  <details class="mt-12">
+    <summary>{{ tr('Alert-Regeln & Zustellungen', 'Alert rules & deliveries') }} ({{ rows.alerts|length }})</summary>
+    <form data-ent-api="/api/v1/admin/enterprise/alert-rules" class="set-grid g2 mb-12">
+      <div class="set-f"><label>{{ tr('Kanal', 'Channel') }}</label><select name="channel"><option value="webhook">webhook</option><option value="slack">slack</option><option value="discord">discord</option><option value="teams">teams</option><option value="pagerduty">pagerduty</option></select></div>
+      <div class="set-f"><label>{{ tr('Event-Filter', 'Event filter') }}</label><input name="event_filter" placeholder="{{ tr('leer = alle Events', 'empty = all events') }}"></div>
+      <div class="set-f"><label>URL (HTTPS)</label><input name="url" type="url" required placeholder="https://hooks.example.org/alerts"></div>
+      <div class="set-f"><label>{{ tr('HMAC-Secret (optional) / PagerDuty-Routing-Key', 'HMAC secret (optional) / PagerDuty routing key') }}</label><input name="secret" type="password" autocomplete="new-password"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Alert-Regel anlegen', 'Add alert rule') }}</button></div></div>
+    </form>
+    {% if rows.alerts %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>ID</th><th>{{ tr('Kanal', 'Channel') }}</th><th>URL</th><th>Filter</th><th class="r"></th></tr></thead>
+      <tbody>{% for r in rows.alerts %}<tr><td class="num">{{ r.id }}</td><td>{{ r.channel }}</td><td class="mono xs">{{ r.url }}</td><td class="mono xs">{{ r.event_filter or '*' }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/alert-rules/{{ r.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    {% if rows.deliveries %}<h3 class="sub-h">{{ tr('Letzte Alert-Zustellungen', 'Recent alert deliveries') }}</h3>
+    <div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Event</th><th>{{ tr('Kanal', 'Channel') }}</th><th class="r">Status</th><th class="r">{{ tr('Versuche', 'Attempts') }}</th><th>{{ tr('Fehler', 'Error') }}</th></tr></thead>
+      <tbody>{% for d in rows.deliveries %}<tr><td class="mono xs">{{ d.event }}</td><td>{{ d.channel }}</td><td class="r num">{{ d.status }}</td><td class="r num">{{ d.attempts }}</td><td class="xs mut">{{ d.error }}</td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+  </details>
+
+  <details class="mt-12">
+    <summary>{{ tr('Access Groups (Modelle / MCP / A2A)', 'Access groups (Models / MCP / A2A)') }} ({{ rows.access_groups|length }})</summary>
+    <p class="set-hint">{{ tr('Eine Gruppe erlaubt nur, was in ihr steht: leeres Feld = nichts, * = alles.', 'A group only allows what it lists: empty field = nothing, * = everything.') }}</p>
+    <form data-ent-api="/api/v1/admin/enterprise/access-groups" class="set-grid g2 mb-12">
+      <div class="set-f"><label>Name</label><input name="name" required placeholder="restricted-team"></div>
+      <div class="set-f"><label>{{ tr('Modelle (kommagetrennt)', 'Models (comma-separated)') }}</label><input name="models" data-type="list" class="mono" placeholder="openai/*,anthropic/claude-*"></div>
+      <div class="set-f"><label>{{ tr('MCP-Server', 'MCP servers') }}</label><input name="mcp_servers" data-type="list" class="mono" placeholder="docs,search {{ tr('oder', 'or') }} *"></div>
+      <div class="set-f"><label>{{ tr('A2A-Agents', 'A2A agents') }}</label><input name="agents" data-type="list" class="mono" placeholder="research {{ tr('oder', 'or') }} *"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Access Group speichern', 'Save access group') }}</button></div></div>
+    </form>
+    {% if rows.access_groups %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>Name</th><th>Modelle</th><th>MCP</th><th>Agents</th><th class="r"></th></tr></thead>
+      <tbody>{% for g in rows.access_groups %}<tr><td><b>{{ g.name }}</b></td><td class="mono xs">{{ g.models_json }}</td><td class="mono xs">{{ g.mcp_json }}</td><td class="mono xs">{{ g.agents_json }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/access-groups/{{ g.name|urlencode }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    <form data-ent-api="/api/v1/admin/enterprise/access-group-assignments" class="set-grid g3 mb-12 mt-12">
+      <div class="set-f"><label>{{ tr('Ziel (Key oder Nutzer)', 'Target (key or user)') }}</label><input name="target" class="mono" required placeholder="key:7 / user:3"></div>
+      <div class="set-f"><label>Access Group</label><select name="group" required>{% for g in rows.access_groups %}<option value="{{ g.name }}">{{ g.name }}</option>{% endfor %}</select></div>
+      <div class="set-f"><button class="btn pri" type="submit">{{ tr('Gruppe zuweisen', 'Assign group') }}</button></div>
+    </form>
+    {% if rows.group_assignments %}<div class="tbl-wrap"><table class="ptable">
+      <thead><tr><th>{{ tr('Ziel', 'Target') }}</th><th>Access Group</th><th class="r"></th></tr></thead>
+      <tbody>{% for a in rows.group_assignments %}<tr><td class="mono">{{ a.target }}</td><td>{{ a.group }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/access-group-assignments/{{ a.target|urlencode }}">{{ tr('Aufheben', 'Remove') }}</button></td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+  </details>

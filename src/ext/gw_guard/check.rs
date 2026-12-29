@@ -9,6 +9,7 @@ use super::config::{active, effective};
 use super::pii::{KINDS, kind_label, scan};
 use super::store;
 use super::walk;
+use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
 use crate::proxy::hooks::GuardError;
 use crate::state::AppState;
@@ -62,20 +63,12 @@ fn log(user: Option<&Row>, key: Option<&Row>, kind: &str, action: &str, detail: 
 /// Läuft über `regex` (lineare Zeit, R5-7); die Lookarounds werden als Code-Check auf den Nachbarn abgebildet.
 /// Kompilierte Muster werden pro Begriff zwischengespeichert (OnceLock-Map, kein Re-Kompilieren pro Request).
 fn term_re_cached(t: &str) -> Option<regex::Regex> {
-    static CACHE: LazyLock<Mutex<std::collections::HashMap<String, Option<regex::Regex>>>> =
-        LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
-    if let Ok(c) = CACHE.lock()
-        && let Some(r) = c.get(t).cloned()
-    {
+    static CACHE: LazyLock<Bounded<String, Option<regex::Regex>>> = LazyLock::new(|| Bounded::new(500));
+    if let Some((_, r)) = CACHE.get(t) {
         return r;
     }
     let r = term_re(t);
-    if let Ok(mut c) = CACHE.lock() {
-        if c.len() >= 500 {
-            c.clear();
-        }
-        c.insert(t.to_string(), r.clone());
-    }
+    CACHE.put(t.to_string(), r.clone(), db::now());
     r
 }
 

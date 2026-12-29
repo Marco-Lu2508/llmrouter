@@ -5,13 +5,13 @@
 //! unter den Modellen, die der Request braucht und der Nutzer darf, nach AA-Index und Kosten dieses Requests wählen.
 //! Die zwei nächstbesten kommen als Fallback-Modelle dazu.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
-use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::core::models::permitted_filter;
 use crate::core::prices::effective_prices_r;
 use crate::core::route::Route;
@@ -53,12 +53,12 @@ pub struct Cand {
 
 /// Python `_cache` ((Nutzer-ID, Host) → (Zeitpunkt, Kandidaten)); `0` = ohne Nutzer.
 /// Kandidat 2: Schlüssel ist der volle Host (keine Bytesumme) – keine Kollisionen zwischen Geo-Hosts.
-type CandCache = HashMap<(i64, String), (f64, Vec<Cand>)>;
-static CACHE: LazyLock<Mutex<CandCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Host und Geo-Wunsch kommen vom Client, deshalb gedeckelt.
+static CACHE: LazyLock<Bounded<(i64, String), Vec<Cand>>> = LazyLock::new(|| Bounded::new(1024));
 
 /// Wie Python `_cache.clear()`.
 pub fn clear_cache() {
-    CACHE.lock().clear();
+    CACHE.clear();
 }
 
 /// Python-Wahrheitswert eines Feldes (fehlend → falsch).
@@ -236,8 +236,8 @@ fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str, wi
     let kid = api_key.map(|k| k.i64("id")).unwrap_or(0);
     let wish_k = wish.unwrap_or("");
     let cache_key = (key, format!("{}|{kid}|{wish_k}", host.trim().to_lowercase()));
-    if let Some((_, v)) = CACHE.lock().get(&cache_key).filter(|(t, _)| now_ts() - t < CACHE_TTL) {
-        return v.clone();
+    if let Some(v) = CACHE.fresh(&cache_key, CACHE_TTL, now_ts()) {
+        return v;
     }
     let permitted = permitted_filter(user);
     let key_allowed = parse_allowed_models(api_key.and_then(|k| k.opt_str("allowed_models")));
@@ -296,7 +296,7 @@ fn candidates_host_key(user: Option<&Row>, api_key: Option<&Row>, host: &str, wi
             cost: 0.0,
         });
     }
-    CACHE.lock().insert(cache_key, (now_ts(), out.clone()));
+    CACHE.put(cache_key, out.clone(), now_ts());
     out
 }
 

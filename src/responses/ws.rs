@@ -95,6 +95,7 @@ struct Plan {
     tier: Option<String>,
     ticket: Option<Ticket>,
     eph_guard: Option<std::sync::Arc<crate::ext::v3::ephemeral::EphGuard>>,
+    budget: std::sync::Arc<crate::ext::v3::BudgetHolds>,
     canary_tok: Option<String>,
     want_stream: bool,
     t0: f64,
@@ -149,6 +150,8 @@ async fn prepare_turn(
     if let Err((st, msg)) = crate::ext::v3::enforce_request_policies(user, key, headers, b, &slug, est_pol) {
         return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "policy_blocked" }));
     }
+    // Die Budget-Reservierung gehört diesem Turn, nicht der Verbindung: Ein zweiter kann schon warten, während der erste läuft.
+    let budget = std::sync::Arc::new(crate::ext::v3::take_budgets());
     // Frisches Key-Gate je Turn (inkl. Ephemeral allowed_models + Limit/Ablauf/Widerruf!).
     if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
         if let Some(am) = key.opt_str("allowed_models").filter(|s| !s.is_empty()) {
@@ -289,7 +292,7 @@ async fn prepare_turn(
         return Err(TurnErr::new(why, "rate_limit_exceeded"));
     }
     let _ = betas;
-    Ok(Plan { route, slug, model, payload, tier, ticket, eph_guard, canary_tok, want_stream, t0: crate::proxy::util::now() })
+    Ok(Plan { route, slug, model, payload, tier, ticket, eph_guard, budget, canary_tok, want_stream, t0: crate::proxy::util::now() })
 }
 
 /// WS-URL aus der Route: https→wss, http→ws, `{base}/responses`.
@@ -560,6 +563,7 @@ impl Plan {
             tier: self.tier.clone(),
             ticket: self.ticket,
             eph_guard: self.eph_guard.clone(),
+            budget: self.budget.clone(),
             canary_tok: self.canary_tok.clone(),
             want_stream: self.want_stream,
             t0: self.t0,

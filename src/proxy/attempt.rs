@@ -8,10 +8,11 @@ use super::billing::{QUOTA_RE, learn_limits, has_image_word, maxtok_limit};
 use super::decision::{Decision, conv_log, route_log};
 use super::prepare::MAX_REJECT_HOPS;
 use super::reply::{JsonIn, finish_json};
-use crate::responses::{chat_to_responses, responses_only};
+use super::credentials;
+use crate::responses::responses_only;
 use super::stream::{Bill, StreamIn, err_name, peek, prompt_obj, stream_response};
 use super::tools::{excl, has_image_input};
-use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_upstream, route_headers_key, take_extra_betas, via_responses};
+use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_call, route_headers_key, take_extra_betas};
 use super::util::{Rq, Rsp, clean_title, clean_url, err, now, plabel, redact, redact_cut, route_row, ua_app};
 use crate::core::conv::Ctx;
 use crate::core::limits::Ticket;
@@ -178,22 +179,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         let route = &routes[iu].0;
         let is_last = iu == routes.len() - 1;
         let tier_s = tier.as_deref();
-        let built = (|| -> Result<(String, Value, bool), String> {
-            let (mut url, mut payload) = build_upstream(in_fmt, body, route, endpoint, tier_s)?;
-            // Modelle, die OpenAI nur über die Responses-API anbietet bzw. Ultrafast → dorthin übersetzen
-            let via_resp = endpoint == "chat"
-                && (via_responses(route, tier_s, Some(body))
-                    || route.upstream_api.as_deref() == Some("azure-responses"));
-            if via_resp {
-                let mut rr = route.clone();
-                rr.upstream_api = Some("responses".into()); // Reasoning mit den Responses-Stufen (inkl. max)
-                let (_, p2) = build_upstream(in_fmt, body, &rr, endpoint, tier_s)?;
-                url = format!("{}/responses", route.base_url.trim_end_matches('/'));
-                payload = chat_to_responses(&p2);
-            }
-            Ok((url, payload, via_resp))
-        })();
-        let (url, mut payload, via_resp) = match built {
+        let (url, mut payload, via_resp) = match build_call(in_fmt, body, route, endpoint, tier_s) {
             Ok(x) => x,
             Err(e) => {
                 // Diese Route kann ein angefordertes Feature nicht (Server-Tool ohne belegte Gebühr, Beta-Pflicht,
@@ -226,45 +212,14 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         log.extend(route_log(Some(dec), route, iu, if iu > 0 { Some(&routes[iu - 1].0) } else { None }, last_err.0));
         // Tatsächlich dienende Geo läuft über den Header `x-llmrouter-geo` (nicht als usage-Spalte).
         log.extend(conv_log(ck, cctx, route));
-        crate::vertex::warm(route.api_key_enc.as_deref()).await; // Vertex: OAuth-Token async holen statt im Header-Bau
-        crate::azure::warm(route.api_key_enc.as_deref()).await; // Azure-Entra: Daten-Token async holen (Key-Routen: nein)
+        // Multi-Key-Pooling: Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
+        let retry_key = used_key.get(&route.route_id).filter(|_| key_retries.get(&route.route_id).copied().unwrap_or(0) > 0);
+        let cred = credentials::resolve(route, credentials::team_key(key, user, route), retry_key).await;
         let t0 = now();
-        // Team-BYOK: hat der API-Key eine team_id und existiert ein Team-Provider-Key, gewinnt er vor dem globalen Key.
-        let team_byok = c.key.opt_i64("team_id").filter(|&t| t > 0).and_then(|tid| {
-            crate::ext::v3::byok_teams::get_team_key(tid, &route.ptype, c.user.i64("id"))
-                .or_else(|| crate::ext::v3::byok_teams::get_team_key(tid, &route.pname, c.user.i64("id")))
-        });
-        // Multi-Key-Pooling: Pool-Key (oder primärer Key) für diesen Versuch wählen.
-        // Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
-        let pool_primary = crate::security::decrypt(route.api_key_enc.as_deref());
-        // Generische OAuth2 client_credentials Unterstützung (`oauth_mint`):
-        // Enthält der Provider-Key ein JSON mit `token_url` + `client_id` + `client_secret`, wird automatisch ein Token geholt/gecached.
-        let oauth_tok = if team_byok.is_none() && pool_primary.trim_start().starts_with('{')
-            && let Ok(cfg) = serde_json::from_str::<Value>(&pool_primary)
-            && let (Some(turl), Some(cid), Some(csec)) = (
-                cfg.get("token_url").and_then(Value::as_str),
-                cfg.get("client_id").and_then(Value::as_str),
-                cfg.get("client_secret").and_then(Value::as_str),
-            )
-        {
-            let scope = cfg.get("scope").and_then(Value::as_str).unwrap_or("");
-            crate::ext::v3::oauth_mint::mint_client_credentials(turl, cid, csec, scope).await.ok()
-        } else {
-            None
-        };
-        let picked = if team_byok.is_some() || oauth_tok.is_some() {
-            None
-        } else {
-            match used_key.get(&route.route_id) {
-                Some(pk) if key_retries.get(&route.route_id).copied().unwrap_or(0) > 0 => Some(pk.clone()),
-                _ => crate::provider_keys::pick_key(route.provider_id, Some(&pool_primary)),
-            }
-        };
-        if let Some(pk) = &picked {
+        if let Some(pk) = &cred.picked {
             used_key.insert(route.route_id, pk.clone());
         }
-        let key_override = team_byok.as_deref().or(oauth_tok.as_deref()).or_else(|| picked.as_ref().map(|p| p.plain.as_str()));
-        let mut hdrs = route_headers_key(route, client_beta, key_override);
+        let mut hdrs = route_headers_key(route, client_beta, cred.key());
         take_extra_betas(&mut payload, &mut hdrs);
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);
@@ -356,7 +311,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                 let used = *key_retries.entry(route.route_id).or_insert(0);
                 if used < 2 {
                     let exclude = failed_key.as_ref().map(|f| f.id).unwrap_or(0);
-                    if let Some(nx) = crate::provider_keys::pick_next_key(route.provider_id, Some(&pool_primary), exclude) {
+                    if let Some(nx) = crate::provider_keys::pick_next_key(route.provider_id, Some(&crate::security::decrypt(route.api_key_enc.as_deref())), exclude) {
                         if let Some(c) = key_retries.get_mut(&route.route_id) {
                             *c += 1;
                         }
