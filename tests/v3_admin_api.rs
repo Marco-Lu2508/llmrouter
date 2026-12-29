@@ -468,7 +468,7 @@ async fn enterprise_page_saves_and_checks_the_cascade() {
     assert_eq!(db::get_setting("cascade_models"), "");
     assert_eq!(save(" casc/ui ,casc/ui").await, 200);
     assert_eq!(db::get_setting("cascade_models"), "casc/ui");
-    let r = app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&[("csrf", token.as_str())]).send().await.unwrap();
+    let r = app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&[("csrf", token.as_str()), ("webhook_require_timestamp", "1")]).send().await.unwrap(); // sonst wäre die Prüfung für parallele Tests aus
     assert!(r.text().await.unwrap().contains("flash ok"), "Bestätigung fehlt");
     db::set_setting("cascade_models", "");
 }
