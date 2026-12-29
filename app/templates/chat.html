@@ -15,7 +15,7 @@
   <section class="chatmain" id="chatmain">
     <div class="chatbar">
       <button type="button" class="btn icon sm" id="openside" aria-label="{{ tr('Chats zeigen', 'Show chats') }}" aria-controls="chatside" aria-expanded="false">{{ icon('panel','s14') }}</button>
-      <div class="row" id="chips" style="gap:6px"></div>
+      <div class="row gap-6" id="chips"></div>
       <button type="button" class="btn" id="addmodel" title="{{ tr('Modell hinzufügen', 'Add model') }}">{{ icon('plus','s14') }}<span class="hide-sm"> {{ tr('Modell hinzufügen', 'Add model') }}</span> <kbd class="k hide-sm" data-mod>⌘</kbd><kbd class="k hide-sm">J</kbd></button>
       <span class="grow"></span>
       <button type="button" class="btn icon" id="export" title="{{ tr('Chat als Markdown herunterladen', 'Download chat as Markdown') }}" aria-label="{{ tr('Chat exportieren', 'Export chat') }}">{{ icon('download') }}</button>

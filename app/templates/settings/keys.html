@@ -11,8 +11,8 @@
     <div><label>{{ tr('Tokens pro Minute', 'Tokens / minute') }}</label><input name="tpm" inputmode="numeric" placeholder="{{ tr('unbegrenzt', 'unlimited') }}" value="{{ k.tpm if k and k.tpm else '' }}"></div>
   </div>
   <label class="mt-10">{{ tr('Läuft ab', 'Expires') }}</label>
-  <div class="row" style="gap:8px">
-    <select name="expires" data-exp-select style="flex:1">
+  <div class="row gap-8">
+    <select name="expires" data-exp-select class="grow">
       {% if k %}<option value="keep" selected>{{ (tr('unverändert (', 'unchanged (') ~ (k.expires_at|tsplain) ~ ')') if k.expires_at else tr('unverändert (nie)', 'unchanged (never)') }}</option>{% endif %}
       <option value="">{{ tr('nie', 'never') }}</option><option value="1d">{{ tr('in 1 Tag', 'in 1 day') }}</option><option value="7d">{{ tr('in 7 Tagen', 'in 7 days') }}</option><option value="30d">{{ tr('in 30 Tagen', 'in 30 days') }}</option>
       <option value="90d">{{ tr('in 90 Tagen', 'in 90 days') }}</option><option value="365d">{{ tr('in 1 Jahr', 'in 1 year') }}</option><option value="date">{{ tr('Datum wählen…', 'Choose date…') }}</option>

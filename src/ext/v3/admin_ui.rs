@@ -59,6 +59,13 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "access_groups": db::q("SELECT name, models_json, mcp_json, agents_json FROM access_groups ORDER BY name ASC LIMIT 50", &[]),
             "subscriptions": db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions ORDER BY user_id ASC LIMIT 50", &[]),
             "team_keys": db::q("SELECT team_id, provider, updated_at FROM team_provider_keys ORDER BY team_id ASC, provider ASC LIMIT 50", &[]),
+            "tag_budgets": db::q("SELECT tag, max_daily_cost, spent_today FROM tag_budgets ORDER BY tag ASC LIMIT 50", &[]),
+            "model_budgets": db::q("SELECT key_id, model_slug, max_daily_cost FROM model_budgets ORDER BY key_id ASC, model_slug ASC LIMIT 50", &[]),
+            "boosts": db::q("SELECT id, scope, extra_cost, expires_at, note FROM temp_budget_boosts ORDER BY id DESC LIMIT 50", &[]),
+            "user_groups": db::q("SELECT name, ratio, description FROM user_groups ORDER BY name ASC LIMIT 50", &[]),
+            "ext_guardrails": db::q("SELECT id, engine, url, on_error, enabled FROM external_guardrails ORDER BY id DESC LIMIT 50", &[]),
+            "a2a_agents": db::q("SELECT id, slug, name, endpoint_url, enabled FROM a2a_agents ORDER BY slug ASC LIMIT 50", &[]),
+            "a2a_grants": db::q("SELECT agent_id, key_id FROM a2a_grants ORDER BY agent_id ASC, key_id ASC LIMIT 50", &[]),
             "shadow_results": db::q("SELECT id, ts, primary_model, shadow_model, primary_ms, shadow_ms, primary_cost, shadow_cost, shadow_status FROM shadow_results ORDER BY ts DESC LIMIT 20", &[]),
             "deliveries": super::alerts::recent_deliveries().into_iter().take(20).collect::<Vec<_>>(),
         }),
@@ -87,6 +94,7 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "routing_mode": db::get_setting("routing_mode"),
             "mail_api_url": db::get_setting("mail_api_url"),
             "mail_from": db::get_setting("mail_from"),
+            "mail_alert_to": db::get_setting("mail_alert_to"),
             "paypal_client_id": db::get_setting("paypal_client_id"),
         }),
     );
@@ -178,7 +186,7 @@ pub async fn save(req: Request) -> Response {
     if matches!(sg, "" | "global" | "eu" | "local") {
         db::set_setting("search_geo", sg);
     }
-    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "paypal_client_id"] {
+    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "mail_alert_to", "paypal_client_id"] {
         if let Some(v) = pairs.get(k) {
             db::set_setting(k, v.trim());
         }
@@ -512,4 +520,194 @@ pub async fn delete_team_key_api(axum::extract::Path((team_id, provider)): axum:
     }
     db::audit("team_byok_delete", json!({"team_id": team_id, "provider": provider}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true, "team_id": team_id, "provider": provider}))).into_response()
+}
+
+pub async fn upsert_tag_budget(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let tag = v.get("tag").and_then(Value::as_str).unwrap_or("").trim();
+    let max_c = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(-1.0);
+    if tag.is_empty() || !max_c.is_finite() || max_c < 0.0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "tag and non-negative max_daily_cost required"}))).into_response();
+    }
+    db::ex("INSERT INTO tag_budgets(tag, max_daily_cost, spent_today, day_ts) VALUES(?,?,0,?) ON CONFLICT(tag) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&tag, &max_c, &db::now()]);
+    db::audit("tag_budget_upsert", json!({"tag": tag, "max_daily_cost": max_c}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "tag": tag}))).into_response()
+}
+
+pub async fn delete_tag_budget(axum::extract::Path(tag): axum::extract::Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM tag_budgets WHERE tag=?", &[&tag]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("tag_budget_delete", json!({"tag": tag}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": tag}))).into_response()
+}
+
+pub async fn upsert_model_budget(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let key_id = v.get("key_id").and_then(Value::as_i64).unwrap_or(0);
+    let slug = v.get("model_slug").and_then(Value::as_str).unwrap_or("").trim();
+    let max_c = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(-1.0);
+    if key_id <= 0 || slug.is_empty() || !max_c.is_finite() || max_c < 0.0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "key_id, model_slug and non-negative max_daily_cost required"}))).into_response();
+    }
+    db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?) ON CONFLICT(key_id, model_slug) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&key_id, &slug, &max_c]);
+    db::audit("model_budget_upsert", json!({"key_id": key_id, "model_slug": slug, "max_daily_cost": max_c}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
+}
+
+pub async fn delete_model_budget(axum::extract::Path((key_id, model_slug)): axum::extract::Path<(i64, String)>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM model_budgets WHERE key_id=? AND model_slug=?", &[&key_id, &model_slug]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("model_budget_delete", json!({"key_id": key_id, "model_slug": model_slug}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
+}
+
+pub async fn create_boost(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let scope = v.get("scope").and_then(Value::as_str).unwrap_or("").trim();
+    let extra = v.get("extra_cost").and_then(Value::as_f64).unwrap_or(0.0);
+    let hours = v.get("hours").and_then(Value::as_f64).unwrap_or(24.0).clamp(1.0, 720.0);
+    let note = v.get("note").and_then(Value::as_str).unwrap_or("").trim();
+    if scope.is_empty() || !extra.is_finite() || extra <= 0.0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "scope and positive extra_cost required"}))).into_response();
+    }
+    let now = db::now();
+    let id = db::ex("INSERT INTO temp_budget_boosts(scope, extra_cost, expires_at, note, created_at) VALUES(?,?,?,?,?)", &[&scope, &extra, &(now + hours * 3600.0), &note, &now]);
+    db::audit("budget_boost_create", json!({"id": id, "scope": scope, "extra_cost": extra, "hours": hours}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+pub async fn delete_boost(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM temp_budget_boosts WHERE id=?", &[&id]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("budget_boost_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+pub async fn upsert_user_group(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let ratio = v.get("ratio").and_then(Value::as_f64).unwrap_or(1.0);
+    let desc = v.get("description").and_then(Value::as_str).unwrap_or("").trim();
+    if name.is_empty() || !ratio.is_finite() || ratio <= 0.0 || ratio > 10.0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "name and ratio (0..10] required"}))).into_response();
+    }
+    db::ex("INSERT INTO user_groups(name, ratio, description) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET ratio=excluded.ratio, description=excluded.description", &[&name, &ratio, &desc]);
+    db::audit("user_group_upsert", json!({"name": name, "ratio": ratio}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "name": name}))).into_response()
+}
+
+pub async fn delete_user_group(axum::extract::Path(name): axum::extract::Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM user_groups WHERE name=?", &[&name]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("user_group_delete", json!({"name": name}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": name}))).into_response()
+}
+
+pub async fn create_ext_guardrail(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let engine = v.get("engine").and_then(Value::as_str).unwrap_or("webhook").trim();
+    let url_s = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    let on_err = v.get("on_error").and_then(Value::as_str).unwrap_or("block").trim();
+    let secret = v.get("secret").and_then(Value::as_str).unwrap_or("").trim();
+    if url_s.is_empty() || !matches!(on_err, "block" | "allow") {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "url and valid on_error required"}))).into_response();
+    }
+    if let Err(m) = validate_setting_url("guardrail_url", url_s) {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
+    }
+    let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
+    let id = db::ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled) VALUES(NULL,?,?,?,?,1)", &[&engine, &url_s, &sec_enc, &on_err]);
+    db::audit("ext_guardrail_create", json!({"id": id, "engine": engine}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+pub async fn delete_ext_guardrail(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM external_guardrails WHERE id=?", &[&id]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("ext_guardrail_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+pub async fn create_a2a_agent(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let slug = v.get("slug").and_then(Value::as_str).unwrap_or("").trim();
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let ep = v.get("endpoint_url").and_then(Value::as_str).unwrap_or("").trim();
+    if slug.is_empty() || name.is_empty() || ep.is_empty() {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "slug, name and endpoint_url required"}))).into_response();
+    }
+    if let Err(m) = validate_setting_url("a2a_endpoint_url", ep) {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
+    }
+    let id = db::ex("INSERT INTO a2a_agents(slug, name, endpoint_url, enabled, created_at) VALUES(?,?,?,1,?)", &[&slug, &name, &ep, &db::now()]);
+    db::audit("a2a_agent_create", json!({"id": id, "slug": slug}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+pub async fn delete_a2a_agent(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM a2a_agents WHERE id=?", &[&id]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("a2a_agent_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+pub async fn create_a2a_grant(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
+    let aid = v.get("agent_id").and_then(Value::as_i64).unwrap_or(0);
+    let kid = v.get("key_id").and_then(Value::as_i64).unwrap_or(0);
+    if aid <= 0 || kid <= 0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "agent_id and key_id required"}))).into_response();
+    }
+    db::ex("INSERT OR IGNORE INTO a2a_grants(agent_id, key_id) VALUES(?,?)", &[&aid, &kid]);
+    db::audit("a2a_grant_create", json!({"agent_id": aid, "key_id": kid}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
+}
+
+pub async fn delete_a2a_grant(axum::extract::Path((aid, kid)): axum::extract::Path<(i64, i64)>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&aid, &kid]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("a2a_grant_delete", json!({"agent_id": aid, "key_id": kid}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
 }

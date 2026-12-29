@@ -6,7 +6,7 @@
   {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   <div class="row between" style="flex-wrap:wrap;gap:10px">
     <div>
-      <h1 style="margin:0 0 6px">Playground</h1>
+      <h1 class="m-0 mb-6">Playground</h1>
       <div class="fg2">{% if is_en %}Try images, videos, speech output, transcription and rerank – billed as via the API (<a class="link" href="/settings/activity">Activity</a>). Text models are available in the <a class="link" href="/chat">Chat</a>.{% else %}Bilder, Videos, Sprachausgabe, Transkription und Rerank ausprobieren – abgerechnet wie über die API (<a class="link" href="/settings/activity">Aktivität</a>). Text-Modelle gibt es im <a class="link" href="/chat">Chat</a>.{% endif %}</div>
     </div>
   </div>
@@ -19,7 +19,7 @@
       <div>
         <label for="mmodel">{{ tr('Modell', 'Model') }}</label>
         <select id="mmodel" name="model"></select>
-        <div class="xs mut" id="mprice" style="margin-top:4px"></div>
+        <div class="xs mut mt-6" id="mprice"></div>
       </div>
       <div id="mfields"></div>
       <button class="btn pri" type="submit" id="mgo">{{ icon('zap', 's14') }} <span id="mgolabel">{{ tr('Erzeugen', 'Generate') }}</span></button>

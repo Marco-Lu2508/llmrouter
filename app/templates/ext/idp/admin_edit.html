@@ -14,7 +14,7 @@
 
 <form method="post" action="/admin/idp/{{ i.id }}" class="card pad mt-32" autocomplete="off">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h2 style="margin-top:0">{{ tr('Allgemein', 'General') }}</h2>
+  <h2 class="mt-0">{{ tr('Allgemein', 'General') }}</h2>
   <div class="fields">
     <div><label for="lb">Name</label><input id="lb" name="label" maxlength="60" required value="{{ i.label }}"></div>
     <div><label for="ps">Position</label><input id="ps" type="number" name="position" min="-1000" max="1000" step="1" value="{{ i.position }}"></div>
@@ -39,7 +39,7 @@
     <div><label for="oi">Issuer-URL</label><input id="oi" name="oidc_issuer" value="{{ i.config.issuer or '' }}" placeholder="https://id.example.org/application/o/app/"></div>
     <div><label for="oc">Client-ID</label><input id="oc" name="oidc_client_id" value="{{ i.config.client_id or '' }}"></div>
     <div><label for="os">Client-Secret</label><input id="os" type="password" name="oidc_client_secret" autocomplete="new-password" placeholder="{{ tr('gespeichert – leer lassen = unverändert', 'saved – leave empty = unchanged') if i.secret_set else tr('leer = öffentlicher Client', 'empty = public client') }}">
-      {% if i.secret_set %}<label class="chk xs" style="margin-top:4px"><input type="checkbox" name="oidc_clear_secret" value="1"> <span>{{ tr('Secret entfernen', 'Remove secret') }}</span></label>{% endif %}</div>
+      {% if i.secret_set %}<label class="chk xs mt-6"><input type="checkbox" name="oidc_clear_secret" value="1"> <span>{{ tr('Secret entfernen', 'Remove secret') }}</span></label>{% endif %}</div>
     <div><label for="osc">Scopes</label><input id="osc" name="oidc_scopes" value="{{ i.config.scopes or 'openid email profile' }}"></div>
     <div><label for="osu">Subject-Claim</label><input id="osu" name="oidc_subject_claim" value="{{ i.config.subject_claim or 'sub' }}"></div>
     <div><label for="oem">{{ tr('E-Mail-Claim', 'Email claim') }}</label><input id="oem" name="oidc_email_claim" value="{{ i.config.email_claim or 'email' }}"></div>

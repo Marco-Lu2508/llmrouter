@@ -2,7 +2,7 @@
 {% block stitle %}Team {{ t.name }}{% endblock %}
 {% macro bar(v, lim) %}{% set pv = (v / lim) if lim else 0 %}<div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, pv * 100]|min }}%;background:{{ '#dc2626' if pv >= 1 else ('#f59e0b' if pv > 0.8 else 'var(--acc)') }}"></div></div>{% endmacro %}
 {% block settings %}
-<p class="small" style="margin:0 0 6px"><a class="link" href="/settings/teams">{{ tr('← Alle Teams', '← All teams') }}</a></p>
+<p class="small m-0 mb-6"><a class="link" href="/settings/teams">{{ tr('← Alle Teams', '← All teams') }}</a></p>
 <div class="row between wrap"><div><h1>{{ t.name }}</h1>
   <p class="lead"><span class="mono">{{ t.slug }}</span> · {{ members|length }} {{ tr('Mitglied', 'member') }}{{ 'er' if members|length != 1 }}{% if role %} {{ tr('· deine Rolle:', '· your role:') }} <b>{{ roles[role] }}</b>{% elif me.role == 'admin' %} · <span class="pill acc">{{ tr('Admin-Ansicht', 'Admin view') }}</span>{% endif %}</p></div>
   {% if role %}<button class="btn pri" type="button" data-open-dialog="tknew">{% if is_en %}{{ icon('plus','s14') }} Create team key{% else %}{{ icon('plus','s14') }} Team-Key erstellen{% endif %}</button>
@@ -18,7 +18,7 @@
         <div><label>{{ tr('Requests / Minute', 'Requests / minute') }}</label><input name="rpm" inputmode="numeric" placeholder="unbegrenzt"></div>
       </div>
       <label class="mt-10">{{ tr('Läuft ab', 'Expires') }}</label>
-      <div class="row gap-8"><select name="expires" data-exp-select style="flex:1">
+      <div class="row gap-8"><select name="expires" data-exp-select class="grow">
         <option value="">{{ tr('nie', 'never') }}</option><option value="1d">{{ tr('in 1 Tag', 'in 1 day') }}</option><option value="7d">{{ tr('in 7 Tagen', 'in 7 days') }}</option><option value="30d">{{ tr('in 30 Tagen', 'in 30 days') }}</option>
         <option value="90d">{{ tr('in 90 Tagen', 'in 90 days') }}</option><option value="365d">{{ tr('in 1 Jahr', 'in 1 year') }}</option><option value="date">{{ tr('Datum wählen…', 'Choose date…') }}</option></select>
         <input type="date" data-exp-date hidden aria-label="{{ tr('Ablaufdatum', 'Expiry date') }}"></div>
@@ -56,7 +56,7 @@
     <a class="btn sm{{ ' pri' if sel == prev }}" href="/settings/teams/{{ t.id }}?m=prev" role="tab" aria-selected="{{ 'true' if sel == prev else 'false' }}">Previous month ({{ prev|month }})</a>{% else %}<a class="btn sm{{ ' pri' if sel == cur }}" href="/settings/teams/{{ t.id }}" role="tab" aria-selected="{{ 'true' if sel == cur else 'false' }}">Laufender Monat ({{ cur|month }})</a>
     <a class="btn sm{{ ' pri' if sel == prev }}" href="/settings/teams/{{ t.id }}?m=prev" role="tab" aria-selected="{{ 'true' if sel == prev else 'false' }}">Vormonat ({{ prev|month }})</a>{% endif %}
   </div></div>
-<p class="small mut" style="margin:6px 0 0">{{ sel|month }}: {{ usage_sel.cost|usd }} · {{ usage_sel.tokens|tok }} Tokens · {{ usage_sel.requests }} Requests</p>
+<p class="small mut mt-6 mb-0">{{ sel|month }}: {{ usage_sel.cost|usd }} · {{ usage_sel.tokens|tok }} Tokens · {{ usage_sel.requests }} Requests</p>
 <div class="grid g2" style="margin-top:10px;gap:16px">
   <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Je Mitglied', 'Per member') }}</th><th class="r">Requests</th><th class="r">Tokens</th><th class="r">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
     {% for r in by_member %}<tr><td><b>{{ r.name or r.email or ('#' ~ r.user_id) }}</b>{% if r.email and r.name != r.email %}<div class="xs mut">{{ r.email }}</div>{% endif %}</td>
@@ -109,7 +109,7 @@
     <div><label for="mr1">{{ tr('Rolle', 'Role') }}</label><select id="mr1" name="role">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if v == 'member' }}>{{ l }}</option>{% endif %}{% endfor %}</select></div>
     <button class="btn pri" type="submit">{{ tr('Hinzufügen', 'Add') }}</button>
   </div>
-  <p class="xs mut" style="margin:8px 0 0">{{ tr('Owner: alles inkl. Team löschen · Admin: Mitglieder, Budget, Keys verwalten · Mitglied: eigene Team-Keys, Auswertung ansehen. Der letzte Owner kann nicht entfernt werden.', 'Owner: everything incl. deleting the team · Admin: manage members, budget, keys · Member: own team keys, view analytics. The last owner cannot be removed.') }}</p>
+  <p class="xs mut mt-8 mb-0">{{ tr('Owner: alles inkl. Team löschen · Admin: Mitglieder, Budget, Keys verwalten · Mitglied: eigene Team-Keys, Auswertung ansehen. Der letzte Owner kann nicht entfernt werden.', 'Owner: everything incl. deleting the team · Admin: manage members, budget, keys · Member: own team keys, view analytics. The last owner cannot be removed.') }}</p>
 </form>
 
 <h2 class="mt-32">{{ tr('Budget & Einstellungen', 'Budget & settings') }}</h2>
@@ -119,7 +119,7 @@
     <div><label for="tlc">{{ tr('Monatsbudget ($)', 'Monthly budget ($)') }}</label><input id="tlc" name="monthly_cost_limit" inputmode="decimal" placeholder="{{ tr('kein Limit', 'no limit') }}" value="{{ '%g'|format(t.monthly_cost_limit) if t.monthly_cost_limit else '' }}"></div>
     <div><label for="tlt">{{ tr('Monatsbudget (Tokens)', 'Monthly budget (tokens)') }}</label><input id="tlt" name="monthly_token_limit" inputmode="numeric" placeholder="{{ tr('kein Limit', 'no limit') }}" value="{{ t.monthly_token_limit if t.monthly_token_limit else '' }}"></div>
   </div>
-  <p class="xs mut" style="margin:8px 0 0">{{ tr('Gilt für den Kalendermonat und alle Team-Keys zusammen. Es kann um einzelne laufende Requests überschritten werden. Die Rechnung bleibt beim jeweiligen Key-Besitzer.', 'Applies to the calendar month and all team keys combined. It may be exceeded by individual in-flight requests. The invoice remains with the respective key owner.') }}</p>
+  <p class="xs mut mt-8 mb-0">{{ tr('Gilt für den Kalendermonat und alle Team-Keys zusammen. Es kann um einzelne laufende Requests überschritten werden. Die Rechnung bleibt beim jeweiligen Key-Besitzer.', 'Applies to the calendar month and all team keys combined. It may be exceeded by individual in-flight requests. The invoice remains with the respective key owner.') }}</p>
   <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
 </form>
 {% endif %}

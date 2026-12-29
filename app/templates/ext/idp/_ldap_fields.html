@@ -3,7 +3,7 @@
    Nur Felder mit Präfix ldap_ – KEIN eigenes <form>. #}
 <section class="mt-32">
   <h3 style="margin:0 0 4px">LDAP / LDAPS</h3>
-  <p class="small mut" style="margin:0 0 12px">{{ tr('Active Directory, OpenLDAP oder Authentik-LDAP. Anmeldung mit Verzeichnis-Passwort – das Verzeichnis ist maßgeblich (kein lokales Passwort nötig).', 'Active Directory, OpenLDAP or Authentik-LDAP. Sign in with your directory password – the directory is authoritative (no local password needed).') }}</p>
+  <p class="small mut m-0 mb-12">{{ tr('Active Directory, OpenLDAP oder Authentik-LDAP. Anmeldung mit Verzeichnis-Passwort – das Verzeichnis ist maßgeblich (kein lokales Passwort nötig).', 'Active Directory, OpenLDAP or Authentik-LDAP. Sign in with your directory password – the directory is authoritative (no local password needed).') }}</p>
 
   <div class="fields">
     <div class="col-full"><label for="ldap-url">{{ tr('Server-URL', 'Server URL') }}</label><input id="ldap-url" name="ldap_url" value="{{ i.config.url }}" placeholder="{{ tr('ldaps://dc.example.local:636 oder ldap://ldap.example.org:389', 'ldaps://dc.example.local:636 or ldap://ldap.example.org:389') }}">
@@ -29,7 +29,7 @@
   <div class="fields mt-12">
     <div><label for="ldap-binddn">{{ tr('Bind-DN (Service-Nutzer)', 'Bind DN (service user)') }}</label><input id="ldap-binddn" name="ldap_bind_dn" value="{{ i.config.bind_dn }}" placeholder="CN=svc-llm,OU=Service,DC=example,DC=local"></div>
     <div><label for="ldap-bindpw">{{ tr('Bind-Passwort', 'Bind password') }}</label><input id="ldap-bindpw" type="password" name="ldap_bind_password" autocomplete="new-password" placeholder="{{ tr('gespeichert – leer = unverändert', 'saved – leave empty to keep unchanged') if i.secret_set else tr('Passwort des Bind-Nutzers', 'Password of the bind user') }}">
-      {% if i.secret_set %}<label class="chk xs" style="margin-top:4px"><input type="checkbox" name="ldap_bind_password_remove" value="on"> <span>{{ tr('Bind-Passwort entfernen', 'Remove bind password') }}</span></label>{% endif %}</div>
+      {% if i.secret_set %}<label class="chk xs mt-6"><input type="checkbox" name="ldap_bind_password_remove" value="on"> <span>{{ tr('Bind-Passwort entfernen', 'Remove bind password') }}</span></label>{% endif %}</div>
     <div class="col-full"><label for="ldap-bind_template">{{ tr('Bind-Vorlage (ohne Service-Bind)', 'Bind template (without service bind)') }}</label><input id="ldap-bind_template" name="ldap_bind_template" value="{{ i.config.bind_template }}" placeholder="{{ tr('{u}@firma.local oder uid={u},ou=people,dc=firma,dc=local', '{u}@firma.local or uid={u},ou=people,dc=firma,dc=local') }}">
       <div class="xs mut" style="margin-top:3px">{% if is_en %}<code>{u}</code> is replaced with the entered username (escaped as a DN value).{% else %}<code>{u}</code> wird durch den eingegebenen Benutzernamen ersetzt (als DN-Wert escaped).{% endif %}</div></div>
   </div>

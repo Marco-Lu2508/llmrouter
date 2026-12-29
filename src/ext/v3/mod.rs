@@ -375,6 +375,20 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/enterprise/shadow-rules/{id}", delete(admin_ui::delete_shadow_rule))
         .route("/api/v1/admin/enterprise/cel-rules", post(admin_ui::create_cel_rule))
         .route("/api/v1/admin/enterprise/cel-rules/{id}", delete(admin_ui::delete_cel_rule))
+        .route("/api/v1/admin/enterprise/tag-budgets", post(admin_ui::upsert_tag_budget))
+        .route("/api/v1/admin/enterprise/tag-budgets/{tag}", delete(admin_ui::delete_tag_budget))
+        .route("/api/v1/admin/enterprise/model-budgets", post(admin_ui::upsert_model_budget))
+        .route("/api/v1/admin/enterprise/model-budgets/{key_id}/{model_slug}", delete(admin_ui::delete_model_budget))
+        .route("/api/v1/admin/enterprise/boosts", post(admin_ui::create_boost))
+        .route("/api/v1/admin/enterprise/boosts/{id}", delete(admin_ui::delete_boost))
+        .route("/api/v1/admin/enterprise/user-groups", post(admin_ui::upsert_user_group))
+        .route("/api/v1/admin/enterprise/user-groups/{name}", delete(admin_ui::delete_user_group))
+        .route("/api/v1/admin/enterprise/external-guardrails", post(admin_ui::create_ext_guardrail))
+        .route("/api/v1/admin/enterprise/external-guardrails/{id}", delete(admin_ui::delete_ext_guardrail))
+        .route("/api/v1/admin/enterprise/a2a-agents", post(admin_ui::create_a2a_agent))
+        .route("/api/v1/admin/enterprise/a2a-agents/{id}", delete(admin_ui::delete_a2a_agent))
+        .route("/api/v1/admin/enterprise/a2a-grants", post(admin_ui::create_a2a_grant))
+        .route("/api/v1/admin/enterprise/a2a-grants/{agent_id}/{key_id}", delete(admin_ui::delete_a2a_grant))
         .route("/api/v1/i18n/{lang}", get(i18n_handler))
         .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
         .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
@@ -597,10 +611,16 @@ pub async fn startup(_state: crate::state::AppState) {
             let Ok(client) = pg_cluster::connect(&pg_url).await else { return };
             let _ = pg_cluster::ensure_schema(&client).await;
             let mut iv = tokio::time::interval(std::time::Duration::from_secs(30));
-            loop {
+            while !pg_cluster::is_shutting_down() {
                 iv.tick().await;
                 let _ = pg_cluster::heartbeat(&client, &node_id, crate::db::now()).await;
             }
+        });
+        let pg_pub_url = pg_sub_url.clone();
+        let pub_node_id = sub_node_id.clone();
+        tokio::spawn(async move {
+            let Ok(pub_client) = pg_cluster::connect(&pg_pub_url).await else { return };
+            pg_cluster::start_publisher(pub_client, pub_node_id);
         });
         tokio::spawn(async move {
             let Ok(sub_client) = pg_cluster::connect(&pg_sub_url).await else { return };

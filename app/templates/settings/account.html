@@ -27,7 +27,7 @@
   {% endif %}
   {% if linkable %}
   <div class="mt-16">
-    <p class="small" style="margin:0 0 10px">{{ tr('Weitere Anbieter verknüpfen:', 'Link more providers:') }}</p>
+    <p class="small m-0 mb-10">{{ tr('Weitere Anbieter verknüpfen:', 'Link more providers:') }}</p>
     <div class="row wrap" style="gap:8px;align-items:center">
     {% for b in linkable %}
       {% if b.kind == 'oidc' %}<form method="post" action="/auth/oidc/{{ b.slug }}/link" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/settings/account"><button class="btn sm" type="submit">{% if is_en %}Link with {{ b.label }}{% else %}Mit {{ b.label }} verknüpfen{% endif %}</button></form>
@@ -53,7 +53,7 @@
 <h2 style="margin-top:28px">{{ tr('Zwei-Faktor-Anmeldung (2FA)', 'Two-factor authentication (2FA)') }}</h2>
 <div class="card pad mt-10">
   {% if totp_enabled %}
-    <p class="small" style="margin:0 0 10px">{% if is_en %}Active. When you sign in with a password, you also need a code from your authenticator app (or a backup code – {{ totp_backup_count }} remaining).{% else %}Aktiv. Beim Login mit Passwort ist zusätzlich ein Code aus deiner Authenticator-App nötig (oder ein Backup-Code – noch {{ totp_backup_count }} übrig).{% endif %}</p>
+    <p class="small m-0 mb-10">{% if is_en %}Active. When you sign in with a password, you also need a code from your authenticator app (or a backup code – {{ totp_backup_count }} remaining).{% else %}Aktiv. Beim Login mit Passwort ist zusätzlich ein Code aus deiner Authenticator-App nötig (oder ein Backup-Code – noch {{ totp_backup_count }} übrig).{% endif %}</p>
     <form method="post" action="/settings/account/2fa/disable" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="fields">
@@ -63,7 +63,7 @@
       <button class="btn danger mt-10" type="submit" data-confirm="{{ tr('Zwei-Faktor deaktivieren?', 'Disable two-factor authentication?') }}">{{ tr('2FA deaktivieren', 'Disable 2FA') }}</button>
     </form>
   {% else %}
-    <p class="small" style="margin:0 0 10px">{{ tr('Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:', 'Not active. Set up two-factor authentication to add extra protection to your account:') }}</p>
+    <p class="small m-0 mb-10">{{ tr('Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:', 'Not active. Set up two-factor authentication to add extra protection to your account:') }}</p>
     {% if totp_otpauth is defined and totp_otpauth %}
       <p class="small">{{ tr('Öffne diese Adresse in deiner Authenticator-App oder gib den Schlüssel von Hand ein:', 'Open this address in your authenticator app or enter the key manually:') }}</p>
       <p class="mono small" style="word-break:break-all">{{ totp_otpauth }}</p>
@@ -86,7 +86,7 @@
     <div class="keybox mt-16" role="status">
       <b>{{ tr('Backup-Codes – nur jetzt sichtbar, bitte sofort sicher aufbewahren!', 'Backup codes – shown only now, please store them securely right away!') }}</b>
       <div class="mono" style="margin-top:8px;line-height:1.8">{% for c in totp_backup_codes %}{{ c }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
-      <p class="small mut" style="margin:8px 0 0">{{ tr('Jeder Code funktioniert einmal. Ohne sie und ohne App bleibt nur der Admin-Weg.', 'Each code works once. Without them and without the app, only the admin route remains.') }}</p>
+      <p class="small mut mt-8 mb-0">{{ tr('Jeder Code funktioniert einmal. Ohne sie und ohne App bleibt nur der Admin-Weg.', 'Each code works once. Without them and without the app, only the admin route remains.') }}</p>
     </div>
   {% endif %}
 </div>

@@ -9,7 +9,47 @@ use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
+
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+static EVENT_TX: std::sync::OnceLock<tokio::sync::mpsc::Sender<(String, String)>> = std::sync::OnceLock::new();
+
+/// Signalisiert allen Cluster- & Hintergrund-Loops das geordnete Herunterfahren.
+pub fn signal_shutdown() {
+    SHUTDOWN.store(true, Ordering::Release);
+}
+
+/// Prüft, ob das System gerade herunterfährt.
+pub fn is_shutting_down() -> bool {
+    SHUTDOWN.load(Ordering::Acquire)
+}
+
+/// Sendet ein Invalidierungs-Event non-blocking an den PG-Cluster-Bus (No-Op ohne `LR_PG_URL`).
+pub fn broadcast_event(event_type: &str, payload: &str) {
+    if let Some(tx) = EVENT_TX.get() {
+        let _ = tx.try_send((event_type.to_string(), payload.to_string()));
+    }
+}
+
+/// Startet den internen Event-Publisher-Task für den übergebenen PG-Client.
+pub fn start_publisher(client: Client, own_node_id: String) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, String)>(256);
+    if EVENT_TX.set(tx).is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        while !is_shutting_down() {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
+                Ok(Some((ev, payload))) => {
+                    let _ = publish_event(&client, &own_node_id, &ev, &payload, crate::db::now()).await;
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+    });
+}
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
@@ -209,7 +249,7 @@ pub async fn run_subscriber_loop(client: Client, own_node_id: String) {
         .map(|r| r.get::<_, i64>(0))
         .unwrap_or(0);
     let mut iv = tokio::time::interval(std::time::Duration::from_secs(5));
-    loop {
+    while !is_shutting_down() {
         iv.tick().await;
         if let Ok(events) = fetch_events_since(&client, last_id).await {
             for (id, origin, ev_type, _payload) in events {
@@ -219,7 +259,7 @@ pub async fn run_subscriber_loop(client: Client, own_node_id: String) {
                 }
                 match ev_type.as_str() {
                     "settings_changed" | "cache_clear" | "provider_changed" => {
-                        crate::db::bump(true);
+                        crate::db::bump_local(true);
                         crate::web::pagecache::clear();
                     }
                     _ => {}

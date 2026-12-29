@@ -38,8 +38,8 @@
     <p class="sec-p">{% if is_en %}{{ site }} uses the provider where your request costs the least, and falls back to the next one in case of errors. Billing is based on actual usage at the prices below (provider price incl. fee). Failed images and videos cost nothing.{% else %}{{ site }} nimmt den Anbieter, bei dem dein Request am wenigsten kostet, und weicht bei Fehlern auf den nächsten aus. Abgerechnet wird der tatsächliche Verbrauch zu den Preisen unten (Anbieterpreis inkl. Gebühr). Fehlgeschlagene Bilder und Videos kosten nichts.{% endif %}</p>
     {% for r in routes %}{% set mp = media_pricing(r) %}
     <div class="card pad mb-10">
-      <div class="row between wrap" style="gap:8px">
-        <div class="row" style="gap:8px">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% if r.quant %}<span class="pill">{{ r.quant }}</span>{% endif %}{% if loop.first and routes|length > 1 %}<span class="pill ok">{{ tr('bevorzugt', 'preferred') }}</span>{% endif %}</div>
+      <div class="row between wrap gap-8">
+        <div class="row gap-8">{{ alogo(r.pname, 20) }}<b>{{ r.plabel or r.pname }}</b>{% if r.quant %}<span class="pill">{{ r.quant }}</span>{% endif %}{% if loop.first and routes|length > 1 %}<span class="pill ok">{{ tr('bevorzugt', 'preferred') }}</span>{% endif %}</div>
         <div class="xs mut">{% if r.or_uptime is not none %}Uptime {{ (r.or_uptime / 100)|pct }}<sup> OR</sup>{% endif %}</div>
       </div>
       <div class="tbl-card tbl mt-8"><table class="ptiers">

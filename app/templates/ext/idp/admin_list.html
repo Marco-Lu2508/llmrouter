@@ -7,7 +7,7 @@
 <form method="post" action="/admin/idp/password-login" class="card pad mt-32">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label class="chk"><input type="checkbox" name="password_login" value="1" {{ 'checked' if password_login }}> <span>{{ tr('Passwort-Login für Nicht-Admins erlauben', 'Allow password sign-in for non-admins') }}</span></label>
-  {% if not password_login_allowed %}<p class="xs mut" style="margin:8px 0 0">{{ tr('Abgeschaltet wirkt nur, solange mindestens ein Anbieter aktiv ist.', 'Turning this off only takes effect while at least one provider is active.') }}</p>{% endif %}
+  {% if not password_login_allowed %}<p class="xs mut mt-8 mb-0">{{ tr('Abgeschaltet wirkt nur, solange mindestens ein Anbieter aktiv ist.', 'Turning this off only takes effect while at least one provider is active.') }}</p>{% endif %}
   <div class="mt-12"><button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </form>
 

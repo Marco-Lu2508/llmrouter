@@ -8,7 +8,7 @@
   <label class="mt-10">{{ tr('Upstream-URL (Streamable HTTP)', 'Upstream URL (Streamable HTTP)') }}</label><input name="url" value="{{ r.url if r else '' }}" placeholder="https://mcp.example.com/mcp" required>
   <label class="mt-10">{{ tr('Auth-Header', 'Auth header') }} {% if r and r.auth_hint %}<span class="pill ok">{{ r.auth_hint }}</span>{% endif %}</label>
   <input type="password" name="auth_header" autocomplete="off" placeholder="{{ tr('leer = behalten', 'leave empty to keep') if r and r.auth_hint else 'Authorization: Bearer …' }}">
-  {% if r and r.auth_hint %}<label class="chk small" style="margin-top:4px"><input type="checkbox" name="clear_auth" value="1"> {{ tr('Auth-Header entfernen', 'Remove auth header') }}</label>{% endif %}
+  {% if r and r.auth_hint %}<label class="chk small mt-6"><input type="checkbox" name="clear_auth" value="1"> {{ tr('Auth-Header entfernen', 'Remove auth header') }}</label>{% endif %}
   <div class="xs mut" style="margin-top:3px">{% if is_en %}Stored encrypted and only sent to the upstream. Users' API key for {{ site }} never goes to the MCP server.{% else %}Wird verschlüsselt gespeichert und nur an den Upstream geschickt. Der API-Key für {{ site }} der Nutzer geht nie an den MCP-Server.{% endif %}</div>
   <label class="chk mt-10"><input type="checkbox" name="enabled" value="1" {{ 'checked' if not r or r.enabled }}> {{ tr('Aktiv', 'Active') }}</label>
   <label class="chk"><input type="checkbox" name="allow_all" value="1" {{ 'checked' if r and r.allow_all }}> {{ tr('Für alle Nutzer freigeben', 'Allow all users') }}</label>

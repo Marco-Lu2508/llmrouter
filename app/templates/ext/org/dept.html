@@ -1,8 +1,8 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
-<p style="margin-top:0"><a class="link" href="/org?m={{ month }}">{{ tr('← Organisation', '← Organization') }}</a>
+<p class="mt-0"><a class="link" href="/org?m={{ month }}">{{ tr('← Organisation', '← Organization') }}</a>
 {% for a in ancestors %}{% if a.id != d.id %} · <a class="link" href="/org/d/{{ a.id }}?m={{ month }}">{{ a.name }}</a>{% endif %}{% endfor %}</p>
-<div class="row between wrap" style="gap:12px">
+<div class="row between wrap gap-12">
   <h1 class="m-0">{{ d.name }} {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}</h1>
   <form method="get" action="/org/d/{{ d.id }}" class="row" style="gap:8px;align-items:flex-end">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
@@ -49,9 +49,9 @@
 
 <h2 class="mt-32">{{ tr('Modell-Regeln', 'Model rules') }}</h2>
 <div class="card pad">
-  <p class="small mut" style="margin-top:0">{% if is_en %}Applies to this department and all sub-departments. Approvals apply as an intersection across all levels; blocks by parent departments cannot be lifted by sub-departments. Only admins (<a class="link" href="/admin/org">Organization</a>) may set these.{% else %}Gilt für diese Abteilung und alle Unterabteilungen. Freigaben wirken als Schnittmenge über alle Ebenen; Sperren der Ober-Abteilungen können Unterabteilungen nicht aufheben. Setzen dürfen nur Admins (<a class="link" href="/admin/org">Organisation</a>).{% endif %}</p>
+  <p class="small mut mt-0">{% if is_en %}Applies to this department and all sub-departments. Approvals apply as an intersection across all levels; blocks by parent departments cannot be lifted by sub-departments. Only admins (<a class="link" href="/admin/org">Organization</a>) may set these.{% else %}Gilt für diese Abteilung und alle Unterabteilungen. Freigaben wirken als Schnittmenge über alle Ebenen; Sperren der Ober-Abteilungen können Unterabteilungen nicht aufheben. Setzen dürfen nur Admins (<a class="link" href="/admin/org">Organisation</a>).{% endif %}</p>
   {% for r in model_rules %}
-  <p class="small" style="margin:12px 0 0"><b>{{ r.name }}</b>{% if r.id == d.id %} <span class="pill">{{ tr('diese Abteilung', 'this department') }}</span>{% endif %}<br>
+  <p class="small mt-12 mb-0"><b>{{ r.name }}</b>{% if r.id == d.id %} <span class="pill">{{ tr('diese Abteilung', 'this department') }}</span>{% endif %}<br>
   {% if r.allowed %}{{ tr('Nur diese Modelle:', 'Only these models:') }} <span class="mono">{{ r.allowed|join(', ') }}</span><br>{% endif %}
   {% if r.blocked %}Gesperrt: <span class="mono">{{ r.blocked|join(', ') }}</span><br>{% endif %}
   {% if r.tiers %}Service-Tiers: <span class="mono">{{ r.tiers|join(', ') }}</span><br>{% endif %}

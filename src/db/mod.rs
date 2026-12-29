@@ -41,6 +41,48 @@ where
     tokio::task::spawn_blocking(f).await.map_err(|e| format!("DB blocking task failed: {e}"))
 }
 
+static WRITE_TX: std::sync::OnceLock<tokio::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> = std::sync::OnceLock::new();
+static WRITE_PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn ensure_writer() -> Option<&'static tokio::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> {
+    if let Some(tx) = WRITE_TX.get() {
+        return Some(tx);
+    }
+    let handle = tokio::runtime::Handle::try_current().ok()?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>(512);
+    if WRITE_TX.set(tx).is_err() {
+        return WRITE_TX.get();
+    }
+    handle.spawn(async move {
+        while let Some(job) = rx.recv().await {
+            let _ = tokio::task::spawn_blocking(job).await;
+            WRITE_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    });
+    WRITE_TX.get()
+}
+
+/// Reiht einen nicht-kritischen Schreibjob (z. B. Telemetrie/Logs) non-blocking in den dedizierten DB-Writer ein.
+pub fn enqueue_write<F: FnOnce() + Send + 'static>(f: F) {
+    if let Some(tx) = ensure_writer() {
+        WRITE_PENDING.fetch_add(1, std::sync::atomic::Ordering::Release);
+        if let Err(tokio::sync::mpsc::error::TrySendError::Full(job) | tokio::sync::mpsc::error::TrySendError::Closed(job)) = tx.try_send(Box::new(f)) {
+            WRITE_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            job();
+        }
+    } else {
+        f();
+    }
+}
+
+/// Wartet beim Shutdown kurz, bis eingereihte Async-DB-Writes abgearbeitet sind (max. 3 s).
+pub async fn flush_writes() {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while WRITE_PENDING.load(std::sync::atomic::Ordering::Acquire) > 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
 // --- Schreib-Zähler (Cache-Invalidierung) --------------------------------------------------------------------------
 // Jeder Schreibzugriff über die Helfer zählt hoch; In-Memory-Caches (Seiten, /v1/models) gelten nur, solange der Zähler
 // unverändert ist. Rauschen (Key-Zeitstempel, Sticky, Antwort-Cache, Meter, MCP-Log) zählt nicht.
@@ -57,11 +99,19 @@ pub fn gen_catalog() -> u64 {
     GEN_CATALOG.load(Ordering::Acquire)
 }
 
-/// Manuell als „etwas hat sich geändert“ markieren (Uhr-Override, DDL).
-pub fn bump(catalog: bool) {
+/// Manuell lokal als „etwas hat sich geändert“ markieren (ohne Cluster-Broadcast).
+pub fn bump_local(catalog: bool) {
     GEN_ALL.fetch_add(1, Ordering::AcqRel);
     if catalog {
         GEN_CATALOG.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Manuell als „etwas hat sich geändert“ markieren (inkl. optionalem PG-Cluster-Broadcast).
+pub fn bump(catalog: bool) {
+    bump_local(catalog);
+    if catalog {
+        crate::ext::v3::pg_cluster::broadcast_event("settings_changed", "{}");
     }
 }
 

@@ -2,7 +2,7 @@
 {% import "ext/gateway_extra/_gm.html" as gm with context %}
 {% block atitle %}Guardrails{% endblock %}
 {% block admincontent %}
-<p class="lead" style="margin-top:0">{% if is_en %}Check every input before it goes to a provider: mask or block sensitive data, check content via moderation, block terms, limit length. Order: <b>Global → User → Key</b>. Your overrides for users/keys override the global default; users themselves can only <b>tighten</b> them, never loosen them.{% else %}Prüfen jede Eingabe, bevor sie an einen Anbieter geht: sensible Daten maskieren oder blockieren, Inhalte per Moderation prüfen, Begriffe sperren, Länge begrenzen. Reihenfolge: <b>Global → Nutzer → Key</b>. Deine Overrides für Nutzer/Keys überschreiben die globale Vorgabe; Nutzer selbst können sie nur <b>verschärfen</b>, nie lockern.{% endif %}</p>
+<p class="lead mt-0">{% if is_en %}Check every input before it goes to a provider: mask or block sensitive data, check content via moderation, block terms, limit length. Order: <b>Global → User → Key</b>. Your overrides for users/keys override the global default; users themselves can only <b>tighten</b> them, never loosen them.{% else %}Prüfen jede Eingabe, bevor sie an einen Anbieter geht: sensible Daten maskieren oder blockieren, Inhalte per Moderation prüfen, Begriffe sperren, Länge begrenzen. Reihenfolge: <b>Global → Nutzer → Key</b>. Deine Overrides für Nutzer/Keys überschreiben die globale Vorgabe; Nutzer selbst können sie nur <b>verschärfen</b>, nie lockern.{% endif %}</p>
 
 <h2>Global</h2>
 <form method="post" action="/admin/guardrails/save" class="card pad">
@@ -51,9 +51,9 @@
 <h2>Moderation</h2>
 <form method="post" action="/admin/guardrails/moderation" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="small mut" style="margin-top:0">{% if is_en %}For <code>/v1/moderations</code> and the guardrail option "Moderation". OpenAI's Moderation API is free; you need an enabled OpenAI provider with a key. Without a provider, <code>/v1/moderations</code> responds with <code>503</code>, and guardrails with Moderation let no requests through.{% else %}Für <code>/v1/moderations</code> und die Guardrail-Option „Moderation“. Die Moderations-API von OpenAI ist kostenlos; gebraucht wird ein aktivierter OpenAI-Provider mit Key. Ohne Provider antwortet <code>/v1/moderations</code> mit <code>503</code>, und Guardrails mit Moderation lassen keine Requests durch.{% endif %}</p>
+  <p class="small mut mt-0">{% if is_en %}For <code>/v1/moderations</code> and the guardrail option "Moderation". OpenAI's Moderation API is free; you need an enabled OpenAI provider with a key. Without a provider, <code>/v1/moderations</code> responds with <code>503</code>, and guardrails with Moderation let no requests through.{% else %}Für <code>/v1/moderations</code> und die Guardrail-Option „Moderation“. Die Moderations-API von OpenAI ist kostenlos; gebraucht wird ein aktivierter OpenAI-Provider mit Key. Ohne Provider antwortet <code>/v1/moderations</code> mit <code>503</code>, und Guardrails mit Moderation lassen keine Requests durch.{% endif %}</p>
   <div class="row" style="gap:8px;align-items:flex-end">
-    <div style="flex:1"><label for="modp">Provider</label><select id="modp" name="provider">
+    <div class="grow"><label for="modp">Provider</label><select id="modp" name="provider">
       <option value="">{{ tr('automatisch (Base-URL api.openai.com)', 'automatic (base URL api.openai.com)') }}{% if mod_auto %} {{ tr('– jetzt:', '– currently:') }} {{ mod_auto }}{% else %} {{ tr('– keiner gefunden', '– none found') }}{% endif %}</option>
       {% for p in provs %}<option value="{{ p.name }}" {{ 'selected' if mod_setting == p.name }}>{{ p.label or p.name }} · {{ p.base_url }}</option>{% endfor %}
     </select></div>

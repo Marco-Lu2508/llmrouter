@@ -9,7 +9,7 @@
 <h2 class="mt-32">{{ tr('Abteilungen', 'Departments') }}</h2>
 <form method="post" action="/admin/org/depts" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h3 style="margin-top:0">{{ tr('Neue Abteilung', 'New department') }}</h3>
+  <h3 class="mt-0">{{ tr('Neue Abteilung', 'New department') }}</h3>
   <div class="fields">
     <div><label for="nd-name">Name</label><input id="nd-name" name="name" required maxlength="80"></div>
     <div><label for="nd-parent">{{ tr('Übergeordnet', 'Parent') }}</label><select id="nd-parent" name="parent_id"><option value="">{{ tr('– keine (oberste Ebene) –', '– none (top level) –') }}</option>{% for p in depts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
@@ -20,7 +20,7 @@
 
 {% for t in tree %}{% set d = t.d %}
 <div class="card pad" style="margin-top:16px;{% if t.depth %}margin-left:min({{ t.depth * 24 }}px,96px){% endif %}">
-  <div class="row between wrap" style="gap:8px">
+  <div class="row between wrap gap-8">
     <div><b>{{ d.name }}</b>
       {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}
       <span class="small mut">{% if is_en %}{{ t.members|length }} members (this department) · {{ t.cost|usd }} · {{ t.tokens|short }} tokens · {{ t.requests|int }} requests {{ now_month|month }}{% else %}{{ t.members|length }} Mitglieder (diese Abteilung) · {{ t.cost|usd }} · {{ t.tokens|short }} Tokens · {{ t.requests|int }} Requests {{ now_month|month }}{% endif %}</span>
@@ -103,20 +103,20 @@
 </tbody></table></div>
 <form method="post" action="/admin/org/roles" class="card pad mt-16">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h3 style="margin-top:0">{{ tr('Rolle vergeben', 'Assign role') }}</h3>
+  <h3 class="mt-0">{{ tr('Rolle vergeben', 'Assign role') }}</h3>
   <div class="fields">
     <div><label for="dr-user">{{ tr('Nutzer', 'User') }}</label><select id="dr-user" name="user_id" required><option value="">{{ tr('– wählen –', '– select –') }}</option>{% for x in users %}<option value="{{ x.id }}">{{ x.email }}</option>{% endfor %}</select></div>
     <div><label for="dr-dept">{{ tr('Abteilung', 'Department') }}</label><select id="dr-dept" name="department_id" required><option value="">{{ tr('– wählen –', '– select –') }}</option>{% for p in depts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
     <div><label for="dr-role">{{ tr('Rolle', 'Role') }}</label><select id="dr-role" name="role">{% for o in dept_role_opts %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</select></div>
   </div>
-  <p class="small mut" style="margin:8px 0 0">{{ tr('Gilt auch für alle Unterabteilungen. Nur hier manuell vergebene Rollen lassen sich hier entfernen – Rollen aus einem Identitätsanbieter („aus IdP“) werden über dessen Gruppen gesteuert.', 'Applies to all sub-departments as well. Only roles assigned manually here can be removed here – roles from an identity provider (“from IdP”) are controlled via its groups.') }}</p>
+  <p class="small mut mt-8 mb-0">{{ tr('Gilt auch für alle Unterabteilungen. Nur hier manuell vergebene Rollen lassen sich hier entfernen – Rollen aus einem Identitätsanbieter („aus IdP“) werden über dessen Gruppen gesteuert.', 'Applies to all sub-departments as well. Only roles assigned manually here can be removed here – roles from an identity provider (“from IdP”) are controlled via its groups.') }}</p>
   <button class="btn pri mt-12" type="submit">{{ tr('Vergeben', 'Assign') }}</button>
 </form>
 
 <h2 id="maps" class="mt-32">{{ tr('Gruppen-Zuordnungen', 'Group mappings') }}</h2>
 <p class="lead">{{ tr('Gruppen aus einem Identitätsanbieter werden bei der Anmeldung auf Abteilungen, Rollen und Teams abgebildet. Vergleich ohne Groß/Klein, `*` am Ende heißt „beginnt mit“. Bei mehreren Treffern gewinnt die höchste Priorität.', 'Groups from an identity provider are mapped to departments, roles, and teams at sign-in. Comparison is case-insensitive; a trailing `*` means “starts with”. If multiple match, the highest priority wins.') }}</p>
 <div class="card pad">
-  <h3 style="margin-top:0">{{ tr('Was als Gruppe eingetragen wird', 'What to enter as a group') }}</h3>
+  <h3 class="mt-0">{{ tr('Was als Gruppe eingetragen wird', 'What to enter as a group') }}</h3>
   <ul class="small" style="margin:0;padding-left:18px">
     <li>{% if is_en %}<b>Microsoft Entra ID:</b> group object IDs (from the “groups” claim; on overflow from Microsoft Graph).{% else %}<b>Microsoft Entra ID:</b> Gruppen-Objekt-IDs (aus dem Claim „groups“; bei Überlauf aus Microsoft Graph).{% endif %}</li>
     <li>{% if is_en %}<b>LDAP / Active Directory:</b> DN of the group (e.g. <span class="mono">CN=LLM,OU=Gruppen,DC=firma,DC=local</span>) or CN name (e.g. <span class="mono">LLM</span>) – depending on what the provider supplies.{% else %}<b>LDAP / Active Directory:</b> DN der Gruppe (z. B. <span class="mono">CN=LLM,OU=Gruppen,DC=firma,DC=local</span>) oder CN-Name (z. B. <span class="mono">LLM</span>) – je nachdem, was der Anbieter liefert.{% endif %}</li>
@@ -125,8 +125,8 @@
   </ul>
   {% if recent_groups %}
   <h3 class="mt-20">{{ tr('Zuletzt gelieferte Gruppen', 'Recently supplied groups') }}</h3>
-  <p class="small mut" style="margin-top:0">{{ tr('Aus den letzten Anmeldungen (häufigste zuerst). Anklicken übernimmt den Wert in das Formular unten.', 'From recent sign-ins (most frequent first). Click to copy the value into the form below.') }}</p>
-  <div class="row wrap" style="gap:6px">{% for g in recent_groups %}<button type="button" class="pill mono" data-group-fill="{{ g.name }}" data-idp="{{ g.idp_id }}" title="{{ tr('Ins Formular übernehmen', 'Copy into form') }}">{% if g.name.startswith('ou=') %}OU: {% endif %}{{ g.name }} · {{ g.count }}</button>{% endfor %}</div>
+  <p class="small mut mt-0">{{ tr('Aus den letzten Anmeldungen (häufigste zuerst). Anklicken übernimmt den Wert in das Formular unten.', 'From recent sign-ins (most frequent first). Click to copy the value into the form below.') }}</p>
+  <div class="row wrap gap-6">{% for g in recent_groups %}<button type="button" class="pill mono" data-group-fill="{{ g.name }}" data-idp="{{ g.idp_id }}" title="{{ tr('Ins Formular übernehmen', 'Copy into form') }}">{% if g.name.startswith('ou=') %}OU: {% endif %}{{ g.name }} · {{ g.count }}</button>{% endfor %}</div>
   {% endif %}
 </div>
 
@@ -142,7 +142,7 @@
 
 <form method="post" action="/admin/org/maps" class="card pad mt-16">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h3 style="margin-top:0">{{ tr('Neue Zuordnung', 'New mapping') }}</h3>
+  <h3 class="mt-0">{{ tr('Neue Zuordnung', 'New mapping') }}</h3>
   <div class="fields">
     <div><label for="map-idp">{{ tr('Identitätsanbieter', 'Identity provider') }}</label><select id="map-idp" name="idp_id"><option value="">{{ tr('alle Anbieter', 'all providers') }}</option>{% for i in idps %}<option value="{{ i.id }}">{{ i.label }} ({{ i.kind }}/{{ i.preset }})</option>{% endfor %}</select></div>
     <div><label for="map-group">{{ tr('Gruppe oder OU (Name, DN oder Objekt-ID)', 'Group or OU (name, DN, or object ID)') }}</label><input id="map-group" name="ext_group" required maxlength="500" placeholder="{{ tr('z. B. CN=GG-Vertrieb,OU=Gruppen,DC=firma,DC=local oder OU=Vertrieb,OU=Firma,DC=firma,DC=local', 'e.g. CN=GG-Vertrieb,OU=Gruppen,DC=firma,DC=local or OU=Vertrieb,OU=Firma,DC=firma,DC=local') }}"></div>
@@ -153,7 +153,7 @@
     <div><label for="map-prio">{{ tr('Priorität', 'Priority') }}</label><input id="map-prio" name="priority" type="number" value="0" min="-1000" max="1000"></div>
     <div><label for="map-note">{{ tr('Notiz', 'Note') }}</label><input id="map-note" name="note" maxlength="200"></div>
   </div>
-  <p class="small mut" style="margin:8px 0 0">{{ tr('Abteilung: die passende Zuordnung mit der höchsten Priorität gilt. Rollen: die höchste Rolle aller passenden Zuordnungen gilt. Admin, Finanzen sowie Team-Owner/-Admin lassen sich nur für einen bestimmten Identitätsanbieter vergeben.', 'Department: the matching mapping with the highest priority applies. Roles: the highest role among all matching mappings applies. Admin, Finance, and team owner/admin can only be assigned for a specific identity provider.') }}</p>
+  <p class="small mut mt-8 mb-0">{{ tr('Abteilung: die passende Zuordnung mit der höchsten Priorität gilt. Rollen: die höchste Rolle aller passenden Zuordnungen gilt. Admin, Finanzen sowie Team-Owner/-Admin lassen sich nur für einen bestimmten Identitätsanbieter vergeben.', 'Department: the matching mapping with the highest priority applies. Roles: the highest role among all matching mappings applies. Admin, Finance, and team owner/admin can only be assigned for a specific identity provider.') }}</p>
   <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
 </form>
 {% endblock %}

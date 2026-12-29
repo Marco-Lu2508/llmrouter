@@ -2,7 +2,7 @@
 {% block atitle %}{{ tr('Modelle importieren', 'Import models') }}{% endblock %}
 {% block admincontent %}
 <p><a class="link" href="/admin/providers">← Provider</a></p>
-<h2 style="margin-top:0">{% if is_en %}Models from {{ p.label or p.name }}{% else %}Modelle von {{ p.label or p.name }}{% endif %}</h2>
+<h2 class="mt-0">{% if is_en %}Models from {{ p.label or p.name }}{% else %}Modelle von {{ p.label or p.name }}{% endif %}</h2>
 {% if error %}<div class="flash bad">{% if is_en %}Failed to fetch from <code>{{ p.base_url }}/models</code>: {{ error|tmsg }}{% else %}Abruf von <code>{{ p.base_url }}/models</code> fehlgeschlagen: {{ error }}{% endif %}</div>{% endif %}
 {% if not catalog_ok %}<div class="flash warn">{{ tr('Öffentlicher Modell-Katalog nicht erreichbar – Namen, Beschreibungen und Preise bitte selbst eintragen.', 'Public model catalog unreachable – please enter names, descriptions, and prices yourself.') }}</div>{% endif %}
 {% if rows %}

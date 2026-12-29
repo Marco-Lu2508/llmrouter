@@ -75,6 +75,24 @@ pub async fn assistant_handler(req: Request) -> Response {
             .map(|x| json!({"label": x.str("label"), "value": x.i64("val")}))
             .collect();
         ("active_alert_rules", r)
+    } else if q.contains("latency") || q.contains("latenz") || q.contains("ttft") || q.contains("schnell") {
+        let r = db::q(
+            "SELECT COALESCE(provider, 'unknown') AS label, COALESCE(AVG(ms), 0) AS val FROM usage WHERE ts >= ? AND ms IS NOT NULL GROUP BY provider ORDER BY val ASC LIMIT 10",
+            &[&since],
+        )
+        .into_iter()
+        .map(|x| json!({"label": x.str("label"), "value": x.f64("val")}))
+        .collect();
+        ("avg_latency_ms_by_provider", r)
+    } else if q.contains("provider") || q.contains("anbieter") {
+        let r = db::q(
+            "SELECT COALESCE(provider, 'unknown') AS label, COALESCE(SUM(cost), 0) AS val FROM usage WHERE ts >= ? GROUP BY provider ORDER BY val DESC LIMIT 10",
+            &[&since],
+        )
+        .into_iter()
+        .map(|x| json!({"label": x.str("label"), "value": x.f64("val")}))
+        .collect();
+        ("spend_by_provider", r)
     } else if q.contains("tag") || q.contains("day") || q.contains("täglich") {
         let r = db::q(
             "SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS label, COALESCE(SUM(cost), 0) AS val FROM usage WHERE ts >= ? GROUP BY label ORDER BY label ASC LIMIT 31",

@@ -237,7 +237,22 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         // Multi-Key-Pooling: Pool-Key (oder primärer Key) für diesen Versuch wählen.
         // Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
         let pool_primary = crate::security::decrypt(route.api_key_enc.as_deref());
-        let picked = if team_byok.is_some() {
+        // Generische OAuth2 client_credentials Unterstützung (`oauth_mint`):
+        // Enthält der Provider-Key ein JSON mit `token_url` + `client_id` + `client_secret`, wird automatisch ein Token geholt/gecached.
+        let oauth_tok = if team_byok.is_none() && pool_primary.trim_start().starts_with('{')
+            && let Ok(cfg) = serde_json::from_str::<Value>(&pool_primary)
+            && let (Some(turl), Some(cid), Some(csec)) = (
+                cfg.get("token_url").and_then(Value::as_str),
+                cfg.get("client_id").and_then(Value::as_str),
+                cfg.get("client_secret").and_then(Value::as_str),
+            )
+        {
+            let scope = cfg.get("scope").and_then(Value::as_str).unwrap_or("");
+            crate::ext::v3::oauth_mint::mint_client_credentials(turl, cid, csec, scope).await.ok()
+        } else {
+            None
+        };
+        let picked = if team_byok.is_some() || oauth_tok.is_some() {
             None
         } else {
             match used_key.get(&route.route_id) {
@@ -248,7 +263,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         if let Some(pk) = &picked {
             used_key.insert(route.route_id, pk.clone());
         }
-        let key_override = team_byok.as_deref().or_else(|| picked.as_ref().map(|p| p.plain.as_str()));
+        let key_override = team_byok.as_deref().or(oauth_tok.as_deref()).or_else(|| picked.as_ref().map(|p| p.plain.as_str()));
         let mut hdrs = route_headers_key(route, client_beta, key_override);
         take_extra_betas(&mut payload, &mut hdrs);
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();

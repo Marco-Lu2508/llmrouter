@@ -1,6 +1,6 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
-<div class="row between wrap" style="gap:12px">
+<div class="row between wrap gap-12">
   <h1 class="m-0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
   <form method="get" action="/org" class="row" style="gap:8px;align-items:flex-end">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
@@ -62,7 +62,7 @@
       </div>
       {% endfor %}
     </div>
-    <div class="row between xs mut" style="margin-top:4px"><span>{{ tr('letzte 6 Monate', 'last 6 months') }}</span><span>{{ month|month }}</span></div>
+    <div class="row between xs mut mt-6"><span>{{ tr('letzte 6 Monate', 'last 6 months') }}</span><span>{{ month|month }}</span></div>
     {% endif %}
   </div>
 {% else %}
@@ -83,7 +83,7 @@
       </div>
       {% endfor %}
     </div>
-    <div class="row between xs mut" style="margin-top:4px"><span>{{ tr('letzte 6 Monate', 'last 6 months') }}</span><span>{{ month|month }}</span></div>
+    <div class="row between xs mut mt-6"><span>{{ tr('letzte 6 Monate', 'last 6 months') }}</span><span>{{ month|month }}</span></div>
   </div>
 {% endif %}
 </div>

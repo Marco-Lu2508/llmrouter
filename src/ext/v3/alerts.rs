@@ -152,8 +152,20 @@ pub fn format_channel(channel: &str, event: &str, severity: &str, message: &str)
     }
 }
 
-/// Reiht ein Event non-blocking in die begrenzte Alert-Queue ein.
+/// Reiht ein Event non-blocking in die begrenzte Alert-Queue ein (und sendet optional eine E-Mail über `mail_alert_to`).
 pub fn emit(event: String, severity: String, message: String) {
+    let mail_to = db::get_setting("mail_alert_to");
+    if !mail_to.trim().is_empty()
+        && let Ok(handle) = tokio::runtime::Handle::try_current()
+    {
+        let ev_m = event.clone();
+        let sev_m = severity.clone();
+        let msg_m = message.clone();
+        handle.spawn(async move {
+            let subj = format!("[{sev_m}] {ev_m}");
+            let _ = super::email_brand::send_email(mail_to.trim(), &subj, &msg_m).await;
+        });
+    }
     let rules = db::q("SELECT id, channel, url, secret_enc FROM alert_rules WHERE enabled=1 AND (event_filter='' OR event_filter=?)", &[&event]);
     if rules.is_empty() {
         return;

@@ -1,7 +1,7 @@
 {% extends "ext/org/_layout.html" %}
 {% block orgcontent %}
-<p style="margin-top:0"><a class="link" href="/org?m={{ month }}">{{ tr('← Organisation', '← Organization') }}</a>{% if dept %} · <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}</p>
-<div class="row between wrap" style="gap:12px">
+<p class="mt-0"><a class="link" href="/org?m={{ month }}">{{ tr('← Organisation', '← Organization') }}</a>{% if dept %} · <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}</p>
+<div class="row between wrap gap-12">
   <div>
     <h1 class="m-0">{{ x.name or x.email }}</h1>
     <div class="mut">{{ x.email }}{% if dept %} {{ tr('· Abteilung', '· Department') }} <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}{% if x.role == 'finance' %} · <span class="pill acc">{{ tr('Finanzen', 'Finance') }}</span>{% elif x.role == 'admin' %} · <span class="pill acc">Admin</span>{% endif %}</div>

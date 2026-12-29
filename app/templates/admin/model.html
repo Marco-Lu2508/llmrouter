@@ -14,7 +14,7 @@
     <div><label for="sp">{{ tr('Parameter', 'Parameters') }}</label><input id="sp" name="supported_params" value="{{ m.supported_params or '' }}" class="mono" placeholder="tools,reasoning"></div>
   </div>
   <label for="d">{{ tr('Beschreibung', 'Description') }}</label><textarea id="d" name="description" rows="3">{{ m.description or '' }}</textarea>
-  <div class="row" style="margin:12px 0"><label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if m.enabled }}> {{ tr('aktiv', 'active') }}</label></div>
+  <div class="row mt-12 mb-12"><label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if m.enabled }}> {{ tr('aktiv', 'active') }}</label></div>
   <div class="row"><button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </form>
 <form method="post" action="/admin/models/{{ m.id }}/delete" data-confirm="{{ tr('Modell löschen?', 'Delete model?') }}" class="mt-8"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger sm" type="submit">{{ tr('Modell löschen', 'Delete model') }}</button></form>
@@ -22,16 +22,16 @@
 <form method="post" action="/admin/models/{{ m.id }}/aa" class="card pad" style="margin:14px 0">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="row" style="gap:8px;align-items:flex-end">
-    <div style="flex:1"><label>{{ tr('Artificial-Analysis-Slug (nur falls die automatische Zuordnung nicht passt)', 'Artificial Analysis slug (only if the automatic mapping doesn\'t fit)') }}</label>
+    <div class="grow"><label>{{ tr('Artificial-Analysis-Slug (nur falls die automatische Zuordnung nicht passt)', 'Artificial Analysis slug (only if the automatic mapping doesn\'t fit)') }}</label>
       <input name="aa_slug" value="{{ m.aa_slug_override or '' }}" placeholder="{{ m.aa_slug or tr('z. B. claude-opus-5-5', 'e.g. claude-opus-5-5') }}" class="mono"></div>
     <button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
   <div class="xs mut mt-6">{% if m.aa_intel is not none %}Aktuell: <b>{{ '%.1f'|format(m.aa_intel) }}</b> {{ tr('Intelligence Index · zugeordnet zu „', 'Intelligence Index · mapped to “') }}{{ m.aa_name }}“{% else %}{{ tr('Kein Score zugeordnet.', 'No score assigned.') }}{% endif %}</div>
 </form>
 
-<form method="post" action="/admin/models/{{ m.id }}/merge" class="card pad" style="margin:16px 0">
+<form method="post" action="/admin/models/{{ m.id }}/merge" class="card pad mt-16 mb-16">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="row" style="gap:8px;align-items:flex-end">
-    <div style="flex:1"><label>{{ tr('Doppelt? In anderes Modell zusammenführen (Ziel-Slug)', 'Duplicate? Merge into another model (target slug)') }}</label><input name="into" class="mono" placeholder="{{ tr('z. B. deepseek/deepseek-v4.1-flash-1017', 'e.g. deepseek/deepseek-v4.1-flash-1017') }}"></div>
+    <div class="grow"><label>{{ tr('Doppelt? In anderes Modell zusammenführen (Ziel-Slug)', 'Duplicate? Merge into another model (target slug)') }}</label><input name="into" class="mono" placeholder="{{ tr('z. B. deepseek/deepseek-v4.1-flash-1017', 'e.g. deepseek/deepseek-v4.1-flash-1017') }}"></div>
     <button class="btn" type="submit" data-confirm="{% if is_en %}{{ m.slug }} into the target model? Providers, favorites, and statistics will move with it, and the old slug remains valid as an alias.{% else %}{{ m.slug }} in das Ziel-Modell zusammenführen? Provider, Favoriten und Statistik wandern mit, der alte Slug bleibt als Alias gültig.{% endif %}">{{ tr('Zusammenführen', 'Merge') }}</button>
   </div>
   <div class="xs mut mt-6">{{ tr('Für dasselbe Modell unter zwei Namen (z. B. von zwei Providern). Danach wählt der Router zwischen beiden Providern.', 'For the same model under two names (e.g. from two providers). The router will then choose between the two providers.') }}</div>

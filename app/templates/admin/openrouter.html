@@ -6,7 +6,7 @@
 <div class="card pad">
   <div class="row between wrap" style="gap:12px;align-items:center">
     <h2 class="m-0">{{ tr('Zugang', 'Access') }}</h2>
-    <div class="row wrap" style="gap:8px">
+    <div class="row wrap gap-8">
       <form method="post" action="/admin/providers/{{ p.id }}/openrouter/sync"><input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn pri" type="submit" {{ 'disabled' if running or not p.enabled or not p.api_key_enc }}>{{ tr('Jetzt abgleichen', 'Sync now') }}</button></form>
       <button class="btn" type="button" data-open-dialog="pedit{{ p.id }}">{{ tr('Key ändern', 'Change key') }}</button>
@@ -46,7 +46,7 @@
   <div class="card pad">
     <div class="fields" style="grid-template-columns:1fr 2fr">
       <div><label for="orfee">{{ tr('Gebühr in %', 'Fee in %') }}</label><input id="orfee" name="fee_pct" inputmode="decimal" value="{{ ('%g'|format(fee))|replace('.', ',') }}">
-        <div class="xs mut" style="margin-top:4px">{{ tr('OpenRouter Standard: 5,5 % beim Credits-Kauf. Zahlt deine Karte Auslandsgebühr, die hier mit draufrechnen.', 'OpenRouter standard: 5.5% when buying credits. If your card charges a foreign transaction fee, add it here on top.') }}</div></div>
+        <div class="xs mut mt-6">{{ tr('OpenRouter Standard: 5,5 % beim Credits-Kauf. Zahlt deine Karte Auslandsgebühr, die hier mit draufrechnen.', 'OpenRouter standard: 5.5% when buying credits. If your card charges a foreign transaction fee, add it here on top.') }}</div></div>
       <div><label for="orscope">{{ tr('Modelle', 'Models') }}</label><select id="orscope" name="scope">
         <option value="all" {{ 'selected' if (p.or_scope or 'all') == 'all' }}>{{ tr('Alle Modelle von OpenRouter übernehmen (neue Modelle werden angelegt)', 'Import all models from OpenRouter (new models will be created)') }}</option>
         <option value="existing" {{ 'selected' if p.or_scope == 'existing' }}>{{ tr('Nur Modelle, die es bei uns schon gibt (zusätzliche Anbieter)', 'Only models that already exist here (additional providers)') }}</option></select></div>
