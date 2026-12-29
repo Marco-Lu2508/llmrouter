@@ -26,6 +26,15 @@ pub static RATE_COOL: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mute
 /// Provider-/Konto-ID → bis wann ans Ende (401/402/403).
 pub static ACCOUNT_DOWN: LazyLock<Mutex<HashMap<i64, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Route oder Anbieter bis `until` pausieren. Abgelaufene Einträge fliegen dabei raus, die Karte bleibt so klein wie die
+/// Zahl der gerade gestörten Routen (sie wird je Request kopiert).
+pub fn pause(map: &Mutex<HashMap<i64, f64>>, id: i64, until: f64) {
+    let now = crate::core::now_ts();
+    let mut m = map.lock();
+    m.retain(|_, t| *t > now);
+    m.insert(id, until);
+}
+
 pub type Hdrs = Vec<(String, String)>;
 
 fn set_h(h: &mut Hdrs, k: &str, v: String) {

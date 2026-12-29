@@ -220,11 +220,12 @@ async fn oauth_approve(req: ReqInfo, body: Bytes) -> Response {
         if n >= max_k {
             return Err((400u16, format!("Du hast schon {max_k} Keys – lösch zuerst einen unter Einstellungen → API-Keys.")));
         }
+        let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
         let id = db::ex_on(
             &tx,
-            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset, is_mgmt) \
-             VALUES(?,?,?,?,1,?,?,?,'never',0)",
-            &[&uid, &name, &prefix, &hash_key(&raw), &now, &now, &lim],
+            "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset, is_mgmt) \
+             VALUES(?,?,?,?,?,1,?,?,?,'never',0)",
+            &[&new_id, &uid, &name, &prefix, &hash_key(&raw), &now, &now, &lim],
         )
         .map_err(|e| {
             tracing::error!("OAuth api_keys INSERT fehlgeschlagen: {e}");

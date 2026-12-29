@@ -102,7 +102,7 @@ pub async fn fetch_upstream_models(state: &AppState, p: &Row) -> (Vec<Value>, Op
     }
     // provider_headers liefert Paare; in HeaderMap umwandeln (ungültige Namen/Werte überspringen).
     let mut hm = reqwest::header::HeaderMap::new();
-    for (k, v) in crate::proxy::provider_headers(p) {
+    for (k, v) in crate::proxy::credentials::provider_headers(p, None).await {
         if let (Ok(n), Ok(val)) = (
             reqwest::header::HeaderName::from_bytes(k.as_bytes()),
             reqwest::header::HeaderValue::from_str(&v),

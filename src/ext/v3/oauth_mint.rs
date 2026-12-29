@@ -15,7 +15,9 @@ static TOKEN_CACHE: LazyLock<Bounded<String, (String, f64)>> = LazyLock::new(|| 
 
 /// Holt ein gecachtes OAuth-`client_credentials`-Token mit 60 s Pre-Expiry-Refresh.
 pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_secret: &str, scope: &str) -> Result<String, String> {
-    let cache_key = format!("{token_url}|{client_id}|{scope}");
+    // Mit Secret im Schlüssel: Nach einer Rotation gilt sofort das neue, und wer nur die Client-ID kennt (eigener Provider
+    // eines Nutzers), bekommt kein fremdes Token. Als Hash, damit das Secret nicht im Cache liegt.
+    let cache_key = crate::security::hash_key(&format!("{token_url}\0{client_id}\0{client_secret}\0{scope}"));
     let now = db::now();
     if let Some((tok, exp)) = TOKEN_CACHE.get(&cache_key).map(|(_, v)| v)
         && now + 60.0 < exp

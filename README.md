@@ -128,6 +128,16 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   and moves on when a reply is empty, invalid JSON although JSON was requested, or a refusal. Every
   step is billed; streaming clients get the accepted reply as a stream. For any other model, send
   `X-LR-Cascade: 1`, optionally with `X-LR-Cascade-Model: <slug>` as the only escalation target.
+  "No fallback" (key, user, or request) also switches the cascade off, and every step counts against
+  the request limit of an ephemeral key.
+- **Data residency for add-on services:** external guardrails, search, MCP servers, and A2A agents run
+  outside the router, so the admin states where each of them runs and whether it stores data
+  (*Admin → Enterprise*). Requests with a residency or ZDR requirement never reach a service that does
+  not match. With the PII vault on, e-mail addresses and IBANs are masked before a prompt goes to an
+  external guardrail or to moderation.
+- **IdP sign-in for the API (off by default):** text endpoints (chat, messages, responses, completions,
+  embeddings, Gemini) accept a JWT from your identity provider instead of an API key. Files, batches,
+  WebSockets, and background jobs still need a key.
 - **Fallbacks, multi-key pooling, and weighted routing:** if a provider fails (429/5xx/timeout,
   including rejection with 400), the request automatically moves on to the next one; **multi-key
   pools** per provider rotate keys with automatic 429 cooldown and 401/403 auto-disable;

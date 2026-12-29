@@ -203,8 +203,11 @@ pub async fn check_input(
 
     if cfg.moderation == "block" && !tx.is_empty() {
         let guard_host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("").to_string();
-        let guard_wish = body.get("_lr_geo_wish").and_then(Value::as_str).map(str::to_string);
-        match moderate_geo_wish(st, &tx, user, key, &guard_host, guard_wish.as_deref()).await {
+        let guard_wish = crate::proxy::prepare::body_wish(&body);
+        let (_, zdr) = crate::proxy::prepare::body_duties(user, key, &body);
+        // Mit aktivem PII-Tresor verlassen E-Mail und IBAN den Router auch zur Moderation nicht im Klartext.
+        let shown: Vec<String> = tx.iter().map(|t| crate::ext::v3::pii_vault::mask_if_on(t)).collect();
+        match moderate_geo_wish(st, &shown, user, key, &guard_host, guard_wish.as_deref(), zdr).await {
             Err(ex) => {
                 log(user, key, "moderation", "error", &ex.0.chars().take(120).collect::<String>());
                 return (
@@ -232,17 +235,17 @@ pub async fn check_input(
 /// Aktivierter OpenAI-Provider für /moderations. Admin-Wahl vor Auto-Erkennung über die Base-URL.
 /// Private Provider (owner_user_id) nur für ihren Besitzer.
 pub fn moderation_provider(user: Option<&Row>) -> Option<Row> {
-    moderation_provider_geo_wish(user, None, "", None)
+    moderation_provider_geo_wish(user, None, "", None, false)
 }
 
 /// Wie `moderation_provider`, mit Datenresidenz (P1-3): der Moderations-Provider muss die
 /// Pflicht von Nutzer/Key erfüllen – sonst kein Provider (fail-closed, Text geht nie über die Grenze).
 pub fn moderation_provider_geo(user: Option<&Row>, key: Option<&Row>, host: &str) -> Option<Row> {
-    moderation_provider_geo_wish(user, key, host, None)
+    moderation_provider_geo_wish(user, key, host, None, false)
 }
 
-/// Wie `moderation_provider_geo`, inkl. `X-LR-Geo`-Wunsch und Endpoint-Provider-Regeln.
-pub fn moderation_provider_geo_wish(user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Option<Row> {
+/// Wie `moderation_provider_geo`, inkl. Geo-Wunsch, Endpoint-Provider-Regeln und `zdr` = Zero Data Retention verlangt.
+pub fn moderation_provider_geo_wish(user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>, zdr: bool) -> Option<Row> {
     let uid = user.map(|u| u.i64("id")).unwrap_or(-1);
     let base = "SELECT * FROM providers WHERE type='openai' AND enabled=1 AND via_id IS NULL AND api_key_enc IS NOT NULL \
                 AND (owner_user_id IS NULL OR owner_user_id=?)";
@@ -257,16 +260,10 @@ pub fn moderation_provider_geo_wish(user: Option<&Row>, key: Option<&Row>, host:
         if let Some(ep) = &ep && !ep.provider_ok(p.i64("id"), p.opt_i64("zdr").unwrap_or(0)) {
             return false;
         }
-        if duties.conflict || duties.unknown {
+        if zdr && p.opt_i64("zdr").unwrap_or(0) == 0 {
             return false;
         }
-        if !duties.is_restricted() {
-            return true;
-        }
-        let prim = p.opt_str("geo").filter(|s| !s.trim().is_empty()).map(str::to_string)
-            .or_else(|| p.opt_str("region").filter(|s| !s.trim().is_empty()).map(|r| crate::core::geo::geo_of_region(r).to_string()));
-        crate::core::geo::satisfies_all(&duties, prim.as_deref().or(p.opt_str("geo")), p.opt_str("geo_also"))
-            || crate::core::geo::satisfies_all(&duties, p.opt_str("geo"), p.opt_str("geo_also"))
+        crate::core::geo::provider_satisfies(p, &duties)
     };
     if !want.is_empty()
         && let Some(p) = db::q1(&format!("{base} AND name=?"), &[&uid, &want])
@@ -334,12 +331,12 @@ pub async fn moderate(st: &AppState, tx: &[String], user: Option<&Row>) -> Resul
 
 /// Wie `moderate`, mit Key/Host-Datenresidenz (P1-3, fail-closed).
 pub async fn moderate_geo(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str) -> Result<ModResult, ModerationError> {
-    moderate_geo_wish(st, tx, user, key, host, None).await
+    moderate_geo_wish(st, tx, user, key, host, None, false).await
 }
 
 /// Wie `moderate_geo`, zusätzlich mit `X-LR-Geo`-Wunsch, Endpoint-Prüfung und Fail-Closed-Chunk-Limit.
-pub async fn moderate_geo_wish(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>) -> Result<ModResult, ModerationError> {
-    let Some(p) = moderation_provider_geo_wish(user, key, host, wish) else {
+pub async fn moderate_geo_wish(st: &AppState, tx: &[String], user: Option<&Row>, key: Option<&Row>, host: &str, wish: Option<&str>, zdr: bool) -> Result<ModResult, ModerationError> {
+    let Some(p) = moderation_provider_geo_wish(user, key, host, wish, zdr) else {
         return Err(ModerationError("kein OpenAI-Provider eingerichtet".into()));
     };
     let input = mod_input_checked(tx)?;

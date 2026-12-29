@@ -63,20 +63,8 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     let host = proxy::prepare::request_host_of(&parts.headers);
     let wish = proxy::prepare::geo_wish_of(&parts.headers);
     let duties = proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
-    if duties.unknown || duties.conflict {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültige Datenresidenz"}}))).into_response();
-    }
-    let search_geo = db::get_setting("search_geo");
-    let sg = if search_geo.trim().is_empty() { "global" } else { search_geo.trim() };
-    let geo_ok = match duties.canon().as_str() {
-        "local" => sg == "local",
-        "eu" => matches!(sg, "eu" | "local"),
-        "eu+local" => sg == "local",
-        "" => true,
-        other => sg == other,
-    };
-    if duties.is_restricted() && !geo_ok {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Search-Provider verletzt Datenresidenz-Pflicht"}}))).into_response();
+    if let Err((status, why)) = super::residency::check(super::residency::Service::Search, &duties) {
+        return (StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": why}}))).into_response();
     }
 
     // Guardrail-Prüfung auf query — den MASKIERTEN Output weiterverwenden!

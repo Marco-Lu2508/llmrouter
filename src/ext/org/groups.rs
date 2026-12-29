@@ -1,12 +1,13 @@
 //! Gruppen eines Identitätsanbieters anwenden: Abteilung, globale Rolle, Abteilungsrollen, Teams.
 //! Herabstufen/Entfernen nur, was dieser IdP selbst gesetzt hat; der letzte aktive Admin bleibt Admin.
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use serde_json::json;
 
 use super::provision::group_matches;
 use super::{model, role_rank};
+use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
 use crate::ext::idp::{self, Idp};
 
@@ -170,24 +171,21 @@ pub fn apply_groups(uid: i64, idp: &Idp, groups: &[String], dept_attr: Option<&s
     }
 }
 
-#[allow(clippy::type_complexity)]
-static FRESH: LazyLock<Mutex<HashMap<i64, (f64, Option<(String, i64)>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static FRESH: LazyLock<Bounded<i64, Option<(String, i64)>>> = LazyLock::new(|| Bounded::new(1024));
 
 /// (Label, key_max_age_days) eines IdP – 30-s-Cache (läuft bei jedem API-Request).
 fn freshness_rule(idp_id: i64) -> Option<(String, i64)> {
     let now = db::now();
-    if let Some((ts, v)) = FRESH.lock().unwrap_or_else(|e| e.into_inner()).get(&idp_id).cloned()
-        && now - ts < 30.0
-    {
+    if let Some(v) = FRESH.fresh(&idp_id, 30.0, now) {
         return v;
     }
     let v = idp::by_id(idp_id).filter(|i| i.enabled && i.key_max_age_days > 0).map(|i| (i.label, i.key_max_age_days));
-    FRESH.lock().unwrap_or_else(|e| e.into_inner()).insert(idp_id, (now, v.clone()));
+    FRESH.put(idp_id, v.clone(), now);
     v
 }
 
 pub fn invalidate_freshness() {
-    FRESH.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    FRESH.clear();
 }
 
 /// Meldung, wenn die API-Keys eines vom IdP angelegten Nutzers pausieren, weil sein letzter Login zu alt ist.

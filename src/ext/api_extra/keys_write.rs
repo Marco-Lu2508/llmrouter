@@ -128,11 +128,12 @@ pub async fn keys_create(req: Request) -> Response {
         if n >= max_k {
             return Err(format!("Maximal {max_k} Keys pro Account"));
         }
+        let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         let kid = db::ex_on(
             &tx,
-            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
-             limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,1,?,?,?,?,?,0,?,?)",
-            &[&uid, &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
+            "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
+             limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,?,1,?,?,?,?,?,0,?,?)",
+            &[&new_id, &uid, &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
         )
         .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;

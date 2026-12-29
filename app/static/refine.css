@@ -1060,7 +1060,8 @@ main details:where(:not(.pop,.pub-mob-menu,.nav-dd,.pdet,.fsec,.think,.set-more,
 .set-f{min-width:0}
 .set-f label{margin-bottom:6px}
 /* Hinweise unter einzelnen Feldern dürfen die Nachbarfelder nicht nach unten schieben */
-.set-grid:has(> .set-f > .set-hint){align-items:start}
+.set-grid:has(> .set-f > .set-hint),.set-grid:has(> .set-f > .chk){align-items:start}
+.set-f > .chk{margin:10px 0 0}
 .set-grid + :where(label,details,p,.set-grid,.set-f),.set-grid + [hidden] + .set-grid,#azfields:not([hidden]),:where(input,textarea,.lr-sel,.set-hint,details) + .set-grid{margin-top:16px}
 .set-hint{margin:6px 0 0;color:var(--mut);font-size:12.5px;line-height:1.45}
 .set-note{margin:0;padding:10px 12px;border-radius:var(--r-sm);background:var(--muted);color:var(--fg2);font-size:13px;line-height:1.5}

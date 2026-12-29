@@ -124,6 +124,15 @@ pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, u
     (out2.into_owned(), count)
 }
 
+/// Für Text, der an Dritte geht, aber nicht zurückkommt (externe Guardrails, Moderation): Ist der Tresor an, werden
+/// E-Mail und IBAN endgültig durch `<EMAIL>`/`<IBAN>` ersetzt – auch ohne Konversations-ID.
+pub fn mask_if_on(text: &str) -> String {
+    if crate::db::get_setting("pii_vault_on") != "1" {
+        return text.to_string();
+    }
+    IBAN_RE.replace_all(&EMAIL_RE.replace_all(text, "<EMAIL>"), "<IBAN>").into_owned()
+}
+
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(?:EMAIL|IBAN)_\d+>").expect("tok"));
 
 /// De-tokenisiert `<EMAIL_n>` / `<IBAN_n>` in einem einzigen Pass (keine kaskadierende Ersetzung!).

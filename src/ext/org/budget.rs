@@ -1,13 +1,13 @@
 //! Abteilungsbudgets: Verbrauch einer Abteilung inkl. Unterabteilungen im laufenden Monat (5-s-Cache) und Prüfung
 //! vor jedem Request (Abteilung des Nutzers und alle übergeordneten Abteilungen mit Limit).
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use serde_json::Value;
 
 use super::model;
 use super::scope::sql_in;
+use crate::bounded::Bounded;
 use crate::core;
 use crate::db::{self, RowExt};
 
@@ -24,10 +24,8 @@ pub struct DeptUsage {
     pub requests: i64,
 }
 
-/// (Abteilung, Monat) → (Zeitpunkt, Verbrauch)
-type UsageCache = HashMap<(i64, String), (f64, DeptUsage)>;
-
-static CACHE: LazyLock<Mutex<UsageCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// (Abteilung, Monat) → Verbrauch
+static CACHE: LazyLock<Bounded<(i64, String), DeptUsage>> = LazyLock::new(|| Bounded::new(5000));
 
 /// Index auf usage(department_id, month) – erst nach der Migration möglich.
 pub fn ensure_index() {
@@ -54,22 +52,16 @@ pub fn usage_of(depts: &[i64], month: &str) -> DeptUsage {
 pub fn subtree_usage(dept: i64, month: &str) -> DeptUsage {
     let now = db::now();
     let k = (dept, month.to_string());
-    if let Some((ts, u)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&k).copied()
-        && now - ts < TTL
-    {
+    if let Some(u) = CACHE.fresh(&k, TTL, now) {
         return u;
     }
     let u = usage_of(&model::subtree(dept), month);
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if c.len() > 5000 {
-        c.clear();
-    }
-    c.insert(k, (now, u));
+    CACHE.put(k, u, now);
     u
 }
 
 pub fn invalidate() {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    CACHE.clear();
 }
 
 /// Ist das Budget der Abteilung oder einer übergeordneten erschöpft (inkl. laufender In-Flight-Reservierungen)? → Meldung.
@@ -117,12 +109,11 @@ pub fn on_usage(kw: &Value) {
     let cost = kw.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
     let tokens = kw.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0) + completion;
     let anc = model::ancestors(d);
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     for a in anc {
-        if let Some((_, u)) = c.get_mut(&(a, month.clone())) {
+        CACHE.edit(&(a, month.clone()), |u| {
             u.cost += cost;
             u.tokens += tokens;
             u.requests += 1;
-        }
+        });
     }
 }

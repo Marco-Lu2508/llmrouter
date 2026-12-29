@@ -9,7 +9,7 @@ use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use regex::Regex;
-use rusqlite::TransactionBehavior;
+use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
@@ -52,12 +52,40 @@ pub fn render(template: &str, vars: &Map<String, Value>) -> Result<String, Strin
     Ok(out)
 }
 
-/// Löst `prompt: {slug/id, version?, variables?}` aus der DB für `user_id` auf.
+/// Slugs sind je Nutzer eindeutig. Bis v2.9.40 galten sie global: Ein Nutzer konnte fremde Namen blockieren und an der
+/// Fehlermeldung erkennen. SQLite kann den Constraint nicht ändern, also zieht die Tabelle einmalig um.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    const OLD: &str = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='prompts' AND sql LIKE '%slug TEXT UNIQUE%')";
+    let old = || c.query_row(OLD, [], |r| r.get::<_, bool>(0));
+    if !old()? {
+        return Ok(());
+    }
+    // Ohne das würde DROP TABLE über den Fremdschlüssel alle Versionen mitlöschen (wirkt nur außerhalb einer Transaktion).
+    c.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")?;
+    let moved = old().and_then(|still_old| {
+        if !still_old {
+            return Ok(()); // ein anderer Prozess war schneller
+        }
+        c.execute_batch(
+            "CREATE TABLE prompts_v2(id INTEGER PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, user_id INTEGER NOT NULL, \
+               is_public INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, UNIQUE(user_id, slug)); \
+             INSERT INTO prompts_v2(id, slug, name, user_id, is_public, created_at) SELECT id, slug, name, user_id, is_public, created_at FROM prompts; \
+             DROP TABLE prompts; \
+             ALTER TABLE prompts_v2 RENAME TO prompts;",
+        )
+    });
+    let end = c.execute_batch(if moved.is_ok() { "COMMIT" } else { "ROLLBACK" });
+    c.execute_batch("PRAGMA foreign_keys=ON")?;
+    moved.and(end)
+}
+
+/// Löst `prompt: {slug/id, version?, variables?}` für `user_id` auf. Eigene Prompts gehen vor öffentlichen, Slug vor ID.
 pub fn resolve_for_user(user_id: i64, spec: &Value) -> Result<String, String> {
     let id_or_slug = spec.get("id").and_then(Value::as_str).or_else(|| spec.get("slug").and_then(Value::as_str)).ok_or("prompt.id fehlt")?;
     let p = db::q1(
-        "SELECT id FROM prompts WHERE (slug=? OR CAST(id AS TEXT)=?) AND (user_id=? OR is_public=1) LIMIT 1",
-        &[&id_or_slug, &id_or_slug, &user_id],
+        "SELECT id FROM prompts WHERE (slug=?1 OR CAST(id AS TEXT)=?1) AND (user_id=?2 OR is_public=1) \
+         ORDER BY user_id<>?2, slug<>?1, id LIMIT 1",
+        &[&id_or_slug, &user_id],
     )
     .ok_or("Prompt nicht gefunden")?;
     let pid = p.i64("id");
@@ -107,7 +135,7 @@ pub async fn list_handler(req: Request) -> Response {
 pub async fn upsert_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -130,8 +158,10 @@ pub async fn upsert_handler(req: Request) -> Response {
     if template.is_empty() || template.len() > MAX_RENDERED_CHARS {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges template"}}))).into_response();
     }
-    let name = v.get("name").and_then(Value::as_str).unwrap_or(slug).chars().take(120).collect::<String>();
-    let is_public = i64::from(v.get("is_public").and_then(Value::as_bool).unwrap_or(false) && user.str("role") == "admin");
+    // Beim Ändern gilt nur, was im Request steht; `is_public` setzen nur Admins.
+    let is_admin = user.str("role") == "admin";
+    let name: Option<String> = v.get("name").and_then(Value::as_str).map(|n| n.chars().take(120).collect());
+    let is_public: Option<bool> = v.get("is_public").and_then(Value::as_bool).filter(|_| is_admin);
     let promote = v.get("promote").and_then(Value::as_bool).unwrap_or(true);
     let uid = user.i64("id");
     let now = db::now();
@@ -139,22 +169,43 @@ pub async fn upsert_handler(req: Request) -> Response {
     let res: Result<(i64, i64), (StatusCode, &'static str)> = (|| {
         let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
-        let existing: Option<(i64, i64)> = tx
-            .query_row("SELECT id, user_id FROM prompts WHERE slug=?", [slug], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok();
+        let db_err = |_: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler");
+        // Eigener Prompt; Admins pflegen daneben den öffentlichen gleichen Namens weiter.
+        let existing: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM prompts WHERE slug=?1 AND (user_id=?2 OR (?3 AND is_public=1)) ORDER BY user_id<>?2, id LIMIT 1",
+                rusqlite::params![slug, uid, is_admin],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        if is_public == Some(true) {
+            let taken: bool = tx
+                .query_row("SELECT EXISTS(SELECT 1 FROM prompts WHERE slug=?1 AND is_public=1 AND id IS NOT ?2)", rusqlite::params![slug, existing], |r| r.get(0))
+                .map_err(db_err)?;
+            if taken {
+                return Err((StatusCode::CONFLICT, "Es gibt schon einen öffentlichen Prompt mit diesem Slug"));
+            }
+        }
         let pid = match existing {
-            Some((id, owner)) if owner == uid || user.str("role") == "admin" => id,
-            Some(_) => return Err((StatusCode::FORBIDDEN, "Prompt gehört einem anderen Nutzer")),
+            Some(id) => {
+                tx.execute(
+                    "UPDATE prompts SET name=COALESCE(?2, name), is_public=COALESCE(?3, is_public) WHERE id=?1",
+                    rusqlite::params![id, name, is_public],
+                )
+                .map_err(db_err)?;
+                id
+            }
             None => {
-                let cnt: i64 = tx.query_row("SELECT COUNT(*) FROM prompts WHERE user_id=?", [uid], |r| r.get(0)).unwrap_or(0);
-                if cnt >= 100 && user.str("role") != "admin" {
+                let cnt: i64 = tx.query_row("SELECT COUNT(*) FROM prompts WHERE user_id=?", [uid], |r| r.get(0)).map_err(db_err)?;
+                if cnt >= 100 && !is_admin {
                     return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 100 Prompts pro Nutzer"));
                 }
                 tx.execute(
                     "INSERT INTO prompts(slug, name, user_id, is_public, created_at) VALUES(?,?,?,?,?)",
-                    rusqlite::params![slug, name, uid, is_public, now],
+                    rusqlite::params![slug, name.as_deref().unwrap_or(slug), uid, is_public.unwrap_or(false), now],
                 )
-                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+                .map_err(db_err)?;
                 tx.last_insert_rowid()
             }
         };
@@ -182,7 +233,7 @@ pub async fn upsert_handler(req: Request) -> Response {
 pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -198,12 +249,15 @@ pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Respons
         Some(x) if x > 0 => x,
         _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "version fehlt"}}))).into_response(),
     };
-    let Some(p) = db::q1("SELECT id, user_id FROM prompts WHERE slug=?", &[&slug]) else {
+    // Fremde private Prompts melden wie nicht vorhandene 404. Admins erreichen sie über die ID, öffentliche auch per Slug.
+    let Some(p) = db::q1(
+        "SELECT id, slug FROM prompts WHERE (slug=?1 AND (user_id=?2 OR (?3 AND is_public=1))) OR (CAST(id AS TEXT)=?1 AND (user_id=?2 OR ?3)) \
+         ORDER BY user_id<>?2, slug<>?1, id LIMIT 1",
+        &[&slug, &user.i64("id"), &(user.str("role") == "admin")],
+    ) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Prompt nicht gefunden"}}))).into_response();
     };
-    if p.i64("user_id") != user.i64("id") && user.str("role") != "admin" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Kein Zugriff"}}))).into_response();
-    }
+    let slug = p.str("slug");
     let pid = p.i64("id");
     if db::q1("SELECT 1 FROM prompt_versions WHERE prompt_id=? AND version=?", &[&pid, &target_ver]).is_none() {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Version nicht gefunden"}}))).into_response();
@@ -221,4 +275,33 @@ pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Respons
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "Rollback fehlgeschlagen"}}))).into_response();
     }
     (StatusCode::OK, Json(json!({"slug": slug, "prod_version": target_ver}))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_keeps_prompts_and_versions() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys=ON; \
+             CREATE TABLE prompts(id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, user_id INTEGER NOT NULL, \
+               is_public INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL); \
+             CREATE TABLE prompt_versions(id INTEGER PRIMARY KEY, prompt_id INTEGER NOT NULL REFERENCES prompts(id) ON DELETE CASCADE, version INTEGER); \
+             INSERT INTO prompts VALUES(7, 's', 'n', 1, 1, 5.0); INSERT INTO prompt_versions VALUES(1, 7, 1), (2, 7, 2);",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            migrate(&c).unwrap();
+        }
+        let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(n("SELECT COUNT(*) FROM prompt_versions"), 2);
+        assert_eq!(n("SELECT id FROM prompts WHERE slug='s' AND is_public=1"), 7);
+        c.execute("INSERT INTO prompts(slug, name, user_id, created_at) VALUES('s', 'n', 2, 1.0)", []).unwrap();
+        assert!(c.execute("INSERT INTO prompts(slug, name, user_id, created_at) VALUES('s', 'n', 2, 1.0)", []).is_err());
+        // Fremdschlüssel greifen wieder und zeigen auf die neue Tabelle
+        c.execute("DELETE FROM prompts WHERE id=7", []).unwrap();
+        assert_eq!(n("SELECT COUNT(*) FROM prompt_versions"), 0);
+    }
 }

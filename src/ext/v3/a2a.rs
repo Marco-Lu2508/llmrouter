@@ -124,21 +124,10 @@ pub fn may_invoke(key: &db::Row, user: &db::Row, agent: &db::Row) -> Result<(), 
     }
 }
 
-/// Erfüllen die A2A-Agents (`a2a_default_geo`) die Datenresidenz-Pflichten des Requests? Unklare Pflichten sperren.
+/// Erfüllen die A2A-Agents die Datenresidenz- und ZDR-Pflichten des Requests? Unklare Pflichten sperren.
 pub fn check_residency(key: &db::Row, user: &db::Row, wish: Option<&str>, host: &str) -> Result<(), &'static str> {
     let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
-    if duties.unknown || duties.conflict {
-        return Err("Ungültige Datenresidenz");
-    }
-    let geo = db::get_setting("a2a_default_geo");
-    let geo = if geo.trim().is_empty() { "global" } else { geo.trim() };
-    let ok = match duties.canon().as_str() {
-        "local" | "eu+local" => geo == "local",
-        "eu" => matches!(geo, "eu" | "local"),
-        "" => true,
-        other => geo == other,
-    };
-    if duties.is_restricted() && !ok { Err("A2A-Agent verletzt Datenresidenz-Pflicht") } else { Ok(()) }
+    super::residency::check(super::residency::Service::A2a, &duties).map_err(|(_, why)| why)
 }
 
 /// POST /a2a/{slug}/rpc — JSON-RPC-Proxy zu einem freigegebenen A2A-Agent.

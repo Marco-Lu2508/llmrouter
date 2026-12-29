@@ -183,6 +183,47 @@ impl Shield {
     }
 }
 
+/// Zerlegt einen SSE-Strom in ganze Zeilen (ohne Umbruch). Umlaute und Emojis können an Chunk-Grenzen zerteilt sein.
+#[derive(Default)]
+pub struct SseLines {
+    buf: Vec<u8>,
+}
+
+impl SseLines {
+    /// Err = Zeile über dem Limit; geprüft vor dem Parsen, auch wenn der Umbruch im selben Chunk steht.
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, &'static str> {
+        self.buf.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        let mut start = 0;
+        while let Some(n) = self.buf[start..].iter().position(|b| *b == b'\n') {
+            Self::check_len(n)?;
+            out.push(Self::text(&self.buf[start..start + n]));
+            start += n + 1;
+        }
+        self.buf.drain(..start);
+        Self::check_len(self.buf.len())?;
+        Ok(out)
+    }
+
+    /// Letzte Zeile ohne Umbruch am Ende des Stroms.
+    pub fn rest(&mut self) -> Option<String> {
+        let rest = std::mem::take(&mut self.buf);
+        (!rest.is_empty()).then(|| Self::text(&rest))
+    }
+
+    fn text(raw: &[u8]) -> String {
+        String::from_utf8_lossy(raw.strip_suffix(b"\r").unwrap_or(raw)).into_owned()
+    }
+
+    fn check_len(n: usize) -> Result<(), &'static str> {
+        if n <= MAX_SSE_LINE {
+            return Ok(());
+        }
+        v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse line limit exceeded".into());
+        Err("stream blocked: line too large")
+    }
+}
+
 /// Zeilenweiser SSE-Filter: Es verlässt nur, was vollständig gelesen und geprüft ist.
 struct StreamFilter {
     guard: Option<output_guard::StreamWindow>,
@@ -190,8 +231,7 @@ struct StreamFilter {
     vault: Option<(i64, String, f64)>,
     /// Je Textfeld ein eigener Puffer, sonst vermischen sich angeschnittene Platzhalter paralleler Felder.
     detoks: BTreeMap<Field, pii_vault::StreamDetokenizer>,
-    /// Bytes bis zum nächsten Zeilenende (Umlaute/Emojis können an Chunk-Grenzen zerteilt sein).
-    buf: Vec<u8>,
+    lines: SseLines,
     anthropic: bool,
 }
 
@@ -274,46 +314,29 @@ impl StreamFilter {
         });
         let t = now();
         let vault = s.vault.clone().filter(|cid| pii_vault::StreamDetokenizer::new(s.user_id, cid, t).is_active()).map(|cid| (s.user_id, cid, t));
-        (guard.is_some() || vault.is_some()).then(|| StreamFilter { guard, vault, detoks: BTreeMap::new(), buf: Vec::new(), anthropic })
+        (guard.is_some() || vault.is_some()).then(|| StreamFilter { guard, vault, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic })
     }
 
     /// Err = Meldung für den Client; danach endet der Stream.
     fn push(&mut self, bytes: &[u8]) -> Result<String, &'static str> {
-        self.buf.extend_from_slice(bytes);
         let mut out = String::new();
-        let mut start = 0;
-        let buf = std::mem::take(&mut self.buf);
-        while let Some(n) = buf[start..].iter().position(|b| *b == b'\n') {
-            Self::check_len(n)?; // vor dem Parsen, auch wenn der Umbruch im selben Chunk steht
-            self.line(&buf[start..start + n], &mut out)?;
-            start += n + 1;
+        for l in self.lines.push(bytes)? {
+            self.line(l, &mut out)?;
         }
-        Self::check_len(buf.len() - start)?;
-        self.buf = buf[start..].to_vec();
         Ok(out)
-    }
-
-    fn check_len(n: usize) -> Result<(), &'static str> {
-        if n <= MAX_SSE_LINE {
-            return Ok(());
-        }
-        v3::alerts::emit("guardrail_block".into(), "high".into(), "stream sse line limit exceeded".into());
-        Err("stream blocked: line too large")
     }
 
     /// Ende des Upstreams: letzte Zeile ohne Umbruch und zurückgehaltene Reste.
     fn finish(&mut self) -> Result<String, &'static str> {
         let mut out = String::new();
-        let rest = std::mem::take(&mut self.buf);
-        if !rest.is_empty() {
-            self.line(&rest, &mut out)?;
+        if let Some(rest) = self.lines.rest() {
+            self.line(rest, &mut out)?;
         }
         self.flush(&mut out);
         Ok(out)
     }
 
-    fn line(&mut self, raw: &[u8], out: &mut String) -> Result<(), &'static str> {
-        let line = String::from_utf8_lossy(raw.strip_suffix(b"\r").unwrap_or(raw)).into_owned();
+    fn line(&mut self, line: String, out: &mut String) -> Result<(), &'static str> {
         let data = line.strip_prefix("data:").map(str::trim);
         if line.trim() == "event: message_stop" || data == Some("[DONE]") {
             self.flush(out); // Reste gehören vor das Ende-Event
@@ -367,7 +390,7 @@ mod tests {
     use super::*;
 
     fn filter() -> StreamFilter {
-        StreamFilter { guard: Some(output_guard::StreamWindow::new(512, Some("lr-cnr-abc".into()), Vec::new())), vault: None, detoks: BTreeMap::new(), buf: Vec::new(), anthropic: false }
+        StreamFilter { guard: Some(output_guard::StreamWindow::new(512, Some("lr-cnr-abc".into()), Vec::new())), vault: None, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic: false }
     }
 
     #[test]

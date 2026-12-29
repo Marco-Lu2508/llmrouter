@@ -41,6 +41,49 @@ pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool)
     Ok((key, user))
 }
 
+/// Wie `authenticate`, nimmt aber auch das JWT eines eingerichteten IdP an (*Admin → Enterprise*, Vorgabe aus).
+/// Für alle Text-Eingänge; Datei-, Batch- und Verwaltungs-Endpunkte hängen an einem echten Key.
+pub async fn authenticate_any(rq: &Rq, fmt: &str) -> Result<(Row, Row), Rsp> {
+    let raw = raw_key(rq);
+    if v3::idp_jwt::enabled()
+        && !raw.starts_with("sk-lr-")
+        && raw.split('.').count() == 3
+        && let Some(user) = v3::idp_jwt::authenticate_jwt(&raw).await
+    {
+        return jwt_key(user, fmt);
+    }
+    authenticate(rq, fmt)
+}
+
+/// Künstliche Key-Zeile für eine JWT-Anmeldung. Gesperrte Keys lassen sich damit nicht umgehen.
+fn jwt_key(user: Row, fmt: &str) -> Result<(Row, Row), Rsp> {
+    let uid = user.i64("id");
+    let locked = "(COALESCE(admin_disabled,0)=1 OR COALESCE(org_disabled,0)=1 OR COALESCE(team_disabled,0)=1)";
+    if db::q1(&format!("SELECT 1 FROM api_keys WHERE user_id=? AND {locked} LIMIT 1"), &[&uid]).is_some()
+        && db::q1(
+            &format!(
+                "SELECT 1 FROM api_keys WHERE user_id=? AND active=1 AND COALESCE(is_mgmt,0)=0 AND NOT {locked} \
+                 AND (expires_at IS NULL OR expires_at > ?) LIMIT 1"
+            ),
+            &[&uid, &now()],
+        )
+        .is_none()
+    {
+        return Err(err(fmt, 403, "API-Zugang gesperrt (kein aktiver entsperrter Key vorhanden)", Some("forbidden")));
+    }
+    let mut key = Row::new();
+    // Eigener positiver Bereich: Der Loop-Breaker braucht eine stabile ID, die nie die eines echten Keys ist.
+    key.insert("id".into(), json!(db::ids::SYNTHETIC + uid));
+    key.insert("user_id".into(), json!(uid));
+    key.insert("name".into(), json!("IdP JWT"));
+    key.insert("prefix".into(), json!("jwt"));
+    key.insert("key_hash".into(), json!(""));
+    key.insert("active".into(), json!(1));
+    key.insert("is_mgmt".into(), json!(0));
+    core::gate::gate(&key, &user, core::gate::Use::Infer, None, false).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;
+    Ok((key, user))
+}
+
 /// JSON-Body lesen (Größenlimit wird vom Aufrufer über `to_bytes` begrenzt).
 pub fn parse_body(raw: &[u8], fmt: &str) -> Result<Value, Rsp> {
     if raw.len() > MAX_BODY {
@@ -122,49 +165,9 @@ pub fn model_fallback_ok(resp: &Rsp) -> bool {
 pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, auth: Option<(Row, Row)>, body: Option<Value>, raw: Option<&[u8]>, api_label: Option<&str>) -> Rsp {
     let (key, user) = match auth {
         Some(a) => a,
-        None => match authenticate(rq, in_fmt) {
+        None => match authenticate_any(rq, in_fmt).await {
             Ok(a) => a,
-            Err(e) => {
-                // Optionale direkte IdP-JWT-API-Authentifizierung (nur wenn explizit aktiviert & kein sk-lr- Key!).
-                let raw = raw_key(rq);
-                if crate::ext::v3::idp_jwt::enabled() && !raw.starts_with("sk-lr-") && raw.split('.').count() == 3
-                    && let Some(u) = crate::ext::v3::idp_jwt::authenticate_jwt(&raw).await
-                {
-                    // Keine Umgehung von Admin-/Org-/Team-Key-Sperren via IdP-JWT (unabhängig von keys_self_service!).
-                    let has_disabled = crate::db::q1(
-                        "SELECT 1 FROM api_keys WHERE user_id=? AND (COALESCE(admin_disabled,0)=1 OR COALESCE(org_disabled,0)=1 OR COALESCE(team_disabled,0)=1) LIMIT 1",
-                        &[&u.i64("id")],
-                    )
-                    .is_some();
-                    if has_disabled {
-                        let has_good_key = crate::db::q1(
-                            "SELECT 1 FROM api_keys WHERE user_id=? AND active=1 AND COALESCE(is_mgmt,0)=0 \
-                             AND COALESCE(admin_disabled,0)=0 AND COALESCE(org_disabled,0)=0 AND COALESCE(team_disabled,0)=0 \
-                             AND (expires_at IS NULL OR expires_at > ?) LIMIT 1",
-                            &[&u.i64("id"), &now()],
-                        )
-                        .is_some();
-                        if !has_good_key {
-                            return err(in_fmt, 403, "API-Zugang gesperrt (kein aktiver entsperrter Key vorhanden)", Some("forbidden"));
-                        }
-                    }
-                    let mut sk = Row::new();
-                    // Stabiler positiver Namespace für loop_breaker (kollidiert nicht mit normalen Auto-Increment key_ids).
-                    sk.insert("id".into(), json!(1_000_000_000i64 + u.i64("id")));
-                    sk.insert("user_id".into(), json!(u.i64("id")));
-                    sk.insert("name".into(), json!("IdP JWT"));
-                    sk.insert("prefix".into(), json!("jwt"));
-                    sk.insert("key_hash".into(), json!(""));
-                    sk.insert("active".into(), json!(1));
-                    sk.insert("is_mgmt".into(), json!(0));
-                    if let Err(d) = core::gate::gate(&sk, &u, core::gate::Use::Infer, None, true) {
-                        return err(in_fmt, d.status, &d.why, Some(d.kind));
-                    }
-                    (sk, u)
-                } else {
-                    return e;
-                }
-            }
+            Err(e) => return e,
         },
     };
     let mut body = match body {
@@ -267,9 +270,14 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         Ok(b) => b,
         Err(e) => return e,
     };
-    let mut body = match guard(state, in_fmt, endpoint, key, user, body).await {
-        Ok(b) => b,
-        Err(e) => return e,
+    // Eine Kaskaden-Stufe bekommt den schon geprüften (und maskierten) Body der ersten – nicht noch einmal prüfen.
+    let mut body = if api_label == Some("cascade") {
+        body
+    } else {
+        match guard(state, in_fmt, endpoint, key, user, body).await {
+            Ok(b) => b,
+            Err(e) => return e,
+        }
     };
     // Kaskade: `router/cascade` beginnt mit der ersten erlaubten Stufe; fällt sie aus, übernimmt die nächste.
     let mut cascade = endpoint == "chat" && !matches!(api_label, Some("cascade" | "shadow")) && rq.header("x-lr-cascade") == "1";
@@ -282,6 +290,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         body["models"] = json!(steps);
         cascade = true;
     }
+    // Strikter No-Fallback (Header/Key/Nutzer/provider.allow_fallbacks): kein Modellwechsel über `models[]` oder die
+    // Kaskade – nur das erste Modell zählt, Fehler werden direkt zurückgegeben (P1-4).
+    let no_fb = super::prepare::no_fallback_any(Some(&rq.headers), &body, Some(key), Some(user));
+    cascade &= !no_fb;
     if in_fmt == "anthropic" && !rq.header("anthropic-beta").is_empty() {
         body["_lr_betas"] = json!(rq.header("anthropic-beta")); // welche Betas ankommen, entscheidet build_upstream
     }
@@ -420,9 +432,6 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         cands = keep;
     }
-    // Strikter No-Fallback (Header/Key/Nutzer/provider.allow_fallbacks): kein Modellwechsel
-    // über `models[]` – nur das erste Modell zählt, Fehler werden direkt zurückgegeben (P1-4).
-    let no_fb = super::prepare::no_fallback_any(Some(&rq.headers), &body, Some(key), Some(user));
     if no_fb {
         cands.truncate(1);
     }
@@ -577,6 +586,11 @@ async fn escalate(c: &Call<'_>, orig: &Value, next: &[String], stream: Option<Op
                     o.insert("stream_options".into(), so.clone());
                 }
             }
+        }
+        // Jede Stufe ist ein eigener Upstream-Request und zählt gegen `max_requests` des Sub-Keys. Ist es erschöpft,
+        // bleibt es bei der besten Antwort bis hierhin.
+        if v3::ephemeral::is_ephemeral_key_row(c.key) && v3::ephemeral::consume_request(c.key.str("key_hash")).is_err() {
+            break;
         }
         let auth = Some((c.key.clone(), c.user.clone()));
         let out = Box::pin(handle(c.state, c.rq, c.in_fmt, c.endpoint, auth, Some(b.clone()), None, Some("cascade"))).await;

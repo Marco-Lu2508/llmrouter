@@ -45,6 +45,7 @@ pub mod pg_cluster;
 pub mod pii_vault;
 pub mod prompts;
 pub mod receipts;
+pub mod residency;
 pub mod retention;
 pub mod route_controls;
 pub mod saml;
@@ -111,11 +112,12 @@ CREATE TABLE IF NOT EXISTS cel_rules(
 );
 CREATE TABLE IF NOT EXISTS prompts(
   id INTEGER PRIMARY KEY,
-  slug TEXT UNIQUE NOT NULL,
+  slug TEXT NOT NULL,
   name TEXT NOT NULL,
   user_id INTEGER NOT NULL,
   is_public INTEGER NOT NULL DEFAULT 0,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  UNIQUE(user_id, slug)
 );
 CREATE TABLE IF NOT EXISTS prompt_versions(
   id INTEGER PRIMARY KEY,
@@ -249,7 +251,10 @@ CREATE TABLE IF NOT EXISTS external_guardrails(
   url TEXT NOT NULL,
   secret_enc TEXT NOT NULL DEFAULT '',
   on_error TEXT NOT NULL DEFAULT 'block',
-  enabled INTEGER NOT NULL DEFAULT 1
+  enabled INTEGER NOT NULL DEFAULT 1,
+  geo TEXT NOT NULL DEFAULT 'global',
+  zdr INTEGER NOT NULL DEFAULT 0,
+  language TEXT NOT NULL DEFAULT 'de'
 );
 CREATE TABLE IF NOT EXISTS team_provider_keys(
   team_id INTEGER NOT NULL,
@@ -273,7 +278,8 @@ CREATE TABLE IF NOT EXISTS live_sessions(
   state TEXT NOT NULL DEFAULT 'active',
   window_seconds INTEGER NOT NULL DEFAULT 30,
   created_at REAL NOT NULL,
-  updated_at REAL NOT NULL
+  updated_at REAL NOT NULL,
+  sub_key_hash TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_subscriptions(
   user_id INTEGER PRIMARY KEY,
@@ -336,7 +342,13 @@ CREATE TABLE IF NOT EXISTS passkey_challenges(
 );
 "#;
 
-pub const MIGRATIONS: &[(&str, &str, &str)] = &[("user_subscriptions", "period_days", "REAL NOT NULL DEFAULT 30")];
+pub const MIGRATIONS: &[(&str, &str, &str)] = &[
+    ("user_subscriptions", "period_days", "REAL NOT NULL DEFAULT 30"),
+    ("external_guardrails", "geo", "TEXT NOT NULL DEFAULT 'global'"),
+    ("external_guardrails", "zdr", "INTEGER NOT NULL DEFAULT 0"),
+    ("external_guardrails", "language", "TEXT NOT NULL DEFAULT 'de'"), // bis v2.9.40 fest eingebaut
+    ("live_sessions", "sub_key_hash", "TEXT NOT NULL DEFAULT ''"),     // Sub-Key, der die Sitzung angelegt hat
+];
 
 pub fn router() -> Router<AppState> {
     Router::new()

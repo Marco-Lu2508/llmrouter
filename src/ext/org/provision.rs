@@ -143,10 +143,13 @@ fn create_user(idp: &Idp, email: &str, ext: &ExtIdentity) -> Result<Row, String>
     // „sso$…“ ist kein gültiger scrypt-Hash → Passwort-Login unmöglich, bis der Nutzer eins setzt
     let pw_hash = format!("sso${}", security::token_hex(24));
     let src = idp.source();
-    let uid = match db::try_ex(
-        "INSERT INTO users(email, pw_hash, name, role, created_at, auth_source, role_src) VALUES(?,?,?,'user',?,?,?)",
-        &[&email, &pw_hash, &name, &now, &src, &src],
-    ) {
+    let uid = match db::tx(|c| {
+        db::ex_on(
+            c,
+            "INSERT INTO users(id, email, pw_hash, name, role, created_at, auth_source, role_src) VALUES(?,?,?,?,'user',?,?,?)",
+            &[&db::ids::next(c, db::ids::Kind::User)?, &email, &pw_hash, &name, &now, &src, &src],
+        )
+    }) {
         Ok(id) => id,
         Err(_) => return Err(format!("Für {email} gibt es schon einen Account")),
     };

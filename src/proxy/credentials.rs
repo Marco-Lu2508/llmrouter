@@ -36,19 +36,44 @@ pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedK
         return Credentials { picked: None, over: team };
     }
     let primary = crate::security::decrypt(route.api_key_enc.as_deref());
-    if let Some(tok) = oauth_token(&primary).await {
+    if let Some(res) = oauth_token(&primary).await {
+        // Ohne Token nie auf den hinterlegten Wert zurückfallen: Das ist die JSON-Konfiguration samt Client-Secret. Mit dem
+        // Platzhalter antwortet der Anbieter mit 401, und der Request geht zur nächsten Route.
+        let tok = res.unwrap_or_else(|e| {
+            tracing::warn!("OAuth-Token für {}: {e}", route.pname);
+            "oauth-token-unavailable".into()
+        });
         return Credentials { picked: None, over: Some(tok) };
     }
     let picked = retry.cloned().or_else(|| pick_key(route.provider_id, Some(&primary)));
     Credentials { picked, over: None }
 }
 
-/// Provider-Key als JSON mit `token_url`, `client_id`, `client_secret` → Token holen (gecacht).
-async fn oauth_token(primary: &str) -> Option<String> {
+/// Auth-Header für einen Anbieter ohne Route (Passthrough, Modellliste, Verbindungstest) – mit denselben Zugangsdaten wie
+/// echte Requests. `dialect` überschreibt den API-Dialekt (Azure bietet OpenAI und Anthropic unter einem Zugang).
+pub async fn provider_headers(p: &Row, dialect: Option<&str>) -> super::upstream::Hdrs {
+    let kind = p.str("type").to_string();
+    let text = |k: &str| p.opt_str(k).map(str::to_string);
+    let route = Route {
+        provider_id: p.i64("id"),
+        ptype: dialect.unwrap_or(if kind == "azure" { "openai" } else { &kind }).to_string(),
+        pkind: kind.clone(),
+        pname: p.str("name").to_string(),
+        base_url: p.str("base_url").to_string(),
+        api_key_enc: text("api_key_enc"),
+        extra_headers: text("extra_headers"),
+        ..Default::default()
+    };
+    let creds = resolve(&route, None, None).await;
+    super::upstream::route_headers_key(&route, None, creds.key())
+}
+
+/// Provider-Key als JSON mit `token_url`, `client_id`, `client_secret` → Token holen (gecacht). None = normaler Key.
+async fn oauth_token(primary: &str) -> Option<Result<String, String>> {
     if !primary.trim_start().starts_with('{') {
         return None;
     }
     let cfg: Value = serde_json::from_str(primary).ok()?;
     let f = |k: &str| cfg.get(k).and_then(Value::as_str);
-    oauth_mint::mint_client_credentials(f("token_url")?, f("client_id")?, f("client_secret")?, f("scope").unwrap_or("")).await.ok()
+    Some(oauth_mint::mint_client_credentials(f("token_url")?, f("client_id")?, f("client_secret")?, f("scope").unwrap_or("")).await)
 }

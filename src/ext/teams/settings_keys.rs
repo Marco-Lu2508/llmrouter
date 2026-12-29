@@ -142,11 +142,12 @@ pub async fn create_team_key(
         if n >= max_k {
             return Err(format!("Maximal {max_k} Keys pro Nutzer"));
         }
+        let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         let kid = db::ex_on(
             &tx,
-            "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, expires_at, limit_cost, limit_tokens, \
-             limit_reset, rpm, tpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)",
-            &[&uid, &kname, &prefix, &security::hash_key(&raw), &now(), &o.expires_at, &o.limit_cost, &o.limit_tokens,
+            "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, expires_at, limit_cost, limit_tokens, \
+             limit_reset, rpm, tpm, allowed_models, team_id, required_geo) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)",
+            &[&new_id, &uid, &kname, &prefix, &security::hash_key(&raw), &now(), &o.expires_at, &o.limit_cost, &o.limit_tokens,
               &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &tid, &key_geo],
         )
         .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;

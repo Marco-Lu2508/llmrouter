@@ -50,6 +50,16 @@ impl<K: Eq + Hash + Clone, V: Clone> Bounded<K, V> {
         f(&mut e.1)
     }
 
+    /// Vorhandenen Eintrag ändern, ohne sein Alter zurückzusetzen; fehlt er, passiert nichts.
+    pub fn edit<Q: Eq + Hash + ?Sized>(&self, k: &Q, f: impl FnOnce(&mut V))
+    where
+        K: Borrow<Q>,
+    {
+        if let Some((_, v)) = self.map.lock().get_mut(k) {
+            f(v);
+        }
+    }
+
     pub fn remove<Q: Eq + Hash + ?Sized>(&self, k: &Q)
     where
         K: Borrow<Q>,

@@ -12,7 +12,7 @@ use futures::{Stream, StreamExt};
 use serde_json::{Map, Value, json};
 
 use crate::proxy::util::{Reply, Rq, Rsp, err, truthy};
-use crate::proxy::{MAX_BODY, authenticate, handle};
+use crate::proxy::{MAX_BODY, authenticate_any, handle};
 use crate::state::AppState;
 use crate::translate::sse;
 use crate::translate::stream::SseParser;
@@ -235,7 +235,7 @@ async fn read_body(req: Request) -> Result<Value, Rsp> {
 
 async fn run(st: AppState, req: Request, fim: bool) -> Response {
     let rq = Rq { headers: req.headers().clone(), path: req.uri().path().to_string(), query: crate::ui::req::parse_urlencoded(req.uri().query().unwrap_or("").as_bytes()) };
-    let auth = match authenticate(&rq, "openai") {
+    let auth = match authenticate_any(&rq, "openai").await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

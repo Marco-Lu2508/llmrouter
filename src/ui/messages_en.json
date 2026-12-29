@@ -1754,6 +1754,23 @@
 ["Ephemeral Key ist nicht mehr gültig", "The ephemeral key is no longer valid"],
 ["Ephemeral-Key-Kostenlimit erreicht", "Cost limit of the ephemeral key reached"],
 ["IP-Adresse nicht in der Allowlist dieses Keys", "IP address is not in this key's allowlist"],
-["Höchstens {MAX_WS_CONN_PER_USER} gleichzeitige Responses-WebSocket-Verbindungen", "At most {MAX_WS_CONN_PER_USER} concurrent Responses WebSocket connections", 1]
+["Höchstens {MAX_WS_CONN_PER_USER} gleichzeitige Responses-WebSocket-Verbindungen", "At most {MAX_WS_CONN_PER_USER} concurrent Responses WebSocket connections", 1],
+["Search-Provider verletzt ZDR-Pflicht dieses Endpoints", "Search provider violates this endpoint's ZDR requirement"],
+["A2A-Agent verletzt ZDR-Pflicht dieses Endpoints", "A2A agent violates this endpoint's ZDR requirement"],
+["MCP-Server verletzt ZDR-Pflicht dieses Endpoints", "MCP server violates this endpoint's ZDR requirement"],
+["JSON-RPC-Batch muss 1 bis {MAX_BATCH} Aufrufe enthalten", "A JSON-RPC batch must contain 1 to {MAX_BATCH} calls", 1],
+["Guardrail-Ergebnis unvollständig", "Incomplete guardrail result"],
+["Externes Guardrail ({engine}) erfüllt die Datenresidenz- oder ZDR-Pflicht dieses Requests nicht", "External guardrail ({engine}) does not meet the data residency or ZDR requirement of this request", 1],
+["Externes Guardrail blockiert (external_guardrail:{engine})", "Blocked by external guardrail (external_guardrail:{engine})", 1],
+["Externes Guardrail blockiert (external_guardrail_error:{why})", "Blocked by external guardrail (external_guardrail_error:{why})", 1],
+["Eingabe überschreitet externes Guardrail-Limit (32 KB)", "Input exceeds the external guardrail limit (32 KB)"],
+["Provider durch Datenresidenz oder Endpoint-Regeln (ZDR/Geo/Allowlist) gesperrt", "Provider blocked by data residency or endpoint rules (ZDR/geo/allowlist)"],
+["background-Jobs brauchen einen API-Key (keine IdP-Anmeldung)", "Background jobs need an API key (IdP sign-in is not enough)"],
+["Es gibt schon einen öffentlichen Prompt mit diesem Slug", "A public prompt with this slug already exists"],
+["Ungültiges JSON-RPC-Batch-Element", "Invalid JSON-RPC batch element"],
+["Search-Provider verletzt Datenresidenz-Pflicht", "Search provider violates the data residency requirement"],
+["A2A-Agent verletzt Datenresidenz-Pflicht", "A2A agent violates the data residency requirement"],
+["MCP-Server verletzt Datenresidenz-Pflicht", "MCP server violates the data residency requirement"],
+["IdP-JWT-Anmeldung braucht JWKS-URL, Issuer und Audience", "IdP JWT sign-in needs a JWKS URL, issuer, and audience"]
 ]
 }

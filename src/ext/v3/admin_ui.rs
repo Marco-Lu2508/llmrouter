@@ -78,7 +78,7 @@ fn ctx_for() -> Map<String, Value> {
             "model_budgets": db::q("SELECT key_id, model_slug, max_daily_cost FROM model_budgets ORDER BY key_id ASC, model_slug ASC LIMIT 50", &[]),
             "boosts": db::q("SELECT id, scope, extra_cost, expires_at, note FROM temp_budget_boosts ORDER BY id DESC LIMIT 50", &[]),
             "user_groups": db::q("SELECT name, ratio, description FROM user_groups ORDER BY name ASC LIMIT 50", &[]),
-            "ext_guardrails": db::q("SELECT id, engine, url, on_error, enabled FROM external_guardrails ORDER BY id DESC LIMIT 50", &[]),
+            "ext_guardrails": db::q("SELECT id, engine, url, on_error, enabled, geo, zdr, language FROM external_guardrails ORDER BY id DESC LIMIT 50", &[]),
             "a2a_agents": db::q("SELECT id, slug, name, endpoint_url, enabled FROM a2a_agents ORDER BY slug ASC LIMIT 50", &[]),
             "a2a_grants": db::q("SELECT agent_id, key_id FROM a2a_grants ORDER BY agent_id ASC, key_id ASC LIMIT 50", &[]),
             "shadow_results": db::q("SELECT id, ts, primary_model, shadow_model, primary_ms, shadow_ms, primary_cost, shadow_cost, shadow_status FROM shadow_results ORDER BY ts DESC LIMIT 20", &[]),
@@ -98,11 +98,19 @@ fn ctx_for() -> Map<String, Value> {
             "pii_vault_on": db::get_setting("pii_vault_on") == "1",
             "admin_private_only": db::get_setting("admin_private_only") == "1",
             "idp_jwt_api_on": db::get_setting("idp_jwt_api_on") == "1",
+            "idp_jwt_jwks_url": db::get_setting("idp_jwt_jwks_url"),
+            "idp_jwt_iss": db::get_setting("idp_jwt_iss"),
+            "idp_jwt_aud": db::get_setting("idp_jwt_aud"),
             "webhook_require_timestamp": db::get_setting("webhook_require_timestamp") != "0",
             "log_retention_days": db::get_setting("log_retention_days"),
             "required_params": db::get_setting("required_params"),
             "search_provider": db::get_setting("search_provider"),
             "search_geo": db::get_setting("search_geo"),
+            "mcp_default_geo": db::get_setting("mcp_default_geo"),
+            "a2a_default_geo": db::get_setting("a2a_default_geo"),
+            "search_zdr": db::get_setting("search_zdr") == "1",
+            "mcp_default_zdr": db::get_setting("mcp_default_zdr") == "1",
+            "a2a_default_zdr": db::get_setting("a2a_default_zdr") == "1",
             "saml_sp_entity_id": db::get_setting("saml_sp_entity_id"),
             "saml_acs_url": db::get_setting("saml_acs_url"),
             "saml_idp_sso_url": db::get_setting("saml_idp_sso_url"),
@@ -188,7 +196,7 @@ pub async fn save(req: Request) -> Response {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
     }
     // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
-    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url", "search_base_url"];
+    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url", "search_base_url", "idp_jwt_jwks_url"];
     for k in url_keys {
         if let Some(v) = pairs.get(k) {
             let trimmed = v.trim();
@@ -198,6 +206,10 @@ pub async fn save(req: Request) -> Response {
         }
     }
     // Alles prüfen, bevor irgendetwas gespeichert wird.
+    let jwt_field = |k: &str| pairs.get(k).map_or_else(|| db::get_setting(k), |v| v.trim().to_string());
+    if pairs.contains_key("idp_jwt_api_on") && ["idp_jwt_jwks_url", "idp_jwt_iss", "idp_jwt_aud"].iter().any(|k| jwt_field(k).is_empty()) {
+        return refuse(&info, &u, &s, "IdP-JWT-Anmeldung braucht JWKS-URL, Issuer und Audience");
+    }
     let saml_cert = match pairs.get("saml_idp_cert").map(|x| x.trim()).filter(|x| !x.is_empty() && *x != "-") {
         Some(raw) => match super::saml::normalize_idp_key(raw) {
             Ok(b64) => Some(b64),
@@ -251,11 +263,16 @@ pub async fn save(req: Request) -> Response {
     if matches!(sp, "" | "tavily" | "brave" | "exa" | "perplexity" | "firecrawl") {
         db::set_setting("search_provider", sp);
     }
-    let sg = pairs.get("search_geo").map(|x| x.trim()).unwrap_or("");
-    if matches!(sg, "" | "global" | "eu" | "local") {
-        db::set_setting("search_geo", sg);
+    for k in ["search_geo", "mcp_default_geo", "a2a_default_geo"] {
+        let g = pairs.get(k).map(|x| x.trim()).unwrap_or("");
+        if g.is_empty() || crate::core::geo::norm(g) == Some(g) {
+            db::set_setting(k, g);
+        }
     }
-    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "mail_alert_to", "paypal_client_id", "paypal_webhook_id"] {
+    for k in ["search_zdr", "mcp_default_zdr", "a2a_default_zdr"] {
+        db::set_setting(k, flag(k));
+    }
+    for k in ["idp_jwt_iss", "idp_jwt_aud", "saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "mail_alert_to", "paypal_client_id", "paypal_webhook_id"] {
         if let Some(v) = pairs.get(k) {
             db::set_setting(k, v.trim());
         }
@@ -671,15 +688,25 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
     if url_s.is_empty() || !matches!(on_err, "block" | "allow") {
         return bad("url and valid on_error required");
     }
+    let geo = v.get("geo").and_then(Value::as_str).filter(|g| !g.trim().is_empty()).unwrap_or("global");
+    let Some(geo) = crate::core::geo::norm(geo) else {
+        return bad(format!("unknown geo (allowed: {})", crate::core::geo::GEOS.join(", ")));
+    };
+    let zdr = i64::from(matches!(v.get("zdr"), Some(Value::Bool(true))) || matches!(v.get("zdr").and_then(Value::as_str), Some("1" | "on")));
+    let language = v.get("language").and_then(Value::as_str).filter(|l| !l.trim().is_empty()).unwrap_or("en");
+    let Some(languages) = super::ext_guardrails::parse_languages(language) else {
+        return bad("language must be a comma-separated list of two-letter codes, e.g. de,en");
+    };
+    let languages = languages.join(",");
     if let Err(m) = validate_setting_url("guardrail_url", url_s) {
         return bad(m);
     }
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
-    let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled) VALUES(NULL,?,?,?,?,1)", &[&engine, &url_s, &sec_enc, &on_err]), "guardrail conflict") {
+    let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled, geo, zdr, language) VALUES(NULL,?,?,?,?,1,?,?,?)", &[&engine, &url_s, &sec_enc, &on_err, &geo, &zdr, &languages]), "guardrail conflict") {
         Ok(i) => i,
         Err(r) => return r,
     };
-    db::audit("ext_guardrail_create", json!({"id": id, "engine": engine}), Some(admin.i64("id")));
+    db::audit("ext_guardrail_create", json!({"id": id, "engine": engine, "geo": geo, "zdr": zdr == 1}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
 

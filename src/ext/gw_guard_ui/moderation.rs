@@ -94,7 +94,7 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
-    let Some(p) = moderation_provider_geo_wish(Some(&user), Some(&key), &host, wish.as_deref()) else {
+    let Some(p) = moderation_provider_geo_wish(Some(&user), Some(&key), &host, wish.as_deref(), false) else {
         return err(
             503,
             "Moderation nicht verfügbar: Es ist kein passender aktivierter OpenAI-Provider (api.openai.com) eingerichtet. Bitte den Admin fragen.",

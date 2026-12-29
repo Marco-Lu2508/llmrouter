@@ -28,25 +28,6 @@ pub async fn check_input(st: &AppState, user: &Row, key: &Row, body: Value, in_f
     if ge.is_some() {
         return (out, ge);
     }
-    // Optionale externe Guardrails (Presidio / Lakera / Azure Content Safety / Custom) — Fail-Closed laut on_error!
-    let ext_rules = crate::db::q(
-        "SELECT engine, url, secret_enc, on_error FROM external_guardrails WHERE enabled=1 AND (user_id IS NULL OR user_id=?)",
-        &[&crate::db::RowExt::i64(user, "id")],
-    );
-    if !ext_rules.is_empty() {
-        let joined = crate::ext::gw_guard::walk::texts(&out).join("\n");
-        if joined.len() > 32_000 {
-            return (out, Some(GuardError { status: 400, message: "Eingabe überschreitet externes Guardrail-Limit (32 KB)".into(), kind: Some("guardrail".into()) }));
-        }
-        for r in ext_rules {
-            use crate::db::RowExt;
-            let on_err = r.str("on_error");
-            if let crate::ext::v3::ext_guardrails::ExtVerdict::Block(reason) =
-                crate::ext::v3::ext_guardrails::check_external(r.str("engine"), r.str("url"), r.str("secret_enc"), on_err, &joined).await
-            {
-                return (out, Some(GuardError { status: 400, message: format!("Externes Guardrail blockiert ({reason})"), kind: Some("guardrail".into()) }));
-            }
-        }
-    }
-    (out, None)
+    let blocked = crate::ext::v3::ext_guardrails::check_all(user, key, &out).await.err();
+    (out, blocked)
 }

@@ -29,6 +29,8 @@ const FWD_REQ: &[&str] = &["mcp-session-id", "mcp-protocol-version", "accept", "
 const FWD_RESP: &[&str] = &["content-type", "mcp-session-id", "mcp-protocol-version", "cache-control"];
 /// Maximale Request-Body-Größe (Python gw_mcp.MAX_BODY).
 const MAX_BODY: usize = 4_000_000;
+/// So viele Aufrufe darf ein JSON-RPC-Batch enthalten.
+const MAX_BATCH: usize = 50;
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 pub(crate) static HDR_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,64}$").expect("static regex"));
@@ -291,23 +293,8 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         let host = crate::proxy::prepare::request_host_of(&parts.headers);
         let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
         let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
-        if duties.unknown || duties.conflict {
-            return rpc_err(400, "Ungültige Datenresidenz");
-        }
-        let srv_geo = crate::db::get_setting("mcp_default_geo");
-        let mg = if srv_geo.trim().is_empty() { "global" } else { srv_geo.trim() };
-        let geo_ok = match duties.canon().as_str() {
-            "local" => mg == "local",
-            "eu" => matches!(mg, "eu" | "local"),
-            "eu+local" => mg == "local",
-            "" => true,
-            other => mg == other,
-        };
-        if duties.is_restricted() && !geo_ok {
-            return rpc_err(403, "MCP-Server verletzt Datenresidenz-Pflicht");
-        }
-        if crate::core::endpoints::current().is_some_and(|ep| ep.zdr) && crate::db::get_setting("mcp_default_zdr") != "1" {
-            return rpc_err(403, "MCP-Server verletzt ZDR-Pflicht dieses Endpoints");
+        if let Err((status, why)) = crate::ext::v3::residency::check(crate::ext::v3::residency::Service::Mcp, &duties) {
+            return rpc_err(status, why);
         }
         if !(user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(&key))
             && !crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), &name)
@@ -321,11 +308,6 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             Err(_) => return rpc_err(413, "Request zu groß"),
         };
         log_method = rpc_method(&raw);
-        if let Some(tool) = log_method.strip_prefix("tools/call ")
-            && !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool)
-        {
-            return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
-        }
         let mut j = match serde_json::from_slice::<serde_json::Value>(&raw) {
             Ok(v) => v,
             Err(_) => return rpc_err(400, "Ungültiges JSON im MCP-POST-Body"),
@@ -333,65 +315,47 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         {
             let host = crate::proxy::prepare::request_host_of(&parts.headers);
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
-            let mut changed = false;
-            match &mut j {
-                serde_json::Value::Object(obj) => {
-                    if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
-                        && let Some(tool) = obj.get("params").and_then(|p| p.get("name")).and_then(serde_json::Value::as_str)
-                    {
-                        if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
-                            return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
-                        }
-                        called_tools.push(tool.to_string());
-                    }
-                    if let Some(params) = obj.get("params").cloned() {
-                        let mut probe = serde_json::json!({"input": params, "_lr_host": host});
-                        if let Some(w) = &wish {
-                            probe["_lr_geo_wish"] = serde_json::json!(w);
-                        }
-                        let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
-                        if let Some(ge) = ge {
-                            return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
-                        }
-                        if let Some(new_p) = checked.get("input") {
-                            obj.insert("params".into(), new_p.clone());
-                            changed = true;
-                        }
-                    }
+            // Einzelner Aufruf und Batch laufen gleich: Tool-Freigaben je Aufruf, Guardrails einmal über alle `params` –
+            // sonst löst ein Batch je Element eigene Aufrufe an Moderation und externe Guardrails aus.
+            let items: &mut [serde_json::Value] = match &mut j {
+                serde_json::Value::Array(a) if a.is_empty() || a.len() > MAX_BATCH => {
+                    return rpc_err(400, &format!("JSON-RPC-Batch muss 1 bis {MAX_BATCH} Aufrufe enthalten"));
                 }
-                serde_json::Value::Array(items) => {
-                    for item in items.iter_mut() {
-                        let Some(obj) = item.as_object_mut() else {
-                            return rpc_err(400, "Ungültiges JSON-RPC-Batch-Element");
-                        };
-                        if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
-                            && let Some(tool) = obj.get("params").and_then(|p| p.get("name")).and_then(serde_json::Value::as_str)
-                        {
-                            if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
-                                return rpc_err(403, "MCP-Tool im Batch durch Ephemeral-Sub-Key-Allowlist gesperrt");
-                            }
-                            called_tools.push(tool.to_string());
-                        }
-                        if let Some(params) = obj.get("params").cloned() {
-                            let mut probe = serde_json::json!({"input": params, "_lr_host": host});
-                            if let Some(w) = &wish {
-                                probe["_lr_geo_wish"] = serde_json::json!(w);
-                            }
-                            let (checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
-                            if let Some(ge) = ge {
-                                return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
-                            }
-                            if let Some(new_p) = checked.get("input") {
-                                obj.insert("params".into(), new_p.clone());
-                                changed = true;
-                            }
-                        }
+                serde_json::Value::Array(a) => a,
+                one => std::slice::from_mut(one),
+            };
+            let mut params: Vec<serde_json::Value> = Vec::new();
+            for item in items.iter() {
+                let Some(obj) = item.as_object() else {
+                    return rpc_err(400, "Ungültiges JSON-RPC-Batch-Element");
+                };
+                if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
+                    && let Some(tool) = item.pointer("/params/name").and_then(serde_json::Value::as_str)
+                {
+                    if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
+                        return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
                     }
+                    called_tools.push(tool.to_string());
                 }
-                _ => {}
+                params.extend(obj.get("params").cloned());
             }
-            if changed && let Ok(v) = serde_json::to_vec(&j) {
-                raw = v;
+            if !params.is_empty() {
+                let mut probe = serde_json::json!({"input": {"_wrap": params}, "_lr_host": host});
+                if let Some(w) = &wish {
+                    probe["_lr_geo_wish"] = serde_json::json!(w);
+                }
+                let (mut checked, ge) = crate::proxy::hooks::check_input(&st, &user, &key, probe, "openai", "mcp").await;
+                if let Some(ge) = ge {
+                    return rpc_err(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+                }
+                let Some(serde_json::Value::Array(done)) = checked.pointer_mut("/input/_wrap").map(serde_json::Value::take) else {
+                    return rpc_err(500, "Guardrail-Ergebnis unvollständig");
+                };
+                let slots = items.iter_mut().filter_map(|i| i.get_mut("params"));
+                for (slot, new) in slots.zip(done) {
+                    *slot = new;
+                }
+                raw = j.to_string().into_bytes();
             }
         }
     }

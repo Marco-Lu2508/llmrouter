@@ -90,7 +90,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Optionale direkte IdP-JWT-API-Authentifizierung', 'Optional direct IdP JWT API authentication') }}</b>
-          <span>{{ tr('Erlaubt RS256-/EdDSA-JWTs eines konfigurierten IdP zusätzlich zu sk-lr-Keys.', 'Allows RS256/EdDSA JWTs from a configured IdP in addition to sk-lr keys.') }}</span>
+          <span>{{ tr('Erlaubt RS256-/EdDSA-JWTs eines IdP zusätzlich zu sk-lr-Keys (Text-Endpunkte). JWKS-URL, Issuer und Audience weiter unten eintragen.', 'Allows RS256/EdDSA JWTs from an IdP in addition to sk-lr keys (text endpoints). Enter JWKS URL, issuer, and audience further down.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}>
       </label>
@@ -136,14 +136,17 @@
         <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen. API-Keys unterstützen vault:Pfad#Feld.', 'Used by POST /v1/search. API keys support vault:path#field.') }}</p>
       </div>
 
+      {% for id, key, zkey, label in [("ent-sg", "search_geo", "search_zdr", tr('Standort Search-Provider', 'Search provider location')), ("ent-mg", "mcp_default_geo", "mcp_default_zdr", tr('Standort MCP-Server', 'MCP server location')), ("ent-ag", "a2a_default_geo", "a2a_default_zdr", tr('Standort A2A-Agents', 'A2A agent location'))] %}
       <div class="set-f">
-        <label for="ent-sg">{{ tr('Search-Datenresidenz', 'Search residency') }}</label>
-        <select id="ent-sg" name="search_geo">
+        <label for="{{ id }}">{{ label }}</label>
+        <select id="{{ id }}" name="{{ key }}">
           <option value="">{{ tr('global (Standard)', 'global (default)') }}</option>
-          <option value="eu"{% if cfg.search_geo == "eu" %} selected{% endif %}>eu</option>
-          <option value="local"{% if cfg.search_geo == "local" %} selected{% endif %}>local</option>
+          {% for g in ["eu","local","us","uk","ch","apac","ca","au","jp","in","br","me"] %}<option value="{{ g }}"{% if cfg[key] == g %} selected{% endif %}>{{ g }}</option>{% endfor %}
         </select>
+        <label class="chk"><input type="checkbox" name="{{ zkey }}" value="1"{% if cfg[zkey] %} checked{% endif %}> {{ tr('speichert keine Daten (ZDR)', 'stores no data (ZDR)') }}</label>
       </div>
+      {% endfor %}
+      <p class="set-hint col-full">{{ tr('Deine Zusage zum Standort. Requests mit Datenresidenz- oder ZDR-Pflicht erreichen einen Dienst nur, wenn sie dazu passt.', 'Your statement about where the service runs. Requests with a data residency or ZDR requirement only reach a service that matches it.') }}</p>
     </div>
   </section>
 
@@ -178,6 +181,18 @@
       <div class="set-f">
         <label for="ent-orig">{{ tr('WebAuthn Origin', 'WebAuthn origin') }}</label>
         <input id="ent-orig" type="url" name="webauthn_origin" value="{{ cfg.webauthn_origin }}" placeholder="https://router.example.org">
+      </div>
+      <div class="set-f">
+        <label for="ent-jwks">{{ tr('IdP-JWT: JWKS-URL', 'IdP JWT: JWKS URL') }}</label>
+        <input id="ent-jwks" type="url" name="idp_jwt_jwks_url" value="{{ cfg.idp_jwt_jwks_url }}" placeholder="https://idp.example.org/.well-known/jwks.json">
+      </div>
+      <div class="set-f">
+        <label for="ent-jiss">{{ tr('IdP-JWT: Issuer (iss)', 'IdP JWT: issuer (iss)') }}</label>
+        <input id="ent-jiss" type="text" name="idp_jwt_iss" value="{{ cfg.idp_jwt_iss }}" placeholder="https://idp.example.org/">
+      </div>
+      <div class="set-f">
+        <label for="ent-jaud">{{ tr('IdP-JWT: Audience (aud)', 'IdP JWT: audience (aud)') }}</label>
+        <input id="ent-jaud" type="text" name="idp_jwt_aud" value="{{ cfg.idp_jwt_aud }}" placeholder="llmrouter">
       </div>
       <div class="set-f">
         <label for="ent-vault">{{ tr('HashiCorp Vault URL', 'HashiCorp Vault URL') }}</label>

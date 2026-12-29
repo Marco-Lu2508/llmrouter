@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 
-use super::handle::{MAX_BODY, authenticate, handle, parse_body};
+use super::handle::{MAX_BODY, authenticate_any, handle, parse_body};
 use super::models::models_bytes_key;
 use super::upstream::route_headers;
 use super::util::{Rq, Rsp, err, json_response, raw_key, truthy};
@@ -43,7 +43,7 @@ async fn read_body(req: Request, fmt: &str) -> Result<Vec<u8>, Rsp> {
 
 async fn run(st: AppState, req: Request, in_fmt: &'static str, endpoint: &'static str) -> Response {
     let rq = rq_of(&req);
-    let auth = match authenticate(&rq, in_fmt) {
+    let auth = match authenticate_any(&rq, in_fmt).await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -144,7 +144,7 @@ async fn list_embedding_models(req: Request) -> Response {
 /// Kostenlos: an Anthropic weiterreichen, sonst schätzen.
 async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
     let rq = rq_of(&req);
-    let (req_key, user) = match authenticate(&rq, "anthropic") {
+    let (req_key, user) = match authenticate_any(&rq, "anthropic").await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

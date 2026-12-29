@@ -73,8 +73,8 @@ pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
             let role = if first { "admin" } else { "user" };
             let uid = db::ex_on(
                 c,
-                "INSERT INTO users(email, pw_hash, name, role, created_at, last_login_at) VALUES(?,?,?,?,?,?)",
-                params![em, pw_hash, nm, role, now, now],
+                "INSERT INTO users(id, email, pw_hash, name, role, created_at, last_login_at) VALUES(?,?,?,?,?,?,?)",
+                params![db::ids::next(c, db::ids::Kind::User)?, em, pw_hash, nm, role, now, now],
             )?;
             Ok(Outcome::Created(uid))
         })

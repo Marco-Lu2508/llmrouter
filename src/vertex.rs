@@ -29,9 +29,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use base64::Engine;
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use crate::bounded::Bounded;
 use crate::db::{self, RowExt};
 
 pub const HOST: &str = "aiplatform.googleapis.com";
@@ -152,18 +152,18 @@ pub fn is_vertex_base(base_url: &str) -> bool {
     base_url.contains(HOST)
 }
 
-/// client_email → (Token, gültig bis)
-static TOKENS: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(Default::default);
+/// Hash der Service-Account-Daten → (Token, gültig bis)
+static TOKENS: LazyLock<Bounded<String, (String, f64)>> = LazyLock::new(|| Bounded::new(1024));
 
+/// Mit privatem Schlüssel: E-Mail und Key-ID sind nicht geheim und dürfen allein kein Token aus dem Cache holen.
 fn cache_key(sa: &Value) -> String {
-    let email = sa.get("client_email").and_then(Value::as_str).unwrap_or("");
-    let kid = sa.get("private_key_id").and_then(Value::as_str).unwrap_or("");
-    format!("{email}|{kid}")
+    let f = |k: &str| sa.get(k).and_then(Value::as_str).unwrap_or("");
+    crate::security::hash_key(&format!("{}\0{}\0{}\0{}", f("client_email"), f("private_key_id"), f("private_key"), f("token_uri")))
 }
 
 fn cached(ck: &str) -> Option<String> {
     let now = crate::core::now_ts();
-    TOKENS.lock().get(ck).filter(|(_, until)| now < until - 300.0).map(|(t, _)| t.clone())
+    TOKENS.get(ck).map(|(_, v)| v).filter(|(_, until)| now < until - 300.0).map(|(t, _)| t)
 }
 
 /// Vor dem Request (async): Token für einen Vertex-Key sicher im Cache haben, ohne einen Worker zu blockieren.
@@ -180,7 +180,8 @@ pub async fn warm(api_key_enc: Option<&str>) {
     }
     match mint(&sa).await {
         Ok((tok, exp)) => {
-            TOKENS.lock().insert(ck, (tok, crate::core::now_ts() + exp));
+            let now = crate::core::now_ts();
+            TOKENS.put(ck, (tok, now + exp), now);
         }
         Err(e) => tracing::warn!("Vertex-Token: {e}"),
     }
@@ -201,7 +202,7 @@ pub fn bearer(sa_json: &str) -> Result<String, String> {
     })
     .join()
     .map_err(|_| "Token-Thread abgestürzt".to_string())??;
-    TOKENS.lock().insert(ck, (tok.clone(), now + exp));
+    TOKENS.put(ck, (tok.clone(), now + exp), now);
     Ok(tok)
 }
 

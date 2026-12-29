@@ -6,11 +6,15 @@
       <div class="set-f"><label>{{ tr('Bei Fehler', 'On Error') }}</label><select name="on_error"><option value="block">block (fail-closed)</option><option value="allow">allow</option></select></div>
       <div class="set-f"><label>URL</label><input name="url" type="url" required placeholder="https://guard.example.org/check"></div>
       <div class="set-f"><label>Secret (optional)</label><input name="secret" type="password" autocomplete="new-password"></div>
+      <div class="set-f"><label>{{ tr('Standort', 'Location') }}</label><select name="geo">{% for g in ["global","eu","local","us","uk","ch","apac","ca","au","jp","in","br","me"] %}<option value="{{ g }}">{{ g }}</option>{% endfor %}</select>
+        <label class="chk"><input type="checkbox" name="zdr" value="1"> {{ tr('speichert keine Daten (ZDR)', 'stores no data (ZDR)') }}</label></div>
+      <div class="set-f"><label>{{ tr('Sprachen (nur Presidio)', 'Languages (Presidio only)') }}</label><input name="language" class="mono" value="en" placeholder="de,en"></div>
+      <p class="set-hint col-full">{{ tr('Der Prompt geht an diesen Dienst. Passt der Standort nicht zur Datenresidenz- oder ZDR-Pflicht eines Requests, wird nichts gesendet und es gilt „Bei Fehler“.', 'The prompt is sent to this service. If its location does not meet a request\'s data residency or ZDR requirement, nothing is sent and “On Error” applies.') }}</p>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Guardrail anlegen', 'Add guardrail') }}</button></div></div>
     </form>
     {% if rows.ext_guardrails %}<div class="tbl-wrap mb-12"><table class="ptable">
-      <thead><tr><th>Engine</th><th>URL</th><th>On Error</th><th class="r"></th></tr></thead>
-      <tbody>{% for g in rows.ext_guardrails %}<tr><td>{{ g.engine }}</td><td class="mono xs">{{ g.url }}</td><td>{{ g.on_error }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/external-guardrails/{{ g.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>Engine</th><th>URL</th><th>{{ tr('Standort', 'Location') }}</th><th>{{ tr('Bei Fehler', 'On Error') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for g in rows.ext_guardrails %}<tr><td>{{ g.engine }}</td><td class="mono xs">{{ g.url }}</td><td>{{ g.geo }}{% if g.zdr %} · ZDR{% endif %}{% if g.engine == "presidio" %} · {{ g.language }}{% endif %}</td><td>{{ g.on_error }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/external-guardrails/{{ g.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
     <form data-ent-api="/api/v1/admin/enterprise/a2a-agents" class="set-grid g3 mb-12">
       <div class="set-f"><label>Slug</label><input name="slug" class="mono" required placeholder="research-bot"></div>

@@ -23,7 +23,7 @@ use crate::db::{self, Row, RowExt};
 use crate::proxy::attempt::{Call, handle_routes};
 use crate::proxy::billing::estimate;
 use crate::proxy::util::{Reply, Rq, Rsp, clean_title, clean_url, err, json_response, pystr, truthy, ua_app};
-use crate::proxy::{MAX_BODY, authenticate, drop_hosted_tools, hooks, log_reject, prepare, provider_headers, route_headers};
+use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare, provider_headers, route_headers};
 use crate::state::AppState;
 use crate::{autorouter, presets};
 
@@ -145,7 +145,7 @@ fn native_id(user: &Row, rid: &str) -> bool {
 async fn create_response(State(st): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate(&rq, "openai") {
+    let (key, user) = match authenticate_any(&rq, "openai").await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -153,6 +153,10 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(e) => return e.into_response(),
     };
+    // Der Hintergrund-Worker prüft den Key später noch einmal – eine JWT-Anmeldung hat keinen.
+    if super::background::wants_background(&b) && key.i64("id") >= db::ids::SYNTHETIC {
+        return err("openai", 403, "background-Jobs brauchen einen API-Key (keine IdP-Anmeldung)", Some("forbidden")).into_response();
+    }
     // Ephemeral-Keys dürfen NIEMALS background-Jobs starten — ganz oben VOR jedem Upstream-Call prüfen!
     if super::background::wants_background(&b) && crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
         return err("openai", 403, "Ephemeral Keys dürfen keine background-Jobs starten", Some("forbidden")).into_response();

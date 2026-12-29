@@ -1,12 +1,13 @@
 //! Port von core.py: Modell-Auflösung (Slug, Alias, Kurzname, :nitro/:floor/:fast/:eu), Zusammenführen von Modellen,
 //! Slug-Normalform und Key-/Nutzer-Freigaben (allowed_models).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
 
+use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
 
 /// Varianten-Suffixe (`:nitro` …) → Sortier-Schlüssel. Geo-Suffixe (`:eu`, `:us` …) stehen separat
@@ -268,14 +269,13 @@ pub fn invalidate_rule_cache() {
     RULE_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
+#[derive(Clone)]
 struct RuleEntry {
     generation: u64,
-    at: f64,
     rules: std::sync::Arc<UserRules>,
 }
 
-static RULE_CACHE: LazyLock<std::sync::Mutex<HashMap<i64, RuleEntry>>> = LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
-
+static RULE_CACHE: LazyLock<Bounded<i64, RuleEntry>> = LazyLock::new(|| Bounded::new(50_000));
 
 /// Regeln des Nutzers. Nutzer-Spalten (`allowed_models`/`blocked_models`) kommen aus der übergebenen
 /// (bei API-Eingängen frisch geladenen) Zeile; der Abteilungs-Teil wird 60 s gecacht und per
@@ -288,11 +288,7 @@ pub fn user_rules(user: Option<&Row>) -> Option<UserRules> {
     let generation = RULE_GEN.load(std::sync::atomic::Ordering::Acquire);
     let now = db::now();
     let depts: Vec<(i64, String, Vec<String>, Vec<String>)> = if uid != 0 {
-        if let Ok(c) = RULE_CACHE.lock()
-            && let Some(e) = c.get(&uid)
-            && e.generation == generation
-            && now - e.at < 60.0
-        {
+        if let Some(e) = RULE_CACHE.fresh(&uid, 60.0, now).filter(|e| e.generation == generation) {
             e.rules.depts.clone()
         } else {
             let mut v: Vec<(i64, String, Vec<String>, Vec<String>)> = Vec::new();
@@ -308,12 +304,8 @@ pub fn user_rules(user: Option<&Row>) -> Option<UserRules> {
                     }
                 }
             }
-            if let Ok(mut c) = RULE_CACHE.lock() {
-                if c.len() > 50_000 {
-                    c.clear();
-                }
-                c.insert(uid, RuleEntry { generation, at: now, rules: std::sync::Arc::new(UserRules { user_allow: Vec::new(), user_block: Vec::new(), depts: v.clone() }) });
-            }
+            let rules = std::sync::Arc::new(UserRules { user_allow: Vec::new(), user_block: Vec::new(), depts: v.clone() });
+            RULE_CACHE.put(uid, RuleEntry { generation, rules }, now);
             v
         }
     } else {

@@ -10,13 +10,12 @@
 //! Provider-Test: kostenloser Konnektivitäts-/Auth-Check über `GET {base}/models`
 //! (10 s Timeout) – niemals Inferenz-Endpoints (`/chat/completions`, `/messages`).
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use parking_lot::Mutex;
 
+use crate::bounded::Bounded;
 use crate::db::{self, RowExt};
 use crate::security;
 use crate::state::AppState;
@@ -54,21 +53,22 @@ pub struct ProviderTest {
 // --- Rundenzähler (atomar, prozessweit) ---------------------------------------------------
 
 /// Gewichteter Round-Robin-Zähler je Gruppe (Provider-ID / Routen-Gruppenschlüssel).
-static PICK_COUNTER: LazyLock<Mutex<HashMap<i64, i64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static WEIGHT_COUNTER: LazyLock<Mutex<HashMap<i64, i64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PICK_COUNTER: LazyLock<Bounded<i64, i64>> = LazyLock::new(|| Bounded::new(4096));
+/// Der Schlüssel hängt an der Routen-Auswahl, und die kann ein Client über `provider.only`/`ignore` beliebig variieren.
+static WEIGHT_COUNTER: LazyLock<Bounded<i64, i64>> = LazyLock::new(|| Bounded::new(16_384));
 
 /// Provider-Test-Ergebnisse im Speicher (berührt das Schema nicht).
-static LAST_TEST: LazyLock<Mutex<HashMap<i64, ProviderTest>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static LAST_TEST: LazyLock<Bounded<i64, ProviderTest>> = LazyLock::new(|| Bounded::new(4096));
 
 /// Mono-Zähler für Gewicht-Gruppen ohne DB-Kontext (Rows in unit-Tests).
 static GROUP_SEQ: AtomicI64 = AtomicI64::new(-1);
 
-fn next_counter(map: &Mutex<HashMap<i64, i64>>, key: i64) -> i64 {
-    let mut m = map.lock();
-    let e = m.entry(key).or_insert(0);
-    let v = *e;
-    *e = v.wrapping_add(1);
-    v
+fn next_counter(map: &Bounded<i64, i64>, key: i64) -> i64 {
+    map.update(key, db::now(), |e| {
+        let v = *e;
+        *e = v.wrapping_add(1);
+        v
+    })
 }
 
 /// Gewichtete Runde: `cnt` modulo Summe, dann die erste Route/Kkey mit kumuliertem Gewicht > cnt.
@@ -90,8 +90,8 @@ fn swrr_pick<T>(items: &[T], weights: &[i64], cnt: i64) -> usize {
 
 /// Gewichtungs-Zähler der Routen-Verteilung zurücksetzen (Tests).
 pub fn clear_weight_counters() {
-    WEIGHT_COUNTER.lock().clear();
-    PICK_COUNTER.lock().clear();
+    WEIGHT_COUNTER.clear();
+    PICK_COUNTER.clear();
 }
 
 /// Nächster Index einer Gleichwert-Gruppe per Smooth Weighted Round-Robin.
@@ -340,11 +340,11 @@ pub fn delete_key(key_id: i64) {
 
 /// Letztes Testergebnis je Provider (In-Memory-Cache).
 pub fn last_test(provider_id: i64) -> Option<ProviderTest> {
-    LAST_TEST.lock().get(&provider_id).cloned()
+    LAST_TEST.get(&provider_id).map(|(_, t)| t)
 }
 
 fn remember_test(provider_id: i64, t: &ProviderTest) {
-    LAST_TEST.lock().insert(provider_id, t.clone());
+    LAST_TEST.put(provider_id, t.clone(), db::now());
 }
 
 /// Modellzahl aus einer JSON-Antwort (`data`-Liste oder reine Liste), sonst 0.
@@ -416,7 +416,7 @@ pub async fn test_provider(state: &AppState, p: &db::Row) -> ProviderTest {
         url.push_str("?limit=1000");
     }
     let mut hm = reqwest::header::HeaderMap::new();
-    for (k, v) in crate::proxy::provider_headers(p) {
+    for (k, v) in crate::proxy::credentials::provider_headers(p, None).await {
         if let (Ok(n), Ok(val)) = (reqwest::header::HeaderName::from_bytes(k.as_bytes()), reqwest::header::HeaderValue::from_str(&v)) {
             hm.insert(n, val);
         }

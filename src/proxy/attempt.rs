@@ -12,7 +12,7 @@ use super::credentials;
 use crate::responses::responses_only;
 use super::stream::{Bill, StreamIn, err_name, peek, prompt_obj, stream_response};
 use super::tools::{excl, has_image_input};
-use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_call, route_headers_key, take_extra_betas};
+use super::upstream::{ACCOUNT_DOWN, IMG_TROUBLE, RATE_COOL, RESP_ONLY, build_call, pause, route_headers_key, take_extra_betas};
 use super::util::{Rq, Rsp, clean_title, clean_url, err, now, plabel, redact, redact_cut, route_row, ua_app};
 use crate::core::conv::Ctx;
 use crate::core::limits::Ticket;
@@ -335,20 +335,20 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                 // Azure: retry-after-ms / x-ratelimit-reset-* lesen; nur die ROUTE kühlen
                 // (Quota/Capacity je Deployment) – nie das Konto sperren (Vertex-Ausnahme).
                 if is_azure {
-                    RATE_COOL.lock().insert(route.route_id, azure_cool_until(&azure_hdrs));
+                    pause(&RATE_COOL, route.route_id, azure_cool_until(&azure_hdrs));
                 } else {
-                    RATE_COOL.lock().insert(route.route_id, cool_until(retry_after.as_deref()));
+                    pause(&RATE_COOL, route.route_id, cool_until(retry_after.as_deref()));
                 }
                 // Vertex-Kontingente gelten je Modell → nur die Route pausieren, nicht das ganze Konto
                 if !is_azure && QUOTA_RE.is_match(&text2) && !route.is_free() && !crate::vertex::is_vertex_base(&route.base_url) {
-                    ACCOUNT_DOWN.lock().insert(route.provider_id, now() + QUOTA_DOWN_S); // Abo-Kontingent leer → andere übernehmen
+                    pause(&ACCOUNT_DOWN, route.provider_id, now() + QUOTA_DOWN_S); // Abo-Kontingent leer → andere übernehmen
                 }
             }
             if route.is_free() {
                 // Gratis-Limit/-Richtlinie von OpenRouter: nur diese Route pausieren (nie den ganzen Anbieter sperren –
                 // derselbe OR-Unteranbieter bedient bezahlte Routen), Request läuft beim nächsten (bezahlten) weiter
                 let until = free_pause(route.route_id, status, &text2, reset_hdr.as_deref());
-                RATE_COOL.lock().insert(route.route_id, until);
+                pause(&RATE_COOL, route.route_id, until);
                 if !is_last {
                     continue;
                 }
@@ -369,14 +369,14 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                 }
             }
             if PROVIDER_ACCOUNT.contains(&status) && !(route.ptype == "openrouter" && status == 403) && !route.is_free() {
-                ACCOUNT_DOWN.lock().insert(route.provider_id, now() + down_s); // nicht jeden Request erneut dagegen laufen
+                pause(&ACCOUNT_DOWN, route.provider_id, now() + down_s); // nicht jeden Request erneut dagegen laufen
             }
             if [429, 503, 529].contains(&status) && !busy.iter().any(|(b, _)| b.route_id == route.route_id) {
                 busy.push((route.clone(), maxtok_retry));
             }
             if PROVIDER_REJECT.contains(&status) && endpoint != "embeddings" {
                 if endpoint == "chat" && has_image_word(&text2) && has_image_input(body) {
-                    IMG_TROUBLE.lock().insert(route.route_id, now() + IMG_TROUBLE_S);
+                    pause(&IMG_TROUBLE, route.route_id, now() + IMG_TROUBLE_S);
                 }
                 if first_reject.is_none() {
                     first_reject = Some((status, format!("{}: {msg}", route.pname)));

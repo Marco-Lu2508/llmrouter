@@ -71,7 +71,13 @@ pub fn steps(user: &Row, key: &Row) -> Vec<String> {
 /// Wohin eskaliert wird, wenn die Antwort von `current` nichts taugt: das Modell aus `X-LR-Cascade-Model`, sonst die
 /// Stufen nach `current` (steht es nicht in der Liste: alle).
 pub fn next_steps(wanted: &str, current: &str, user: &Row, key: &Row) -> Vec<String> {
-    let all = if wanted.is_empty() { steps(user, key) } else { vec![wanted.to_string()] };
+    // Aliasse und Suffixe auflösen, sonst eskaliert `gpt-4o-mini` von `openai/gpt-4o-mini` auf dasselbe Modell. Die Pflicht
+    // aus einem Suffix (`:eu`) bleibt am Namen.
+    let canon = |m: &str| models::resolve_model(m).map_or_else(|| m.to_string(), |(row, _)| row.str("slug").to_string());
+    if !wanted.is_empty() {
+        return if canon(wanted) == current { Vec::new() } else { vec![wanted.to_string()] };
+    }
+    let all = steps(user, key);
     let from = all.iter().position(|m| m == current).map_or(0, |i| i + 1);
     all.into_iter().skip(from).collect()
 }

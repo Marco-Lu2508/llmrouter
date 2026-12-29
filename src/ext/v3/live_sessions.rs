@@ -16,6 +16,13 @@ use crate::proxy::util::Rq;
 
 const LIVE_SESSION_TTL_S: f64 = 7200.0;
 
+/// Ein Sub-Key sieht nur Sitzungen, die er selbst angelegt hat; ein normaler Key alle seines Nutzers.
+const VISIBLE: &str = "?3 IN ('', sub_key_hash)";
+
+fn sub_key_hash(key: &db::Row) -> String {
+    if super::ephemeral::is_ephemeral_key_row(key) { key.str("key_hash").to_string() } else { String::new() }
+}
+
 /// Markiert inaktive Live-Sessions älter als `LIVE_SESSION_TTL_S` (2 h) als `expired`.
 pub fn prune_stale_sessions(now: f64) -> usize {
     let cutoff = now - LIVE_SESSION_TTL_S;
@@ -43,13 +50,14 @@ pub async fn create_session(req: Request) -> Response {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiger model-Name"}}))).into_response();
     }
     let is_admin = !super::ephemeral::is_ephemeral_key_row(&key) && user.str("role") == "admin";
-    if !is_admin {
-        let ok_user = crate::core::models::permitted_filter(Some(&user))(model);
-        let ok_key = super::ephemeral::key_models_of(&key).is_none_or(|km| km.iter().any(|p| crate::autorouter::glob_match(p, model)));
-        if !ok_user || !ok_key {
-            return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Modell nicht freigegeben"}}))).into_response();
-        }
+    // Auf den kanonischen Namen prüfen und speichern, sonst umgeht ein Alias die Freigaben. `key_state` deckt Key-Modelle
+    // und Access Groups ab – dieselbe Prüfung wie bei normalen Requests.
+    let model = crate::core::models::resolve_model(model).map_or_else(|| model.to_string(), |(m, _)| m.str("slug").to_string());
+    let (ok, _, _) = crate::core::key_state(&key, Some(&model), false);
+    if !ok || crate::core::models::model_rule(Some(&user), &model).is_err() {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Modell nicht freigegeben"}}))).into_response();
     }
+    let sub_key = sub_key_hash(&key);
     let sid = format!("ls_{}", uuid::Uuid::new_v4().simple());
     let now = db::now();
     let cutoff = now - LIVE_SESSION_TTL_S;
@@ -67,8 +75,8 @@ pub async fn create_session(req: Request) -> Response {
             return Err((StatusCode::TOO_MANY_REQUESTS, "Maximal 20 aktive Live-Sessions pro Nutzer"));
         }
         tx.execute(
-            "INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at) VALUES(?,?,?,?,'active',30,?,?)",
-            rusqlite::params![sid, user.i64("id"), key.i64("id"), model, now, now],
+            "INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at, sub_key_hash) VALUES(?,?,?,?,'active',30,?,?,?)",
+            rusqlite::params![sid, user.i64("id"), key.i64("id"), model, now, now, sub_key],
         )
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         tx.commit().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
@@ -85,11 +93,11 @@ pub async fn create_session(req: Request) -> Response {
 pub async fn get_session(Path(id): Path<String>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let Some(r) = db::q1("SELECT * FROM live_sessions WHERE id=? AND user_id=?", &[&id, &user.i64("id")]) else {
+    let Some(r) = db::q1(&format!("SELECT * FROM live_sessions WHERE id=?1 AND user_id=?2 AND {VISIBLE}"), &[&id, &user.i64("id"), &sub_key_hash(&key)]) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Live-Session nicht gefunden"}}))).into_response();
     };
     (
@@ -110,14 +118,14 @@ pub async fn get_session(Path(id): Path<String>, req: Request) -> Response {
 pub async fn close_session(Path(id): Path<String>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
+    let (key, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
     let now = db::now();
     let updated = db::ex_count(
-        "UPDATE live_sessions SET state='closed', updated_at=? WHERE id=? AND user_id=? AND state='active'",
-        &[&now, &id, &user.i64("id")],
+        &format!("UPDATE live_sessions SET state='closed', updated_at=?4 WHERE id=?1 AND user_id=?2 AND state='active' AND {VISIBLE}"),
+        &[&id, &user.i64("id"), &sub_key_hash(&key), &now],
     );
     if updated == 0 {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Aktive Live-Session nicht gefunden"}}))).into_response();

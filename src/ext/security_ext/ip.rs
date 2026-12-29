@@ -5,9 +5,8 @@
 //! eine nicht parsbare Client-IP ist bei gesetzter Allowlist nie erlaubt.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, LazyLock};
-use std::collections::HashMap;
 
-use parking_lot::Mutex;
+use crate::bounded::Bounded;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Net {
@@ -19,18 +18,14 @@ pub enum Net {
 /// das wiederholte Parsen aller CIDR-Einträge war reiner Overhead). Begrenzt, damit beliebig
 /// viele verschiedene Rohwerte den Speicher nicht fluten.
 type AllowEntry = Arc<Result<Vec<Net>, String>>;
-static ALLOW_CACHE: LazyLock<Mutex<HashMap<String, AllowEntry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ALLOW_CACHE: LazyLock<Bounded<String, AllowEntry>> = LazyLock::new(|| Bounded::new(4096));
 
 fn cached_parse(raw: &str) -> Arc<Result<Vec<Net>, String>> {
-    if let Some(v) = ALLOW_CACHE.lock().get(raw) {
-        return v.clone();
+    if let Some((_, v)) = ALLOW_CACHE.get(raw) {
+        return v;
     }
     let v = Arc::new(parse_allowlist(raw));
-    let mut g = ALLOW_CACHE.lock();
-    if g.len() > 4096 {
-        g.clear();
-    }
-    g.insert(raw.to_string(), v.clone());
+    ALLOW_CACHE.put(raw.to_string(), v.clone(), crate::db::now());
     v
 }
 

@@ -159,6 +159,27 @@ pub fn effective_with_host_duties(user: Option<&Row>, key: Option<&Row>, wish: O
     core::geo::combine_duties(&[raw_base, Some(hg)])
 }
 
+/// Alle Datenresidenz-Wünsche eines Bodys: Header (`_lr_geo_wish`), `provider.data_residency` und Modell-Suffixe wie
+/// `:eu` – auch die der Fallback-Modelle, denn der Text ist für alle derselbe.
+pub fn body_wish(body: &Value) -> Option<String> {
+    let mut w: Vec<String> = Vec::new();
+    w.extend(body.get("_lr_geo_wish").map(pystr));
+    w.extend(body.pointer("/provider/data_residency").filter(|v| !v.is_null()).map(pystr));
+    w.extend(super::handle::model_candidates(body).iter().filter_map(|m| core::models::peel_suffixes(m).2.map(str::to_string)));
+    w.retain(|x| !x.trim().is_empty());
+    (!w.is_empty()).then(|| w.join(","))
+}
+
+/// Pflichten für Text, der den Router schon vor `prepare` verlässt (Guardrails, Moderation):
+/// (Datenresidenz, Zero Data Retention verlangt).
+pub fn body_duties(user: Option<&Row>, key: Option<&Row>, body: &Value) -> (core::geo::Duties, bool) {
+    let host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
+    let ep = core::endpoints::current().or_else(|| core::endpoints::by_host(host));
+    let host = if host.is_empty() { ep.as_ref().map(|e| e.synthetic_host()).unwrap_or_default() } else { host.to_string() };
+    let zdr = ep.is_some_and(|e| e.zdr) || body.pointer("/provider/zdr") == Some(&Value::Bool(true));
+    (effective_with_host_duties(user, key, body_wish(body).as_deref(), &host), zdr)
+}
+
 /// Kann eine Route die Duties-Pflicht erfüllen? (Primär-Geo + `geo_also`.)
 pub fn route_satisfies_duties(r: &Route, duties: &core::geo::Duties) -> bool {
     core::geo::satisfies_all(duties, core::geo::route_geo(r).as_deref(), r.pgeo_also.as_deref())

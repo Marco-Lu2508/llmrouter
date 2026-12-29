@@ -11,7 +11,6 @@
 //! Quellen: OpenRouter (Zählerstand GET /key), OpenAI (GET /v1/organization/costs), Anthropic (GET /v1/organizations/cost_report).
 //! Jedes Fenster wird genau einmal gebucht.
 
-use std::collections::HashMap;
 
 use indexmap::IndexMap;
 use std::sync::LazyLock;
@@ -21,6 +20,7 @@ use parking_lot::Mutex;
 use rusqlite::types::Value as SqlVal;
 use serde_json::{Value, json};
 
+use crate::bounded::Bounded;
 use crate::core;
 use crate::db::{self, Row, RowExt};
 use crate::direct_sync::truthy;
@@ -92,11 +92,11 @@ pub fn kind(p: Option<&Row>) -> Option<Kind> {
 }
 
 /// Cache für `has_daily`: provider_id → (Zeitpunkt, Ergebnis), 5 min gültig.
-static KIND_CACHE: LazyLock<Mutex<HashMap<i64, (f64, bool)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static KIND_CACHE: LazyLock<Bounded<i64, bool>> = LazyLock::new(|| Bounded::new(4096));
 
 /// Test-Hilfe: Cache leeren (Python `bs._kind_cache.clear()`).
 pub fn clear_kind_cache() {
-    KIND_CACHE.lock().clear();
+    KIND_CACHE.clear();
 }
 
 /// billing_sync.has_daily(route): wird dieser (direkte) Anbieter täglich mit seinem Konto abgeglichen?
@@ -107,9 +107,7 @@ pub fn has_daily(route: &crate::core::Route) -> bool {
         return false;
     }
     let now = core::now_ts();
-    if let Some((t, v)) = KIND_CACHE.lock().get(&pid).copied()
-        && now - t < 300.0
-    {
+    if let Some(v) = KIND_CACHE.fresh(&pid, 300.0, now) {
         return v;
     }
     let mut p = db::q1("SELECT * FROM providers WHERE id=?", &[&pid]);
@@ -117,7 +115,7 @@ pub fn has_daily(route: &crate::core::Route) -> bool {
         p = db::q1("SELECT * FROM providers WHERE id=?", &[&via]);
     }
     let k = kind(p.as_ref()).is_some();
-    KIND_CACHE.lock().insert(pid, (now, k));
+    KIND_CACHE.put(pid, k, now);
     k
 }
 

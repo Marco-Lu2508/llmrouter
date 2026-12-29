@@ -1,16 +1,15 @@
 //! Abteilungen: Anlegen, Baum (Teilbaum/Vorfahren), Zuordnung von Nutzern, Cache für die Usage-Stempelung.
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{LazyLock, Mutex};
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
+use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
 
 const USER_DEPT_TTL: f64 = 60.0;
 const MAX_DEPTH: usize = 20;
 
-/// Nutzer → (Zeitpunkt, Abteilung)
-type DeptCache = HashMap<i64, (f64, Option<i64>)>;
-
-static USER_DEPT: LazyLock<Mutex<DeptCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Nutzer → Abteilung
+static USER_DEPT: LazyLock<Bounded<i64, Option<i64>>> = LazyLock::new(|| Bounded::new(50_000));
 
 pub fn get(id: i64) -> Option<Row> {
     db::q1("SELECT * FROM departments WHERE id=?", &[&id])
@@ -250,29 +249,23 @@ pub fn set_user_dept(uid: i64, dept: Option<i64>, src: &str) {
     if before != dept {
         db::audit("dept_member", serde_json::json!({"user": uid, "from": before, "to": dept, "src": src}), None);
     }
-    USER_DEPT.lock().unwrap_or_else(|e| e.into_inner()).remove(&uid);
+    USER_DEPT.remove(&uid);
     crate::ext::org::budget::invalidate();
 }
 
 /// Abteilung eines Nutzers (60-s-Cache) – für die Stempelung in `core::record_usage`.
 pub fn user_dept_cached(uid: i64) -> Option<i64> {
     let now = db::now();
-    if let Some((ts, d)) = USER_DEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&uid).copied()
-        && now - ts < USER_DEPT_TTL
-    {
+    if let Some(d) = USER_DEPT.fresh(&uid, USER_DEPT_TTL, now) {
         return d;
     }
     let d = db::q1("SELECT department_id FROM users WHERE id=?", &[&uid]).and_then(|r| r.opt_i64("department_id"));
-    let mut c = USER_DEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if c.len() > 50_000 {
-        c.clear();
-    }
-    c.insert(uid, (now, d));
+    USER_DEPT.put(uid, d, now);
     d
 }
 
 pub fn invalidate() {
-    USER_DEPT.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    USER_DEPT.clear();
 }
 
 #[cfg(test)]

@@ -125,15 +125,23 @@ async fn passthrough(
     else {
         return err(404, &format!("Provider '{provider}' unbekannt oder deaktiviert"));
     };
-    if let Some(ep) = core::endpoints::current()
-        && !ep.provider_ok(p.i64("id"), p.i64("zdr"))
-    {
-        return err(403, "Provider durch Custom-Endpoint-Regeln (ZDR/Geo/Allowlist) gesperrt");
+    // Datenresidenz wie bei normalen Requests (Endpoint, Nutzer, Key, X-LR-Geo). Geprüft wird auch der Eltern-Zugang: An
+    // dessen Adresse geht der Request, OpenRouter entscheidet dort selbst über den Unter-Anbieter.
+    let host = proxy::prepare::request_host_of(&parts.headers);
+    let duties = proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), proxy::prepare::geo_wish_of(&parts.headers).as_deref(), &host);
+    let ep = core::endpoints::current();
+    let allowed = |p: &db::Row| ep.as_ref().is_none_or(|e| e.provider_ok(p.i64("id"), p.i64("zdr"))) && core::geo::provider_satisfies(p, &duties);
+    const BLOCKED: &str = "Provider durch Datenresidenz oder Endpoint-Regeln (ZDR/Geo/Allowlist) gesperrt";
+    if !allowed(&p) {
+        return err(403, BLOCKED);
     }
     if let Some(via) = p.opt_i64("via_id").filter(|v| *v != 0) {
         let Some(par) = db::q1("SELECT * FROM providers WHERE id=?", &[&via]).filter(|x| x.bool("enabled")) else {
             return err(404, "Eltern-Zugang deaktiviert");
         };
+        if !allowed(&par) {
+            return err(403, BLOCKED);
+        }
         p = par;
     }
 
@@ -166,7 +174,8 @@ async fn passthrough(
     };
 
     // Header: Provider-Auth + erlaubte Client-Header; Client-Authorization geht nie weiter
-    let mut h: Vec<(String, String)> = proxy::provider_headers(&p);
+    let dialect = (p.str("type") == "azure" && path.starts_with("anthropic/")).then_some("anthropic");
+    let mut h: Vec<(String, String)> = proxy::credentials::provider_headers(&p, dialect).await;
     if raw.is_empty() {
         h.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
     }

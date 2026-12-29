@@ -67,7 +67,7 @@
     <form data-ent-api="/api/v1/admin/enterprise/user-groups" class="set-grid g3 mb-12">
       <div class="set-f"><label>Name</label><input name="name" required placeholder="internal"></div>
       <div class="set-f"><label>{{ tr('Faktor', 'Ratio') }}</label><input name="ratio" type="number" step="0.05" min="0.05" max="10" data-type="num" value="1.0"></div>
-      <div class="set-f"><label>{{ tr('Beschreibung', 'Description') }}</label><input name="description" placeholder="1.0 = Normalpreis"></div>
+      <div class="set-f"><label>{{ tr('Beschreibung', 'Description') }}</label><input name="description" placeholder="{{ tr('1.0 = Normalpreis', '1.0 = regular price') }}"></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('User-Group speichern', 'Save user group') }}</button></div></div>
     </form>
     {% if rows.user_groups %}<div class="tbl-wrap"><table class="ptable">

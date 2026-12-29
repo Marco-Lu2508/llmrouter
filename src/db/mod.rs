@@ -3,6 +3,7 @@
 //! Die Helfer `q`/`q1`/`ex`/`ex_count` sind synchron und kurz (prepare_cached) und werfen nie: ein SQL-Fehler wird
 //! geloggt und liefert leer/None/0. Wo Python eine Exception fängt (z. B. IntegrityError bei UNIQUE), `try_q`/
 //! `try_q1`/`try_ex`/`try_ex_count` nehmen, die `rusqlite::Error` zurückgeben.
+pub mod ids;
 mod init;
 mod row;
 pub mod schema;

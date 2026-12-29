@@ -1,13 +1,12 @@
 //! Entra-Client-Credentials: Token-Endpunkt + Cache (5 min Puffer), wie `vertex::bearer/warm`.
 //! Zwei Scopes: Datenebene `https://ai.azure.com/.default`, ARM `https://management.azure.com/.default`.
-use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::creds::Creds;
+use crate::bounded::Bounded;
 
 pub const SCOPE_DATA: &str = "https://ai.azure.com/.default";
 pub const SCOPE_ARM: &str = "https://management.azure.com/.default";
@@ -40,27 +39,28 @@ fn token_base_ok(b: &str) -> bool {
     matches!(u.host_str(), Some("127.0.0.1") | Some("localhost") | Some("::1"))
 }
 
-/// (tenant|client|scope) → (Token, gültig bis)
-static TOKENS: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(Default::default);
+/// Hash über (tenant, client, secret, scope) → (Token, gültig bis)
+static TOKENS: LazyLock<Bounded<String, (String, f64)>> = LazyLock::new(|| Bounded::new(1024));
 
-fn cache_key(tenant: &str, client: &str, scope: &str) -> String {
-    format!("{tenant}|{client}|{scope}")
+/// Mit Secret: Nach einer Rotation gilt sofort das neue, und ohne das richtige Secret gibt es kein fremdes Token.
+fn cache_key(tenant: &str, client: &str, secret: &str, scope: &str) -> String {
+    crate::security::hash_key(&format!("{tenant}\0{client}\0{secret}\0{scope}"))
 }
 
 fn cached(ck: &str) -> Option<String> {
     let now = crate::core::now_ts();
-    TOKENS.lock().get(ck).filter(|(_, until)| now < until - 300.0).map(|(t, _)| t.clone())
+    TOKENS.get(ck).map(|(_, v)| v).filter(|(_, until)| now < until - 300.0).map(|(t, _)| t)
 }
 
 /// Cache leeren (Tests).
 pub fn clear() {
-    TOKENS.lock().clear();
+    TOKENS.clear();
 }
 
 /// Eintrag entfernen (nach 401: frisches Token erzwingen).
 pub fn invalidate(c: &Creds, scope: &str) {
-    let Creds::Entra { tenant_id, client_id, .. } = c else { return };
-    TOKENS.lock().remove(&cache_key(tenant_id, client_id, scope));
+    let Creds::Entra { tenant_id, client_id, client_secret, .. } = c else { return };
+    TOKENS.remove(&cache_key(tenant_id, client_id, client_secret, scope));
 }
 
 /// Token minten (async). Scope wählt Datenebene/ARM.
@@ -72,7 +72,7 @@ async fn token_inner(c: &Creds, scope: &str, map: UrlMap<'_>, force: bool) -> Re
     let Creds::Entra { tenant_id, client_id, client_secret, .. } = c else {
         return Err("kein Entra-Zugang".into());
     };
-    let ck = cache_key(tenant_id, client_id, scope);
+    let ck = cache_key(tenant_id, client_id, client_secret, scope);
     if !force && let Some(t) = cached(&ck) {
         return Ok(t);
     }
@@ -110,7 +110,8 @@ async fn token_inner(c: &Creds, scope: &str, map: UrlMap<'_>, force: bool) -> Re
     match (st, tok) {
         (200, Some(t)) => {
             let exp = v.get("expires_in").and_then(Value::as_f64).unwrap_or(3600.0);
-            TOKENS.lock().insert(ck, (t.to_string(), crate::core::now_ts() + exp));
+            let now = crate::core::now_ts();
+            TOKENS.put(ck, (t.to_string(), now + exp), now);
             Ok(t.to_string())
         }
         _ => Err(format!(
@@ -145,10 +146,10 @@ pub async fn warm(api_key_enc: Option<&str>) {
 
 /// Sync-Rückfall für den Header-Bau (wie `vertex::bearer`): Cache zuerst, sonst eigener Thread.
 pub fn bearer_sync(c: &Creds, scope: &str) -> Result<String, String> {
-    let Creds::Entra { tenant_id, client_id, .. } = c else {
+    let Creds::Entra { tenant_id, client_id, client_secret, .. } = c else {
         return Err("kein Entra-Zugang".into());
     };
-    if let Some(t) = cached(&cache_key(tenant_id, client_id, scope)) {
+    if let Some(t) = cached(&cache_key(tenant_id, client_id, client_secret, scope)) {
         return Ok(t);
     }
     let c2 = c.clone();

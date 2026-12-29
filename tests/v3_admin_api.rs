@@ -471,4 +471,24 @@ async fn enterprise_page_saves_and_checks_the_cascade() {
     let r = app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&[("csrf", token.as_str()), ("webhook_require_timestamp", "1")]).send().await.unwrap(); // sonst wäre die Prüfung für parallele Tests aus
     assert!(r.text().await.unwrap().contains("flash ok"), "Bestätigung fehlt");
     db::set_setting("cascade_models", "");
+    // Standort-Zusagen für Zusatzdienste: speichern, anzeigen, zurücksetzen
+    let geo = async |g: &str, z: bool| {
+        let mut f = vec![("csrf", token.as_str()), ("webhook_require_timestamp", "1"), ("mcp_default_geo", g), ("a2a_default_geo", g)];
+        f.extend(z.then_some(("mcp_default_zdr", "1")));
+        app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&f).send().await.unwrap().text().await.unwrap()
+    };
+    let html = geo("eu", true).await;
+    assert!(html.contains(r#"<option value="eu" selected>"#) && html.contains(r#"name="mcp_default_zdr" value="1" checked"#));
+    assert_eq!((db::get_setting("mcp_default_geo"), db::get_setting("mcp_default_zdr")), ("eu".into(), "1".into()));
+    geo("mond", false).await;
+    assert_eq!((db::get_setting("a2a_default_geo"), db::get_setting("mcp_default_zdr")), ("eu".into(), "0".into()), "Unbekanntes nicht übernehmen");
+    geo("", false).await;
+    // JWT-Anmeldung nur mit vollständiger Konfiguration einschalten
+    let jwt = async |aud: &str| {
+        let f = [("csrf", token.as_str()), ("webhook_require_timestamp", "1"), ("idp_jwt_api_on", "1"), ("idp_jwt_jwks_url", "https://idp.example.org/jwks"), ("idp_jwt_iss", "https://idp.example.org"), ("idp_jwt_aud", aud)];
+        app.client.post(app.url("/admin/enterprise")).header("origin", app.url("")).form(&f).send().await.unwrap().status().as_u16()
+    };
+    assert_eq!((jwt("").await, db::get_setting("idp_jwt_api_on")), (400, "0".into()));
+    assert_eq!((jwt("router").await, db::get_setting("idp_jwt_api_on"), db::get_setting("idp_jwt_aud")), (200, "1".into(), "router".into()));
+    geo("", false).await;
 }

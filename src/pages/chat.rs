@@ -156,10 +156,14 @@ fn pg_key(u: &Row) -> Option<Row> {
     if let Some(k) = db::q1("SELECT * FROM api_keys WHERE user_id=? AND name='Playground'", &[&uid]) {
         return Some(k);
     }
-    let kid = db::ex(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at) VALUES(?,?,?,?,0,?)",
-        &[&uid, &"Playground", &"(Web-Chat)", &hash_key(&new_api_key()), &db::now()],
-    );
+    let kid = db::tx(|c| {
+        db::ex_on(
+            c,
+            "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at) VALUES(?,?,?,?,?,0,?)",
+            &[&db::ids::next(c, db::ids::Kind::Key)?, &uid, &"Playground", &"(Web-Chat)", &hash_key(&new_api_key()), &db::now()],
+        )
+    })
+    .ok()?;
     db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid])
 }
 

@@ -166,6 +166,28 @@ pub fn satisfies_all(duties: &Duties, route_primary: Option<&str>, route_also: O
     }
 }
 
+/// Erfüllt ein Zusatzdienst (Suche, MCP, A2A, Guardrail) mit der zugesagten Geo `geo` die Pflichten? Leer oder
+/// unbekannt zählt als `global`. Ein selbst betriebener Dienst (`local`) genügt auch einer EU-Pflicht.
+pub fn service_satisfies(duties: &Duties, geo: &str) -> bool {
+    if duties.conflict || duties.unknown {
+        return false;
+    }
+    let g = norm(geo).unwrap_or("global");
+    match (duties.eu, duties.local, duties.single) {
+        (_, true, _) => g == "local",
+        (true, false, _) => matches!(g, "eu" | "local"),
+        (false, false, Some(want)) => g == want,
+        (false, false, None) => true,
+    }
+}
+
+/// Erfüllt ein Anbieter-Datensatz (ohne `Route`) die Pflichten? Ohne eigene Geo zählt die seiner Region.
+pub fn provider_satisfies(p: &crate::db::Row, duties: &Duties) -> bool {
+    let set = |k: &str| p.opt_str(k).filter(|s| !s.trim().is_empty());
+    let geo = set("geo").or_else(|| set("region").map(geo_of_region));
+    satisfies_all(duties, geo, p.opt_str("geo_also"))
+}
+
 /// Erfüllt eine Route mit `route_geo` die Pflicht `required`? Keine Pflicht → immer. Pflicht gesetzt → nur exakt
 /// gleiche, bekannte Geo (`eu` erfüllt `eu`; `global`, `uk`, unbekannt erfüllen `eu` nicht).
 /// Erweiterte Formen (Pflicht-Listen, `geo_also`, `{eu,local}`) laufen über `satisfies_all`.

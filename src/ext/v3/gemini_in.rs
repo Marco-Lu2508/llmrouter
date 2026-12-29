@@ -5,13 +5,17 @@
 //! und die Antwort zurück ins native Gemini-JSON-Format.
 //! API-Key ausschließlich über `x-goog-api-key` oder `Authorization: Bearer` (kein Query-Key-Leak!).
 
+use std::collections::BTreeMap;
+
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use crate::proxy::handle::{authenticate_use, handle};
+use crate::proxy::handle::{authenticate_any, handle};
+use crate::proxy::stages::SseLines;
 use crate::proxy::util::{Rq, Rsp};
 use crate::state::AppState;
 
@@ -42,6 +46,10 @@ pub fn gemini_to_openai(model: &str, body: &Value, stream: bool) -> Result<Value
             messages.push(json!({"role": "system", "content": txt}));
         }
     }
+    // Gemini-Clients schicken bei Funktionsaufrufen meist keine IDs. Offene Aufrufe (Name, ID) merken, damit die Antwort
+    // aus dem nächsten Turn denselben bekommt.
+    let mut open_calls: Vec<(String, String)> = Vec::new();
+    let mut n_calls = 0usize;
     for c in contents {
         let role = match c.get("role").and_then(Value::as_str).unwrap_or("user") {
             "model" => "assistant",
@@ -52,7 +60,10 @@ pub fn gemini_to_openai(model: &str, body: &Value, stream: bool) -> Result<Value
         let mut tool_calls: Vec<Value> = Vec::new();
         let mut tool_results: Vec<Value> = Vec::new();
         let mut has_non_text = false;
-        for (idx, p) in parts.iter().enumerate() {
+        for p in parts {
+            if p.get("thought").and_then(Value::as_bool) == Some(true) {
+                continue; // Gedanken einer früheren Antwort sind kein Gesprächsinhalt
+            }
             if let Some(txt) = p.get("text").and_then(Value::as_str) {
                 content_parts.push(json!({"type": "text", "text": txt}));
             } else if let Some(inl) = p.get("inlineData").or_else(|| p.get("inline_data")) {
@@ -81,14 +92,23 @@ pub fn gemini_to_openai(model: &str, body: &Value, stream: bool) -> Result<Value
             } else if let Some(fc) = p.get("functionCall").or_else(|| p.get("function_call")) {
                 let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
                 let args = fc.get("args").cloned().unwrap_or(json!({}));
-                let id = fc.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("call_gem_{idx}"));
+                let id = fc.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("call_gem_{n_calls}"));
+                n_calls += 1;
+                open_calls.push((name.to_string(), id.clone()));
                 tool_calls.push(json!({
                     "id": id,
                     "type": "function",
                     "function": {"name": name, "arguments": serde_json::to_string(&args).unwrap_or_else(|_| "{}".into())}
                 }));
             } else if let Some(fr) = p.get("functionResponse").or_else(|| p.get("function_response")) {
-                let id = fr.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("call_gem_{idx}"));
+                let name = fr.get("name").and_then(Value::as_str).unwrap_or("");
+                let given = fr.get("id").and_then(Value::as_str);
+                let pos = match given {
+                    Some(id) => open_calls.iter().position(|(_, i)| i == id),
+                    None => open_calls.iter().position(|(n, _)| n == name).or((!open_calls.is_empty()).then_some(0)),
+                };
+                let known = pos.map(|i| open_calls.remove(i).1);
+                let id = given.map(str::to_string).or(known).unwrap_or_else(|| format!("call_gem_{n_calls}"));
                 let resp_val = fr.get("response").cloned().unwrap_or(json!({}));
                 tool_results.push(json!({
                     "role": "tool",
@@ -191,6 +211,122 @@ pub fn gemini_to_openai(model: &str, body: &Value, stream: bool) -> Result<Value
     Ok(out)
 }
 
+fn function_call(id: &str, name: &str, args: &str) -> Value {
+    let mut fc = json!({"name": name, "args": serde_json::from_str::<Value>(args).unwrap_or(json!({}))});
+    if !id.is_empty() {
+        fc["id"] = json!(id);
+    }
+    json!({"functionCall": fc})
+}
+
+fn usage_metadata(u: &Value) -> Value {
+    let n = |p: &str| u.pointer(p).and_then(Value::as_i64).unwrap_or(0);
+    let (pt, ct, tt) = (n("/prompt_tokens"), n("/completion_tokens"), n("/completion_tokens_details/reasoning_tokens"));
+    let mut um = json!({"promptTokenCount": pt, "candidatesTokenCount": ct, "totalTokenCount": pt + ct});
+    if tt > 0 {
+        um["thoughtsTokenCount"] = json!(tt);
+    }
+    um
+}
+
+/// Übersetzt einen OpenAI-SSE-Strom Zeile für Zeile in Gemini-Events.
+#[derive(Default)]
+struct GeminiStream {
+    lines: SseLines,
+    /// Tool-Aufrufe kommen in Bruchstücken, Gemini kennt nur ganze: sammeln bis zum `finish_reason` (Index → ID, Name, Argumente).
+    calls: BTreeMap<i64, (String, String, String)>,
+    /// Nach einem Fehler kommt nichts mehr.
+    failed: bool,
+}
+
+impl GeminiStream {
+    fn push(&mut self, bytes: &[u8]) -> String {
+        match self.lines.push(bytes) {
+            Ok(lines) => lines.iter().map(|l| self.line(l)).collect(),
+            Err(why) => self.fail(json!({"error": {"code": 502, "message": why, "status": "INTERNAL"}})),
+        }
+    }
+
+    /// Ende des Stroms: letzte Zeile ohne Umbruch und Aufrufe, zu denen kein `finish_reason` kam.
+    fn finish(&mut self) -> String {
+        let mut out = self.lines.rest().map(|l| self.line(&l)).unwrap_or_default();
+        let parts = self.take_calls();
+        if !self.failed && !parts.is_empty() {
+            out.push_str(&event(&json!({"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP", "index": 0}]})));
+        }
+        out
+    }
+
+    fn fail(&mut self, error: Value) -> String {
+        self.failed = true;
+        event(&error)
+    }
+
+    fn take_calls(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.calls).into_values().map(|(id, name, args)| function_call(&id, &name, &args)).collect()
+    }
+
+    fn line(&mut self, line: &str) -> String {
+        let Some(v) = line.strip_prefix("data:").and_then(|d| serde_json::from_str::<Value>(d.trim()).ok()).filter(|_| !self.failed) else {
+            return String::new();
+        };
+        if v.get("error").is_some() {
+            return self.fail(v);
+        }
+        let mut parts: Vec<Value> = Vec::new();
+        let delta = v.pointer("/choices/0/delta").unwrap_or(&Value::Null);
+        let text = |k: &str| delta.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        if let Some(t) = text("reasoning_content").or_else(|| text("reasoning")) {
+            parts.push(json!({"text": t, "thought": true}));
+        }
+        if let Some(t) = text("content") {
+            parts.push(json!({"text": t}));
+        }
+        for (i, tc) in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let call = self.calls.entry(tc.get("index").and_then(Value::as_i64).unwrap_or(i as i64)).or_default();
+            let s = |p: &str| tc.pointer(p).and_then(Value::as_str).unwrap_or("");
+            if call.0.is_empty() {
+                call.0 = s("/id").to_string();
+            }
+            if call.1.is_empty() {
+                call.1 = s("/function/name").to_string();
+            }
+            call.2.push_str(s("/function/arguments"));
+        }
+        let finish = v.pointer("/choices/0/finish_reason").and_then(Value::as_str);
+        if finish.is_some() {
+            parts.extend(self.take_calls());
+        }
+        let usage = v.get("usage").filter(|u| u.is_object());
+        if parts.is_empty() && finish.is_none() && usage.is_none() {
+            return String::new();
+        }
+        let mut cand = json!({"content": {"role": "model", "parts": parts}, "index": 0});
+        if let Some(fr) = finish {
+            cand["finishReason"] = json!(gemini_finish_reason(fr));
+        }
+        let mut gem = json!({"candidates": [cand]});
+        if let Some(u) = usage {
+            gem["usageMetadata"] = usage_metadata(u);
+        }
+        if let Some(m) = v.get("model").and_then(Value::as_str) {
+            gem["modelVersion"] = json!(m);
+        }
+        event(&gem)
+    }
+}
+
+fn event(v: &Value) -> String {
+    format!("data: {v}\n\n")
+}
+
+/// Router-Header (`x-generation-id`, `x-llmrouter-*`, `x-lr-*` …) in die übersetzte Antwort übernehmen.
+fn x_headers<'a>(from: impl Iterator<Item = (&'a str, &'a str)>) -> HeaderMap {
+    from.filter(|(k, _)| k.to_ascii_lowercase().starts_with("x-"))
+        .filter_map(|(k, v)| Some((HeaderName::from_bytes(k.as_bytes()).ok()?, HeaderValue::from_str(v).ok()?)))
+        .collect()
+}
+
 /// Konvertiert eine OpenAI-Chat-Antwort zurück in das native Gemini-Antwortformat.
 pub fn openai_to_gemini(v: &Value) -> Value {
     let choice = v.get("choices").and_then(Value::as_array).and_then(|a| a.first());
@@ -206,12 +342,8 @@ pub fn openai_to_gemini(v: &Value) -> Value {
         for tc in tcs {
             if let Some(f) = tc.get("function") {
                 let name = f.get("name").and_then(Value::as_str).unwrap_or("");
-                let args: Value = f.get("arguments").and_then(Value::as_str).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(json!({}));
-                let mut fc = json!({"name": name, "args": args});
-                if let Some(id) = tc.get("id").and_then(Value::as_str) {
-                    fc["id"] = json!(id);
-                }
-                parts.push(json!({"functionCall": fc}));
+                let args = f.get("arguments").and_then(Value::as_str).unwrap_or("");
+                parts.push(function_call(tc.get("id").and_then(Value::as_str).unwrap_or(""), name, args));
             }
         }
     }
@@ -219,24 +351,13 @@ pub fn openai_to_gemini(v: &Value) -> Value {
         parts.push(json!({"text": ""}));
     }
     let fr = choice.and_then(|c| c.get("finish_reason")).and_then(Value::as_str).unwrap_or("stop");
-    let pt = v.get("usage").and_then(|u| u.get("prompt_tokens")).and_then(Value::as_i64).unwrap_or(0);
-    let ct = v.get("usage").and_then(|u| u.get("completion_tokens")).and_then(Value::as_i64).unwrap_or(0);
-    let tt = v.pointer("/usage/completion_tokens_details/reasoning_tokens").and_then(Value::as_i64).unwrap_or(0);
-    let mut um = json!({
-        "promptTokenCount": pt,
-        "candidatesTokenCount": ct,
-        "totalTokenCount": pt + ct,
-    });
-    if tt > 0 {
-        um["thoughtsTokenCount"] = json!(tt);
-    }
     json!({
         "candidates": [{
             "content": {"role": "model", "parts": parts},
             "finishReason": gemini_finish_reason(fr),
             "index": 0,
         }],
-        "usageMetadata": um,
+        "usageMetadata": usage_metadata(v.get("usage").unwrap_or(&Value::Null)),
         "modelVersion": v.get("model").and_then(Value::as_str).unwrap_or(""),
     })
 }
@@ -261,7 +382,7 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
     }
     // Authentifizieren BEVOR wir bis zu 16 MB Body in den RAM lesen — Auth weiterreichen (keine Doppelabbuchung!).
     let rq = Rq::from_parts(&parts);
-    let auth_pair = match authenticate_use(&rq, "openai", crate::core::gate::Use::Infer, false) {
+    let auth_pair = match authenticate_any(&rq, "openai").await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -277,85 +398,104 @@ pub async fn handle_gemini(State(st): State<AppState>, Path(model_action): Path<
         Ok(v) => v,
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": msg}}))).into_response(),
     };
-    let rq = Rq::from_parts(&parts);
     let rsp = handle(&st, &rq, "openai", "chat", Some(auth_pair), Some(oai_body), None, Some("gemini")).await;
-    if stream {
-        // Echte Gemini-SSE-Übersetzung (OpenAI data: {...} -> Gemini candidates[0].content.parts[0].text)
-        return match rsp {
-            Rsp::Stream(resp) if resp.status().is_success() => {
-                use futures::StreamExt;
-                let upstream_body = resp.into_body();
-                let s = async_stream::stream! {
-                    let mut buf: Vec<u8> = Vec::new();
-                    let mut ds = upstream_body.into_data_stream();
-                    while let Some(Ok(chunk)) = ds.next().await {
-                        buf.extend_from_slice(&chunk);
-                        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-                            let raw_line: Vec<u8> = buf.drain(..=pos).collect();
-                            let lt = raw_line.strip_suffix(b"\n").unwrap_or(&raw_line);
-                            let lt = lt.strip_suffix(b"\r").unwrap_or(lt);
-                            let line = String::from_utf8_lossy(lt).into_owned();
-                            if let Some(data) = line.strip_prefix("data:") {
-                                let d = data.trim();
-                                if d == "[DONE]" {
-                                    continue;
-                                }
-                                if let Ok(v) = serde_json::from_str::<Value>(d) {
-                                    if v.get("error").is_some() {
-                                        yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {v}\n\n")));
-                                        break;
-                                    }
-                                    let mut parts_out: Vec<Value> = Vec::new();
-                                    if let Some(rt) = v.pointer("/choices/0/delta/reasoning_content").or_else(|| v.pointer("/choices/0/delta/reasoning")).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                                        parts_out.push(json!({"text": rt, "thought": true}));
-                                    }
-                                    if let Some(txt) = v.pointer("/choices/0/delta/content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                                        parts_out.push(json!({"text": txt}));
-                                    }
-                                    let fr_opt = v.pointer("/choices/0/finish_reason").and_then(Value::as_str);
-                                    let usage_opt = v.get("usage");
-                                    if !parts_out.is_empty() || fr_opt.is_some() || usage_opt.is_some() {
-                                        let mut cand = json!({"content": {"role": "model", "parts": parts_out}, "index": 0});
-                                        if let Some(fr) = fr_opt {
-                                            cand["finishReason"] = json!(gemini_finish_reason(fr));
-                                        }
-                                        let mut gem = json!({"candidates": [cand]});
-                                        if let Some(u) = usage_opt {
-                                            let pt = u.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
-                                            let ct = u.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0);
-                                            gem["usageMetadata"] = json!({
-                                                "promptTokenCount": pt,
-                                                "candidatesTokenCount": ct,
-                                                "totalTokenCount": pt + ct,
-                                            });
-                                        }
-                                        yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("data: {gem}\n\n")));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                };
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", "text/event-stream")
-                    .header("cache-control", "no-cache")
-                    .body(axum::body::Body::from_stream(s))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-            }
-            other => other.into_response(),
-        };
-    }
     match rsp {
-        Rsp::Json(rep) => {
-            if rep.status >= 400 {
-                return Rsp::Json(rep).into_response();
-            }
+        Rsp::Stream(resp) if stream && resp.status().is_success() => {
+            let (head, body) = resp.into_parts();
+            let mut out = Response::new(Body::from_stream(translate(body)));
+            *out.headers_mut() = x_headers(head.headers.iter().filter_map(|(k, v)| Some((k.as_str(), v.to_str().ok()?))));
+            out.headers_mut().insert("content-type", HeaderValue::from_static("text/event-stream"));
+            out.headers_mut().insert("cache-control", HeaderValue::from_static("no-cache"));
+            out
+        }
+        Rsp::Json(rep) if rep.status < 400 => {
             let gem = openai_to_gemini(&rep.body);
-            let mut h = HeaderMap::new();
-            h.insert("content-type", HeaderValue::from_static("application/json"));
-            (StatusCode::from_u16(rep.status).unwrap_or(StatusCode::OK), h, Json(gem)).into_response()
+            let h = x_headers(rep.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            let status = StatusCode::from_u16(rep.status).unwrap_or(StatusCode::OK);
+            if stream {
+                return (status, h, [("content-type", "text/event-stream")], event(&gem)).into_response();
+            }
+            (status, h, Json(gem)).into_response()
         }
         other => other.into_response(),
+    }
+}
+
+fn translate(body: Body) -> impl futures::Stream<Item = Result<Bytes, std::convert::Infallible>> {
+    use futures::StreamExt;
+    async_stream::stream! {
+        let mut gem = GeminiStream::default();
+        let mut chunks = body.into_data_stream();
+        while let Some(chunk) = chunks.next().await {
+            let out = match chunk {
+                Ok(b) => gem.push(&b),
+                Err(_) => gem.fail(json!({"error": {"code": 502, "message": "upstream stream interrupted", "status": "UNAVAILABLE"}})),
+            };
+            if !out.is_empty() {
+                yield Ok(Bytes::from(out));
+            }
+            if gem.failed {
+                return;
+            }
+        }
+        let out = gem.finish();
+        if !out.is_empty() {
+            yield Ok(Bytes::from(out));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn events(s: &str) -> Vec<Value> {
+        s.split("\n\n").filter_map(|e| serde_json::from_str(e.strip_prefix("data: ")?).ok()).collect()
+    }
+
+    #[test]
+    fn stream_collects_tool_calls_and_keeps_the_last_line() {
+        let mut g = GeminiStream::default();
+        let mut out = String::new();
+        for d in [
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "wetter", "arguments": "{\"ort\":"}}]}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 1, "id": "c2", "function": {"name": "zeit", "arguments": ""}}, {"index": 0, "function": {"arguments": "\"Köln\"}"}}]}}]}),
+        ] {
+            out.push_str(&g.push(event(&d).as_bytes()));
+        }
+        assert!(out.is_empty(), "Bruchstücke nie einzeln ausgeben");
+        // letzte Zeile ohne Umbruch
+        let last = json!({"model": "m", "choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 3, "completion_tokens": 4}});
+        out.push_str(&g.push(format!("data: {last}").as_bytes()));
+        out.push_str(&g.finish());
+        let ev = events(&out);
+        assert_eq!(ev.len(), 1);
+        let parts = &ev[0]["candidates"][0]["content"]["parts"];
+        assert_eq!(parts[0]["functionCall"], json!({"id": "c1", "name": "wetter", "args": {"ort": "Köln"}}));
+        assert_eq!(parts[1]["functionCall"], json!({"id": "c2", "name": "zeit", "args": {}}));
+        assert_eq!(ev[0]["usageMetadata"]["totalTokenCount"], 7);
+    }
+
+    #[test]
+    fn stream_stops_after_an_error_or_an_endless_line() {
+        let mut g = GeminiStream::default();
+        let out = g.push(b"data: {\"error\":{\"message\":\"kaputt\"}}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n");
+        assert_eq!(events(&out).len(), 1);
+        assert!(g.failed && g.finish().is_empty());
+        let mut g = GeminiStream::default();
+        let out = g.push(&vec![b'a'; 300 * 1024]);
+        assert!(g.failed && events(&out)[0]["error"]["message"].as_str().unwrap().contains("too large"));
+    }
+
+    #[test]
+    fn answers_without_ids_find_their_call() {
+        let body = json!({"contents": [
+            {"role": "model", "parts": [{"text": "ich denke", "thought": true}, {"text": "Moment"}, {"functionCall": {"name": "a", "args": {}}}, {"functionCall": {"name": "b", "args": {}}}]},
+            {"role": "user", "parts": [{"functionResponse": {"name": "b", "response": {"x": 1}}}, {"functionResponse": {"name": "a", "response": {"x": 2}}}]}
+        ]});
+        let m = gemini_to_openai("m", &body, false).unwrap()["messages"].clone();
+        assert_eq!(m[0]["content"], "Moment");
+        assert_eq!(m[1]["tool_call_id"], m[0]["tool_calls"][1]["id"]);
+        assert_eq!(m[2]["tool_call_id"], m[0]["tool_calls"][0]["id"]);
     }
 }

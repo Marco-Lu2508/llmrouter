@@ -3,7 +3,8 @@
 //! Atomar per `BEGIN IMMEDIATE`: Kopiert **alle** Sperr-, Team- und Limit-Spalten
 //! (`admin_disabled`, `org_disabled`, `team_disabled`, `team_id`, `rpm`, `tpm`,
 //! `limit_tokens`, `no_fallback`, `limit_cost`, `limit_reset`, `allowed_models`,
-//! `required_geo`, `ip_allowlist`, `expires_at`). Gesperrte Keys dürfen nie rotiert werden!
+//! `required_geo`, `ip_allowlist`, `expires_at`) und alles, was ohne eigene Spalte an der Key-ID hängt: Access Group,
+//! Guardrails, A2A-Freigaben, Budgets und Boosts. Gesperrte Keys dürfen nie rotiert werden!
 
 use rusqlite::TransactionBehavior;
 
@@ -15,6 +16,27 @@ pub struct RotationResult {
     pub new_key_id: i64,
     pub new_key_raw: String,
     pub grace_until: f64,
+}
+
+/// Regeln übernehmen, die nur über die Key-ID zugeordnet sind. Fehlt eine, wäre der neue Key freier als der alte –
+/// deshalb bricht jeder Fehler die Rotation ab.
+fn copy_policies(tx: &rusqlite::Transaction<'_>, old: i64, new: i64, now: f64) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO settings(k, v) SELECT 'access_group_key_' || ?2, v FROM settings WHERE k='access_group_key_' || ?1",
+        [old, new],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO guardrails(scope, config, updated_at, by_admin, updated_by) \
+         SELECT 'key:' || ?2, config, updated_at, by_admin, updated_by FROM guardrails WHERE scope='key:' || ?1",
+        [old, new],
+    )?;
+    tx.execute("INSERT OR IGNORE INTO a2a_grants(agent_id, key_id) SELECT agent_id, ?2 FROM a2a_grants WHERE key_id=?1", [old, new])?;
+    tx.execute(
+        "INSERT INTO temp_budget_boosts(scope, extra_cost, expires_at, note, created_at) \
+         SELECT 'key:' || ?2, extra_cost, expires_at, note, created_at FROM temp_budget_boosts WHERE scope='key:' || ?1 AND expires_at > ?3",
+        rusqlite::params![old, new, now],
+    )?;
+    Ok(())
 }
 
 /// Rotiert einen aktiven, ungesperrten API-Key atomar mit Grace-Period in Sekunden.
@@ -155,19 +177,20 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
         return Err(format!("Maximal {effective_max} aktive Keys pro Nutzer erlaubt"));
     }
 
+    let new_key_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, \
+        "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, \
          limit_cost, limit_reset, allowed_models, required_geo, ip_allowlist, is_mgmt, expires_at, \
          admin_disabled, org_disabled, team_disabled, team_id, rpm, tpm, limit_tokens, no_fallback) \
-         VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?)",
+         VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,0,0,0,?,?,?,?,?)",
         rusqlite::params![
-            user_id, old.0, prefix, new_hash, now, now,
+            new_key_id, user_id, old.0, prefix, new_hash, now, now,
             new_limit_cost, old.2, old.3, old.4, old.5, old.6, old.7,
             old.11, old.12, old.13, new_limit_tokens, old.15
         ],
     )
     .map_err(|e| e.to_string())?;
-    let new_key_id = tx.last_insert_rowid();
+    copy_policies(&tx, key_id, new_key_id, now).map_err(|e| e.to_string())?;
 
     // Perioden-Verbrauch getrennt in key_carry ablegen (NIEMALS als Fake-Zeile in usage → keine Doppelabbuchung!).
     if is_periodic && (carry_cost > 0.0 || carry_tokens > 0) {
@@ -181,16 +204,14 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     let day_start = now - (now % 86400.0);
     let mb_rows: Vec<(String, f64)> = tx
         .prepare("SELECT model_slug, max_daily_cost FROM model_budgets WHERE key_id=?")
-        .and_then(|mut s| {
-            s.query_map(rusqlite::params![key_id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|it| it.filter_map(Result::ok).collect())
-        })
-        .unwrap_or_default();
+        .and_then(|mut s| s.query_map(rusqlite::params![key_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(|e| e.to_string())?;
     for (slug, lim) in mb_rows {
-        let _ = tx.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?)",
             rusqlite::params![new_key_id, slug, lim],
-        );
+        )
+        .map_err(|e| e.to_string())?;
         let live_ms: f64 = tx
             .query_row(
                 "SELECT COALESCE(SUM(cost), 0) FROM usage WHERE key_id=? AND model=? AND ts >= ?",
@@ -207,10 +228,11 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
             .unwrap_or(0.0);
         let total_mc = live_ms + prev_mc;
         if total_mc > 0.0 {
-            let _ = tx.execute(
+            tx.execute(
                 "INSERT OR REPLACE INTO model_budget_carry(key_id, model_slug, day_start, carry_cost) VALUES(?,?,?,?)",
                 rusqlite::params![new_key_id, slug, day_start, total_mc],
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
 
@@ -228,6 +250,9 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
+    // Die Transaktion lief an den Schreib-Helfern vorbei: Einstellungen und Guardrails neu lesen lassen.
+    db::clear_settings_cache();
+    crate::ext::gw_guard::store::invalidate();
     db::bump(true);
     Ok(RotationResult { old_key_id: key_id, new_key_id, new_key_raw: new_raw, grace_until: eff_grace_until })
 }

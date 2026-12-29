@@ -1,90 +1,141 @@
-//! Externe Guardrail-Engine-Adapter (Presidio, Lakera, Azure AI Content Safety,
-//! Google Model Armor, Custom-HTTP-Judge) — alle SSRF-sicher & `read_limited`.
+//! Externe Guardrail-Engines (Presidio, Lakera, Azure AI Content Safety, eigener Webhook) – SSRF-sicher und mit
+//! begrenzter Antwortgröße.
 //!
-//! Default ist **Fail-Closed** (`on_error = "block"`). Nur explizit konfiguriertes
-//! `on_error = "allow"` darf bei Timeout/Fehler durchlassen.
+//! Der Text geht an Dritte, noch bevor eine Route feststeht. Deshalb sagt jede Regel zu, wo sie ihn verarbeitet (`geo`)
+//! und ob sie ihn speichert (`zdr`). Passt das nicht zu den Pflichten des Requests, wird nichts gesendet. Was dann (und bei
+//! jedem anderen Fehler) gilt, entscheidet `on_error`: `block` (Vorgabe) sperrt, `allow` lässt ungeprüft durch.
 
 use serde_json::{Value, json};
 
+use crate::db::{self, Row, RowExt};
+use crate::proxy::hooks::GuardError;
 use crate::proxy::util::read_limited;
-use crate::{db, net, security};
+use crate::{net, security};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExtVerdict {
-    Allow,
-    Block(String),
+/// Mehr Text wird nicht geprüft, sondern abgelehnt.
+const MAX_TEXT: usize = 32_000;
+/// Azure nimmt höchstens 10.000 Zeichen je Aufruf an.
+const AZURE_CHARS: usize = 10_000;
+
+/// Alle aktiven Regeln der Reihe nach prüfen. Err = Request sperren.
+pub async fn check_all(user: &Row, key: &Row, body: &Value) -> Result<(), GuardError> {
+    let rules = db::q(
+        "SELECT id, engine, url, secret_enc, on_error, geo, zdr, language FROM external_guardrails WHERE enabled=1 AND (user_id IS NULL OR user_id=?) ORDER BY id",
+        &[&user.i64("id")],
+    );
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let block = |status: i64, message: String| Err(GuardError { status, message, kind: Some("guardrail".into()) });
+    let text = super::pii_vault::mask_if_on(&crate::ext::gw_guard::walk::texts(body).join("\n"));
+    if text.is_empty() {
+        return Ok(());
+    }
+    if text.len() > MAX_TEXT {
+        return block(400, "Eingabe überschreitet externes Guardrail-Limit (32 KB)".into());
+    }
+    let (duties, zdr) = crate::proxy::prepare::body_duties(Some(user), Some(key), body);
+    for r in &rules {
+        let engine = r.str("engine");
+        let fits = crate::core::geo::service_satisfies(&duties, r.str("geo")) && (!zdr || r.bool("zdr"));
+        let failed = if !fits {
+            Some((403, format!("Externes Guardrail ({engine}) erfüllt die Datenresidenz- oder ZDR-Pflicht dieses Requests nicht")))
+        } else {
+            match check(r, &text).await {
+                Ok(false) => None,
+                Ok(true) => return block(400, format!("Externes Guardrail blockiert (external_guardrail:{engine})")),
+                Err(why) => Some((400, format!("Externes Guardrail blockiert (external_guardrail_error:{why})"))),
+            }
+        };
+        if let Some((status, message)) = failed {
+            tracing::warn!("Externes Guardrail {} ({engine}): {message}", r.i64("id"));
+            if r.str("on_error") != "allow" {
+                return block(status, message);
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Ruft eine konfigurierte externe Guardrail-Engine auf.
-pub async fn check_external(engine: &str, url_str: &str, secret_enc: &str, on_error: &str, text: &str) -> ExtVerdict {
-    let fail_closed = on_error != "allow";
-    let fail = |msg: &str| {
-        if fail_closed {
-            ExtVerdict::Block(format!("external_guardrail_error:{msg}"))
-        } else {
-            ExtVerdict::Allow
+/// Anfragen einer Engine: Presidio braucht je Sprache einen Aufruf, Azure je Textstück.
+fn payloads(engine: &str, languages: &str, text: &str) -> Vec<Value> {
+    match engine {
+        "lakera" => vec![json!({"messages": [{"role": "user", "content": text}]})],
+        "presidio" => parse_languages(languages).unwrap_or_default().iter().map(|l| json!({"text": text, "language": l})).collect(),
+        "azure_content_safety" => {
+            let chars: Vec<char> = text.chars().collect();
+            chars.chunks(AZURE_CHARS).map(|c| json!({"text": c.iter().collect::<String>()})).collect()
         }
-    };
-    let Ok(u) = url::Url::parse(url_str) else {
-        return fail("invalid_url");
-    };
-    if net::public::check_url(&u).is_err() {
-        return fail("ssrf_blocked");
+        _ => vec![json!({"text": text})],
     }
-    let client = crate::net::public::client();
-    let secret = security::decrypt(Some(secret_enc));
-    let body = match engine {
-        "lakera" => json!({"input": text}),
-        "presidio" => json!({"text": text, "language": "de"}),
-        "azure_content_safety" => json!({"text": text}),
-        _ => json!({"text": text}),
-    };
-    let mut rb = client.post(url_str).timeout(std::time::Duration::from_secs(5)).header("content-type", "application/json");
-    if !secret.is_empty() {
-        rb = match engine {
-            "azure_content_safety" => rb.header("Ocp-Apim-Subscription-Key", &secret),
-            _ => rb.bearer_auth(&secret),
-        };
+}
+
+/// Kommaliste zweistelliger Sprachcodes, z. B. `de, en`. None = ungültig oder leer.
+pub fn parse_languages(raw: &str) -> Option<Vec<String>> {
+    let l: Vec<String> = raw.split(',').map(|x| x.trim().to_ascii_lowercase()).filter(|x| !x.is_empty()).collect();
+    let ok = (1..=5).contains(&l.len()) && l.iter().all(|x| x.len() == 2 && x.chars().all(|c| c.is_ascii_lowercase()));
+    ok.then_some(l)
+}
+
+/// Ok(true) = beanstandet, Err = Prüfung nicht möglich.
+async fn check(r: &Row, text: &str) -> Result<bool, &'static str> {
+    let engine = r.str("engine");
+    let url = url::Url::parse(r.str("url")).map_err(|_| "invalid_url")?;
+    net::public::check_url(&url).map_err(|_| "ssrf_blocked")?;
+    let secret = security::decrypt(r.opt_str("secret_enc"));
+    let bodies = payloads(engine, r.str("language"), text);
+    if bodies.is_empty() {
+        return Err("invalid_language");
     }
-    let Ok(resp) = rb.json(&body).send().await else {
-        return fail("unreachable");
-    };
-    if !resp.status().is_success() {
-        return fail("http_error");
+    for body in bodies {
+        let mut rb = net::public::client().post(url.as_str()).timeout(std::time::Duration::from_secs(5));
+        if !secret.is_empty() {
+            rb = match engine {
+                "azure_content_safety" => rb.header("Ocp-Apim-Subscription-Key", &secret),
+                _ => rb.bearer_auth(&secret),
+            };
+        }
+        let resp = rb.json(&body).send().await.map_err(|_| "unreachable")?;
+        if !resp.status().is_success() {
+            return Err("http_error");
+        }
+        let raw = read_limited(resp, 512 * 1024).await.map_err(|_| "response_too_large")?;
+        let v: Value = serde_json::from_slice(&raw).map_err(|_| "invalid_json")?;
+        if flagged(engine, &v) {
+            return Ok(true);
+        }
     }
-    let Ok(raw) = read_limited(resp, 512 * 1024).await else {
-        return fail("response_too_large");
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
-        return fail("invalid_json");
-    };
-    // Gemeinsame Block-Kriterien der unterstützten Engines:
-    let flagged = v.get("flagged").and_then(Value::as_bool).unwrap_or(false)
-        || v.get("blocked").and_then(Value::as_bool).unwrap_or(false)
+    Ok(false)
+}
+
+/// Beanstandung in den Antwortformaten der Engines. Presidio liefert die Liste der gefundenen Entitäten.
+fn flagged(engine: &str, v: &Value) -> bool {
+    let yes = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+    yes("flagged")
+        || yes("blocked")
         || v.get("action").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case("block"))
         || v.get("categoriesAnalysis")
             .and_then(Value::as_array)
             .is_some_and(|a| a.iter().any(|c| c.get("severity").and_then(Value::as_i64).unwrap_or(0) >= 4))
-        || v.as_array().is_some_and(|a| !a.is_empty() && engine == "presidio");
-    if flagged {
-        ExtVerdict::Block(format!("external_guardrail:{engine}"))
-    } else {
-        ExtVerdict::Allow
-    }
+        || (engine == "presidio" && v.as_array().is_some_and(|a| !a.is_empty()))
 }
 
-/// Lädt aktive externe Guardrail-Regeln aus `external_guardrails` und prüft sie der Reihe nach.
-pub async fn check_all_for_user(user_id: i64, text: &str) -> ExtVerdict {
-    use crate::db::RowExt;
-    let rows = db::q(
-        "SELECT engine, url, secret_enc, on_error FROM external_guardrails WHERE enabled=1 AND (user_id IS NULL OR user_id=?)",
-        &[&user_id],
-    );
-    for r in rows {
-        let res = check_external(r.str("engine"), r.str("url"), r.str("secret_enc"), r.str("on_error"), text).await;
-        if matches!(res, ExtVerdict::Block(_)) {
-            return res;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payloads_match_the_engines() {
+        assert_eq!(payloads("lakera", "", "hi"), vec![json!({"messages": [{"role": "user", "content": "hi"}]})]);
+        assert_eq!(payloads("presidio", "de, EN", "hi"), vec![json!({"text": "hi", "language": "de"}), json!({"text": "hi", "language": "en"})]);
+        assert_eq!(payloads("azure_content_safety", "", &"ä".repeat(25_000)).len(), 3);
+        assert!(parse_languages("deutsch").is_none() && parse_languages(" ").is_none());
     }
-    ExtVerdict::Allow
+
+    #[test]
+    fn verdicts() {
+        assert!(flagged("lakera", &json!({"flagged": true})) && !flagged("lakera", &json!({"flagged": false})));
+        assert!(flagged("presidio", &json!([{"entity_type": "PERSON"}])) && !flagged("presidio", &json!([])));
+        assert!(flagged("azure_content_safety", &json!({"categoriesAnalysis": [{"category": "Hate", "severity": 4}]})));
+    }
 }
