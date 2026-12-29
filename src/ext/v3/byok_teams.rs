@@ -15,11 +15,15 @@ pub fn put_team_key(team_id: i64, provider: &str, raw_key: &str, actor_uid: i64,
         return Err("Provider und Key dürfen nicht leer sein");
     }
     let enc = security::encrypt(raw_key.trim());
-    db::ex(
+    if db::q1("SELECT 1 FROM teams WHERE id=?", &[&team_id]).is_none() {
+        return Err("Team nicht gefunden");
+    }
+    db::try_ex(
         "INSERT INTO team_provider_keys(team_id, provider, key_enc, updated_at) VALUES(?,?,?,?) \
          ON CONFLICT(team_id, provider) DO UPDATE SET key_enc=excluded.key_enc, updated_at=excluded.updated_at",
         &[&team_id, &provider.trim(), &enc, &db::now()],
-    );
+    )
+    .map_err(|_| "Team-Key konnte nicht gespeichert werden")?;
     Ok(())
 }
 

@@ -113,13 +113,6 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
                 return Err(deny(402, format!("Abo-Kontingent erschöpft ({})", sub.str("plan_name")), "subscription_quota_exceeded"));
             }
         }
-        // Access Group Modell-Check (Admins mit normalem Key ausgenommen).
-        if let Some(m) = model
-            && !(user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(key))
-            && !crate::ext::v3::access_groups::allows_model(key.i64("id"), user.i64("id"), m)
-        {
-            return Err(deny(403, "Modell durch zugewiesene Access Group gesperrt".into(), "model_not_allowed"));
-        }
         // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
         if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
             if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {

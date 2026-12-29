@@ -101,6 +101,11 @@ pub fn key_state(key: &Row, model_slug: Option<&str>, count_rpm: bool) -> (bool,
                 return (false, 403, format!("Modell '{slug}' ist für diesen Key nicht freigegeben"));
             }
         }
+    if let Some(slug) = model_slug
+        && !crate::ext::v3::access_groups::key_allows_model(key, slug)
+    {
+        return (false, 403, format!("Modell '{slug}' ist durch die zugewiesene Access Group gesperrt"));
+    }
     let rpm = key.opt_i64("rpm").filter(|x| *x != 0);
     if let (Some(rpm), true) = (rpm, count_rpm) {
         let r = super::limits::rpm_check(key.i64("id"), rpm);

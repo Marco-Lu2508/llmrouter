@@ -21,17 +21,17 @@ use crate::db::{self, RowExt};
 use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 
+/// Gültiger Tag nach Normalisierung (kleingeschrieben).
+pub fn valid_tag(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 48 && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+}
+
 /// Extrahiert Request-Tags aus `X-LR-Tags` und `metadata.tags` (max. 16 Tags, je <= 48 Zeichen).
 pub fn extract_tags(headers: &HeaderMap, body: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let mut push = |raw: &str| {
         let t = raw.trim().to_ascii_lowercase();
-        if !t.is_empty()
-            && t.len() <= 48
-            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':' || c == '.')
-            && !out.contains(&t)
-            && out.len() < 16
-        {
+        if valid_tag(&t) && !out.contains(&t) && out.len() < 16 {
             out.push(t);
         }
     };
@@ -175,7 +175,7 @@ pub fn group_ratio(group_name: &str) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// GET /api/v1/projects — listet eigene Projekte (Admin sieht alle).
+/// GET /api/v1/projects — listet eigene und Team-Projekte (Admin sieht alle).
 pub async fn list_projects(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
@@ -188,8 +188,8 @@ pub async fn list_projects(req: Request) -> Response {
     } else {
         db::q(
             "SELECT p.id, p.team_id, p.name, p.budget_monthly, p.allowed_models, p.created_at \
-             FROM projects p WHERE p.owner_user_id=? ORDER BY p.id DESC",
-            &[&user.i64("id")],
+             FROM projects p WHERE p.owner_user_id=? OR p.team_id IN (SELECT team_id FROM team_members WHERE user_id=?) ORDER BY p.id DESC",
+            &[&user.i64("id"), &user.i64("id")],
         )
     };
     let data: Vec<Value> = rows

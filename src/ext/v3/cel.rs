@@ -422,6 +422,47 @@ pub fn eval_bool(expr: &str, ctx: &HashMap<String, Val>) -> Result<bool, String>
     as_bool(&eval(expr, ctx)?)
 }
 
+/// Alle Variablen, die Request-Regeln (`cel_rules`) zur Verfügung stehen. Einzige Quelle für den Live-Pfad,
+/// `/v1/simulate` und die Prüfung beim Anlegen – sonst gilt eine Regel an einer Stelle und bricht an der anderen.
+#[derive(Debug, Clone, Default)]
+pub struct RequestVars<'a> {
+    pub model: &'a str,
+    pub user_id: i64,
+    pub key_id: i64,
+    pub est_cost: f64,
+    pub role: &'a str,
+    pub geo: &'a str,
+    pub tag: &'a str,
+    pub prompt_chars: usize,
+}
+
+impl RequestVars<'_> {
+    pub fn ctx(&self) -> HashMap<String, Val> {
+        let est = if self.est_cost.is_finite() { self.est_cost.max(0.0) } else { 0.0 };
+        HashMap::from([
+            ("model".into(), Val::Str(self.model.to_string())),
+            ("user_id".into(), Val::Num(self.user_id as f64)),
+            ("key_id".into(), Val::Num(self.key_id as f64)),
+            ("est_cost".into(), Val::Num(est)),
+            // Alias: das UI hat lange `cost > 10.0` als Beispiel gezeigt.
+            ("cost".into(), Val::Num(est)),
+            ("role".into(), Val::Str(self.role.to_string())),
+            ("geo".into(), Val::Str(self.geo.to_string())),
+            ("tag".into(), Val::Str(self.tag.to_string())),
+            ("prompt_chars".into(), Val::Num(self.prompt_chars as f64)),
+        ])
+    }
+}
+
+/// Prüft eine Request-Regel vor dem Speichern: Syntax, Variablennamen, Typen und Ergebnis (Boolean).
+/// Zweiter Durchlauf mit Nullwerten, damit z. B. `prompt_chars / est_cost > 5` nicht erst live scheitert.
+pub fn validate_rule(expr: &str) -> Result<(), String> {
+    let full = RequestVars { model: "openai/gpt-5", user_id: 1, key_id: 1, est_cost: 0.01, role: "user", geo: "eu", tag: "prod", prompt_chars: 100 };
+    eval_bool(expr, &full.ctx())?;
+    eval_bool(expr, &RequestVars { user_id: 1, key_id: 1, ..Default::default() }.ctx())?;
+    Ok(())
+}
+
 /// Wertet einen Preis-Ausdruck aus und lehnt negative oder nicht-endliche Werte ab.
 pub fn eval_price(expr: &str, ctx: &HashMap<String, Val>) -> Result<f64, String> {
     let n = as_num(&eval(expr, ctx)?)?;
@@ -429,4 +470,19 @@ pub fn eval_price(expr: &str, ctx: &HashMap<String, Val>) -> Result<f64, String>
         return Err("Preis-Ausdruck ergab negativen oder ungültigen Wert".into());
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_validation() {
+        for ok in ["est_cost > 10", "cost > 10.0", "model == 'a/b' && geo == 'eu'", "tag startswith 'pr' || role != 'admin'", "prompt_chars / 4 > 1000"] {
+            assert!(validate_rule(ok).is_ok(), "{ok}: {:?}", validate_rule(ok));
+        }
+        for bad in ["", "model = 'x'", "modell == 'x'", "model == 'x", "est_cost", "model > 3", "prompt_chars / est_cost > 5", "(est_cost > 1"] {
+            assert!(validate_rule(bad).is_err(), "{bad} hätte abgelehnt werden müssen");
+        }
+    }
 }

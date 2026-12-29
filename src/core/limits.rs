@@ -32,6 +32,7 @@ pub fn rpm_check(key_id: i64, rpm: i64) -> bool {
     let mut lst = lst;
     lst.push(now);
     g.insert(key_id, lst);
+    crate::ext::v3::pg_cluster::note_hit(|| format!("rpm:{key_id}"));
     if g.len() > 20000 {
         g.retain(|_, v| v.last().is_some_and(|t| now - *t < 60.0));
         if g.len() > 20000 {
@@ -44,6 +45,19 @@ pub fn rpm_check(key_id: i64, rpm: i64) -> bool {
         }
     }
     true
+}
+
+/// Requests, die ein anderer Cluster-Knoten für diesen Key gezählt hat.
+pub fn rpm_remote(key_id: i64, ts: f64, n: u32) {
+    let now = now_ts();
+    if now - ts >= 60.0 {
+        return;
+    }
+    let mut g = RPM.lock();
+    let lst = g.entry(key_id).or_default();
+    lst.retain(|t| now - t < 60.0);
+    lst.extend(std::iter::repeat_n(ts.min(now), n.min(10_000) as usize));
+    lst.sort_by(f64::total_cmp);
 }
 
 /// Admin-Einstellung `max_parallel` (Standard 32).

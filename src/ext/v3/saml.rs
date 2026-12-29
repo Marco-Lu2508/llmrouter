@@ -174,6 +174,33 @@ fn extract_rsa_pkcs1_key(der: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(der)
 }
 
+/// Nimmt PEM oder Base64-DER (X.509-Zertifikat, SPKI, PKCS#1) aus dem Admin-Formular und liefert reines Base64-DER.
+pub fn normalize_idp_key(raw: &str) -> Result<String, &'static str> {
+    const BAD: &str = "SAML IdP-Zertifikat: kein gültiges RSA-Zertifikat bzw. kein RSA-Public-Key (PEM oder Base64-DER, mind. 2048 Bit)";
+    let b64: String = raw.lines().filter(|l| !l.trim_start().starts_with("-----")).flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
+    let der = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|_| BAD)?;
+    let key = extract_rsa_pkcs1_key(&der);
+    // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
+    let ok = matches!(der_read_tlv(&key, 0), Some((0x30, seq, end)) if end == key.len()
+        && matches!(der_read_tlv(seq, 0), Some((0x02, modulus, next)) if modulus.len() >= 256
+            && matches!(der_read_tlv(seq, next), Some((0x02, _, e)) if e == seq.len())));
+    if ok { Ok(b64) } else { Err(BAD) }
+}
+
+/// `Set-Cookie` für die Browser-Bindung. Mit `__Host-`-Präfix (sichere Cookies) verlangen Browser `Path=/` –
+/// jeder andere Pfad lässt sie das Cookie stillschweigend verwerfen. `SameSite=None`, weil der IdP per POST zurückkommt.
+fn saml_req_cookie(name: &str, value: &str, max_age: u32, secure: bool) -> String {
+    let attrs = if secure { "Path=/; HttpOnly; SameSite=None; Secure" } else { "Path=/auth/saml/acs; HttpOnly; SameSite=Lax" };
+    format!("{name}={value}; {attrs}; Max-Age={max_age}")
+}
+
+fn set_saml_req_cookie(resp: &mut Response, value: &str, max_age: u32) {
+    let c = saml_req_cookie(&crate::config::cookie_name(SAML_REQ_COOKIE), value, max_age, crate::config::get().secure_cookies);
+    if let Ok(hv) = header::HeaderValue::from_str(&c) {
+        resp.headers_mut().append(header::SET_COOKIE, hv);
+    }
+}
+
 fn sign_saml_req_cookie(req_id: &str) -> String {
     format!("{req_id}.{}", crate::security::hmac_hex(format!("saml_req:{req_id}").as_bytes()))
 }
@@ -886,17 +913,7 @@ pub async fn login_handler(req: Request) -> Response {
         Ok((req_id, redirect_url)) => {
             let mut resp = Redirect::temporary(&redirect_url).into_response();
             resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
-            let secure = crate::config::get().secure_cookies;
-            let cname = crate::config::cookie_name(SAML_REQ_COOKIE);
-            let cval = sign_saml_req_cookie(&req_id);
-            let attrs = if secure {
-                "Path=/auth/saml/acs; HttpOnly; SameSite=None; Secure; Max-Age=300"
-            } else {
-                "Path=/auth/saml/acs; HttpOnly; SameSite=Lax; Max-Age=300"
-            };
-            if let Ok(hv) = header::HeaderValue::from_str(&format!("{cname}={cval}; {attrs}")) {
-                resp.headers_mut().append(header::SET_COOKIE, hv);
-            }
+            set_saml_req_cookie(&mut resp, &sign_saml_req_cookie(&req_id), 300);
             resp
         }
         Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
@@ -993,22 +1010,26 @@ pub async fn acs_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unbekannter oder gesperrter SAML-Nutzer"}))).into_response();
     };
-    // 2FA respektieren: wie bei OIDC/LDAP sauber über maybe_challenge() führen!
-    let dummy_req = crate::ui::ReqInfo::from_parts(&parts);
-    if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&dummy_req, &user, &relay_next) {
-        return ch;
-    }
     // SAML-Gruppen-Mapping: wenn im IdP-Katalog ein SAML-IdP hinterlegt ist, Gruppen direkt synchronisieren.
+    // Vor der 2FA-Abzweigung, sonst bekämen Nutzer mit 2FA ihre Gruppen nie abgeglichen.
     if !assertion.groups.is_empty()
         && let Some(idp) = crate::ext::idp::by_slug("saml")
     {
         crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
     }
-    db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
-    let mut resp = Redirect::to(&relay_next).into_response();
-    *resp.status_mut() = StatusCode::SEE_OTHER;
+    // 2FA respektieren: wie bei OIDC/LDAP sauber über maybe_challenge() führen!
+    let mut resp = match crate::ext::security_ext::totp_handlers::maybe_challenge(&info_req, &user, &relay_next) {
+        Some(challenge) => challenge,
+        None => {
+            db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
+            let mut r = Redirect::to(&relay_next).into_response();
+            *r.status_mut() = StatusCode::SEE_OTHER;
+            crate::pages::set_session(r, &user)
+        }
+    };
     resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
-    crate::pages::set_session(resp, &user)
+    set_saml_req_cookie(&mut resp, "", 0); // Bindung ist verbraucht
+    resp
 }
 
 /// GET /auth/saml/metadata — SP-Metadata-XML für den IdP (z. B. Keycloak/Okta/Entra).
@@ -1282,4 +1303,21 @@ pub async fn slo_handler(req: Request) -> Response {
     )
         .into_response();
     crate::pages::delete_session(resp)
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::saml_req_cookie;
+
+    /// RFC 6265bis: `__Host-` nur mit `Secure`, `Path=/` und ohne `Domain`.
+    #[test]
+    fn host_prefix_rules() {
+        for (v, age) in [("x.sig", 300), ("", 0)] {
+            let c = saml_req_cookie("__Host-lr_saml_req", v, age, true);
+            let attrs: Vec<&str> = c.split("; ").skip(1).collect();
+            assert!(attrs.contains(&"Path=/") && attrs.contains(&"Secure") && attrs.contains(&"SameSite=None"), "{c}");
+            assert!(!c.contains("Domain"));
+        }
+        assert!(saml_req_cookie("lr_saml_req", "x", 300, false).contains("Path=/auth/saml/acs"));
+    }
 }

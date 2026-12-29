@@ -56,6 +56,10 @@ pub async fn list_agents(req: Request) -> Response {
     (StatusCode::OK, Json(json!({"data": data}))).into_response()
 }
 
+pub fn valid_slug(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// POST /api/agents — Admin registriert einen Agent (inkl. optionalem SSRF-sicheren Card-Fetch).
 pub async fn register_agent(req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -77,7 +81,7 @@ pub async fn register_agent(req: Request) -> Response {
     };
     let slug = v.get("slug").and_then(Value::as_str).unwrap_or("").trim();
     let endpoint_url = v.get("endpoint_url").and_then(Value::as_str).unwrap_or("").trim();
-    if slug.is_empty() || slug.len() > 64 || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if !valid_slug(slug) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiger slug"}}))).into_response();
     }
     let Ok(u) = url::Url::parse(endpoint_url) else {
@@ -113,6 +117,7 @@ pub async fn register_agent(req: Request) -> Response {
     if id <= 0 {
         return (StatusCode::CONFLICT, Json(json!({"error": {"message": "Agent-Slug existiert bereits"}}))).into_response();
     }
+    db::audit("a2a_agent_create", json!({"id": id, "slug": slug}), Some(user.i64("id")));
     (StatusCode::CREATED, Json(json!({"id": id, "slug": slug, "name": name}))).into_response()
 }
 

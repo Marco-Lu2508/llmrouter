@@ -91,12 +91,18 @@ async fn deliver_with_retry(job: AlertJob) {
         return;
     }
     let client = crate::net::public::client();
-    let payload = format_channel(&job.channel, &job.event, &job.severity, &job.message);
-    let body = serde_json::to_vec(&payload).unwrap_or_default();
+    let mut payload = format_channel(&job.channel, &job.event, &job.severity, &job.message);
     let sec = security::decrypt(job.secret_enc.as_deref());
+    let is_pagerduty = job.channel == "pagerduty";
+    if is_pagerduty {
+        payload["routing_key"] = json!(sec); // Events API v2: der Routing-Key steht im Body, nicht in einem Header
+    }
+    let body = serde_json::to_vec(&payload).unwrap_or_default();
     let mut last_status = 0u16;
     let mut last_err = String::new();
+    let mut attempts = 0;
     for (idx, delay_ms) in RETRY_DELAYS_MS.iter().enumerate() {
+        attempts = idx + 1;
         if *delay_ms > 0 {
             tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
         }
@@ -104,7 +110,7 @@ async fn deliver_with_retry(job: AlertJob) {
             .post(&job.url)
             .timeout(Duration::from_secs(10))
             .header("content-type", "application/json");
-        if !sec.is_empty() {
+        if !sec.is_empty() && !is_pagerduty {
             rb = rb.header("x-lr-signature", sign_payload(&sec, &body));
         }
         match rb.body(body.clone()).send().await {
@@ -126,7 +132,7 @@ async fn deliver_with_retry(job: AlertJob) {
             }
         }
     }
-    record_delivery(job.rule_id, &job.event, &job.channel, last_status, false, RETRY_DELAYS_MS.len(), &last_err);
+    record_delivery(job.rule_id, &job.event, &job.channel, last_status, false, attempts, &last_err);
 }
 
 /// Berechnet `X-LR-Signature: sha256=<hex>`.
@@ -146,7 +152,12 @@ pub fn format_channel(channel: &str, event: &str, severity: &str, message: &str)
         "teams" => json!({"text": format!("[{severity}] {event}: {message}")}),
         "pagerduty" => json!({
             "event_action": "trigger",
-            "payload": {"summary": format!("{event}: {message}"), "severity": severity, "source": "llmrouter"}
+            // PagerDuty nimmt nur critical/error/warning/info an, alles andere wird mit 400 verworfen.
+            "payload": {
+                "summary": format!("{event}: {message}"),
+                "severity": match severity { "critical" => "critical", "high" | "error" => "error", "info" | "low" => "info", _ => "warning" },
+                "source": "llmrouter"
+            }
         }),
         _ => json!({"event": event, "severity": severity, "message": message, "ts": db::now()}),
     }

@@ -300,7 +300,7 @@ async fn link_flow() {
     let idp = mk_idp("ldap-b2", ad_config(&fake.ldap_url()), SVC_PW);
     let app = common::TestApp::spawn().await;
     // lokaler Nutzer direkt in der DB, dann per Passwort einloggen
-    let hash = llmrouter::security::hash_password_async("local-pw-123".to_string()).await;
+    let hash = llmrouter::security::hash_password_async("local-pw-123".to_string()).await.unwrap();
     let uid = db::ex(
         "INSERT INTO users(email, pw_hash, name, role, created_at) VALUES(?,?,?,?,?)",
         &[&"linkme@firma.local", &hash, &"Link Nutzer", &"user", &db::now()],

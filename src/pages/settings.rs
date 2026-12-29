@@ -506,30 +506,25 @@ pub async fn settings_password(req: ReqInfo, body: Bytes) -> Response {
         hit(&b);
         return go("/settings/account", None, Some("Aktuelles Passwort falsch"));
     }
-    // Ist TOTP aktiv, beim Passwortwechsel ebenfalls 2FA-Code prüfen (Fail-Closed).
-    if crate::ext::security_ext::totp_handlers::is_enabled(uid) {
-        let code = f.get("totp_code").unwrap_or("").trim();
-        let ok_2fa = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|row| {
-            let hashes: Vec<String> = serde_json::from_str(row.str("backup_hashes")).unwrap_or_default();
-            if crate::ext::security_ext::totp::consume_backup(code, &hashes).is_some() {
-                return true;
-            }
-            let sb32 = crate::security::decrypt(Some(row.str("secret_enc")));
-            let secret = crate::ext::security_ext::totp::base32_decode(&sb32).unwrap_or_default();
-            crate::ext::security_ext::totp::verify(&secret, code, db::now() as i64, row.i64("last_step"))
-        });
-        if code.is_empty() || !ok_2fa {
-            hit(&b);
-            return go("/settings/account", None, Some("2FA-Code fehlt oder ist ungültig"));
-        }
-    }
     if new != new2 {
         return go("/settings/account", None, Some("Neue Passwörter stimmen nicht überein"));
     }
     if let Some(why) = crate::ui::session::password_problem(new, u.str("email")) {
         return go("/settings/account", None, Some(&why));
     }
-    let h = hash_password_async(new.to_string()).await;
+    // Ist TOTP aktiv, beim Passwortwechsel ebenfalls 2FA-Code prüfen (Fail-Closed). Erst nach allen anderen
+    // Prüfungen, damit ein Tippfehler im neuen Passwort keinen Backup-Code verbraucht.
+    if crate::ext::security_ext::totp_handlers::is_enabled(uid) {
+        let code = f.get("totp_code").unwrap_or("").trim();
+        if code.is_empty() || !crate::ext::security_ext::totp_handlers::verify_and_consume(uid, code).unwrap_or(false) {
+            hit(&b);
+            return go("/settings/account", None, Some("2FA-Code fehlt oder ist ungültig"));
+        }
+    }
+    let h = match hash_password_async(new.to_string()).await {
+        Ok(h) => h,
+        Err(m) => return go("/settings/account", None, Some(m)),
+    };
     db::ex("UPDATE users SET pw_hash=? WHERE id=?", &[&h, &uid]);
     db::ex("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", &[&db::now(), &uid]);
     db::audit("password_change", json!({}), Some(uid));

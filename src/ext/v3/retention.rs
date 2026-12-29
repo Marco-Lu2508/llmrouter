@@ -24,7 +24,7 @@ pub fn prune_old(now: f64) -> usize {
     if let Ok(mut conn) = db::conn()
         && let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
     {
-        let _ = tx.execute(
+        let archived = tx.execute(
             "INSERT INTO usage_archive_monthly(user_id, key_id, month, cost, prompt_tokens, completion_tokens, requests) \
              SELECT COALESCE(user_id, 0), COALESCE(key_id, 0), COALESCE(month, ''), \
                     COALESCE(SUM(CASE WHEN (status<400 OR completion_tokens>0) THEN cost ELSE 0 END), 0), \
@@ -37,8 +37,15 @@ pub fn prune_old(now: f64) -> usize {
                requests = usage_archive_monthly.requests + excluded.requests",
             [cutoff],
         );
-        removed += tx.execute("DELETE FROM usage WHERE ts < ?", [cutoff]).unwrap_or(0);
-        let _ = tx.commit();
+        // Nur löschen, was sicher archiviert ist – sonst fehlen die Kosten in der Bilanz.
+        let deleted = archived.and_then(|_| tx.execute("DELETE FROM usage WHERE ts < ?", [cutoff]));
+        match deleted.and_then(|n| tx.commit().map(|()| n)) {
+            Ok(n) => removed += n,
+            Err(e) => {
+                tracing::error!("Retention: Archivierung fehlgeschlagen, nichts gelöscht: {e}");
+                return 0;
+            }
+        }
     }
     removed += db::ex_count("DELETE FROM guardrail_events WHERE ts < ?", &[&cutoff]);
     removed += db::ex_count("DELETE FROM mcp_tool_logs WHERE ts < ?", &[&cutoff]);

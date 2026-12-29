@@ -195,6 +195,49 @@ pub async fn login_2fa_form(req: ReqInfo) -> Response {
     }
 }
 
+/// Prüft einen 2FA-Code (TOTP oder Backup) und verbraucht ihn in derselben IMMEDIATE-Transaktion.
+/// Jede Stelle, die einen Code verlangt, muss hierüber gehen – sonst bleibt derselbe Code mehrfach gültig.
+pub fn verify_and_consume(uid: i64, code: &str) -> Result<bool, rusqlite::Error> {
+    let mut c = db::conn()?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(fresh) = db::q1_on(&tx, "SELECT secret_enc, enabled, backup_hashes, last_step FROM user_totp WHERE user_id=?", &[&uid])? else {
+        return Ok(false);
+    };
+    if !fresh.bool("enabled") {
+        return Ok(false);
+    }
+    let raw_hashes = fresh.str("backup_hashes").to_string();
+    let hashes: Vec<String> = serde_json::from_str(&raw_hashes).unwrap_or_default();
+    if let Some(rest) = totp::consume_backup(code, &hashes) {
+        let rest_j = serde_json::to_string(&rest).unwrap_or_else(|_| "[]".into());
+        let changed = db::ex_count_on(
+            &tx,
+            "UPDATE user_totp SET backup_hashes=? WHERE user_id=? AND enabled=1 AND backup_hashes=?",
+            &[&rest_j, &uid, &raw_hashes],
+        )?;
+        if changed == 1 {
+            tx.commit()?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    let secret = security::decrypt(Some(fresh.str("secret_enc")));
+    let secret_bytes = totp::base32_decode(&secret).unwrap_or_default();
+    let last = fresh.i64("last_step");
+    if let Some(step) = totp::verify_step(&secret_bytes, code, db::now() as i64) && step > last {
+        let changed = db::ex_count_on(
+            &tx,
+            "UPDATE user_totp SET last_step=? WHERE user_id=? AND enabled=1 AND last_step<?",
+            &[&step, &uid, &step],
+        )?;
+        if changed == 1 {
+            tx.commit()?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// POST /login/2fa – Code prüfen (TOTP oder Backup), erst danach volle Session setzen.
 pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
@@ -211,47 +254,7 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
         return go("/login", None, Some("Zwei-Faktor ist nicht aktiv"));
     }
     let code = f.s("code").trim().to_string();
-    // Backup-Code oder TOTP atomar in einer IMMEDIATE-Transaktion prüfen & verbrauchen (kein Replay-Race).
-    let outcome = (|| -> Result<bool, rusqlite::Error> {
-        let mut c = db::conn()?;
-        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(fresh) = db::q1_on(&tx, "SELECT secret_enc, enabled, backup_hashes, last_step FROM user_totp WHERE user_id=?", &[&uid])? else {
-            return Ok(false);
-        };
-        if !fresh.bool("enabled") {
-            return Ok(false);
-        }
-        let raw_hashes = fresh.str("backup_hashes").to_string();
-        let hashes: Vec<String> = serde_json::from_str(&raw_hashes).unwrap_or_default();
-        if let Some(rest) = totp::consume_backup(&code, &hashes) {
-            let rest_j = serde_json::to_string(&rest).unwrap_or_else(|_| "[]".into());
-            let changed = db::ex_count_on(
-                &tx,
-                "UPDATE user_totp SET backup_hashes=? WHERE user_id=? AND enabled=1 AND backup_hashes=?",
-                &[&rest_j, &uid, &raw_hashes],
-            )?;
-            if changed == 1 {
-                tx.commit()?;
-                return Ok(true);
-            }
-            return Ok(false);
-        }
-        let secret = security::decrypt(Some(fresh.str("secret_enc")));
-        let secret_bytes = totp::base32_decode(&secret).unwrap_or_default();
-        let last = fresh.i64("last_step");
-        if let Some(step) = totp::verify_step(&secret_bytes, &code, db::now() as i64) && step > last {
-            let changed = db::ex_count_on(
-                &tx,
-                "UPDATE user_totp SET last_step=? WHERE user_id=? AND enabled=1 AND last_step<?",
-                &[&step, &uid, &step],
-            )?;
-            if changed == 1 {
-                tx.commit()?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    })();
+    let outcome = verify_and_consume(uid, &code);
     match outcome {
         Ok(true) => {
             if !try_consume_pending_jti(&pending_jti, pending_exp) {

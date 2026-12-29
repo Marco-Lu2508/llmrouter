@@ -50,7 +50,10 @@ pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
     if password != password2 {
         return go("/signup", None, Some("Passwörter stimmen nicht überein"));
     }
-    let pw_hash = hash_password_async(password.to_string()).await;
+    let pw_hash = match hash_password_async(password.to_string()).await {
+        Ok(h) => h,
+        Err(m) => return go("/signup", None, Some(m)),
+    };
     let nm: String = {
         let t: String = name.trim().chars().take(80).collect();
         if t.is_empty() { email.split('@').next().unwrap_or("").to_string() } else { t }
@@ -149,13 +152,12 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         return go("/login", None, Some("Account gesperrt – melde dich beim Admin"));
     }
     // Transparentes Upgrade alter scrypt$-Hashes auf Argon2id beim erfolgreichen Login.
-    if crate::security::needs_password_rehash(u.str("pw_hash")) {
-        let new_h = hash_password_async(password.to_string()).await;
-        if !new_h.is_empty() {
-            db::ex("UPDATE users SET pw_hash=? WHERE id=?", &[&new_h, &u.i64("id")]);
-            if let Some(fresh) = db::q1("SELECT * FROM users WHERE id=?", &[&u.i64("id")]) {
-                u = fresh;
-            }
+    if crate::security::needs_password_rehash(u.str("pw_hash"))
+        && let Ok(new_h) = hash_password_async(password.to_string()).await
+    {
+        db::ex("UPDATE users SET pw_hash=? WHERE id=?", &[&new_h, &u.i64("id")]);
+        if let Some(fresh) = db::q1("SELECT * FROM users WHERE id=?", &[&u.i64("id")]) {
+            u = fresh;
         }
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &u.i64("id")]);

@@ -143,7 +143,8 @@ fn note_write(sql: &str) {
         // Verbrauch/Abrechnung/Protokolle: ändern Nutzer- und Admin-Seiten, nicht den Katalog
         Some(
             "usage" | "audit" | "payments" | "batches" | "batch_items" | "batch_jobs" | "files" | "videos" | "cost_checks" | "provider_days"
-            | "guardrail_events" | "thoughts",
+            | "guardrail_events" | "thoughts" | "user_subscriptions" | "tag_budgets" | "project_spend" | "ephemeral_keys" | "audit_chain"
+            | "usage_receipts" | "a2a_logs" | "mcp_tool_logs" | "shadow_results" | "live_sessions" | "user_sessions" | "payment_events",
         ) => bump(false),
         // nur „zuletzt benutzt“ (bei jedem API-Request): zählt nicht – Seiten zeigen es höchstens eine TTL zu spät
         Some("api_keys") if l.contains("set last_used_at=") && !l.contains("active") => {}

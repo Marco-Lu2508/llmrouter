@@ -534,7 +534,8 @@ pub async fn register_handler(req: Request) -> Response {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
     }
     // Re-Auth: Passwort (falls lokal gesetzt) und/oder 2FA-Code (immer Pflicht wenn TOTP aktiv).
-    let pw_hash = u.str("pw_hash").to_string();
+    // SSO-Konten tragen `sso$…` statt eines Passwort-Hashes – das ist kein lokales Passwort.
+    let pw_hash = Some(u.str("pw_hash")).filter(|h| security::has_password_hash(h)).unwrap_or_default().to_string();
     let totp_on = crate::ext::security_ext::totp_handlers::is_enabled(uid);
     if pw_hash.is_empty() && !totp_on {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Passkey-Registrierung erfordert ein lokales Passwort oder aktives 2FA zur Bestätigung"}))).into_response();
@@ -552,28 +553,8 @@ pub async fn register_handler(req: Request) -> Response {
     }
     if totp_on {
         let code = v.get("totp_code").and_then(Value::as_str).unwrap_or("").trim();
-        let ok_2fa = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|row| {
-            let old_bh = row.str("backup_hashes").to_string();
-            let hashes: Vec<String> = serde_json::from_str(&old_bh).unwrap_or_default();
-            if let Some(rest) = crate::ext::security_ext::totp::consume_backup(code, &hashes) {
-                let new_bh = json!(rest).to_string();
-                return db::ex_count(
-                    "UPDATE user_totp SET backup_hashes=? WHERE user_id=? AND backup_hashes=?",
-                    &[&new_bh, &uid, &old_bh],
-                ) == 1;
-            }
-            let sb32 = security::decrypt(Some(row.str("secret_enc")));
-            let secret = crate::ext::security_ext::totp::base32_decode(&sb32).unwrap_or_default();
-            if let Some(step) = crate::ext::security_ext::totp::verify_step(&secret, code, db::now() as i64) {
-                let updated = db::ex_count(
-                    "UPDATE user_totp SET last_step=? WHERE user_id=? AND last_step < ?",
-                    &[&step, &uid, &step],
-                );
-                return updated == 1;
-            }
-            false
-        });
-        if code.is_empty() || !ok_2fa {
+        let ok_2fa = !code.is_empty() && crate::ext::security_ext::totp_handlers::verify_and_consume(uid, code).unwrap_or(false);
+        if !ok_2fa {
             crate::ui::hit(&bucket);
             return (StatusCode::FORBIDDEN, Json(json!({"error": "2FA-Code fehlt oder ist ungültig"}))).into_response();
         }

@@ -19,7 +19,24 @@ use crate::state::AppState;
 use crate::{core, net, proxy, security};
 
 const MAX_SEARCH_RESP: usize = 4 * 1024 * 1024;
-const SEARCH_COST_USD: f64 = 0.005;
+
+/// Kosten einer Suche in USD, nach den teuersten öffentlichen Listenpreisen (Stand 12/2026) – der Betreiber
+/// darf nie mehr zahlen, als dem Nutzer berechnet wird.
+fn search_cost(provider: &str, max_results: u64, resp: &Value) -> f64 {
+    let n = max_results.max(1);
+    match provider {
+        "tavily" => 0.008,                                      // 1 Credit (basic), Pay-as-you-go
+        "exa" => 0.007 + n.saturating_sub(10) as f64 * 0.001,   // $7/1k bis 10 Treffer, danach $1/1k je Treffer
+        "firecrawl" => n.div_ceil(10) as f64 * 0.01,            // 2 Credits je 10 Treffer, Nachkauf $5/1k Credits
+        "perplexity" => {
+            // Sonar: Anfragegebühr + Tokens ($1/M); meldet die API selbst mehr, gilt deren Wert.
+            let tok = |k: &str| resp.pointer(&format!("/usage/{k}")).and_then(Value::as_f64).unwrap_or(0.0);
+            let own = 0.005 + (tok("prompt_tokens") + tok("completion_tokens")) / 1_000_000.0;
+            own.max(resp.pointer("/usage/cost/total_cost").and_then(Value::as_f64).filter(|c| c.is_finite()).unwrap_or(0.0))
+        }
+        _ => 0.005, // Brave: $5/1k
+    }
+}
 
 /// POST /v1/search
 pub async fn search_handler(State(st): State<AppState>, req: Request) -> Response {
@@ -118,6 +135,7 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     let Ok(raw_body) = read_limited(r, MAX_SEARCH_RESP).await else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": "Search-Antwort zu groß oder fehlerhaft"}}))).into_response();
     };
+    let mut parsed_body: Value = serde_json::from_slice(&raw_body).unwrap_or_else(|_| json!({}));
     if st_code < 400 {
         let mut kw = Row::new();
         kw.insert("gen_id".into(), json!(format!("srch_{}", uuid::Uuid::new_v4().simple())));
@@ -126,11 +144,10 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         kw.insert("model".into(), json!(format!("search/{provider}")));
         kw.insert("provider".into(), json!(provider));
         kw.insert("status".into(), json!(i64::from(st_code)));
-        kw.insert("cost".into(), json!(SEARCH_COST_USD));
+        kw.insert("cost".into(), json!(search_cost(&provider, max_results, &parsed_body)));
         kw.insert("api_format".into(), json!("search"));
         core::record_usage(kw);
     }
-    let mut parsed_body: Value = serde_json::from_slice(&raw_body).unwrap_or_else(|_| json!({}));
     if super::output_guard::enabled() {
         let s = parsed_body.to_string();
         match super::output_guard::check_text(&s, None, &[], true, super::output_guard::block_pii()) {
@@ -144,4 +161,20 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         }
     }
     (StatusCode::from_u16(st_code).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"provider": provider, "results": parsed_body}))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cost_never_below_list_price() {
+        let none = json!({});
+        assert_eq!(search_cost("tavily", 5, &none), 0.008);
+        assert_eq!(search_cost("exa", 10, &none), 0.007);
+        assert!((search_cost("exa", 20, &none) - 0.017).abs() < 1e-12);
+        assert_eq!(search_cost("firecrawl", 11, &none), 0.02);
+        let sonar = json!({"usage": {"prompt_tokens": 10, "completion_tokens": 990, "cost": {"total_cost": 0.02}}});
+        assert_eq!(search_cost("perplexity", 5, &sonar), 0.02);
+    }
 }

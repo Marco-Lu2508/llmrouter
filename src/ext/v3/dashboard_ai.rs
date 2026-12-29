@@ -77,7 +77,7 @@ pub async fn assistant_handler(req: Request) -> Response {
         ("active_alert_rules", r)
     } else if q.contains("latency") || q.contains("latenz") || q.contains("ttft") || q.contains("schnell") {
         let r = db::q(
-            "SELECT COALESCE(provider, 'unknown') AS label, COALESCE(AVG(ms), 0) AS val FROM usage WHERE ts >= ? AND ms IS NOT NULL GROUP BY provider ORDER BY val ASC LIMIT 10",
+            "SELECT COALESCE(provider, 'unknown') AS label, COALESCE(AVG(latency_ms), 0) AS val FROM usage WHERE ts >= ? AND latency_ms IS NOT NULL GROUP BY provider ORDER BY val ASC LIMIT 10",
             &[&since],
         )
         .into_iter()

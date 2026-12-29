@@ -14,9 +14,9 @@ pub fn assign_plan(user_id: i64, plan_name: &str, monthly_quota_usd: f64, period
     let mut conn = db::conn().map_err(|e| e.to_string())?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO user_subscriptions(user_id, plan_name, quota_usd, used_usd, reset_at, updated_at) VALUES(?,?,?,0,?,?) \
-         ON CONFLICT(user_id) DO UPDATE SET plan_name=excluded.plan_name, quota_usd=excluded.quota_usd, reset_at=excluded.reset_at, updated_at=excluded.updated_at",
-        rusqlite::params![user_id, plan_name, monthly_quota_usd, reset_at, now],
+        "INSERT INTO user_subscriptions(user_id, plan_name, quota_usd, used_usd, reset_at, period_days, updated_at) VALUES(?,?,?,0,?,?,?) \
+         ON CONFLICT(user_id) DO UPDATE SET plan_name=excluded.plan_name, quota_usd=excluded.quota_usd, reset_at=excluded.reset_at, period_days=excluded.period_days, updated_at=excluded.updated_at",
+        rusqlite::params![user_id, plan_name, monthly_quota_usd, reset_at, period_days, now],
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -35,8 +35,11 @@ pub fn reset_due(now: f64) -> usize {
     };
     let n = tx
         .execute(
-            "UPDATE user_subscriptions SET used_usd=0, reset_at=? WHERE reset_at <= ?",
-            rusqlite::params![now + 30.0 * 86_400.0, now],
+            // Nächster Termin im eigenen Rhythmus des Plans; verpasste Perioden (Server war aus) werden übersprungen.
+            "UPDATE user_subscriptions SET used_usd=0, \
+             reset_at = reset_at + period_days*86400.0*(1 + CAST((?1 - reset_at) / (period_days*86400.0) AS INTEGER)) \
+             WHERE reset_at <= ?1",
+            rusqlite::params![now],
         )
         .unwrap_or(0);
     let _ = tx.commit();

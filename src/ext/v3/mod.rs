@@ -335,7 +335,7 @@ CREATE TABLE IF NOT EXISTS passkey_challenges(
 );
 "#;
 
-pub const MIGRATIONS: &[(&str, &str, &str)] = &[];
+pub const MIGRATIONS: &[(&str, &str, &str)] = &[("user_subscriptions", "period_days", "REAL NOT NULL DEFAULT 30")];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -365,10 +365,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/alerts/deliveries", get(admin_ui::alert_deliveries))
         .route("/api/v1/admin/shadow/results", get(admin_ui::shadow_results))
         .route("/api/v1/admin/enterprise/access-groups", get(admin_ui::list_access_groups).post(admin_ui::upsert_access_group))
-        .route("/api/v1/admin/enterprise/access-groups/{name}", delete(admin_ui::delete_access_group))
+        .route("/api/v1/admin/enterprise/access-groups/{*name}", delete(admin_ui::delete_access_group))
+        .route("/api/v1/admin/enterprise/access-group-assignments", post(admin_ui::assign_access_group))
+        .route("/api/v1/admin/enterprise/access-group-assignments/{target}", delete(admin_ui::unassign_access_group))
         .route("/api/v1/admin/enterprise/subscriptions", get(admin_ui::list_subscriptions).post(admin_ui::assign_subscription))
+        .route("/api/v1/admin/enterprise/subscriptions/{user_id}", delete(admin_ui::delete_subscription))
         .route("/api/v1/admin/enterprise/team-keys", post(admin_ui::put_team_key_api))
-        .route("/api/v1/admin/enterprise/team-keys/{team_id}/{provider}", delete(admin_ui::delete_team_key_api))
+        .route("/api/v1/admin/enterprise/team-keys/{team_id}/{*provider}", delete(admin_ui::delete_team_key_api))
         .route("/api/v1/admin/enterprise/alert-rules", post(admin_ui::create_alert_rule))
         .route("/api/v1/admin/enterprise/alert-rules/{id}", delete(admin_ui::delete_alert_rule))
         .route("/api/v1/admin/enterprise/shadow-rules", post(admin_ui::create_shadow_rule))
@@ -378,11 +381,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/enterprise/tag-budgets", post(admin_ui::upsert_tag_budget))
         .route("/api/v1/admin/enterprise/tag-budgets/{tag}", delete(admin_ui::delete_tag_budget))
         .route("/api/v1/admin/enterprise/model-budgets", post(admin_ui::upsert_model_budget))
-        .route("/api/v1/admin/enterprise/model-budgets/{key_id}/{model_slug}", delete(admin_ui::delete_model_budget))
+        .route("/api/v1/admin/enterprise/model-budgets/{key_id}/{*model_slug}", delete(admin_ui::delete_model_budget))
         .route("/api/v1/admin/enterprise/boosts", post(admin_ui::create_boost))
         .route("/api/v1/admin/enterprise/boosts/{id}", delete(admin_ui::delete_boost))
         .route("/api/v1/admin/enterprise/user-groups", post(admin_ui::upsert_user_group))
-        .route("/api/v1/admin/enterprise/user-groups/{name}", delete(admin_ui::delete_user_group))
+        .route("/api/v1/admin/enterprise/user-groups/{*name}", delete(admin_ui::delete_user_group))
         .route("/api/v1/admin/enterprise/external-guardrails", post(admin_ui::create_ext_guardrail))
         .route("/api/v1/admin/enterprise/external-guardrails/{id}", delete(admin_ui::delete_ext_guardrail))
         .route("/api/v1/admin/enterprise/a2a-agents", post(admin_ui::create_a2a_agent))
@@ -485,29 +488,57 @@ pub fn enforce_request_policies_opts(
     let boost = finops::active_boost(&format!("user:{}", user.i64("id")), now)
         + finops::active_boost(&format!("key:{}", key.i64("id")), now);
     finops::check_tag_and_model_budgets(key.i64("id"), model_slug, &req_tags, est_cost, boost, now)?;
-    // CEL-Regeln (`block`/`deny`) mit demselben vollständigen Kontext wie handle.rs auswerten (inkl. geo, tag, prompt_chars!).
+    let pchars = prompt_chars_override.unwrap_or_else(|| body.to_string().len());
+    check_cel_rules(user, key, headers, model_slug, &req_tags, est_cost, pchars)
+}
+
+/// Wertet alle aktiven CEL-Regeln in Prioritätsreihenfolge aus (gemeinsam für Chat, Responses und Batches):
+/// - `block`/`deny`: Treffer → 403. Eine fehlerhafte Regel blockiert ebenfalls (fail-closed), nie mit 500.
+/// - `allow`: Treffer beendet die Prüfung, nachfolgende Regeln gelten für diesen Request nicht.
+/// - `log`: Treffer landet in `guardrail_events` (ohne Inhalte), der Request läuft weiter.
+pub fn check_cel_rules(
+    user: &crate::db::Row,
+    key: &crate::db::Row,
+    headers: &axum::http::HeaderMap,
+    model_slug: &str,
+    tags: &[String],
+    est_cost: f64,
+    prompt_chars: usize,
+) -> Result<(), (u16, String)> {
+    use crate::db::RowExt;
+    let rules = crate::db::q("SELECT name, expr, action FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]);
+    if rules.is_empty() {
+        return Ok(());
+    }
     let host = crate::proxy::prepare::request_host_of(headers);
     let wish = crate::proxy::prepare::geo_wish_of(headers);
-    let duties_cel = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
-    let pchars = prompt_chars_override.unwrap_or_else(|| body.to_string().len());
-    let mut ctx = std::collections::HashMap::new();
-    ctx.insert("model".into(), cel::Val::Str(model_slug.to_string()));
-    ctx.insert("user_id".into(), cel::Val::Num(user.i64("id") as f64));
-    ctx.insert("key_id".into(), cel::Val::Num(key.i64("id") as f64));
-    ctx.insert("est_cost".into(), cel::Val::Num(est_cost));
-    ctx.insert("role".into(), cel::Val::Str(user.str("role").to_string()));
-    ctx.insert("geo".into(), cel::Val::Str(duties_cel.canon().to_string()));
-    ctx.insert("tag".into(), cel::Val::Str(req_tags.first().cloned().unwrap_or_default()));
-    ctx.insert("prompt_chars".into(), cel::Val::Num(pchars as f64));
-    for r in crate::db::q("SELECT name, expr, action FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
-        let act = r.str("action");
-        if !matches!(act, "block" | "deny") {
-            continue;
-        }
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
+    let geo = duties.canon().to_string();
+    let ctx = cel::RequestVars {
+        model: model_slug,
+        user_id: user.i64("id"),
+        key_id: key.i64("id"),
+        est_cost,
+        role: user.str("role"),
+        geo: &geo,
+        tag: tags.first().map(String::as_str).unwrap_or(""),
+        prompt_chars,
+    }
+    .ctx();
+    for r in rules {
+        let (name, act) = (r.str("name"), r.str("action"));
+        let blocking = matches!(act, "block" | "deny");
         match cel::eval_bool(r.str("expr"), &ctx) {
-            Ok(true) => return Err((403, format!("Request durch CEL-Regel '{}' blockiert", r.str("name")))),
-            Err(e) => return Err((500, format!("Fehler in CEL-Regel '{}': {e}", r.str("name")))),
             Ok(false) => {}
+            Ok(true) if blocking => return Err((403, format!("Request durch CEL-Regel '{name}' blockiert"))),
+            Ok(true) if act == "allow" => return Ok(()),
+            Ok(true) => crate::ext::gw_guard::store::log_event(Some(user.i64("id")), Some(key.i64("id")), "cel", "log", name),
+            Err(e) => {
+                tracing::warn!("CEL-Regel '{name}' ist fehlerhaft: {e}");
+                if blocking {
+                    return Err((403, format!("CEL-Regel '{name}' ist fehlerhaft und blockiert den Request: {e}")));
+                }
+            }
         }
     }
     Ok(())
@@ -604,28 +635,8 @@ pub async fn startup(_state: crate::state::AppState) {
     if let Ok(pg_url) = std::env::var("LR_PG_URL")
         && !pg_url.trim().is_empty()
     {
-        let pg_sub_url = pg_url.clone();
-        let node_id = std::env::var("HOSTNAME").unwrap_or_else(|_| "node-1".into());
-        let sub_node_id = node_id.clone();
-        tokio::spawn(async move {
-            let Ok(client) = pg_cluster::connect(&pg_url).await else { return };
-            let _ = pg_cluster::ensure_schema(&client).await;
-            let mut iv = tokio::time::interval(std::time::Duration::from_secs(30));
-            while !pg_cluster::is_shutting_down() {
-                iv.tick().await;
-                let _ = pg_cluster::heartbeat(&client, &node_id, crate::db::now()).await;
-            }
-        });
-        let pg_pub_url = pg_sub_url.clone();
-        let pub_node_id = sub_node_id.clone();
-        tokio::spawn(async move {
-            let Ok(pub_client) = pg_cluster::connect(&pg_pub_url).await else { return };
-            pg_cluster::start_publisher(pub_client, pub_node_id);
-        });
-        tokio::spawn(async move {
-            let Ok(sub_client) = pg_cluster::connect(&pg_sub_url).await else { return };
-            pg_cluster::run_subscriber_loop(sub_client, sub_node_id).await;
-        });
+        let node_id = std::env::var("HOSTNAME").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| format!("node-{}", crate::security::token_hex(6)));
+        pg_cluster::start(pg_url, node_id);
     }
 }
 

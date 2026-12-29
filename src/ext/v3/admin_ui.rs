@@ -12,6 +12,19 @@ use crate::ui::{self, ReqInfo};
 
 use super::audit_chain;
 
+/// Geheimnisse, die nur geschrieben, aber nie angezeigt werden (Formularfeld → Setting, Fernet-verschlüsselt).
+const SECRET_FIELDS: [(&str, &str); 9] = [
+    ("search_api_key", "search_api_key_enc"),
+    ("vault_token", "vault_token_enc"),
+    ("mail_api_key", "mail_api_key_enc"),
+    ("paypal_client_secret", "paypal_client_secret_enc"),
+    ("stripe_webhook_secret", "stripe_webhook_secret_enc"),
+    ("sepa_webhook_secret", "sepa_webhook_secret_enc"),
+    ("payment_webhook_secret", "payment_webhook_secret_enc"),
+    ("cluster_sync_secret", "cluster_sync_secret_enc"),
+    ("saml_idp_cert", "saml_idp_pubkey_der_b64"),
+];
+
 fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
     let conn = db::conn().ok();
     let chain = conn.as_deref().map(audit_chain::verify_conn);
@@ -57,6 +70,7 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "shadow": db::q("SELECT id, source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled FROM shadow_rules ORDER BY id DESC LIMIT 50", &[]),
             "alerts": db::q("SELECT id, channel, url, event_filter, enabled FROM alert_rules ORDER BY id DESC LIMIT 50", &[]),
             "access_groups": db::q("SELECT name, models_json, mcp_json, agents_json FROM access_groups ORDER BY name ASC LIMIT 50", &[]),
+            "group_assignments": super::access_groups::assignments().into_iter().take(50).map(|(t, g)| json!({"target": t, "group": g})).collect::<Vec<_>>(),
             "subscriptions": db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions ORDER BY user_id ASC LIMIT 50", &[]),
             "team_keys": db::q("SELECT team_id, provider, updated_at FROM team_provider_keys ORDER BY team_id ASC, provider ASC LIMIT 50", &[]),
             "tag_budgets": db::q("SELECT tag, max_daily_cost, spent_today FROM tag_budgets ORDER BY tag ASC LIMIT 50", &[]),
@@ -69,6 +83,10 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "shadow_results": db::q("SELECT id, ts, primary_model, shadow_model, primary_ms, shadow_ms, primary_cost, shadow_cost, shadow_status FROM shadow_results ORDER BY ts DESC LIMIT 20", &[]),
             "deliveries": super::alerts::recent_deliveries().into_iter().take(20).collect::<Vec<_>>(),
         }),
+    );
+    ctx.insert(
+        "secrets_set".into(),
+        Value::Object(SECRET_FIELDS.iter().map(|(f, k)| (f.to_string(), json!(!db::get_setting(k).trim().is_empty()))).collect()),
     );
     ctx.insert(
         "cfg".into(),
@@ -96,6 +114,9 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "mail_from": db::get_setting("mail_from"),
             "mail_alert_to": db::get_setting("mail_alert_to"),
             "paypal_client_id": db::get_setting("paypal_client_id"),
+            "paypal_webhook_id": db::get_setting("paypal_webhook_id"),
+            "search_base_url": db::get_setting("search_base_url"),
+            "sepa_eur_to_usd_rate": db::get_setting("sepa_eur_to_usd_rate"),
         }),
     );
     ctx
@@ -157,7 +178,7 @@ pub async fn save(req: Request) -> Response {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
     }
     // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
-    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url"];
+    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url", "search_base_url"];
     for k in url_keys {
         if let Some(v) = pairs.get(k) {
             let trimmed = v.trim();
@@ -165,6 +186,36 @@ pub async fn save(req: Request) -> Response {
                 return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some(&err_msg)));
             }
         }
+    }
+    // Alles prüfen, bevor irgendetwas gespeichert wird.
+    let saml_cert = match pairs.get("saml_idp_cert").map(|x| x.trim()).filter(|x| !x.is_empty() && *x != "-") {
+        Some(raw) => match super::saml::normalize_idp_key(raw) {
+            Ok(b64) => Some(b64),
+            Err(m) => return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some(m))),
+        },
+        None => None,
+    };
+    let eur = pairs.get("sepa_eur_to_usd_rate").map(|x| x.trim().replace(',', ".")).unwrap_or_default();
+    if !eur.is_empty() && !eur.parse::<f64>().is_ok_and(|r| r.is_finite() && r > 0.0 && r < 10.0) {
+        return ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 400, ctx_for(Some("sepa_eur_to_usd_rate: ungültiger Kurs")));
+    }
+    if pairs.contains_key("sepa_eur_to_usd_rate") {
+        db::set_setting("sepa_eur_to_usd_rate", &eur);
+    }
+    // Leer = unverändert, „-“ = löschen.
+    let mut changed: Vec<&str> = Vec::new();
+    for (field, key) in SECRET_FIELDS {
+        let val = pairs.get(field).map(|x| x.trim()).unwrap_or("");
+        match (val, &saml_cert) {
+            ("", _) => continue,
+            ("-", _) => db::set_setting(key, ""),
+            (_, Some(b64)) if field == "saml_idp_cert" => db::set_setting(key, b64),
+            (v, _) => db::set_setting(key, &crate::security::encrypt(v)),
+        }
+        changed.push(field);
+    }
+    if !changed.is_empty() {
+        db::audit("enterprise_secrets_save", json!({"fields": changed}), Some(u.i64("id")));
     }
     let flag = |k: &str| if matches!(pairs.get(k).map(String::as_str), Some("1" | "on")) { "1" } else { "0" };
     db::set_setting("loop_breaker_on", flag("loop_breaker_on"));
@@ -186,7 +237,7 @@ pub async fn save(req: Request) -> Response {
     if matches!(sg, "" | "global" | "eu" | "local") {
         db::set_setting("search_geo", sg);
     }
-    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "mail_alert_to", "paypal_client_id"] {
+    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "mail_alert_to", "paypal_client_id", "paypal_webhook_id"] {
         if let Some(v) = pairs.get(k) {
             db::set_setting(k, v.trim());
         }
@@ -219,19 +270,47 @@ pub async fn save(req: Request) -> Response {
 }
 
 fn require_admin_api(parts: &axum::http::request::Parts) -> Result<db::Row, Response> {
+    use axum::http::Method;
     let info = ReqInfo::from_parts(parts);
-    if let Some((u, _)) = ui::current(&info) {
-        if u.str("role") == "admin" {
-            return Ok(u);
-        }
-        return Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "admin required"}))).into_response());
-    }
     let rq = crate::proxy::util::Rq::from_parts(parts);
+    // Ein explizit mitgeschickter API-Key gewinnt: den kann eine fremde Seite nicht automatisch anhängen.
+    if crate::proxy::util::raw_key(&rq).is_empty()
+        && let Some((u, sess)) = ui::current(&info)
+    {
+        if u.str("role") != "admin" {
+            return Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "admin required"}))).into_response());
+        }
+        // Das Session-Cookie schickt der Browser von selbst mit. `/api/v1/*` läuft an `ui_guard` vorbei,
+        // also muss jede ändernde Methode hier das CSRF-Token der Session vorweisen.
+        let read_only = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
+        let token = info.header("x-csrf-token").unwrap_or("");
+        if !read_only && !crate::security::compare_digest(token.as_bytes(), sess.csrf.as_bytes()) {
+            return Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "CSRF-Token fehlt oder ist ungültig – Seite neu laden"}))).into_response());
+        }
+        return Ok(u);
+    }
     match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
         Ok((k, u)) if u.str("role") == "admin" && !super::ephemeral::is_ephemeral_key_row(&k) => Ok(u),
         Ok(_) => Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "admin required"}))).into_response()),
         Err(e) => Err(e.into_response()),
     }
+}
+
+fn bad(msg: impl Into<String>) -> Response {
+    (StatusCode::BAD_REQUEST, axum::Json(json!({"error": msg.into()}))).into_response()
+}
+
+/// Ergebnis eines Schreibzugriffs: DB-Fehler (Duplikat, fehlende Referenz) nie als Erfolg melden.
+fn written<T>(r: rusqlite::Result<T>, conflict: &str) -> Result<T, Response> {
+    r.map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+            (StatusCode::CONFLICT, axum::Json(json!({"error": conflict}))).into_response()
+        }
+        e => {
+            tracing::error!("Enterprise-API: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": "database error"}))).into_response()
+        }
+    })
 }
 
 /// GET /api/v1/admin/alerts/deliveries
@@ -291,13 +370,60 @@ pub async fn upsert_access_group(req: Request) -> Response {
     (StatusCode::OK, axum::Json(json!({"ok": true, "name": name}))).into_response()
 }
 
+/// POST /api/v1/admin/enterprise/access-group-assignments — `{"target": "key:7" | "user:3", "group": "devs"}`
+pub async fn assign_access_group(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return bad("invalid json"); };
+    let target_s = v.get("target").and_then(Value::as_str).unwrap_or("").trim();
+    let group = v.get("group").and_then(Value::as_str).unwrap_or("").trim();
+    let Some(target) = super::access_groups::Target::parse(target_s) else {
+        return bad("target must be 'user:<id>' or 'key:<id>'");
+    };
+    if !target.exists() {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "target not found"}))).into_response();
+    }
+    if super::access_groups::get(group).is_none() {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "access group not found"}))).into_response();
+    }
+    super::access_groups::assign(target, group);
+    db::audit("access_group_assign", json!({"target": target_s, "group": group}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "target": target_s, "group": group}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/access-group-assignments/{target}
+pub async fn unassign_access_group(axum::extract::Path(target_s): axum::extract::Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    let Some(target) = super::access_groups::Target::parse(&target_s) else {
+        return bad("target must be 'user:<id>' or 'key:<id>'");
+    };
+    if !super::access_groups::unassign(target) {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("access_group_unassign", json!({"target": target_s}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": target_s}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/subscriptions/{user_id}
+pub async fn delete_subscription(axum::extract::Path(uid): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
+    if db::ex_count("DELETE FROM user_subscriptions WHERE user_id=?", &[&uid]) == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("subscription_delete", json!({"user_id": uid}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": uid}))).into_response()
+}
+
 /// GET /api/v1/admin/enterprise/subscriptions
 pub async fn list_subscriptions(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     if let Err(r) = require_admin_api(&parts) {
         return r;
     }
-    let rows = db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at, updated_at FROM user_subscriptions ORDER BY user_id ASC", &[]);
+    let rows = db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at, period_days, updated_at FROM user_subscriptions ORDER BY user_id ASC", &[]);
     (StatusCode::OK, axum::Json(json!({"data": rows}))).into_response()
 }
 
@@ -320,6 +446,9 @@ pub async fn assign_subscription(req: Request) -> Response {
     let days = v.get("period_days").and_then(Value::as_f64).unwrap_or(30.0);
     if uid <= 0 || plan.is_empty() {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "user_id and plan_name required"}))).into_response();
+    }
+    if db::q1("SELECT 1 FROM users WHERE id=?", &[&uid]).is_none() {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "user_id not found"}))).into_response();
     }
     match super::subscriptions_api::assign_plan(uid, plan, quota, days) {
         Ok(reset_at) => {
@@ -378,14 +507,23 @@ pub async fn create_alert_rule(req: Request) -> Response {
     if url_s.is_empty() {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "url required"}))).into_response();
     }
+    if !matches!(channel, "webhook" | "slack" | "discord" | "teams" | "pagerduty") {
+        return bad("channel must be webhook, slack, discord, teams or pagerduty");
+    }
+    if channel == "pagerduty" && secret.is_empty() {
+        return bad("pagerduty needs the integration routing key in 'secret'");
+    }
     if let Err(m) = validate_setting_url("alert_url", url_s) {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
     }
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
-    let id = db::ex(
+    let id = match written(db::try_ex(
         "INSERT INTO alert_rules(channel, url, event_filter, secret_enc, enabled, created_at) VALUES(?,?,?,?,1,?)",
         &[&channel, &url_s, &event_filter, &sec_enc, &db::now()],
-    );
+    ), "alert rule conflict") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("alert_rule_create", json!({"id": id, "channel": channel}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -407,14 +545,21 @@ pub async fn create_shadow_rule(req: Request) -> Response {
     let dst = v.get("target_model").and_then(Value::as_str).unwrap_or("").trim();
     let geo = v.get("target_geo").and_then(Value::as_str).unwrap_or("global").trim();
     let pct = v.get("sample_pct").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 100.0);
-    let cap = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+    // Shadow-Requests bezahlt der Betreiber, kein Nutzer. 0 hieße „unbegrenzt“ – deshalb ist ein Deckel Pflicht.
+    let cap = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(1.0);
+    if !cap.is_finite() || cap <= 0.0 {
+        return bad("max_daily_cost must be greater than 0");
+    }
     if src.is_empty() || dst.is_empty() || !matches!(geo, "global" | "eu" | "local") {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid shadow rule fields"}))).into_response();
     }
-    let id = db::ex(
+    let id = match written(db::try_ex(
         "INSERT INTO shadow_rules(source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled) VALUES(?,?,?,?,?,1)",
         &[&src, &dst, &geo, &pct, &cap],
-    );
+    ), "shadow rule conflict") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("shadow_rule_create", json!({"id": id, "source": src, "target": dst}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -439,10 +584,16 @@ pub async fn create_cel_rule(req: Request) -> Response {
     if name.is_empty() || expr.is_empty() || !matches!(action, "block" | "deny" | "log" | "allow") {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid cel rule fields"}))).into_response();
     }
-    let id = db::ex(
+    if let Err(e) = super::cel::validate_rule(expr) {
+        return bad(format!("invalid cel expression: {e}"));
+    }
+    let id = match written(db::try_ex(
         "INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES(?,?,?,?,1,?)",
         &[&name, &expr, &action, &priority, &db::now()],
-    );
+    ), "cel rule name already exists") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("cel_rule_create", json!({"id": id, "name": name, "action": action}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -499,6 +650,10 @@ pub async fn delete_access_group(axum::extract::Path(name): axum::extract::Path<
         Ok(u) => u,
         Err(r) => return r,
     };
+    let used: Vec<String> = super::access_groups::assignments().into_iter().filter(|(_, g)| *g == name).map(|(t, _)| t).collect();
+    if !used.is_empty() {
+        return (StatusCode::CONFLICT, axum::Json(json!({"error": format!("access group is still assigned to {}", used.join(", "))}))).into_response();
+    }
     let n = db::ex_count("DELETE FROM access_groups WHERE name=?", &[&name]);
     if n == 0 {
         return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
@@ -527,12 +682,19 @@ pub async fn upsert_tag_budget(req: Request) -> Response {
     let admin = match require_admin_api(&parts) { Ok(u) => u, Err(r) => return r };
     let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else { return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response(); };
     let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response(); };
-    let tag = v.get("tag").and_then(Value::as_str).unwrap_or("").trim();
+    // Request-Tags kommen kleingeschrieben an – ein Budget auf „Prod“ würde sonst nie greifen.
+    let raw_tag = v.get("tag").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    if !raw_tag.is_empty() && !super::finops::valid_tag(&raw_tag) {
+        return bad("invalid tag (max. 48 characters: a-z, 0-9, '-', '_', ':', '.')");
+    }
+    let tag = raw_tag.as_str();
     let max_c = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(-1.0);
     if tag.is_empty() || !max_c.is_finite() || max_c < 0.0 {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "tag and non-negative max_daily_cost required"}))).into_response();
     }
-    db::ex("INSERT INTO tag_budgets(tag, max_daily_cost, spent_today, day_ts) VALUES(?,?,0,?) ON CONFLICT(tag) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&tag, &max_c, &db::now()]);
+    if let Err(r) = written(db::try_ex("INSERT INTO tag_budgets(tag, max_daily_cost, spent_today, day_ts) VALUES(?,?,0,?) ON CONFLICT(tag) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&tag, &max_c, &db::now()]), "tag budget conflict") {
+        return r;
+    }
     db::audit("tag_budget_upsert", json!({"tag": tag, "max_daily_cost": max_c}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true, "tag": tag}))).into_response()
 }
@@ -558,7 +720,12 @@ pub async fn upsert_model_budget(req: Request) -> Response {
     if key_id <= 0 || slug.is_empty() || !max_c.is_finite() || max_c < 0.0 {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "key_id, model_slug and non-negative max_daily_cost required"}))).into_response();
     }
-    db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?) ON CONFLICT(key_id, model_slug) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&key_id, &slug, &max_c]);
+    if db::q1("SELECT 1 FROM api_keys WHERE id=?", &[&key_id]).is_none() {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "key_id not found"}))).into_response();
+    }
+    if let Err(r) = written(db::try_ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?) ON CONFLICT(key_id, model_slug) DO UPDATE SET max_daily_cost=excluded.max_daily_cost", &[&key_id, &slug, &max_c]), "key_id not found") {
+        return r;
+    }
     db::audit("model_budget_upsert", json!({"key_id": key_id, "model_slug": slug, "max_daily_cost": max_c}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
 }
@@ -585,8 +752,14 @@ pub async fn create_boost(req: Request) -> Response {
     if scope.is_empty() || !extra.is_finite() || extra <= 0.0 {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "scope and positive extra_cost required"}))).into_response();
     }
+    if super::access_groups::Target::parse(scope).is_none() {
+        return bad("scope must be 'user:<id>' or 'key:<id>'");
+    }
     let now = db::now();
-    let id = db::ex("INSERT INTO temp_budget_boosts(scope, extra_cost, expires_at, note, created_at) VALUES(?,?,?,?,?)", &[&scope, &extra, &(now + hours * 3600.0), &note, &now]);
+    let id = match written(db::try_ex("INSERT INTO temp_budget_boosts(scope, extra_cost, expires_at, note, created_at) VALUES(?,?,?,?,?)", &[&scope, &extra, &(now + hours * 3600.0), &note, &now]), "boost conflict") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("budget_boost_create", json!({"id": id, "scope": scope, "extra_cost": extra, "hours": hours}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -612,7 +785,9 @@ pub async fn upsert_user_group(req: Request) -> Response {
     if name.is_empty() || !ratio.is_finite() || ratio <= 0.0 || ratio > 10.0 {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "name and ratio (0..10] required"}))).into_response();
     }
-    db::ex("INSERT INTO user_groups(name, ratio, description) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET ratio=excluded.ratio, description=excluded.description", &[&name, &ratio, &desc]);
+    if let Err(r) = written(db::try_ex("INSERT INTO user_groups(name, ratio, description) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET ratio=excluded.ratio, description=excluded.description", &[&name, &ratio, &desc]), "user group conflict") {
+        return r;
+    }
     db::audit("user_group_upsert", json!({"name": name, "ratio": ratio}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true, "name": name}))).into_response()
 }
@@ -636,6 +811,9 @@ pub async fn create_ext_guardrail(req: Request) -> Response {
     let url_s = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let on_err = v.get("on_error").and_then(Value::as_str).unwrap_or("block").trim();
     let secret = v.get("secret").and_then(Value::as_str).unwrap_or("").trim();
+    if !matches!(engine, "webhook" | "presidio" | "lakera" | "azure_content_safety") {
+        return bad("engine must be webhook, presidio, lakera or azure_content_safety");
+    }
     if url_s.is_empty() || !matches!(on_err, "block" | "allow") {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "url and valid on_error required"}))).into_response();
     }
@@ -643,7 +821,10 @@ pub async fn create_ext_guardrail(req: Request) -> Response {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
     }
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
-    let id = db::ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled) VALUES(NULL,?,?,?,?,1)", &[&engine, &url_s, &sec_enc, &on_err]);
+    let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled) VALUES(NULL,?,?,?,?,1)", &[&engine, &url_s, &sec_enc, &on_err]), "guardrail conflict") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("ext_guardrail_create", json!({"id": id, "engine": engine}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -669,10 +850,16 @@ pub async fn create_a2a_agent(req: Request) -> Response {
     if slug.is_empty() || name.is_empty() || ep.is_empty() {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "slug, name and endpoint_url required"}))).into_response();
     }
+    if !super::a2a::valid_slug(slug) {
+        return bad("invalid slug (1..64 characters: a-z, A-Z, 0-9, '-', '_')");
+    }
     if let Err(m) = validate_setting_url("a2a_endpoint_url", ep) {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
     }
-    let id = db::ex("INSERT INTO a2a_agents(slug, name, endpoint_url, enabled, created_at) VALUES(?,?,?,1,?)", &[&slug, &name, &ep, &db::now()]);
+    let id = match written(db::try_ex("INSERT INTO a2a_agents(slug, name, endpoint_url, enabled, created_at) VALUES(?,?,?,1,?)", &[&slug, &name, &ep, &db::now()]), "agent slug already exists") {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     db::audit("a2a_agent_create", json!({"id": id, "slug": slug}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
@@ -697,7 +884,12 @@ pub async fn create_a2a_grant(req: Request) -> Response {
     if aid <= 0 || kid <= 0 {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "agent_id and key_id required"}))).into_response();
     }
-    db::ex("INSERT OR IGNORE INTO a2a_grants(agent_id, key_id) VALUES(?,?)", &[&aid, &kid]);
+    if db::q1("SELECT 1 FROM a2a_agents WHERE id=?", &[&aid]).is_none() || db::q1("SELECT 1 FROM api_keys WHERE id=?", &[&kid]).is_none() {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "agent_id or key_id not found"}))).into_response();
+    }
+    if let Err(r) = written(db::try_ex("INSERT OR IGNORE INTO a2a_grants(agent_id, key_id) VALUES(?,?)", &[&aid, &kid]), "agent_id or key_id not found") {
+        return r;
+    }
     db::audit("a2a_grant_create", json!({"agent_id": aid, "key_id": kid}), Some(admin.i64("id")));
     (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
 }

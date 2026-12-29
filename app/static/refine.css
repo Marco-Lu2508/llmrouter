@@ -1194,6 +1194,15 @@ a.ep-name:hover{color:var(--acc)}
 .ep-curl{margin:12px 0 8px}
 .ep-curl pre{font-size:11.5px;white-space:pre-wrap;word-break:break-all}
 .savebar-gap{flex:1}
+/* Speicherleiste und „Nach oben“ teilen sich die untere rechte Ecke */
+body:has(.savebar) .totop{bottom:80px}
+@media (max-width:760px){
+  .savebar{flex-wrap:wrap;gap:8px}
+  .savebar-gap{display:none}
+  .savebar .btn.pri{flex:1 1 100%;justify-content:center}
+  body:has(.savebar) .totop{display:none}
+}
+.set-f textarea[rows]{height:auto}
 @media (max-width:1100px){.ep-form-grid{grid-template-columns:minmax(0,1fr)}.ep-form-side{position:static}}
 @media (max-width:720px){
   .ep-intro{flex-direction:column}

@@ -154,11 +154,20 @@ fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
     argon2id_hex_params(pw, salt, 65_536, 3, 1, 32)
 }
 
-pub fn hash_password(pw: &str) -> String {
-    assert!(pw.len() <= MAX_PW_BYTES, "Passwort überschreitet maximale Länge ({MAX_PW_BYTES} Bytes)");
+/// Hasht ein Passwort mit Argon2id. Fehler (zu lang, Speicher) kommen als `Err` zurück – nie als leerer Hash
+/// und nie als Panic, denn im Release-Build (`panic = "abort"`) würde der den ganzen Server beenden.
+pub fn try_hash_password(pw: &str) -> Result<String, &'static str> {
+    if pw.len() > MAX_PW_BYTES {
+        return Err("Passwort zu lang");
+    }
     let salt: [u8; 16] = rand_bytes();
-    let h = argon2id_hex(pw, &salt).expect("Argon2id-Hashing fehlgeschlagen");
-    format!("argon2id$65536,3,1${}${}", hex::encode(salt), h)
+    let h = argon2id_hex(pw, &salt).ok_or("Passwort konnte nicht verarbeitet werden")?;
+    Ok(format!("argon2id$65536,3,1${}${}", hex::encode(salt), h))
+}
+
+/// Nur für feste, eigene Werte (Dummy-Hash, Tests). Nutzereingaben gehen über `hash_password_async`.
+pub fn hash_password(pw: &str) -> String {
+    try_hash_password(pw).expect("Argon2id-Hashing fehlgeschlagen")
 }
 
 pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
@@ -196,16 +205,10 @@ pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
     false
 }
 
-pub async fn hash_password_async(pw: String) -> String {
-    if pw.len() > MAX_PW_BYTES {
-        return String::new();
-    }
-    let Ok(_permit) = ARGON2_SEM.acquire().await else {
-        return String::new();
-    };
-    tokio::task::spawn_blocking(move || hash_password(&pw))
-        .await
-        .expect("Argon2id spawn_blocking fehlgeschlagen")
+pub async fn hash_password_async(pw: String) -> Result<String, &'static str> {
+    const BUSY: &str = "Passwort konnte nicht verarbeitet werden";
+    let _permit = ARGON2_SEM.acquire().await.map_err(|_| BUSY)?;
+    tokio::task::spawn_blocking(move || try_hash_password(&pw)).await.map_err(|_| BUSY)?
 }
 
 pub async fn verify_password_async(pw: String, stored: Option<String>) -> bool {

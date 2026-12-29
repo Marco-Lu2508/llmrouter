@@ -139,7 +139,7 @@ async fn sync_now_route_admin_only() {
         d.remove_dn(&user_dn("frank"));
     }
     // Admin per DB + Passwort-Login (eigener Client)
-    let hash = llmrouter::security::hash_password_async("admin-pw-123".to_string()).await;
+    let hash = llmrouter::security::hash_password_async("admin-pw-123".to_string()).await.unwrap();
     db::ex(
         "INSERT INTO users(email, pw_hash, name, role, created_at) VALUES(?,?,?,?,?)",
         &[&"syncadmin@firma.local", &hash, &"Sync Admin", &"admin", &db::now()],
@@ -155,7 +155,7 @@ async fn sync_now_route_admin_only() {
     assert!(!user_by_email("frank@firma.local").bool("active"), "sofortiger Abgleich sperrt");
 
     // Nicht-Admin → 403
-    let hash2 = llmrouter::security::hash_password_async("user-pw-123".to_string()).await;
+    let hash2 = llmrouter::security::hash_password_async("user-pw-123".to_string()).await.unwrap();
     db::ex(
         "INSERT INTO users(email, pw_hash, name, role, created_at) VALUES(?,?,?,?,?)",
         &[&"syncuser@firma.local", &hash2, &"Sync User", &"user", &db::now()],

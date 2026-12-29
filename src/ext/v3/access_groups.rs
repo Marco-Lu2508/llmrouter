@@ -31,47 +31,114 @@ pub fn get(name: &str) -> Option<AccessGroup> {
     })
 }
 
-/// Ermittelt die optionale Access Group eines Keys/Users (über `settings.access_group_user_<id>` oder `access_group_key_<id>`).
-pub fn group_for(key_id: i64, user_id: i64) -> Option<AccessGroup> {
-    let kg = db::get_setting(&format!("access_group_key_{key_id}"));
-    if !kg.trim().is_empty()
-        && let Some(g) = get(kg.trim())
-    {
-        return Some(g);
+/// Zuweisung eines Keys/Nutzers zu einer Access Group.
+enum Assigned {
+    /// Keine Gruppe zugewiesen → keine Einschränkung.
+    None,
+    Group(AccessGroup),
+    /// Zugewiesene Gruppe existiert nicht (mehr) → alles sperren, statt die Einschränkung still zu verlieren.
+    Missing,
+}
+
+fn setting_key(target: Target) -> String {
+    match target {
+        Target::Key(id) => format!("access_group_key_{id}"),
+        Target::User(id) => format!("access_group_user_{id}"),
     }
-    let ug = db::get_setting(&format!("access_group_user_{user_id}"));
-    if !ug.trim().is_empty() {
-        return get(ug.trim());
+}
+
+/// Ziel einer Zuweisung (Key-Zuweisung geht vor Nutzer-Zuweisung).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Key(i64),
+    User(i64),
+}
+
+impl Target {
+    /// `key:7` / `user:3`
+    pub fn parse(s: &str) -> Option<Target> {
+        let (kind, id) = s.trim().split_once(':')?;
+        let id = id.trim().parse::<i64>().ok().filter(|i| *i > 0)?;
+        match kind.trim() {
+            "key" => Some(Target::Key(id)),
+            "user" => Some(Target::User(id)),
+            _ => None,
+        }
     }
-    None
+
+    pub fn exists(self) -> bool {
+        match self {
+            Target::Key(id) => db::q1("SELECT 1 FROM api_keys WHERE id=?", &[&id]).is_some(),
+            Target::User(id) => db::q1("SELECT 1 FROM users WHERE id=?", &[&id]).is_some(),
+        }
+    }
+}
+
+/// Weist eine (existierende) Gruppe zu.
+pub fn assign(target: Target, group: &str) {
+    db::set_setting(&setting_key(target), group);
+}
+
+/// Hebt eine Zuweisung auf; `false`, wenn keine bestand.
+pub fn unassign(target: Target) -> bool {
+    db::ex_count("DELETE FROM settings WHERE k=?", &[&setting_key(target)]) > 0
+}
+
+/// Alle Zuweisungen als `(target, gruppe)`, z. B. `("key:7", "devs")`.
+pub fn assignments() -> Vec<(String, String)> {
+    db::q("SELECT k, v FROM settings WHERE (k GLOB 'access_group_key_*' OR k GLOB 'access_group_user_*') AND v != '' ORDER BY k", &[])
+        .into_iter()
+        .filter_map(|r| {
+            let (kind, id) = r.str("k").strip_prefix("access_group_")?.split_once('_')?;
+            Some((format!("{kind}:{id}"), r.str("v").trim().to_string()))
+        })
+        .collect()
+}
+
+fn group_for(key_id: i64, user_id: i64) -> Assigned {
+    for t in [Target::Key(key_id), Target::User(user_id)] {
+        let name = db::get_setting(&setting_key(t));
+        if !name.trim().is_empty() {
+            return get(name.trim()).map_or(Assigned::Missing, Assigned::Group);
+        }
+    }
+    Assigned::None
 }
 
 fn matches_any(list: &[String], item: &str) -> bool {
     list.is_empty() || list.iter().any(|p| p == "*" || crate::autorouter::glob_match(p, item))
 }
 
+fn allows(key_id: i64, user_id: i64, item: &str, list: impl Fn(&AccessGroup) -> &[String]) -> bool {
+    match group_for(key_id, user_id) {
+        Assigned::None => true,
+        Assigned::Group(g) => matches_any(list(&g), item),
+        Assigned::Missing => false,
+    }
+}
+
 /// Prüft, ob ein Key/User das Modell laut zugewiesener Access Group nutzen darf.
 pub fn allows_model(key_id: i64, user_id: i64, model: &str) -> bool {
-    match group_for(key_id, user_id) {
-        Some(g) => matches_any(&g.models, model),
-        None => true,
-    }
+    allows(key_id, user_id, model, |g| &g.models)
+}
+
+/// Wie `allows_model`, aber mit Key-Zeile und Admin-Ausnahme (nur reguläre Admin-Keys, nie Ephemeral Keys).
+/// Läuft in `key_state()` und gilt damit für jeden Endpunkt, der ein Modell auflöst.
+pub fn key_allows_model(key: &db::Row, model: &str) -> bool {
+    let (kid, uid) = (key.i64("id"), key.i64("user_id"));
+    allows_model(kid, uid, model)
+        || (!super::ephemeral::is_ephemeral_key_row(key)
+            && db::q1("SELECT role FROM users WHERE id=?", &[&uid]).is_some_and(|u| u.str("role") == "admin"))
 }
 
 /// Prüft, ob ein Key/User den MCP-Server laut zugewiesener Access Group nutzen darf.
 pub fn allows_mcp(key_id: i64, user_id: i64, server_name: &str) -> bool {
-    match group_for(key_id, user_id) {
-        Some(g) => matches_any(&g.mcp_servers, server_name),
-        None => true,
-    }
+    allows(key_id, user_id, server_name, |g| &g.mcp_servers)
 }
 
 /// Prüft, ob ein Key/User den A2A-Agent laut zugewiesener Access Group nutzen darf.
 pub fn allows_agent(key_id: i64, user_id: i64, slug: &str) -> bool {
-    match group_for(key_id, user_id) {
-        Some(g) => matches_any(&g.agents, slug),
-        None => true,
-    }
+    allows(key_id, user_id, slug, |g| &g.agents)
 }
 
 /// Speichert/aktualisiert eine Access Group.

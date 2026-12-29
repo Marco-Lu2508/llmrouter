@@ -52,21 +52,17 @@ fn load_or_create() -> Result<CachedKey, String> {
             return Err("Receipt-Signing-Key konnte nicht verschlüsselt werden".into());
         }
         // INSERT OR IGNORE verhindert Überschreiben bei gleichzeitigem Kaltstart mehrerer Nodes.
-        let _ = db::ex(
-            "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)",
-            &[&SETTING_KEY, &enc],
-        );
-        let winner = db::get_setting(SETTING_KEY);
-        if !winner.is_empty() && winner != enc {
-            let dec = security::decrypt(Some(&winner));
-            if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(dec.as_bytes()) {
-                b
-            } else {
-                doc.as_ref().to_vec()
-            }
-        } else {
-            doc.as_ref().to_vec()
-        }
+        // Schlägt das Speichern fehl, gibt es keine Quittung: ein nur im RAM lebender Key würde nach dem
+        // Neustart alle ausgestellten Quittungen unprüfbar machen.
+        db::try_ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", &[&SETTING_KEY, &enc])
+            .map_err(|e| format!("Receipt-Signing-Key konnte nicht gespeichert werden: {e}"))?;
+        let winner = db::q1("SELECT v FROM settings WHERE k=?", &[&SETTING_KEY])
+            .map(|r| r.str("v").to_string())
+            .filter(|w| !w.is_empty())
+            .ok_or("Receipt-Signing-Key konnte nicht gespeichert werden")?;
+        base64::engine::general_purpose::STANDARD
+            .decode(security::decrypt(Some(&winner)).as_bytes())
+            .map_err(|_| "Receipt-Signing-Key ungültig kodiert".to_string())?
     };
     let kp = Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| "Ed25519-PKCS#8 ungültig".to_string())?;
     let mut pub_raw = [0u8; 32];

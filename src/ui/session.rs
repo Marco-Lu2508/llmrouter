@@ -106,10 +106,20 @@ pub fn throttled_default(bucket: &str) -> bool {
 const HIT_CAP: usize = 256;
 
 pub fn hit(bucket: &str) {
+    record_hits(bucket, db::now(), 1);
+    crate::ext::v3::pg_cluster::note_hit(|| bucket.to_string());
+}
+
+/// Fehlversuche, die ein anderer Cluster-Knoten gezählt hat (ohne erneute Weitergabe).
+pub fn hit_remote(bucket: &str, ts: f64, n: u32) {
+    record_hits(bucket, ts.min(db::now()), n);
+}
+
+fn record_hits(bucket: &str, ts: f64, n: u32) {
     let store = if is_account_bucket(bucket) { &ACCOUNT_FAILS } else { &FAILS };
     let mut f = store.lock().unwrap_or_else(|e| e.into_inner());
     let lst = f.map.entry(bucket.to_string()).or_default();
-    lst.push(db::now());
+    lst.extend(std::iter::repeat_n(ts, (n as usize).min(HIT_CAP)));
     // Obergrenze pro Bucket muss über dem größten Limit liegen (Konto-Drossel 60) – sonst greift sie nie
     if lst.len() > HIT_CAP {
         let d = lst.len() - HIT_CAP;

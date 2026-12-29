@@ -453,36 +453,17 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         crate::ext::v3::set_tags_and_project(&req_tags, proj_id);
         let boost = crate::ext::v3::finops::active_boost(&format!("user:{}", user.i64("id")), now())
             + crate::ext::v3::finops::active_boost(&format!("key:{}", key.i64("id")), now());
-        if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, 0.0, boost, now()) {
+        // Echte Schätzung statt 0.0 – sonst greifen `est_cost`-Regeln und Budgets erst nach der Überschreitung.
+        let est_cost = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
+        if let Err((st_c, msg)) = crate::ext::v3::finops::check_tag_and_model_budgets(key.i64("id"), pr.model.str("slug"), &req_tags, est_cost, boost, now()) {
             core::release(ticket);
             return err(in_fmt, st_c, &msg, Some("budget_exceeded"));
         }
-        let cel_rules = crate::db::q("SELECT expr, action FROM cel_rules WHERE enabled=1", &[]);
-        if !cel_rules.is_empty() {
-            let duties_cel = super::prepare::effective_with_host_duties(Some(user), Some(key), super::prepare::geo_wish_of(&rq.headers).as_deref(), &super::prepare::request_host_of(&rq.headers));
-            let mut ctx = std::collections::HashMap::new();
-            ctx.insert("model".into(), crate::ext::v3::cel::Val::Str(pr.model.str("slug").to_string()));
-            ctx.insert("user_id".into(), crate::ext::v3::cel::Val::Num(user.i64("id") as f64));
-            ctx.insert("key_id".into(), crate::ext::v3::cel::Val::Num(key.i64("id") as f64));
-            ctx.insert("est_cost".into(), crate::ext::v3::cel::Val::Num(0.0));
-            ctx.insert("role".into(), crate::ext::v3::cel::Val::Str(user.str("role").to_string()));
-            ctx.insert("geo".into(), crate::ext::v3::cel::Val::Str(duties_cel.canon().to_string()));
-            ctx.insert("tag".into(), crate::ext::v3::cel::Val::Str(req_tags.first().cloned().unwrap_or_default()));
-            ctx.insert("prompt_chars".into(), crate::ext::v3::cel::Val::Num(pr.body.to_string().len() as f64));
-            for cr in cel_rules {
-                use crate::db::RowExt;
-                let act = cr.str("action");
-                if act == "block" || act == "deny" {
-                    // Fail-Closed: auch ein Parse-/Eval-Fehler einer Pflicht-Regel lehnt ab!
-                    match crate::ext::v3::cel::eval_bool(cr.str("expr"), &ctx) {
-                        Ok(true) | Err(_) => {
-                            core::release(ticket);
-                            return err(in_fmt, 403, "Request durch CEL-Regel blockiert", Some("policy_block"));
-                        }
-                        Ok(false) => {}
-                    }
-                }
-            }
+        if let Err((st_c, msg)) =
+            crate::ext::v3::check_cel_rules(user, key, &rq.headers, pr.model.str("slug"), &req_tags, est_cost, pr.body.to_string().len())
+        {
+            core::release(ticket);
+            return err(in_fmt, st_c, &msg, Some("policy_block"));
         }
         // Channel-Health: automatisch deaktivierte Routen ausfiltern (nur wenn Alternativen bleiben).
         let now_h = now();
@@ -661,6 +642,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 }
                 // Live-Shadow-Traffic: asynchron mit eigenem Semaphore(4), strikt Geo-kompatibel & mit Daily-Cost-Cap!
                 if api_label != Some("shadow")
+                    && in_fmt == "openai"
+                    && endpoint == "chat"
                     && let Some((sh_model, sh_pct, _cap)) = crate::ext::v3::shadow::matching_rule(&model_slug, &real_reg)
                     && crate::ext::v3::shadow::should_sample(&gid_final, sh_pct)
                 {
@@ -684,6 +667,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                             let _p = permit;
                             let t_s = now();
                             let Ok(pr_s) = prepare("openai", "chat", &sh_key, &sh_user, sh_body) else { return };
+                            // prepare() reserviert Slot + Budget: ohne Wächter blieben beide nach jedem Shadow-Request für immer belegt.
+                            let _slot = core::limits::SlotGuard::new(pr_s.ticket);
                             let Some(route) = pr_s.routes.into_iter().next() else { return };
                             let Ok((url, payload)) = crate::proxy::upstream::build_upstream("openai", &pr_s.body, &route, "chat", None) else { return };
                             let plain = crate::security::decrypt(route.api_key_enc.as_deref());

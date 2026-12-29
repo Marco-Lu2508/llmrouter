@@ -3,8 +3,6 @@
 //! Führt die echte Kandidaten-, Geo-Duties-, ZDR-, Modell- und SLA-Prüfung ohne
 //! Upstream-Call aus und zeigt Schritt für Schritt, welche Route gewinnt oder rausfliegt.
 
-use std::collections::HashMap;
-
 use axum::Json;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -19,7 +17,7 @@ use crate::proxy::handle::authenticate_use;
 use crate::proxy::prepare::{effective_with_host_duties, geo_filter_duties, geo_wish_of, request_host_of};
 use crate::proxy::util::Rq;
 
-use super::cel::{self, Val};
+use super::cel;
 
 /// POST /v1/simulate
 pub async fn simulate_handler(req: Request) -> Response {
@@ -61,6 +59,11 @@ pub async fn simulate_handler(req: Request) -> Response {
         return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
     }
     trace.push(json!({"step": "key_allowed_models", "ok": true}));
+    if !super::access_groups::key_allows_model(&key, &slug) {
+        trace.push(json!({"step": "access_group", "ok": false, "reason": "Modell durch zugewiesene Access Group gesperrt"}));
+        return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
+    }
+    trace.push(json!({"step": "access_group", "ok": true}));
 
     let host = request_host_of(&parts.headers);
     let wish_hdr = geo_wish_of(&parts.headers);
@@ -87,23 +90,49 @@ pub async fn simulate_handler(req: Request) -> Response {
 
     // Aktive CEL-Routing-Regeln auswerten (nur lesend).
     let prompt_chars = v.get("messages").map(|m| m.to_string().len() as f64).unwrap_or(0.0);
-    let mut ctx = HashMap::new();
-    ctx.insert("model".into(), Val::Str(slug.clone()));
-    ctx.insert("geo".into(), Val::Str(duties.canon().to_string()));
-    ctx.insert("tag".into(), Val::Str(v.get("tag").and_then(Value::as_str).unwrap_or("").to_string()));
-    ctx.insert("prompt_chars".into(), Val::Num(prompt_chars));
+    let in_tok = v.get("input_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or((prompt_chars / 4.0).max(1.0)).min(100_000_000.0);
+    let out_tok = v.get("output_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(256.0).min(100_000_000.0);
+    let est_cost = routes.iter().map(|r| (in_tok * r.price_in + out_tok * r.price_out) / 1_000_000.0).fold(0.0, f64::max);
+    let geo = duties.canon().to_string();
+    let ctx = cel::RequestVars {
+        model: &slug,
+        user_id: user.i64("id"),
+        key_id: key.i64("id"),
+        est_cost,
+        role: user.str("role"),
+        geo: &geo,
+        tag: v.get("tag").and_then(Value::as_str).unwrap_or(""),
+        prompt_chars: prompt_chars as usize,
+    }
+    .ctx();
+    // Gleiche Semantik wie `check_cel_rules`: block/deny sperren (auch bei Fehlern), allow beendet die Kette.
+    let mut cel_blocked = false;
     let mut cel_hits = Vec::new();
     for rule in db::q("SELECT id, name, expr, action, action_value FROM cel_rules WHERE enabled=1 ORDER BY priority ASC, id ASC", &[]) {
         match cel::eval_bool(rule.str("expr"), &ctx) {
-            Ok(true) => cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "action": rule.str("action"), "value": rule.str("action_value")})),
+            Ok(true) => {
+                cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "action": rule.str("action"), "value": rule.str("action_value")}));
+                match rule.str("action") {
+                    "block" | "deny" => {
+                        cel_blocked = true;
+                        break;
+                    }
+                    "allow" => break,
+                    _ => {}
+                }
+            }
             Ok(false) => {}
-            Err(e) => cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "error": e})),
+            Err(e) => {
+                cel_hits.push(json!({"id": rule.i64("id"), "name": rule.str("name"), "action": rule.str("action"), "error": e}));
+                if matches!(rule.str("action"), "block" | "deny") {
+                    cel_blocked = true;
+                    break;
+                }
+            }
         }
     }
-    trace.push(json!({"step": "cel_rules", "matches": cel_hits}));
+    trace.push(json!({"step": "cel_rules", "ok": !cel_blocked, "matches": cel_hits}));
 
-    let in_tok = v.get("input_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or((prompt_chars / 4.0).max(1.0)).min(100_000_000.0);
-    let out_tok = v.get("output_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(256.0).min(100_000_000.0);
     let candidates: Vec<Value> = routes
         .iter()
         .map(|r| {
@@ -122,7 +151,7 @@ pub async fn simulate_handler(req: Request) -> Response {
         })
         .collect();
 
-    let allowed = !candidates.is_empty() && !cel_hits.iter().any(|h| h.get("action").and_then(Value::as_str) == Some("deny"));
+    let allowed = !candidates.is_empty() && !cel_blocked;
     (
         StatusCode::OK,
         Json(json!({
