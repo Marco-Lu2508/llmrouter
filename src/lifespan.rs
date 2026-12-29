@@ -70,4 +70,5 @@ pub async fn shutdown_tasks(state: &AppState) {
     aa::stop().await;
     batch::stop().await;
     media_video::stop().await;
+    let _ = ext::observe::queue::flush(3.0).await;
 }

@@ -139,7 +139,6 @@ pub async fn stripe_webhook(req: Request) -> Response {
 
 /// POST /api/v1/webhooks/paypal — verifiziert über PayPal REST API (`net::public::client()`).
 pub async fn paypal_webhook(req: Request) -> Response {
-    let token = security::decrypt(Some(&db::get_setting("paypal_access_token_enc")));
     let webhook_id = db::get_setting("paypal_webhook_id");
     let verify_url = db::get_setting("paypal_verify_url");
     let target = if verify_url.trim().is_empty() {
@@ -147,7 +146,29 @@ pub async fn paypal_webhook(req: Request) -> Response {
     } else {
         verify_url.trim()
     };
-    if token.is_empty() || webhook_id.is_empty() {
+    if webhook_id.is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
+    }
+    // Bevorzugt PayPal OAuth client_credentials mit automatischem Pre-Expiry-Refresh (kein 9h-Ablauf!).
+    let pp_cid = db::get_setting("paypal_client_id");
+    let pp_sec = security::decrypt(Some(&db::get_setting("paypal_client_secret_enc")));
+    let token = if !pp_cid.trim().is_empty() && !pp_sec.is_empty() {
+        let tok_url = db::get_setting("paypal_oauth_url");
+        let t_target = if tok_url.trim().is_empty() {
+            "https://api-m.paypal.com/v1/oauth2/token"
+        } else {
+            tok_url.trim()
+        };
+        match super::oauth_mint::mint_client_credentials(t_target, pp_cid.trim(), &pp_sec, "").await {
+            Ok(t) => t,
+            Err(_) => {
+                return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal oauth token refresh failed"}))).into_response();
+            }
+        }
+    } else {
+        security::decrypt(Some(&db::get_setting("paypal_access_token_enc")))
+    };
+    if token.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
     }
     let Ok(u) = url::Url::parse(target) else {

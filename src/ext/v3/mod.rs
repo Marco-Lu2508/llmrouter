@@ -347,7 +347,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/decisions", post(decisions::decisions_handler))
         .route("/v1/search", post(search::search_handler))
         .route("/v1/live/sessions", post(live_sessions::create_session))
-        .route("/v1/live/sessions/{id}", get(live_sessions::get_session))
+        .route("/v1/live/sessions/{id}", get(live_sessions::get_session).delete(live_sessions::close_session))
         .route("/v1beta/models/{*model_action}", post(gemini_in::handle_gemini))
         .route("/api/v1/prompts", get(prompts::list_handler).post(prompts::upsert_handler))
         .route("/api/v1/prompts/{slug}/rollback", post(prompts::rollback_handler))
@@ -524,11 +524,19 @@ pub fn on_usage(kw: &serde_json::Value) {
     let now = crate::db::now();
     if let Some(rid) = kw.get("route_id").and_then(serde_json::Value::as_i64) && rid > 0 {
         let st = kw.get("status").and_then(serde_json::Value::as_i64).unwrap_or(200);
+        let ttft = kw.get("ttft_ms").and_then(serde_json::Value::as_f64);
         channel_health::record(rid, st < 500, 3, 60.0, now);
+        channel_tools::record_route_stat(rid, st < 500, ttft);
     }
     let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
     if !cost.is_finite() || cost <= 0.0 {
         return;
+    }
+    if let Some(uid) = kw.get("user_id").and_then(serde_json::Value::as_i64) && uid > 0 {
+        crate::db::ex(
+            "UPDATE user_subscriptions SET used_usd = used_usd + ?, updated_at = ? WHERE user_id = ?",
+            &[&cost, &now, &uid],
+        );
     }
     if let Some(kid) = kw.get("key_id").and_then(serde_json::Value::as_i64) {
         loop_breaker::record_spend(kid, cost, now);
@@ -560,7 +568,10 @@ pub async fn startup(_state: crate::state::AppState) {
         let mut iv = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             iv.tick().await;
-            let _ = retention::prune_old(crate::db::now());
+            let now = crate::db::now();
+            let _ = retention::prune_old(now);
+            let _ = subscriptions_api::reset_due(now);
+            let _ = live_sessions::prune_stale_sessions(now);
         }
     });
     if let Ok(pg_url) = std::env::var("LR_PG_URL")

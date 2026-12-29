@@ -142,7 +142,18 @@ pub async fn discover(issuer: &str, force: bool) -> Result<Map<String, Value>, O
         let val = doc.get(k).and_then(Value::as_str).unwrap_or("");
         if !url_ok(val) { return Err(OidcError(format!("Discovery: {k} fehlt oder ist keine HTTPS-URL"))); }
     }
-    DISCO.lock().unwrap_or_else(|e| e.into_inner()).insert(issuer.to_string(), (now, doc.clone()));
+    {
+        let mut cache = DISCO.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 128 && !cache.contains_key(issuer) {
+            cache.retain(|_, (ts, _)| now - *ts < TTL);
+            if cache.len() >= 128
+                && let Some(oldest) = cache.iter().min_by(|a, b| a.1.0.total_cmp(&b.1.0)).map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(issuer.to_string(), (now, doc.clone()));
+    }
     Ok(doc)
 }
 
@@ -162,7 +173,16 @@ pub async fn jwks(uri: &str, force: bool) -> Result<Vec<Value>, OidcError> {
     });
     match fetched {
         Some(keys) => {
-            JWKS.lock().unwrap_or_else(|e| e.into_inner()).insert(uri.to_string(), (now, keys.clone()));
+            let mut cache = JWKS.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= 128 && !cache.contains_key(uri) {
+                cache.retain(|_, (ts, _)| now - *ts < STALE_MAX);
+                if cache.len() >= 128
+                    && let Some(oldest) = cache.iter().min_by(|a, b| a.1.0.total_cmp(&b.1.0)).map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(uri.to_string(), (now, keys.clone()));
             Ok(keys)
         }
         // Anbieter kurz nicht erreichbar: alte Schlüssel höchstens 24 h weiterverwenden (widerrufene Schlüssel

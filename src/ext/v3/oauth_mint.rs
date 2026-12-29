@@ -46,6 +46,15 @@ pub async fn mint_client_credentials(token_url: &str, client_id: &str, client_se
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "Ungültiges JSON".to_string())?;
     let tok = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("access_token fehlt")?.to_string();
     let expires_in = v.get("expires_in").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(300.0).clamp(60.0, 86_400.0);
-    TOKEN_CACHE.lock().insert(cache_key, (tok.clone(), now + expires_in));
+    let mut cache = TOKEN_CACHE.lock();
+    if cache.len() >= 512 && !cache.contains_key(&cache_key) {
+        cache.retain(|_, (_, exp)| *exp > now);
+        if cache.len() >= 512
+            && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(cache_key, (tok.clone(), now + expires_in));
     Ok(tok)
 }

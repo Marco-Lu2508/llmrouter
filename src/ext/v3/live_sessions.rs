@@ -14,6 +14,17 @@ use crate::db::{self, RowExt};
 use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
 
+const LIVE_SESSION_TTL_S: f64 = 7200.0;
+
+/// Markiert inaktive Live-Sessions älter als `LIVE_SESSION_TTL_S` (2 h) als `expired`.
+pub fn prune_stale_sessions(now: f64) -> usize {
+    let cutoff = now - LIVE_SESSION_TTL_S;
+    crate::db::ex_count(
+        "UPDATE live_sessions SET state='expired', updated_at=? WHERE state='active' AND updated_at < ?",
+        &[&now, &cutoff],
+    )
+}
+
 /// POST /v1/live/sessions
 pub async fn create_session(req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -41,9 +52,14 @@ pub async fn create_session(req: Request) -> Response {
     }
     let sid = format!("ls_{}", uuid::Uuid::new_v4().simple());
     let now = db::now();
+    let cutoff = now - LIVE_SESSION_TTL_S;
     let id = match (|| -> Result<i64, (StatusCode, &'static str)> {
         let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        let _ = tx.execute(
+            "UPDATE live_sessions SET state='expired', updated_at=? WHERE state='active' AND updated_at < ?",
+            rusqlite::params![now, cutoff],
+        );
         let active_cnt: i64 = tx
             .query_row("SELECT COUNT(*) FROM live_sessions WHERE user_id=? AND state='active'", [user.i64("id")], |r| r.get(0))
             .unwrap_or(0);
@@ -88,4 +104,23 @@ pub async fn get_session(Path(id): Path<String>, req: Request) -> Response {
         })),
     )
         .into_response()
+}
+
+/// DELETE /v1/live/sessions/{id} — schließt eine eigene Live-Session (gibt Slot im 20er-Limit frei).
+pub async fn close_session(Path(id): Path<String>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let rq = Rq::from_parts(&parts);
+    let (_k, user) = match authenticate_use(&rq, "openai", Use::Read, false) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let now = db::now();
+    let updated = db::ex_count(
+        "UPDATE live_sessions SET state='closed', updated_at=? WHERE id=? AND user_id=? AND state='active'",
+        &[&now, &id, &user.i64("id")],
+    );
+    if updated == 0 {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "Aktive Live-Session nicht gefunden"}}))).into_response();
+    }
+    (StatusCode::OK, Json(json!({"id": id, "state": "closed", "updated_at": now}))).into_response()
 }

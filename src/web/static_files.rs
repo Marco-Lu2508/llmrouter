@@ -39,7 +39,10 @@ pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> Response {
         .get(path.as_str())
         .map(|b| b.clone())
         .unwrap_or_else(|| {
-            let b = Bytes::copy_from_slice(&f.data);
+            let b = match f.data {
+                std::borrow::Cow::Borrowed(s) => Bytes::from_static(s),
+                std::borrow::Cow::Owned(v) => Bytes::from(v),
+            };
             BYTES_CACHE.insert(path.clone(), b.clone());
             b
         });

@@ -101,8 +101,12 @@ pub fn router() -> Router<AppState> {
     r
 }
 
-/// batch.start(): Worker starten. Stub: tut nichts.
-pub fn start(_state: AppState) {}
+/// batch.start(): Hintergrund-Worker starten (pollt & erholt offene/verwaiste Batches nach Neustart).
+pub fn start(state: AppState) {
+    worker::start(state);
+}
 
-/// batch.stop()
-pub async fn stop() {}
+/// batch.stop(): Hintergrund-Worker sauber beenden.
+pub async fn stop() {
+    worker::stop().await;
+}

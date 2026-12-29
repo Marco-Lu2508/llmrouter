@@ -15,9 +15,16 @@ struct RouteHealth {
 static HEALTH: LazyLock<RwLock<HashMap<i64, RouteHealth>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 static AFFINITY: LazyLock<RwLock<HashMap<String, (i64, f64)>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
+const MAX_HEALTH_ENTRIES: usize = 4_096;
+
 /// Meldet ein Ergebnis einer Route für das adaptive Load Balancing.
 pub fn record_route_stat(route_id: i64, ok: bool, ttft_ms: Option<f64>) {
     let mut map = HEALTH.write();
+    if map.len() >= MAX_HEALTH_ENTRIES && !map.contains_key(&route_id)
+        && let Some(drop_id) = map.iter().min_by_key(|(_, v)| v.samples).map(|(k, _)| *k)
+    {
+        map.remove(&drop_id);
+    }
     let st = map.entry(route_id).or_default();
     st.samples = st.samples.saturating_add(1);
     if !ok {

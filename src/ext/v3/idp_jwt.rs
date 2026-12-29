@@ -252,7 +252,18 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
         let u = url::Url::parse(&jwks_url).ok()?;
         let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
         let parsed: Value = serde_json::from_slice(&raw).ok()?;
-        JWKS_CACHE.lock().insert(jwks_url.clone(), (parsed.clone(), now + JWKS_TTL_S));
+        {
+            let mut cache = JWKS_CACHE.lock();
+            if cache.len() >= 128 && !cache.contains_key(&jwks_url) {
+                cache.retain(|_, (_, exp)| *exp > now);
+                if cache.len() >= 128
+                    && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(jwks_url.clone(), (parsed.clone(), now + JWKS_TTL_S));
+        }
         parsed
     };
     let claims = match verify_with_jwks(token, &jwks) {

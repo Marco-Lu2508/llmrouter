@@ -67,6 +67,15 @@ pub async fn resolve_optional(raw: &str) -> Result<String, String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("Feld '{field}' nicht in Vault-Antwort gefunden"))?
         .to_string();
-    SECRET_CACHE.lock().insert(raw.to_string(), (secret.clone(), now + CACHE_TTL_S));
+    let mut cache = SECRET_CACHE.lock();
+    if cache.len() >= 512 && !cache.contains_key(raw) {
+        cache.retain(|_, (_, exp)| *exp > now);
+        if cache.len() >= 512
+            && let Some(oldest) = cache.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(raw.to_string(), (secret.clone(), now + CACHE_TTL_S));
     Ok(secret)
 }
