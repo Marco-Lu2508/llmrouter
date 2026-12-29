@@ -51,6 +51,39 @@ pub async fn assistant_handler(req: Request) -> Response {
         .map(|x| json!({"label": x.str("label"), "value": x.i64("val")}))
         .collect();
         ("guardrail_events", r)
+    } else if q.contains("shadow") {
+        let r = db::q(
+            "SELECT shadow_model AS label, COALESCE(AVG(shadow_ms), 0) AS val FROM shadow_results WHERE ts >= ? GROUP BY shadow_model ORDER BY val ASC LIMIT 10",
+            &[&since],
+        )
+        .into_iter()
+        .map(|x| json!({"label": x.str("label"), "value": x.f64("val")}))
+        .collect();
+        ("shadow_latency_ms", r)
+    } else if q.contains("abo") || q.contains("plan") || q.contains("sub") {
+        let r = db::q(
+            "SELECT plan_name AS label, COALESCE(SUM(used_usd), 0) AS val FROM user_subscriptions GROUP BY plan_name ORDER BY val DESC LIMIT 10",
+            &[],
+        )
+        .into_iter()
+        .map(|x| json!({"label": x.str("label"), "value": x.f64("val")}))
+        .collect();
+        ("subscription_usage", r)
+    } else if q.contains("alert") {
+        let r = db::q("SELECT channel AS label, COUNT(*) AS val FROM alert_rules WHERE enabled=1 GROUP BY channel ORDER BY val DESC LIMIT 10", &[])
+            .into_iter()
+            .map(|x| json!({"label": x.str("label"), "value": x.i64("val")}))
+            .collect();
+        ("active_alert_rules", r)
+    } else if q.contains("tag") || q.contains("day") || q.contains("täglich") {
+        let r = db::q(
+            "SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS label, COALESCE(SUM(cost), 0) AS val FROM usage WHERE ts >= ? GROUP BY label ORDER BY label ASC LIMIT 31",
+            &[&since],
+        )
+        .into_iter()
+        .map(|x| json!({"label": x.str("label"), "value": x.f64("val")}))
+        .collect();
+        ("daily_spend", r)
     } else {
         let r = db::q(
             "SELECT COALESCE(model, 'unknown') AS label, COALESCE(SUM(cost), 0) AS val FROM usage WHERE ts >= ? GROUP BY model ORDER BY val DESC LIMIT 10",

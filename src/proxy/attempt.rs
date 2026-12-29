@@ -229,17 +229,27 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         crate::vertex::warm(route.api_key_enc.as_deref()).await; // Vertex: OAuth-Token async holen statt im Header-Bau
         crate::azure::warm(route.api_key_enc.as_deref()).await; // Azure-Entra: Daten-Token async holen (Key-Routen: nein)
         let t0 = now();
+        // Team-BYOK: hat der API-Key eine team_id und existiert ein Team-Provider-Key, gewinnt er vor dem globalen Key.
+        let team_byok = c.key.opt_i64("team_id").filter(|&t| t > 0).and_then(|tid| {
+            crate::ext::v3::byok_teams::get_team_key(tid, &route.ptype, c.user.i64("id"))
+                .or_else(|| crate::ext::v3::byok_teams::get_team_key(tid, &route.pname, c.user.i64("id")))
+        });
         // Multi-Key-Pooling: Pool-Key (oder primärer Key) für diesen Versuch wählen.
         // Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
         let pool_primary = crate::security::decrypt(route.api_key_enc.as_deref());
-        let picked = match used_key.get(&route.route_id) {
-            Some(pk) if key_retries.get(&route.route_id).copied().unwrap_or(0) > 0 => Some(pk.clone()),
-            _ => crate::provider_keys::pick_key(route.provider_id, Some(&pool_primary)),
+        let picked = if team_byok.is_some() {
+            None
+        } else {
+            match used_key.get(&route.route_id) {
+                Some(pk) if key_retries.get(&route.route_id).copied().unwrap_or(0) > 0 => Some(pk.clone()),
+                _ => crate::provider_keys::pick_key(route.provider_id, Some(&pool_primary)),
+            }
         };
         if let Some(pk) = &picked {
             used_key.insert(route.route_id, pk.clone());
         }
-        let mut hdrs = route_headers_key(route, client_beta, picked.as_ref().map(|p| p.plain.as_str()));
+        let key_override = team_byok.as_deref().or_else(|| picked.as_ref().map(|p| p.plain.as_str()));
+        let mut hdrs = route_headers_key(route, client_beta, key_override);
         take_extra_betas(&mut payload, &mut hdrs);
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);

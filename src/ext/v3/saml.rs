@@ -59,6 +59,7 @@ pub struct VerifiedAssertion {
     pub audience: String,
     pub in_response_to: Option<String>,
     pub not_on_or_after: u64,
+    pub groups: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -833,12 +834,33 @@ pub fn verify_assertion(
     }
     let name_id = strict_text(name_ids[0], "SAML NameID ungültig (Kommentare/Elemente verboten)")?;
 
+    // Optionale SAML-Gruppen-Attribute aus <saml:AttributeStatement> (direktes Kind der signierten Assertion).
+    let mut groups: Vec<String> = Vec::new();
+    for stmt in direct_children_ns(assertion, NS_SAML, "AttributeStatement") {
+        for attr in direct_children_ns(stmt, NS_SAML, "Attribute") {
+            let aname = attr.attribute("Name").unwrap_or("").to_ascii_lowercase();
+            if matches!(
+                aname.as_str(),
+                "groups" | "group" | "memberof" | "roles" | "role" | "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups"
+            ) {
+                for val_n in direct_children_ns(attr, NS_SAML, "AttributeValue") {
+                    if let Ok(gv) = strict_text(val_n, "SAML AttributeValue ungültig")
+                        && !groups.contains(&gv)
+                    {
+                        groups.push(gv);
+                    }
+                }
+            }
+        }
+    }
+
     Ok(VerifiedAssertion {
         assertion_id,
         name_id,
         audience,
         in_response_to,
         not_on_or_after: noa_dt.timestamp().max(0) as u64,
+        groups,
     })
 }
 
@@ -975,6 +997,12 @@ pub async fn acs_handler(req: Request) -> Response {
     let dummy_req = crate::ui::ReqInfo::from_parts(&parts);
     if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&dummy_req, &user, &relay_next) {
         return ch;
+    }
+    // SAML-Gruppen-Mapping: wenn im IdP-Katalog ein SAML-IdP hinterlegt ist, Gruppen direkt synchronisieren.
+    if !assertion.groups.is_empty()
+        && let Some(idp) = crate::ext::idp::by_slug("saml")
+    {
+        crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
     }
     db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
     let mut resp = Redirect::to(&relay_next).into_response();

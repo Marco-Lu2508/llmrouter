@@ -490,6 +490,31 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         if !healthy_routes.is_empty() {
             pr.routes = healthy_routes;
         }
+        // Adaptive Load Balancing (`X-LR-Routing: adaptive` oder Setting `routing_mode=adaptive`)
+        if rq.header("x-lr-routing").eq_ignore_ascii_case("adaptive") || crate::db::get_setting("routing_mode") == "adaptive" {
+            pr.routes.sort_by(|a, b| {
+                crate::ext::v3::channel_tools::route_score(b.route_id)
+                    .partial_cmp(&crate::ext::v3::channel_tools::route_score(a.route_id))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        }
+        // Sticky-Channel-Pinning (Session/Conversation-Affinität)
+        let sticky_id = {
+            let s = rq.header("x-lr-session");
+            if !s.is_empty() { s } else { rq.header("x-lr-conv-id") }
+        };
+        if !sticky_id.is_empty() && pr.routes.len() > 1 {
+            let scope = format!("u{}:{}:{}", user.i64("id"), pr.model.str("slug"), sticky_id);
+            if let Some(pin_rid) = crate::ext::v3::channel_tools::pinned_channel(&scope, now_h)
+                && let Some(idx) = pr.routes.iter().position(|r| r.route_id == pin_rid)
+                && idx > 0
+            {
+                let r = pr.routes.remove(idx);
+                pr.routes.insert(0, r);
+            } else {
+                crate::ext::v3::channel_tools::pin_channel(&scope, pr.routes[0].route_id, 300.0, now_h);
+            }
+        }
         // SLA-Filterung (`X-LR-Max-Cost` / `X-LR-Max-TTFT-Ms`) live anwenden!
         if let Ok(sla_req) = crate::ext::v3::sla::parse(&rq.headers)
             && (sla_req.max_cost.is_some() || sla_req.max_ttft_ms.is_some())
@@ -551,6 +576,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         // Geo wird NICHT hier vorhergesagt (erste Route ≠ dienende Route bei Fallback):
         // cache_store liest sie aus dem Header der tatsächlichen Antwort (attempt/reply/stream).
         // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
+        let t0_req = now();
+        let orig_body_for_shadow = pr.body.clone();
         let route_geos: std::collections::HashMap<i64, String> = pr.routes.iter().map(|r| (r.route_id, r.pregion.clone().unwrap_or_default())).collect();
         // Ephemeral-In-Flight-Guard auch auf Chat/Messages/Embeddings (schließt Parallel-Spend-TOCTOU!).
         // Schätzt echte Kosten über est_request_candidates statt pauschaler 500 Tokens!
@@ -606,6 +633,82 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 let sgeo = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-llmrouter-geo")).map(|(_, v)| v.clone()).unwrap_or_default();
                 let real_reg = route_geos.get(&used_rid).cloned().unwrap_or_else(|| sgeo.clone());
                 let gid_final = gid_opt.unwrap_or_else(|| format!("gen_{}", uuid::Uuid::new_v4().simple()));
+                let model_slug = pr.model.str("slug").to_string();
+                // Kaskaden-Eskalation (`X-LR-Cascade: 1`): bewertet die Antwort per `cascade::evaluate()`;
+                // bei Leere/kaputtem JSON/Verweigerung wird optional eine Notiz in `X-LR-Cascade-Verdict` gesetzt
+                // (und falls `x-lr-cascade-model` angegeben ist, einmalig sauber eskaliert!).
+                if api_label != Some("cascade")
+                    && api_label != Some("shadow")
+                    && (rq.header("x-lr-cascade") == "1" || model_slug == "router/cascade")
+                {
+                    let txt = r.body.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
+                    let expect_json = orig_body_for_shadow.pointer("/response_format/type").and_then(Value::as_str) == Some("json_object");
+                    let has_tc = r.body.pointer("/choices/0/message/tool_calls").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+                    if let crate::ext::v3::cascade::Verdict::Escalate(reason) = crate::ext::v3::cascade::evaluate(txt, expect_json, has_tc) {
+                        let esc_model = rq.header("x-lr-cascade-model");
+                        if !esc_model.is_empty() && esc_model != model_slug {
+                            let mut esc_body = orig_body_for_shadow.clone();
+                            esc_body["model"] = json!(esc_model);
+                            drop(slot);
+                            let mut esc_rsp = Box::pin(handle(state, rq, in_fmt, endpoint, Some((key.clone(), user.clone())), Some(esc_body), None, Some("cascade"))).await;
+                            if let Rsp::Json(ref mut ej) = esc_rsp {
+                                ej.headers.push(("x-lr-cascade-escalated".into(), reason.into()));
+                            }
+                            return esc_rsp;
+                        }
+                        r.headers.push(("x-lr-cascade-verdict".into(), reason.into()));
+                    }
+                }
+                // Live-Shadow-Traffic: asynchron mit eigenem Semaphore(4), strikt Geo-kompatibel & mit Daily-Cost-Cap!
+                if api_label != Some("shadow")
+                    && let Some((sh_model, sh_pct, _cap)) = crate::ext::v3::shadow::matching_rule(&model_slug, &real_reg)
+                    && crate::ext::v3::shadow::should_sample(&gid_final, sh_pct)
+                {
+                    static SHADOW_SEM: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+                        std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)));
+                    if let Ok(permit) = SHADOW_SEM.clone().try_acquire_owned() {
+                        let st_s = state.clone();
+                        let sh_body = {
+                            let mut b = orig_body_for_shadow.clone();
+                            b["model"] = json!(sh_model);
+                            b["stream"] = json!(false);
+                            b
+                        };
+                        let p_model = model_slug.clone();
+                        let p_cost = real_cost;
+                        let p_ms = ((now_after - t0_req) * 1000.0).max(0.0) as i64;
+                        let sh_user = user.clone();
+                        let sh_key = key.clone();
+                        let sh_target = sh_model.clone();
+                        tokio::spawn(async move {
+                            let _p = permit;
+                            let t_s = now();
+                            let Ok(pr_s) = prepare("openai", "chat", &sh_key, &sh_user, sh_body) else { return };
+                            let Some(route) = pr_s.routes.into_iter().next() else { return };
+                            let Ok((url, payload)) = crate::proxy::upstream::build_upstream("openai", &pr_s.body, &route, "chat", None) else { return };
+                            let plain = crate::security::decrypt(route.api_key_enc.as_deref());
+                            let hdrs = crate::proxy::upstream::route_headers_key(&route, None, if plain.is_empty() { None } else { Some(plain.as_str()) });
+                            let mut rb = st_s.client.post(&url).timeout(std::time::Duration::from_secs(30)).json(&payload);
+                            for (hk, hv) in hdrs {
+                                rb = rb.header(&hk, &hv);
+                            }
+                            let (sh_st, sh_cost) = match rb.send().await {
+                                Ok(resp) => {
+                                    let st_code = resp.status().as_u16() as i64;
+                                    let bytes = crate::proxy::util::read_limited(resp, 2 * 1024 * 1024).await.unwrap_or_default();
+                                    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                                    let ti = v.pointer("/usage/prompt_tokens").and_then(Value::as_f64).unwrap_or(0.0);
+                                    let to = v.pointer("/usage/completion_tokens").and_then(Value::as_f64).unwrap_or(0.0);
+                                    let c = (ti * route.price_in + to * route.price_out) / 1_000_000.0;
+                                    (st_code, c)
+                                }
+                                Err(_) => (502, 0.0),
+                            };
+                            let sh_ms = ((now() - t_s) * 1000.0).max(0.0) as i64;
+                            crate::ext::v3::shadow::record_result(&p_model, &sh_target, p_ms, sh_ms, p_cost, sh_cost, sh_st);
+                        });
+                    }
+                }
                 // Ed25519 Signed Residency Receipt bei X-LR-Receipt: 1 (provider_region = arg4, geo = arg5!)
                 if rq.header("x-lr-receipt") == "1" {
                     let pt = r.body.pointer("/usage/prompt_tokens").and_then(Value::as_i64).unwrap_or(0);

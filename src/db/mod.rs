@@ -24,7 +24,22 @@ pub type Pool = r2d2::Pool<SqliteConnectionManager>;
 pub type Pooled = r2d2::PooledConnection<SqliteConnectionManager>;
 pub type Params<'a> = &'a [&'a dyn ToSql];
 
-const POOL_SIZE: u32 = 12;
+fn pool_size() -> u32 {
+    std::env::var("LR_DB_POOL_SIZE")
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(2, 64))
+        .unwrap_or(12)
+}
+
+/// Führt einen kurzen Schreib-Closure auf dem Tokio-Blocking-Pool aus, ohne Async-Worker zu blockieren.
+pub async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.map_err(|e| format!("DB blocking task failed: {e}"))
+}
 
 // --- Schreib-Zähler (Cache-Invalidierung) --------------------------------------------------------------------------
 // Jeder Schreibzugriff über die Helfer zählt hoch; In-Memory-Caches (Seiten, /v1/models) gelten nur, solange der Zähler
@@ -117,7 +132,7 @@ pub fn init(path: &str) -> Result<(), String> {
         }
     let mgr = SqliteConnectionManager::file(path).with_init(|c| setup_conn(c));
     let pool = r2d2::Pool::builder()
-        .max_size(POOL_SIZE)
+        .max_size(pool_size())
         .min_idle(Some(2))
         .connection_timeout(std::time::Duration::from_secs(30))
         .idle_timeout(Some(std::time::Duration::from_secs(60)))

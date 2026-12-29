@@ -309,6 +309,11 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         if crate::core::endpoints::current().is_some_and(|ep| ep.zdr) && crate::db::get_setting("mcp_default_zdr") != "1" {
             return rpc_err(403, "MCP-Server verletzt ZDR-Pflicht dieses Endpoints");
         }
+        if !(user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(&key))
+            && !crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), &name)
+        {
+            return rpc_err(403, "MCP-Server durch zugewiesene Access Group gesperrt");
+        }
     }
     if method == Method::POST {
         raw = match axum::body::to_bytes(body, MAX_BODY).await {

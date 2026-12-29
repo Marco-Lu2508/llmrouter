@@ -38,7 +38,28 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "alerts": cnt("alert_rules"),
             "tag_budgets": cnt("tag_budgets"),
             "model_budgets": cnt("model_budgets"),
+            "shadow_rules": cnt("shadow_rules"),
+            "access_groups": cnt("access_groups"),
+            "team_keys": cnt("team_provider_keys"),
+            "subscriptions": cnt("user_subscriptions"),
+            "boosts": cnt("temp_budget_boosts"),
+            "user_groups": cnt("user_groups"),
+            "ext_guardrails": cnt("external_guardrails"),
+            "a2a_agents": cnt("a2a_agents"),
+            "a2a_grants": cnt("a2a_grants"),
             "mcp_logs": cnt("mcp_tool_logs"),
+        }),
+    );
+    ctx.insert(
+        "rows".into(),
+        json!({
+            "cel": db::q("SELECT id, name, expr, action, priority, enabled FROM cel_rules ORDER BY priority ASC, id ASC LIMIT 50", &[]),
+            "shadow": db::q("SELECT id, source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled FROM shadow_rules ORDER BY id DESC LIMIT 50", &[]),
+            "alerts": db::q("SELECT id, channel, url, event_filter, enabled FROM alert_rules ORDER BY id DESC LIMIT 50", &[]),
+            "access_groups": db::q("SELECT name, models_json, mcp_json, agents_json FROM access_groups ORDER BY name ASC LIMIT 50", &[]),
+            "subscriptions": db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions ORDER BY user_id ASC LIMIT 50", &[]),
+            "team_keys": db::q("SELECT team_id, provider, updated_at FROM team_provider_keys ORDER BY team_id ASC, provider ASC LIMIT 50", &[]),
+            "deliveries": super::alerts::recent_deliveries().into_iter().take(20).collect::<Vec<_>>(),
         }),
     );
     ctx.insert(
@@ -61,6 +82,11 @@ fn ctx_for(msg: Option<&str>) -> Map<String, Value> {
             "webauthn_rp_id": db::get_setting("webauthn_rp_id"),
             "webauthn_origin": db::get_setting("webauthn_origin"),
             "vault_addr": db::get_setting("vault_addr"),
+            "lan_allowlist": db::get_setting("lan_allowlist"),
+            "routing_mode": db::get_setting("routing_mode"),
+            "mail_api_url": db::get_setting("mail_api_url"),
+            "mail_from": db::get_setting("mail_from"),
+            "paypal_client_id": db::get_setting("paypal_client_id"),
         }),
     );
     ctx
@@ -122,7 +148,7 @@ pub async fn save(req: Request) -> Response {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
     }
     // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
-    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr"];
+    let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url"];
     for k in url_keys {
         if let Some(v) = pairs.get(k) {
             let trimmed = v.trim();
@@ -151,10 +177,25 @@ pub async fn save(req: Request) -> Response {
     if matches!(sg, "" | "global" | "eu" | "local") {
         db::set_setting("search_geo", sg);
     }
-    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id"] {
+    for k in ["saml_sp_entity_id", "saml_idp_entity_id", "webauthn_rp_id", "mail_from", "paypal_client_id"] {
         if let Some(v) = pairs.get(k) {
             db::set_setting(k, v.trim());
         }
+    }
+    if let Some(rm) = pairs.get("routing_mode").map(|x| x.trim())
+        && matches!(rm, "" | "default" | "adaptive")
+    {
+        db::set_setting("routing_mode", rm);
+    }
+    if let Some(la) = pairs.get("lan_allowlist") {
+        let cleaned: Vec<String> = la
+            .split([',', '\n', ';'])
+            .map(|h| h.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase())
+            .filter(|h| !h.is_empty() && !h.contains('*') && !h.contains('/') && h.len() <= 253)
+            .collect();
+        let joined = cleaned.join(",");
+        db::set_setting("lan_allowlist", &joined);
+        db::audit("lan_allowlist_update", json!({"hosts": cleaned}), Some(u.i64("id")));
     }
     for k in url_keys {
         if let Some(v) = pairs.get(k) {
@@ -166,4 +207,278 @@ pub async fn save(req: Request) -> Response {
     db::audit("enterprise_settings_save", "v3 switches updated", Some(u.i64("id")));
     crate::web::pagecache::clear();
     ui::render(&info, "ext/v3/admin.html", Some(&u), Some(&s), 200, ctx_for(Some("Gespeichert.")))
+}
+
+fn require_admin_api(parts: &axum::http::request::Parts) -> Result<db::Row, Response> {
+    let info = ReqInfo::from_parts(parts);
+    if let Some((u, _)) = ui::current(&info) {
+        if u.str("role") == "admin" {
+            return Ok(u);
+        }
+        return Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "admin required"}))).into_response());
+    }
+    let rq = crate::proxy::util::Rq::from_parts(parts);
+    match crate::proxy::handle::authenticate_use(&rq, "openai", crate::core::gate::Use::Read, false) {
+        Ok((k, u)) if u.str("role") == "admin" && !super::ephemeral::is_ephemeral_key_row(&k) => Ok(u),
+        Ok(_) => Err((StatusCode::FORBIDDEN, axum::Json(json!({"error": "admin required"}))).into_response()),
+        Err(e) => Err(e.into_response()),
+    }
+}
+
+/// GET /api/v1/admin/alerts/deliveries
+pub async fn alert_deliveries(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    if let Err(r) = require_admin_api(&parts) {
+        return r;
+    }
+    (StatusCode::OK, axum::Json(json!({"data": super::alerts::recent_deliveries()}))).into_response()
+}
+
+/// GET /api/v1/admin/shadow/results
+pub async fn shadow_results(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    if let Err(r) = require_admin_api(&parts) {
+        return r;
+    }
+    let rows = db::q("SELECT * FROM shadow_results ORDER BY ts DESC LIMIT 100", &[]);
+    (StatusCode::OK, axum::Json(json!({"data": rows}))).into_response()
+}
+
+/// GET /api/v1/admin/enterprise/access-groups
+pub async fn list_access_groups(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    if let Err(r) = require_admin_api(&parts) {
+        return r;
+    }
+    let rows = db::q("SELECT name, models_json, mcp_json, agents_json, updated_at FROM access_groups ORDER BY name ASC", &[]);
+    (StatusCode::OK, axum::Json(json!({"data": rows}))).into_response()
+}
+
+/// POST /api/v1/admin/enterprise/access-groups
+pub async fn upsert_access_group(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    if name.is_empty() || name.len() > 80 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "name required (1..80)"}))).into_response();
+    }
+    let str_vec = |k: &str| -> Vec<String> {
+        v.get(k)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default()
+    };
+    super::access_groups::upsert(name, &str_vec("models"), &str_vec("mcp_servers"), &str_vec("agents"));
+    db::audit("access_group_upsert", json!({"name": name}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "name": name}))).into_response()
+}
+
+/// GET /api/v1/admin/enterprise/subscriptions
+pub async fn list_subscriptions(req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    if let Err(r) = require_admin_api(&parts) {
+        return r;
+    }
+    let rows = db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at, updated_at FROM user_subscriptions ORDER BY user_id ASC", &[]);
+    (StatusCode::OK, axum::Json(json!({"data": rows}))).into_response()
+}
+
+/// POST /api/v1/admin/enterprise/subscriptions
+pub async fn assign_subscription(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let uid = v.get("user_id").and_then(Value::as_i64).unwrap_or(0);
+    let plan = v.get("plan_name").and_then(Value::as_str).unwrap_or("").trim();
+    let quota = v.get("monthly_quota_usd").and_then(Value::as_f64).unwrap_or(-1.0);
+    let days = v.get("period_days").and_then(Value::as_f64).unwrap_or(30.0);
+    if uid <= 0 || plan.is_empty() {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "user_id and plan_name required"}))).into_response();
+    }
+    match super::subscriptions_api::assign_plan(uid, plan, quota, days) {
+        Ok(reset_at) => {
+            db::audit("subscription_assign", json!({"user_id": uid, "plan": plan, "quota_usd": quota}), Some(admin.i64("id")));
+            (StatusCode::OK, axum::Json(json!({"ok": true, "user_id": uid, "plan_name": plan, "reset_at": reset_at}))).into_response()
+        }
+        Err(m) => (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response(),
+    }
+}
+
+/// POST /api/v1/admin/enterprise/team-keys — setzt einen Team-BYOK-Key verschlüsselt (keine Klartext-Rückgabe!).
+pub async fn put_team_key_api(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let team_id = v.get("team_id").and_then(Value::as_i64).unwrap_or(0);
+    let provider = v.get("provider").and_then(Value::as_str).unwrap_or("");
+    let raw_key = v.get("api_key").and_then(Value::as_str).unwrap_or("");
+    if team_id <= 0 {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "team_id required"}))).into_response();
+    }
+    match super::byok_teams::put_team_key(team_id, provider, raw_key, admin.i64("id"), true) {
+        Ok(()) => {
+            db::audit("team_byok_set", json!({"team_id": team_id, "provider": provider.trim()}), Some(admin.i64("id")));
+            (StatusCode::OK, axum::Json(json!({"ok": true, "team_id": team_id, "provider": provider.trim()}))).into_response()
+        }
+        Err(m) => (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response(),
+    }
+}
+
+/// POST /api/v1/admin/enterprise/alert-rules — legt eine Alert-Regel mit SSRF-geprüfter URL an.
+pub async fn create_alert_rule(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let channel = v.get("channel").and_then(Value::as_str).unwrap_or("webhook").trim();
+    let url_s = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    let event_filter = v.get("event_filter").and_then(Value::as_str).unwrap_or("").trim();
+    let secret = v.get("secret").and_then(Value::as_str).unwrap_or("").trim();
+    if url_s.is_empty() {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "url required"}))).into_response();
+    }
+    if let Err(m) = validate_setting_url("alert_url", url_s) {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": m}))).into_response();
+    }
+    let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
+    let id = db::ex(
+        "INSERT INTO alert_rules(channel, url, event_filter, secret_enc, enabled, created_at) VALUES(?,?,?,?,1,?)",
+        &[&channel, &url_s, &event_filter, &sec_enc, &db::now()],
+    );
+    db::audit("alert_rule_create", json!({"id": id, "channel": channel}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+/// POST /api/v1/admin/enterprise/shadow-rules — legt eine Shadow-Traffic-Regel an.
+pub async fn create_shadow_rule(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let src = v.get("source_model").and_then(Value::as_str).unwrap_or("").trim();
+    let dst = v.get("target_model").and_then(Value::as_str).unwrap_or("").trim();
+    let geo = v.get("target_geo").and_then(Value::as_str).unwrap_or("global").trim();
+    let pct = v.get("sample_pct").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 100.0);
+    let cap = v.get("max_daily_cost").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+    if src.is_empty() || dst.is_empty() || !matches!(geo, "global" | "eu" | "local") {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid shadow rule fields"}))).into_response();
+    }
+    let id = db::ex(
+        "INSERT INTO shadow_rules(source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled) VALUES(?,?,?,?,?,1)",
+        &[&src, &dst, &geo, &pct, &cap],
+    );
+    db::audit("shadow_rule_create", json!({"id": id, "source": src, "target": dst}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+/// POST /api/v1/admin/enterprise/cel-rules — legt eine CEL-Policy-Regel an.
+pub async fn create_cel_rule(req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let Ok(raw) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({"error": "body too large"}))).into_response();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid json"}))).into_response();
+    };
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let expr = v.get("expr").and_then(Value::as_str).unwrap_or("").trim();
+    let action = v.get("action").and_then(Value::as_str).unwrap_or("block").trim();
+    let priority = v.get("priority").and_then(Value::as_i64).unwrap_or(100);
+    if name.is_empty() || expr.is_empty() || !matches!(action, "block" | "deny" | "log" | "allow") {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid cel rule fields"}))).into_response();
+    }
+    let id = db::ex(
+        "INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES(?,?,?,?,1,?)",
+        &[&name, &expr, &action, &priority, &db::now()],
+    );
+    db::audit("cel_rule_create", json!({"id": id, "name": name, "action": action}), Some(admin.i64("id")));
+    (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/cel-rules/{id}
+pub async fn delete_cel_rule(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM cel_rules WHERE id=?", &[&id]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("cel_rule_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/alert-rules/{id}
+pub async fn delete_alert_rule(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM alert_rules WHERE id=?", &[&id]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("alert_rule_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
+}
+
+/// DELETE /api/v1/admin/enterprise/shadow-rules/{id}
+pub async fn delete_shadow_rule(axum::extract::Path(id): axum::extract::Path<i64>, req: Request) -> Response {
+    let (parts, _) = req.into_parts();
+    let admin = match require_admin_api(&parts) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let n = db::ex_count("DELETE FROM shadow_rules WHERE id=?", &[&id]);
+    if n == 0 {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not found"}))).into_response();
+    }
+    db::audit("shadow_rule_delete", json!({"id": id}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "deleted": id}))).into_response()
 }

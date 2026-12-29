@@ -87,6 +87,36 @@ pub async fn fetch_events_since(client: &Client, last_id: i64) -> Result<Vec<(i6
     Ok(rows.into_iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))).collect())
 }
 
+/// Startet einen Hintergrund-Subscriber, der Cluster-Invalidierungs-Events anderer Knoten anwendet.
+pub async fn run_subscriber_loop(client: Client, own_node_id: String) {
+    let mut last_id = client
+        .query_opt("SELECT COALESCE(MAX(id), 0) FROM lr_cluster_events", &[])
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.get::<_, i64>(0))
+        .unwrap_or(0);
+    let mut iv = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        iv.tick().await;
+        if let Ok(events) = fetch_events_since(&client, last_id).await {
+            for (id, origin, ev_type, _payload) in events {
+                last_id = last_id.max(id);
+                if origin == own_node_id {
+                    continue;
+                }
+                match ev_type.as_str() {
+                    "settings_changed" | "cache_clear" | "provider_changed" => {
+                        crate::db::bump(true);
+                        crate::web::pagecache::clear();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// Atomares Cluster-weites Rate-Limit-Fenster (`Ok(true)` = erlaubt, `Ok(false)` = limitiert).
 pub async fn atomic_rate_limit(client: &Client, bucket: &str, limit: i64, window_s: f64, now: f64) -> Result<bool, String> {
     let row = client

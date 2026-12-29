@@ -175,6 +175,29 @@
         <label for="ent-vault">{{ tr('HashiCorp Vault URL', 'HashiCorp Vault URL') }}</label>
         <input id="ent-vault" type="url" name="vault_addr" value="{{ cfg.vault_addr }}" placeholder="https://vault.example.org">
       </div>
+      <div class="set-f">
+        <label for="ent-rmode">{{ tr('Routing-Modus', 'Routing mode') }}</label>
+        <select id="ent-rmode" name="routing_mode">
+          <option value="default"{% if not cfg.routing_mode or cfg.routing_mode == 'default' %} selected{% endif %}>{{ tr('Standard (Preis/Priorität)', 'Default (price/priority)') }}</option>
+          <option value="adaptive"{% if cfg.routing_mode == 'adaptive' %} selected{% endif %}>{{ tr('Adaptiv (Health + EWMA-TTFT)', 'Adaptive (health + EWMA TTFT)') }}</option>
+        </select>
+      </div>
+      <div class="set-f">
+        <label for="ent-pp-cid">{{ tr('PayPal OAuth Client-ID', 'PayPal OAuth client ID') }}</label>
+        <input id="ent-pp-cid" type="text" name="paypal_client_id" value="{{ cfg.paypal_client_id }}" placeholder="AaBbCc...">
+      </div>
+      <div class="set-f">
+        <label for="ent-mail-url">{{ tr('Mail-API-URL (optional)', 'Mail API URL (optional)') }}</label>
+        <input id="ent-mail-url" type="url" name="mail_api_url" value="{{ cfg.mail_api_url }}" placeholder="https://api.resend.com/emails">
+      </div>
+      <div class="set-f">
+        <label for="ent-mail-from">{{ tr('Mail-Absender', 'Mail sender') }}</label>
+        <input id="ent-mail-from" type="text" name="mail_from" value="{{ cfg.mail_from }}" placeholder="noreply@example.org">
+      </div>
+      <div class="set-f" style="grid-column:1/-1">
+        <label for="ent-lan">{{ tr('Enterprise-LAN-Allowlist (Hosts/IPs, kommagetrennt, kein Neustart nötig)', 'Enterprise LAN allowlist (hosts/IPs, comma-separated, no restart required)') }}</label>
+        <input id="ent-lan" type="text" name="lan_allowlist" value="{{ cfg.lan_allowlist }}" placeholder="vault.lan,keycloak.lan,192.168.10.20">
+      </div>
     </div>
   </section>
 
@@ -186,4 +209,38 @@
     <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>
   </div>
 </form>
+
+<section class="card pad" style="margin-top:20px">
+  <h2 style="margin:0 0 10px">{{ tr('Enterprise-Regeln & Ressourcen', 'Enterprise rules & resources') }}</h2>
+  <p class="mut small" style="margin:0 0 12px">{{ tr('Übersicht über CEL-Regeln, Shadow-Rules, Alert-Regeln, Access Groups, Team-BYOK-Keys und Abo-Pläne (Verwaltung via /api/v1/admin/enterprise/*).', 'Overview of CEL rules, shadow rules, alert rules, access groups, team BYOK keys, and subscriptions (managed via /api/v1/admin/enterprise/*).') }}</p>
+  <div class="tbl-wrap"><table class="ptable">
+    <thead><tr><th>{{ tr('Bereich', 'Area') }}</th><th class="r">{{ tr('Anzahl', 'Count') }}</th><th>{{ tr('API-Endpunkt', 'API endpoint') }}</th></tr></thead>
+    <tbody>
+      <tr><td>CEL-Regeln</td><td class="r num">{{ counts.cel }}</td><td class="mono xs">/api/v1/admin/enterprise/*</td></tr>
+      <tr><td>Shadow-Rules</td><td class="r num">{{ counts.shadow_rules }}</td><td class="mono xs">/api/v1/admin/enterprise/shadow-rules</td></tr>
+      <tr><td>Alert-Regeln</td><td class="r num">{{ counts.alerts }}</td><td class="mono xs">/api/v1/admin/enterprise/alert-rules</td></tr>
+      <tr><td>Access Groups</td><td class="r num">{{ counts.access_groups }}</td><td class="mono xs">/api/v1/admin/enterprise/access-groups</td></tr>
+      <tr><td>Team-BYOK-Keys</td><td class="r num">{{ counts.team_keys }}</td><td class="mono xs">/api/v1/admin/enterprise/team-keys</td></tr>
+      <tr><td>Abo-Pläne</td><td class="r num">{{ counts.subscriptions }}</td><td class="mono xs">/api/v1/admin/enterprise/subscriptions</td></tr>
+      <tr><td>Tag- / Modell-Budgets</td><td class="r num">{{ counts.tag_budgets }} / {{ counts.model_budgets }}</td><td class="mono xs">/api/v1/projects</td></tr>
+      <tr><td>Budget-Boosts / User-Groups</td><td class="r num">{{ counts.boosts }} / {{ counts.user_groups }}</td><td class="mono xs">/admin/enterprise</td></tr>
+      <tr><td>Externe Guardrails</td><td class="r num">{{ counts.ext_guardrails }}</td><td class="mono xs">/admin/enterprise</td></tr>
+      <tr><td>A2A-Agents / Grants</td><td class="r num">{{ counts.a2a_agents }} / {{ counts.a2a_grants }}</td><td class="mono xs">/api/v1/a2a/*</td></tr>
+    </tbody>
+  </table></div>
+  {% if rows.alerts %}
+  <h3 style="margin:16px 0 6px;font-size:13.5px">{{ tr('Aktive Alert-Regeln', 'Alert rules') }}</h3>
+  <div class="tbl-wrap"><table class="ptable">
+    <thead><tr><th>ID</th><th>{{ tr('Kanal', 'Channel') }}</th><th>URL</th><th>Filter</th></tr></thead>
+    <tbody>{% for r in rows.alerts %}<tr><td class="num">{{ r.id }}</td><td>{{ r.channel }}</td><td class="mono xs">{{ r.url }}</td><td class="mono xs">{{ r.event_filter or '*' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if rows.deliveries %}
+  <h3 style="margin:16px 0 6px;font-size:13.5px">{{ tr('Letzte Alert-Zustellungen', 'Recent alert deliveries') }}</h3>
+  <div class="tbl-wrap"><table class="ptable">
+    <thead><tr><th>Event</th><th>{{ tr('Kanal', 'Channel') }}</th><th class="r">Status</th><th class="r">{{ tr('Versuche', 'Attempts') }}</th><th>{{ tr('Fehler', 'Error') }}</th></tr></thead>
+    <tbody>{% for d in rows.deliveries %}<tr><td class="mono xs">{{ d.event }}</td><td>{{ d.channel }}</td><td class="r num">{{ d.status }}</td><td class="r num">{{ d.attempts }}</td><td class="xs mut">{{ d.error }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</section>
 {% endblock %}

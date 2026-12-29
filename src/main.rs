@@ -26,7 +26,13 @@ async fn serve() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    let cfg = config::get().clone();
+    let cfg = match config::try_get() {
+        Ok(c) => c.clone(),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
     if config::secret_weak(&cfg.secret) {
         tracing::warn!("LR_SECRET_KEY ist schwach (wenige verschiedene Zeichen) – bitte mit `openssl rand -base64 48` neu erzeugen (R6-4)");
     }

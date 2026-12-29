@@ -1,16 +1,133 @@
 //! Multi-Channel-Alerting-Engine (HMAC-Webhook, Slack, Teams, Discord, PagerDuty).
 //!
-//! Alle ausgehenden Zustellungen laufen über `net::public::check_url` (SSRF-Schutz),
-//! ohne automatische Redirects und mit `read_limited`.
+//! Alle ausgehenden Zustellungen laufen über eine begrenzte Hintergrund-Queue (256 Events),
+//! Concurrency-Cap (4), Retry mit exponentiellem Backoff (0.5 s / 2 s / 5 s) und
+//! `net::public::check_url` (SSRF-Schutz, ohne Redirects, mit `read_limited`).
+
+use std::collections::VecDeque;
+use std::sync::{LazyLock, OnceLock};
+use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::Sha256;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::db::{self, RowExt};
 use crate::{net, security};
 
 type HmacSha256 = Hmac<Sha256>;
+
+const QUEUE_CAP: usize = 256;
+const MAX_CONCURRENT: usize = 4;
+const MAX_DELIVERY_LOG: usize = 100;
+const RETRY_DELAYS_MS: [u64; 3] = [0, 500, 2000];
+
+struct AlertJob {
+    rule_id: i64,
+    channel: String,
+    url: String,
+    secret_enc: Option<String>,
+    event: String,
+    severity: String,
+    message: String,
+}
+
+static QUEUE_TX: OnceLock<mpsc::Sender<AlertJob>> = OnceLock::new();
+static DELIVERY_LOG: LazyLock<Mutex<VecDeque<Value>>> = LazyLock::new(|| Mutex::new(VecDeque::with_capacity(MAX_DELIVERY_LOG)));
+
+fn record_delivery(rule_id: i64, event: &str, channel: &str, status: u16, ok: bool, attempts: usize, error: &str) {
+    let mut log = DELIVERY_LOG.lock();
+    if log.len() >= MAX_DELIVERY_LOG {
+        log.pop_front();
+    }
+    log.push_back(json!({
+        "ts": db::now(),
+        "rule_id": rule_id,
+        "event": event,
+        "channel": channel,
+        "status": status,
+        "ok": ok,
+        "attempts": attempts,
+        "error": error,
+    }));
+}
+
+/// Liefert die letzten Alert-Zustellergebnisse (neueste zuerst).
+pub fn recent_deliveries() -> Vec<Value> {
+    DELIVERY_LOG.lock().iter().rev().cloned().collect()
+}
+
+fn ensure_worker() -> Option<&'static mpsc::Sender<AlertJob>> {
+    if let Some(tx) = QUEUE_TX.get() {
+        return Some(tx);
+    }
+    let handle = tokio::runtime::Handle::try_current().ok()?;
+    let (tx, mut rx) = mpsc::channel::<AlertJob>(QUEUE_CAP);
+    if QUEUE_TX.set(tx).is_err() {
+        return QUEUE_TX.get();
+    }
+    handle.spawn(async move {
+        let sem = std::sync::Arc::new(Semaphore::new(MAX_CONCURRENT));
+        while let Some(job) = rx.recv().await {
+            let Ok(permit) = sem.clone().acquire_owned().await else { break };
+            tokio::spawn(async move {
+                let _p = permit;
+                deliver_with_retry(job).await;
+            });
+        }
+    });
+    QUEUE_TX.get()
+}
+
+async fn deliver_with_retry(job: AlertJob) {
+    let Ok(u) = url::Url::parse(&job.url) else {
+        record_delivery(job.rule_id, &job.event, &job.channel, 0, false, 0, "invalid url");
+        return;
+    };
+    if net::public::check_url(&u).is_err() {
+        record_delivery(job.rule_id, &job.event, &job.channel, 0, false, 0, "url blocked by ssrf guard");
+        return;
+    }
+    let client = crate::net::public::client();
+    let payload = format_channel(&job.channel, &job.event, &job.severity, &job.message);
+    let body = serde_json::to_vec(&payload).unwrap_or_default();
+    let sec = security::decrypt(job.secret_enc.as_deref());
+    let mut last_status = 0u16;
+    let mut last_err = String::new();
+    for (idx, delay_ms) in RETRY_DELAYS_MS.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+        let mut rb = client
+            .post(&job.url)
+            .timeout(Duration::from_secs(10))
+            .header("content-type", "application/json");
+        if !sec.is_empty() {
+            rb = rb.header("x-lr-signature", sign_payload(&sec, &body));
+        }
+        match rb.body(body.clone()).send().await {
+            Ok(resp) => {
+                last_status = resp.status().as_u16();
+                let _ = crate::proxy::util::read_limited(resp, 64 * 1024).await;
+                if (200..300).contains(&last_status) {
+                    record_delivery(job.rule_id, &job.event, &job.channel, last_status, true, idx + 1, "");
+                    return;
+                }
+                last_err = format!("http {last_status}");
+                if last_status < 500 && last_status != 429 {
+                    break; // 4xx (außer 429) nicht blind wiederholen
+                }
+            }
+            Err(_) => {
+                last_status = 0;
+                last_err = "network error".into();
+            }
+        }
+    }
+    record_delivery(job.rule_id, &job.event, &job.channel, last_status, false, RETRY_DELAYS_MS.len(), &last_err);
+}
 
 /// Berechnet `X-LR-Signature: sha256=<hex>`.
 pub fn sign_payload(secret: &str, body: &[u8]) -> String {
@@ -35,30 +152,27 @@ pub fn format_channel(channel: &str, event: &str, severity: &str, message: &str)
     }
 }
 
-/// Sendet ein Event asynchron an alle passenden, aktiven Alert-Regeln.
+/// Reiht ein Event non-blocking in die begrenzte Alert-Queue ein.
 pub fn emit(event: String, severity: String, message: String) {
     let rules = db::q("SELECT id, channel, url, secret_enc FROM alert_rules WHERE enabled=1 AND (event_filter='' OR event_filter=?)", &[&event]);
     if rules.is_empty() {
         return;
     }
-    tokio::spawn(async move {
-        let client = crate::net::public::client();
-        for r in rules {
-            let url_s = r.str("url");
-            let Ok(u) = url::Url::parse(url_s) else { continue };
-            if net::public::check_url(&u).is_err() {
-                continue;
-            }
-            let payload = format_channel(r.str("channel"), &event, &severity, &message);
-            let body = serde_json::to_vec(&payload).unwrap_or_default();
-            let mut rb = client.post(url_s).timeout(std::time::Duration::from_secs(10)).header("content-type", "application/json");
-            let sec = security::decrypt(r.opt_str("secret_enc"));
-            if !sec.is_empty() {
-                rb = rb.header("x-lr-signature", sign_payload(&sec, &body));
-            }
-            if let Ok(resp) = rb.body(body).send().await {
-                let _ = crate::proxy::util::read_limited(resp, 64 * 1024).await;
-            }
+    let Some(tx) = ensure_worker() else {
+        return;
+    };
+    for r in rules {
+        let job = AlertJob {
+            rule_id: r.i64("id"),
+            channel: r.str("channel").to_string(),
+            url: r.str("url").to_string(),
+            secret_enc: r.opt_str("secret_enc").map(str::to_string),
+            event: event.clone(),
+            severity: severity.clone(),
+            message: message.clone(),
+        };
+        if tx.try_send(job).is_err() {
+            record_delivery(r.i64("id"), &event, r.str("channel"), 0, false, 0, "queue full");
         }
-    });
+    }
 }

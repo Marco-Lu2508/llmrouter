@@ -31,6 +31,49 @@ pub fn get(name: &str) -> Option<AccessGroup> {
     })
 }
 
+/// Ermittelt die optionale Access Group eines Keys/Users (über `settings.access_group_user_<id>` oder `access_group_key_<id>`).
+pub fn group_for(key_id: i64, user_id: i64) -> Option<AccessGroup> {
+    let kg = db::get_setting(&format!("access_group_key_{key_id}"));
+    if !kg.trim().is_empty()
+        && let Some(g) = get(kg.trim())
+    {
+        return Some(g);
+    }
+    let ug = db::get_setting(&format!("access_group_user_{user_id}"));
+    if !ug.trim().is_empty() {
+        return get(ug.trim());
+    }
+    None
+}
+
+fn matches_any(list: &[String], item: &str) -> bool {
+    list.is_empty() || list.iter().any(|p| p == "*" || crate::autorouter::glob_match(p, item))
+}
+
+/// Prüft, ob ein Key/User das Modell laut zugewiesener Access Group nutzen darf.
+pub fn allows_model(key_id: i64, user_id: i64, model: &str) -> bool {
+    match group_for(key_id, user_id) {
+        Some(g) => matches_any(&g.models, model),
+        None => true,
+    }
+}
+
+/// Prüft, ob ein Key/User den MCP-Server laut zugewiesener Access Group nutzen darf.
+pub fn allows_mcp(key_id: i64, user_id: i64, server_name: &str) -> bool {
+    match group_for(key_id, user_id) {
+        Some(g) => matches_any(&g.mcp_servers, server_name),
+        None => true,
+    }
+}
+
+/// Prüft, ob ein Key/User den A2A-Agent laut zugewiesener Access Group nutzen darf.
+pub fn allows_agent(key_id: i64, user_id: i64, slug: &str) -> bool {
+    match group_for(key_id, user_id) {
+        Some(g) => matches_any(&g.agents, slug),
+        None => true,
+    }
+}
+
 /// Speichert/aktualisiert eine Access Group.
 pub fn upsert(name: &str, models: &[String], mcp: &[String], agents: &[String]) {
     let mj = serde_json::to_string(models).unwrap_or_else(|_| "[]".into());

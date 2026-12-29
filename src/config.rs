@@ -121,15 +121,18 @@ impl Config {
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-/// Globale Konfiguration (einmal beim Start aus der Umgebung gelesen). Bricht ab wie Python beim Import von security.py.
+/// Globale Konfiguration ohne harten `process::exit`: liefert Fehler sauber an den Aufrufer (`main.rs`).
+pub fn try_get() -> Result<&'static Config, String> {
+    if let Some(c) = CONFIG.get() {
+        return Ok(c);
+    }
+    let c = Config::from_env()?;
+    Ok(CONFIG.get_or_init(|| c))
+}
+
+/// Globale Konfiguration (einmal beim Start aus der Umgebung gelesen).
 pub fn get() -> &'static Config {
-    CONFIG.get_or_init(|| match Config::from_env() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    })
+    try_get().expect("Konfiguration ungültig – starte mit main() / config::try_get()")
 }
 
 /// Zeitzone (core.TZ).

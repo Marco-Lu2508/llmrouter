@@ -1231,4 +1231,65 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let sj: Value = sepa_r.json().await.unwrap();
     assert_eq!(sj["entries"], 2);
     assert!((sj["credited"].as_f64().unwrap() - 7.0).abs() < 0.001);
+
+    // v2.9.34: Gemini multimodal + tools + thinking + finishReason + usageMetadata
+    let g_in = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"text": "Was ist das?"},
+                {"inlineData": {"mimeType": "image/png", "data": "iVBORw0KGgo="}}
+            ]
+        }],
+        "tools": [{"functionDeclarations": [{"name": "get_weather", "description": "Wetter", "parameters": {"type": "object"}}]}],
+        "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
+        "generationConfig": {"maxOutputTokens": 256, "thinkingConfig": {"thinkingBudget": 4096}}
+    });
+    let oai = llmrouter::ext::v3::gemini_in::gemini_to_openai("google/gemini-2.5-pro", &g_in, false).unwrap();
+    assert_eq!(oai["messages"][0]["content"][1]["type"], "image_url");
+    assert_eq!(oai["tools"][0]["function"]["name"], "get_weather");
+    assert_eq!(oai["tool_choice"], "required");
+    assert_eq!(oai["reasoning_effort"], "medium");
+    let g_out = llmrouter::ext::v3::gemini_in::openai_to_gemini(&json!({
+        "model": "google/gemini-2.5-pro",
+        "choices": [{"finish_reason": "length", "message": {"reasoning_content": "hmm", "content": "Sonne"}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "completion_tokens_details": {"reasoning_tokens": 3}}
+    }));
+    assert_eq!(g_out["candidates"][0]["finishReason"], "MAX_TOKENS");
+    assert_eq!(g_out["candidates"][0]["content"]["parts"][0]["thought"], true);
+    assert_eq!(g_out["usageMetadata"]["thoughtsTokenCount"], 3);
+    // XML-Guard erlaubt normales Wort "System " in Verwendungszweck/Text, blockt weiter DOCTYPE/ENTITY!
+    assert!(llmrouter::ext::v3::ext_auth_guards::saml_xml_safe("<Ustrd>System Zahlung</Ustrd>").is_ok());
+    assert!(llmrouter::ext::v3::ext_auth_guards::saml_xml_safe("<!DOCTYPE foo><x/>").is_err());
+    // Admin Enterprise APIs: unauth → 401 (ohne Auth-Bucket-Kollision aus vorherigem SAML-Fail-Test)
+    let st_del = cl.get(app.url("/api/v1/admin/alerts/deliveries")).send().await.unwrap().status().as_u16();
+    assert!(st_del == 401 || st_del == 429, "expected 401/429, got {st_del}");
+    let st_ag = cl.get(app.url("/api/v1/admin/enterprise/access-groups")).send().await.unwrap().status().as_u16();
+    assert!(st_ag == 401 || st_ag == 429, "expected 401/429, got {st_ag}");
+    // Admin CRUD E2E (mit echtem Admin-Bearer-Key!)
+    let adm_hdr = format!("Bearer {admin_key}");
+    let cr_alert = cl.post(app.url("/api/v1/admin/enterprise/alert-rules"))
+        .header("authorization", &adm_hdr)
+        .json(&json!({"channel": "slack", "url": "https://hooks.slack.example/test", "event_filter": "budget_exceeded"}))
+        .send().await.unwrap();
+    assert_eq!(cr_alert.status().as_u16(), 201);
+    let aid = cr_alert.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+    assert_eq!(cl.delete(app.url(&format!("/api/v1/admin/enterprise/alert-rules/{aid}")))
+        .header("authorization", &adm_hdr).send().await.unwrap().status().as_u16(), 200);
+    let cr_sh = cl.post(app.url("/api/v1/admin/enterprise/shadow-rules"))
+        .header("authorization", &adm_hdr)
+        .json(&json!({"source_model": "openai/gpt-4o", "target_model": "openai/gpt-4o-mini", "target_geo": "global", "sample_pct": 10.0}))
+        .send().await.unwrap();
+    assert_eq!(cr_sh.status().as_u16(), 201);
+    let sid = cr_sh.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+    assert_eq!(cl.delete(app.url(&format!("/api/v1/admin/enterprise/shadow-rules/{sid}")))
+        .header("authorization", &adm_hdr).send().await.unwrap().status().as_u16(), 200);
+    let cr_cel = cl.post(app.url("/api/v1/admin/enterprise/cel-rules"))
+        .header("authorization", &adm_hdr)
+        .json(&json!({"name": "block-test", "expr": "cost > 10", "action": "block", "priority": 10}))
+        .send().await.unwrap();
+    assert_eq!(cr_cel.status().as_u16(), 201);
+    let cid = cr_cel.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+    assert_eq!(cl.delete(app.url(&format!("/api/v1/admin/enterprise/cel-rules/{cid}")))
+        .header("authorization", &adm_hdr).send().await.unwrap().status().as_u16(), 200);
 }

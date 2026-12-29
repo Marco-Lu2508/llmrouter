@@ -362,6 +362,17 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/export/cloud", post(cloud_export_handler))
         .route("/api/v1/admin/key-rotate", post(key_rotate_handler))
         .route("/api/v1/admin/email-preview", post(email_preview_handler))
+        .route("/api/v1/admin/alerts/deliveries", get(admin_ui::alert_deliveries))
+        .route("/api/v1/admin/shadow/results", get(admin_ui::shadow_results))
+        .route("/api/v1/admin/enterprise/access-groups", get(admin_ui::list_access_groups).post(admin_ui::upsert_access_group))
+        .route("/api/v1/admin/enterprise/subscriptions", get(admin_ui::list_subscriptions).post(admin_ui::assign_subscription))
+        .route("/api/v1/admin/enterprise/team-keys", post(admin_ui::put_team_key_api))
+        .route("/api/v1/admin/enterprise/alert-rules", post(admin_ui::create_alert_rule))
+        .route("/api/v1/admin/enterprise/alert-rules/{id}", delete(admin_ui::delete_alert_rule))
+        .route("/api/v1/admin/enterprise/shadow-rules", post(admin_ui::create_shadow_rule))
+        .route("/api/v1/admin/enterprise/shadow-rules/{id}", delete(admin_ui::delete_shadow_rule))
+        .route("/api/v1/admin/enterprise/cel-rules", post(admin_ui::create_cel_rule))
+        .route("/api/v1/admin/enterprise/cel-rules/{id}", delete(admin_ui::delete_cel_rule))
         .route("/api/v1/i18n/{lang}", get(i18n_handler))
         .route("/api/v1/admin/assistant", post(dashboard_ai::assistant_handler))
         .route("/api/v1/edge/profile", get(edge_profile::profile_handler))
@@ -577,15 +588,21 @@ pub async fn startup(_state: crate::state::AppState) {
     if let Ok(pg_url) = std::env::var("LR_PG_URL")
         && !pg_url.trim().is_empty()
     {
+        let pg_sub_url = pg_url.clone();
+        let node_id = std::env::var("HOSTNAME").unwrap_or_else(|_| "node-1".into());
+        let sub_node_id = node_id.clone();
         tokio::spawn(async move {
             let Ok(client) = pg_cluster::connect(&pg_url).await else { return };
             let _ = pg_cluster::ensure_schema(&client).await;
-            let node_id = std::env::var("HOSTNAME").unwrap_or_else(|_| "node-1".into());
             let mut iv = tokio::time::interval(std::time::Duration::from_secs(30));
             loop {
                 iv.tick().await;
                 let _ = pg_cluster::heartbeat(&client, &node_id, crate::db::now()).await;
             }
+        });
+        tokio::spawn(async move {
+            let Ok(sub_client) = pg_cluster::connect(&pg_sub_url).await else { return };
+            pg_cluster::run_subscriber_loop(sub_client, sub_node_id).await;
         });
     }
 }

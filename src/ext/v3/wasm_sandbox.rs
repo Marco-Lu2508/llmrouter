@@ -28,6 +28,56 @@ static WASM_ENGINE: std::sync::LazyLock<WasmEngine> = std::sync::LazyLock::new(|
     WasmEngine::new(&cfg)
 });
 
+const MAX_IO_JSON_BYTES: usize = 256 * 1024;
+
+/// Führt ein WASM-Plugin mit linearer Speicher-ABI aus:
+/// Das Modul exportiert `memory`, `alloc(len: i32) -> i32` und `<export>(ptr: i32, len: i32) -> i64`
+/// (Rückgabe: `(out_ptr << 32) | out_len`, UTF-8 JSON mit max. 256 KB).
+pub fn run_json_abi(
+    wasm_bytes: &[u8],
+    export_name: &str,
+    input_json: &Value,
+    fuel_limit: u64,
+    max_mem_bytes: usize,
+) -> Result<Value, String> {
+    if wasm_bytes.is_empty() || wasm_bytes.len() > MAX_WASM_BYTES {
+        return Err("WASM-Modul muss zwischen 1 und 512 KB groß sein".into());
+    }
+    let in_bytes = serde_json::to_vec(input_json).map_err(|_| "JSON-Input ungültig".to_string())?;
+    if in_bytes.len() > MAX_IO_JSON_BYTES {
+        return Err("JSON-Input überschreitet 256 KB".into());
+    }
+    let engine: &WasmEngine = &WASM_ENGINE;
+    let module = Module::new(engine, wasm_bytes).map_err(|e| format!("WASM-Kompilierung fehlgeschlagen: {e}"))?;
+    let limits: StoreLimits = StoreLimitsBuilder::new()
+        .memory_size(max_mem_bytes.clamp(65_536, MAX_MEMORY_BYTES))
+        .instances(1)
+        .memories(1)
+        .tables(1)
+        .build();
+    let mut store = Store::new(engine, limits);
+    store.limiter(|s| s);
+    store.set_fuel(fuel_limit.clamp(1_000, MAX_FUEL)).map_err(|e| format!("Fuel-Setup fehlgeschlagen: {e}"))?;
+    let linker = Linker::<StoreLimits>::new(engine);
+    let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| format!("WASM-Instanziierung fehlgeschlagen: {e}"))?;
+    let mem = instance.get_memory(&store, "memory").ok_or("Export 'memory' fehlt")?;
+    let alloc = instance.get_typed_func::<i32, i32>(&store, "alloc").map_err(|_| "Export 'alloc(i32)->i32' fehlt")?;
+    let func = instance.get_typed_func::<(i32, i32), i64>(&store, export_name).map_err(|_| format!("Export '{export_name}(i32, i32)->i64' nicht gefunden"))?;
+    let in_len = i32::try_from(in_bytes.len()).map_err(|_| "Input zu groß")?;
+    let in_ptr = alloc.call(&mut store, in_len).map_err(|e| format!("alloc fehlgeschlagen: {e}"))?;
+    let in_start = usize::try_from(in_ptr).map_err(|_| "alloc lieferte negativen Pointer")?;
+    mem.write(&mut store, in_start, &in_bytes).map_err(|_| "Speicherzugriff beim Schreiben fehlgeschlagen")?;
+    let packed = func.call(&mut store, (in_ptr, in_len)).map_err(|e| format!("WASM-Ausführung abgebrochen (Fuel/Trap): {e}"))?;
+    let out_ptr = ((packed as u64) >> 32) as usize;
+    let out_len = ((packed as u64) & 0xffff_ffff) as usize;
+    if out_len > MAX_IO_JSON_BYTES {
+        return Err("WASM-JSON-Output überschreitet 256 KB".into());
+    }
+    let mut out_buf = vec![0u8; out_len];
+    mem.read(&store, out_ptr, &mut out_buf).map_err(|_| "Speicherzugriff beim Lesen fehlgeschlagen")?;
+    serde_json::from_slice(&out_buf).map_err(|_| "WASM-Ausgabe ist kein gültiges JSON".into())
+}
+
 /// Führt eine pure `(i32, i32) -> i32` WASM-Exportfunktion isoliert in `wasmi` aus.
 pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_limit: u64, max_mem_bytes: usize) -> Result<i32, String> {
     if wasm_bytes.is_empty() || wasm_bytes.len() > MAX_WASM_BYTES {
@@ -81,6 +131,7 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "wasm_b64 ungültig"}}))).into_response();
     };
     let func = v.get("export").and_then(Value::as_str).unwrap_or("run").to_string();
+    let json_input = v.get("input").cloned();
     let a = v.get("a").and_then(Value::as_i64).unwrap_or(0) as i32;
     let b = v.get("b").and_then(Value::as_i64).unwrap_or(0) as i32;
     let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL);
@@ -88,7 +139,14 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     let Ok(_permit) = WASM_SEM.try_acquire() else {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
     };
-    let join = tokio::task::spawn_blocking(move || run_i32_pair(&wasm, &func, a, b, fuel, MAX_MEMORY_BYTES)).await;
+    let join = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        if let Some(inp) = json_input {
+            run_json_abi(&wasm, &func, &inp, fuel, MAX_MEMORY_BYTES)
+        } else {
+            run_i32_pair(&wasm, &func, a, b, fuel, MAX_MEMORY_BYTES).map(|r| json!(r))
+        }
+    })
+    .await;
     match join {
         Ok(Ok(res)) => {
             let mut kw = crate::db::Row::new();

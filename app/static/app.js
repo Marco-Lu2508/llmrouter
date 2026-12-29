@@ -345,4 +345,148 @@
       b.onmouseleave = () => lrTip(null, null);
     });
   };
+
+  // ---- Fixed-Positioning + Auto-Flip für alle .pop > .popbox (kein Abschneiden in .tbl-card) ----
+  const placePop = (det) => {
+    const box = det.querySelector(":scope > .popbox");
+    const sum = det.querySelector(":scope > summary");
+    if (!box || !sum) return;
+    if (!det.open) { box.classList.remove("lr-fixed"); box.style.top = box.style.left = box.style.right = ""; return; }
+    box.classList.add("lr-fixed");
+    const r = sum.getBoundingClientRect();
+    const vw = W.innerWidth || 1200, vh = W.innerHeight || 800;
+    const bw = Math.max(180, box.offsetWidth || 220), bh = Math.min(vh * 0.8, box.offsetHeight || 200);
+    let left = r.right - bw;
+    if (left < 8) left = Math.max(8, Math.min(r.left, vw - bw - 8));
+    let top = r.bottom + 6;
+    if (top + bh > vh - 8 && r.top - bh - 6 > 8) top = r.top - bh - 6;
+    box.style.left = `${Math.round(left)}px`;
+    box.style.top = `${Math.round(Math.max(8, top))}px`;
+    box.style.right = "auto";
+  };
+  D.addEventListener("toggle", (e) => {
+    if (e.target && e.target.matches && e.target.matches("details.pop")) placePop(e.target);
+  }, true);
+  W.addEventListener("resize", () => D.querySelectorAll("details.pop[open]").forEach(placePop));
+
+  // ---- Stellwerk Multi-Select-Enhancer (für <select multiple>) ----
+  const enhanceMultiSelect = (sel) => {
+    if (sel.dataset.lrEnhanced || sel.dataset.native != null) return;
+    sel.dataset.lrEnhanced = "1";
+    sel.hidden = true;
+    const wrap = D.createElement("div"); wrap.className = "lr-msel";
+    const opts = Array.from(sel.options);
+    let qInp = null;
+    if (opts.length >= 6) {
+      qInp = D.createElement("input");
+      qInp.type = "search";
+      qInp.className = "lr-msel-q";
+      qInp.placeholder = W.LR_TR ? LR_TR("Filtern …", "Filter …") : "Filtern …";
+      wrap.appendChild(qInp);
+    }
+    const list = D.createElement("div"); list.className = "lr-msel-list";
+    const items = opts.map((o) => {
+      const lab = D.createElement("label"); lab.className = "lr-msel-item";
+      const cb = D.createElement("input"); cb.type = "checkbox"; cb.checked = o.selected; cb.disabled = o.disabled;
+      cb.addEventListener("change", () => { o.selected = cb.checked; sel.dispatchEvent(new Event("change", { bubbles: true })); });
+      const sp = D.createElement("span"); sp.textContent = o.textContent || o.value;
+      lab.append(cb, sp); list.appendChild(lab);
+      return { lab, txt: (o.textContent || o.value).toLowerCase() };
+    });
+    if (qInp) qInp.addEventListener("input", () => {
+      const q = qInp.value.trim().toLowerCase();
+      items.forEach((it) => { it.lab.hidden = !!q && !it.txt.includes(q); });
+    });
+    wrap.appendChild(list);
+    sel.insertAdjacentElement("afterend", wrap);
+  };
+
+  // ---- Stellwerk Custom-Select-Enhancer (für alle nativen <select>) ----
+  let openSelClose = null;
+  const enhanceSelect = (sel) => {
+    if (sel.dataset.lrEnhanced || sel.dataset.native != null || sel.multiple || (sel.size && sel.size > 1) || sel.disabled) return;
+    if (sel.closest(".chatbar") || sel.closest(".toolbar")) return;
+    sel.dataset.lrEnhanced = "1";
+    const wrap = D.createElement("div"); wrap.className = "lr-sel";
+    sel.parentNode.insertBefore(wrap, sel);
+    sel.classList.add("lr-sel-native"); sel.tabIndex = -1;
+    wrap.appendChild(sel);
+    const btn = D.createElement("button"); btn.type = "button"; btn.className = "lr-sel-btn";
+    btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+    const lbl = D.createElement("span"); lbl.className = "lr-sel-lbl";
+    btn.appendChild(lbl); wrap.appendChild(btn);
+    const sync = () => {
+      const opt = sel.options[sel.selectedIndex];
+      lbl.textContent = opt ? (opt.textContent || opt.value) : "";
+    };
+    sync();
+    sel.addEventListener("change", sync);
+    const open = () => {
+      if (openSelClose) openSelClose();
+      const pop = D.createElement("div"); pop.className = "lr-sel-pop"; pop.setAttribute("role", "listbox");
+      const opts = Array.from(sel.options);
+      let qInp = null;
+      if (opts.length >= 8) {
+        qInp = D.createElement("input"); qInp.type = "search"; qInp.className = "lr-sel-q";
+        qInp.placeholder = W.LR_TR ? LR_TR("Suchen …", "Search …") : "Suchen …";
+        pop.appendChild(qInp);
+      }
+      let hi = Math.max(0, sel.selectedIndex);
+      const btns = opts.map((o, i) => {
+        const b = D.createElement("button"); b.type = "button"; b.className = "lr-sel-opt";
+        b.setAttribute("role", "option"); b.textContent = o.textContent || o.value;
+        if (i === sel.selectedIndex) b.classList.add("on");
+        b.disabled = o.disabled;
+        b.addEventListener("click", () => {
+          sel.selectedIndex = i;
+          sync();
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          if (sel.dataset.autosubmit != null && sel.form) sel.form.submit();
+          close();
+          btn.focus();
+        });
+        pop.appendChild(b);
+        return { b, txt: (o.textContent || o.value).toLowerCase() };
+      });
+      const r = btn.getBoundingClientRect();
+      pop.style.width = `${Math.max(160, Math.round(r.width))}px`;
+      D.body.appendChild(pop);
+      const vh = W.innerHeight || 800, ph = Math.min(280, pop.offsetHeight || 180);
+      const top = r.bottom + 4 + ph > vh - 8 && r.top - ph - 4 > 8 ? r.top - ph - 4 : r.bottom + 4;
+      pop.style.left = `${Math.max(8, Math.round(Math.min(r.left, (W.innerWidth || 1200) - pop.offsetWidth - 8)))}px`;
+      pop.style.top = `${Math.max(8, Math.round(top))}px`;
+      btn.setAttribute("aria-expanded", "true");
+      const paintHi = () => btns.forEach((x, idx) => x.b.classList.toggle("hi", idx === hi && !x.b.hidden));
+      paintHi();
+      const close = () => {
+        pop.remove();
+        btn.setAttribute("aria-expanded", "false");
+        D.removeEventListener("mousedown", onOut);
+        D.removeEventListener("keydown", onKey);
+        if (openSelClose === close) openSelClose = null;
+      };
+      const onOut = (ev) => { if (!pop.contains(ev.target) && !btn.contains(ev.target)) close(); };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") { ev.preventDefault(); close(); btn.focus(); }
+        else if (ev.key === "ArrowDown") { ev.preventDefault(); for (let k = hi + 1; k < btns.length; k++) if (!btns[k].b.hidden && !btns[k].b.disabled) { hi = k; break; } paintHi(); }
+        else if (ev.key === "ArrowUp") { ev.preventDefault(); for (let k = hi - 1; k >= 0; k--) if (!btns[k].b.hidden && !btns[k].b.disabled) { hi = k; break; } paintHi(); }
+        else if (ev.key === "Enter" && D.activeElement !== qInp) { ev.preventDefault(); if (btns[hi] && !btns[hi].b.hidden) btns[hi].b.click(); }
+      };
+      if (qInp) {
+        qInp.addEventListener("input", () => {
+          const q = qInp.value.trim().toLowerCase();
+          btns.forEach((x) => { x.b.hidden = !!q && !x.txt.includes(q); });
+          hi = btns.findIndex((x) => !x.b.hidden && !x.b.disabled);
+          paintHi();
+        });
+        qInp.focus();
+      }
+      D.addEventListener("mousedown", onOut);
+      D.addEventListener("keydown", onKey);
+      openSelClose = close;
+    };
+    btn.addEventListener("click", () => (btn.getAttribute("aria-expanded") === "true" && openSelClose ? openSelClose() : open()));
+  };
+  D.querySelectorAll("select[multiple]").forEach(enhanceMultiSelect);
+  D.querySelectorAll("select").forEach(enhanceSelect);
 })();

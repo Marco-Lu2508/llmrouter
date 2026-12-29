@@ -15,9 +15,11 @@ pub fn allow_private() -> bool {
 }
 
 /// Betreiber-Freigabe für Hosts im eigenen Netz (z. B. ein lokaler Bild-Server, dessen Ergebnis-URLs auf
-/// `http://192.168.…` zeigen): `LR_FETCH_ALLOW_HOSTS=comfy.lan,192.168.1.20`. Nur genau diese Hosts, auch per http.
+/// `http://192.168.…` zeigen): `LR_FETCH_ALLOW_HOSTS=comfy.lan,192.168.1.20` **plus** optionale DB-gestützte
+/// Enterprise-LAN-Allowlist (`settings.lan_allowlist`, audit-geloggt über `/admin/enterprise`, kein Neustart nötig!).
+/// Nur genau diese Hosts, auch per http. Default bleibt strikt fail-closed.
 pub fn host_allowed(host: &str) -> bool {
-    static HOSTS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    static ENV_HOSTS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
         std::env::var("LR_FETCH_ALLOW_HOSTS")
             .unwrap_or_default()
             .split(',')
@@ -25,7 +27,21 @@ pub fn host_allowed(host: &str) -> bool {
             .filter(|h| !h.is_empty())
             .collect()
     });
-    host_in(&HOSTS, host)
+    if host_in(&ENV_HOSTS, host) {
+        return true;
+    }
+    if crate::db::pool().is_some() {
+        let raw = crate::db::get_setting("lan_allowlist");
+        if !raw.trim().is_empty() {
+            let db_hosts: Vec<String> = raw
+                .split([',', '\n', ';'])
+                .map(|h| h.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect();
+            return host_in(&db_hosts, host);
+        }
+    }
+    false
 }
 
 /// Exakter Host-Vergleich gegen eine Freigabeliste (keine Subdomains, keine Präfixe).

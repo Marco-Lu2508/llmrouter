@@ -132,7 +132,9 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     }
     if user.str("role") == "admin" {
         // Admin mit regulärem Key darf ohne Grant
-    } else if db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none() {
+    } else if db::q1("SELECT 1 FROM a2a_grants WHERE agent_id=? AND key_id=?", &[&agent.i64("id"), &key.i64("id")]).is_none()
+        || !super::access_groups::allows_agent(key.i64("id"), user.i64("id"), &slug)
+    {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Key besitzt keine Freigabe für diesen Agent"}}))).into_response();
     }
     let raw_in = match axum::body::to_bytes(body, 2 * 1024 * 1024).await {

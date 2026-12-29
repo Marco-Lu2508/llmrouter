@@ -80,7 +80,7 @@ select[multiple]{height:auto;padding:4px;background-image:none}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-bg)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;padding:0;accent-color:var(--acc);margin:0;cursor:pointer;flex-shrink:0}
 input[type=range]{height:auto;padding:0;border:0;accent-color:var(--acc);background:none;box-shadow:none!important}
-.fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end;margin-bottom:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:450;color:var(--fg2);margin:0;cursor:pointer}
 .with-icon{position:relative}.with-icon>svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--mut);pointer-events:none}.with-icon input,.with-icon select{padding-left:32px}
 
@@ -501,7 +501,8 @@ dialog.dlg::backdrop{background:rgba(3,8,10,.5)}
 .btn.ghost{background:transparent;border-color:transparent}
 .menu-item{display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:transparent;color:var(--fg);border-radius:6px;font:inherit;font-size:13px;cursor:pointer}
 .menu-item:hover{background:var(--line2)}.menu-item.danger{color:#dc2626}
-.inline-block{display:block}
+.inline-block{display:inline-block}
+.ptable td.r > * + *{margin-left:6px}
 /* Admin-Inhalt darf die Seite nie seitlich aufziehen */
 .amain,.admin-main{min-width:0}
 

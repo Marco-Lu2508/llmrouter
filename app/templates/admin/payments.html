@@ -39,7 +39,7 @@
 <h2>{{ tr('Zahlung mit abweichendem Betrag', 'Payment with a different amount') }}</h2>
 <form method="post" action="/admin/payments/toggle" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields">
+  <div class="fields set-grid g2">
     <div><label for="pu">{{ tr('Nutzer', 'User') }}</label><select id="pu" name="user_id">{% for x in users %}<option value="{{ x.id }}">{{ x.name or x.email }}</option>{% endfor %}</select></div>
     <div><label for="pm">{{ tr('Monat', 'Month') }}</label><input id="pm" name="month" type="month" value="{{ prev_month if post else now_month }}" {% if post %}max="{{ prev_month }}"{% endif %} required></div>
     <div><label for="pa">{{ tr('Betrag (€)', 'Amount (€)') }}</label><input id="pa" name="amount" inputmode="decimal" placeholder="{{ tr('leer = Rechnungsbetrag', 'empty = invoice amount') }}"></div>
@@ -62,7 +62,7 @@
 {% endif %}
 <form method="post" action="/admin/codes" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields">
+  <div class="fields set-grid g3">
     <div><label for="cl">{{ tr('Bezeichnung', 'Label') }}</label><input id="cl" name="label" placeholder="{{ tr('z. B. Gutschein Weihnachten', 'e.g. Christmas voucher') }}" maxlength="80"></div>
     <div><label for="ca">{{ tr('Betrag pro Code ($)', 'Amount per code ($)') }}</label><input id="ca" name="amount_usd" inputmode="decimal" value="0"></div>
     <div><label for="cm">{{ tr('Monats-Freischaltung (JJJJ-MM, optional)', 'Monthly unlock (YYYY-MM, optional)') }}</label><input id="cm" name="month_grant" placeholder="{{ tr('leer = keine', 'empty = none') }}"></div>
