@@ -150,7 +150,7 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   pools** per provider rotate keys with automatic 429 cooldown and 401/403 auto-disable;
   **weighted load balancing** (`routes.weight`) splits traffic across equal-rank routes; free
   **1-click provider health checks** test connectivity and latency without paid inference calls.
-  Model fallback via `models: [...]`, `provider.order/only/ignore/sort/max_price/zdr`, tiers
+  Model fallback via `models: [...]` or optional substitute models set by the admin, `provider.order/only/ignore/sort/max_price/zdr`, tiers
   (Flex/Priority/Ultrafast), `:nitro`/`:floor`/`:batch` suffixes, and `~...-latest`.
 - **Realtime, Responses WebSocket, and batch:** realtime conversations (GPT-Live, Translate,
   Live-Transcribe, token or minute tariffs), **OpenAI Responses WebSocket mode**

@@ -198,10 +198,23 @@ pub async fn update(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response
     let im = fstr(&f, "input_modalities").trim().to_string();
     let im = if im.is_empty() { "text".to_string() } else { im };
     let enabled = fbool_int(&f, "enabled");
+    // Ohne Feld (API-Posts) bleibt der Bestand.
+    let subs = match fget(&f, "fallback_models").map(|v| core::models::check_substitutes(&slug, mid, v)) {
+        Some(Err(why)) => return err_go(&here, &why),
+        Some(Ok(v)) => Some(v),
+        None => None,
+    };
+    let old_slug = db::q1("SELECT slug FROM models WHERE id=?", &[&mid]).map(|r| r.str("slug").to_string());
     db::ex(
         "UPDATE models SET slug=?, name=?, author=?, description=?, aliases=?, input_modalities=?, enabled=? WHERE id=?",
         &[&slug, &name, &author, &desc_v, &al_v, &im, &enabled, &mid],
     );
+    if let Some(v) = &subs {
+        db::ex("UPDATE models SET fallback_models=? WHERE id=?", &[v, &mid]);
+    }
+    if let Some(old) = old_slug.filter(|o| *o != slug) {
+        core::models::rename_substitute(&old, &slug);
+    }
     let rel = fstr(&f, "released_at").trim().to_string();
     let rel_v: Option<String> = if rel.is_empty() { None } else { Some(rel) };
     let sp = fstr(&f, "supported_params").trim().to_string();

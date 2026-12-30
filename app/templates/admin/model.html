@@ -13,6 +13,8 @@
     <div><label for="rel">{{ tr('Veröffentlicht', 'Released') }}</label><input id="rel" name="released_at" value="{{ m.released_at or '' }}" placeholder="{{ tr('29. Sep 2025', 'Sep 29, 2025') }}"></div>
     <div><label for="sp">{{ tr('Parameter', 'Parameters') }}</label><input id="sp" name="supported_params" value="{{ m.supported_params or '' }}" class="mono" placeholder="tools,reasoning"></div>
   </div>
+  <div class="mt-12 mb-12"><label for="fm">{{ tr('Ersatzmodelle bei Ausfall (optional)', 'Substitute models on failure (optional)') }}</label><input id="fm" name="fallback_models" value="{{ m.fallback_models or '' }}" class="mono" placeholder="{{ tr('leer = keines', 'empty = none') }}">
+    <p class="set-hint">{{ tr('Fällt das Modell aus, antwortet das erste Ersatzmodell, das der Nutzer verwenden darf (bis zu 3 Slugs, kommagetrennt). Datenresidenz, Endpoints und Limits des Keys gelten weiter, abgerechnet wird zum Preis des Ersatzmodells. Leer: Es kommt ein Fehler.', 'If the model fails, the first substitute the user is allowed to use answers (up to 3 slugs, comma-separated). Data residency, endpoints, and limits of the key still apply; the price of the substitute is billed. Empty: an error is returned.') }}</p></div>
   <label for="d">{{ tr('Beschreibung', 'Description') }}</label><textarea id="d" name="description" rows="3">{{ m.description or '' }}</textarea>
   <div class="row mt-12 mb-12"><label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if m.enabled }}> {{ tr('aktiv', 'active') }}</label></div>
   <div class="row"><button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button></div>

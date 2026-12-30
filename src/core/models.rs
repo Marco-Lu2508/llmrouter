@@ -47,6 +47,66 @@ pub fn resolve_model(name: &str) -> Option<(Row, Option<&'static str>)> {
     resolve_model_ex(name).map(|(r, v, _)| (r, v))
 }
 
+/// Höchstzahl Ersatzmodelle je Modell.
+pub const MAX_SUBSTITUTES: usize = 3;
+
+fn csv(s: &str) -> impl Iterator<Item = &str> {
+    s.split([',', '\n']).map(str::trim).filter(|x| !x.is_empty())
+}
+
+/// Ersatzmodelle, die der Admin für `name` hinterlegt hat und die Nutzer und Key verwenden dürfen. Ohne Einstellung leer.
+/// Suffixe des Originals (`:eu`, `:nitro`) gelten auch für den Ersatz; Ersatzmodelle des Ersatzes zählen nicht.
+pub fn substitutes(name: &str, user: &Row, key: &Row) -> Vec<String> {
+    let Some((m, _)) = resolve_model(name) else { return Vec::new() };
+    let base = peel_suffixes(name).0;
+    let suffix = name.strip_prefix(base.as_str()).unwrap_or("");
+    let mut out: Vec<String> = Vec::new();
+    for want in csv(m.opt_str("fallback_models").unwrap_or("")).take(MAX_SUBSTITUTES) {
+        let Some((sub, _)) = resolve_model(want) else { continue };
+        let slug = sub.str("slug");
+        // Gelöschte Modelle nicht über die unscharfe Namenssuche durch ein ähnliches ersetzen
+        let exact = slug == want || csv(sub.opt_str("aliases").unwrap_or("")).any(|a| a == want);
+        if exact && slug != m.str("slug") && model_rule(Some(user), slug).is_ok() && crate::core::key_state(key, Some(slug), false).0 {
+            let s = format!("{slug}{suffix}");
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Eingabe des Admins prüfen und in die Speicherform bringen (None = kein Ersatzmodell).
+pub fn check_substitutes(own_slug: &str, own_id: i64, raw: &str) -> Result<Option<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for want in csv(raw) {
+        let Some((m, _)) = resolve_model(want).filter(|_| peel_suffixes(want).0 == want) else {
+            return Err(format!("Ersatzmodell '{}' gibt es nicht", want.chars().take(80).collect::<String>()));
+        };
+        let slug = m.str("slug").to_string();
+        if m.i64("id") == own_id || slug == own_slug {
+            return Err("Ein Modell kann nicht sein eigener Ersatz sein".into());
+        }
+        if !out.contains(&slug) {
+            out.push(slug);
+        }
+    }
+    if out.len() > MAX_SUBSTITUTES {
+        return Err(format!("Höchstens {MAX_SUBSTITUTES} Ersatzmodelle"));
+    }
+    Ok((!out.is_empty()).then(|| out.join(", ")))
+}
+
+/// Nach dem Umbenennen eines Modells die Verweise der anderen nachziehen.
+pub fn rename_substitute(old: &str, new: &str) {
+    for r in db::q("SELECT id, fallback_models f FROM models WHERE fallback_models IS NOT NULL", &[]) {
+        if csv(r.str("f")).any(|x| x == old) {
+            let v = csv(r.str("f")).map(|x| if x == old { new } else { x }).collect::<Vec<_>>().join(", ");
+            db::ex("UPDATE models SET fallback_models=? WHERE id=?", &[&v, &r.i64("id")]);
+        }
+    }
+}
+
 /// Suffixe (`:nitro`, `:eu`, `:local`, …) vom Namen schälen – gestapelt erlaubt:
 /// `modell:eu:nitro`, `modell:local:nitro`, `modell:nitro:local` (Reihenfolge frei).
 /// Gibt (Basisname, Variante, Geo) zurück; unbekannte Suffixe bleiben Teil des Namens.

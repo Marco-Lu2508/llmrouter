@@ -395,6 +395,8 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("providers", "cache_key", "TEXT"),
     // Erlaubte Endpoints eines Keys in seiner Reihenfolge (JSON-Liste von IDs); NULL = alle Anbieter
     ("api_keys", "endpoints", "TEXT"),
+    // Ersatzmodelle bei Ausfall (Slugs, kommagetrennt); NULL = keines
+    ("models", "fallback_models", "TEXT"),
     ("providers", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("api_keys", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),

@@ -1786,6 +1786,9 @@
 ["Diesen Endpoint kannst du für deinen Key nicht wählen", "You cannot choose this endpoint for your key"],
 ["Höchstens {MAX_PER_KEY} Endpoints je Key", "At most {MAX_PER_KEY} endpoints per key", 1],
 ["Unbekannter Endpoint '{}'", "Unknown endpoint '{}'", 1],
-["endpoints muss eine Liste von Endpoint-Namen sein, z. B. [\"local\", \"eu\"]", "endpoints must be a list of endpoint names, e.g. [\"local\", \"eu\"]"]
+["endpoints muss eine Liste von Endpoint-Namen sein, z. B. [\"local\", \"eu\"]", "endpoints must be a list of endpoint names, e.g. [\"local\", \"eu\"]"],
+["Ersatzmodell '{}' gibt es nicht", "Substitute model '{}' does not exist", 1],
+["Ein Modell kann nicht sein eigener Ersatz sein", "A model cannot be its own substitute"],
+["Höchstens {MAX_SUBSTITUTES} Ersatzmodelle", "At most {MAX_SUBSTITUTES} substitute models", 1]
 ]
 }

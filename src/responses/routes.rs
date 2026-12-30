@@ -236,18 +236,55 @@ async fn create_response(State(st): State<AppState>, req: Request) -> Response {
     if let Some(w) = why {
         return bad(400, &w).into_response();
     }
-    let mut out = create(&st, &rq, &key, &user, b).await;
+    let mut out = create_or_substitute(&st, &rq, &key, &user, b).await;
     if !dropped.is_empty() {
         out.set_header("x-llmrouter-dropped-tools", &dropped.join(","));
     }
     out.into_response()
 }
 
-async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp {
+/// `create`, bei Ausfall des Modells mit den Ersatzmodellen des Admins (wie im Chat). Nicht bei Antworten, die am Konto
+/// eines Anbieters hängen (`previous_response_id`, `conversation`, `background`).
+async fn create_or_substitute(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp {
     let b = match guard(st, key, user, b).await {
         Ok(b) => b,
         Err(e) => return e,
     };
+    let bound = ["previous_response_id", "conversation", "background"].iter().any(|k| truthy(b.get(*k)));
+    let name = b.get("model").map(pystr).unwrap_or_default();
+    let subs = if bound || crate::proxy::prepare::no_fallback_any(Some(&rq.headers), &b, Some(key), Some(user)) {
+        Vec::new()
+    } else {
+        core::models::substitutes(&name, user, key)
+    };
+    if subs.is_empty() {
+        return create(st, rq, key, user, b, None).await;
+    }
+    let first = Box::pin(create(st, rq, key, user, b.clone(), None)).await;
+    if matches!(first, Rsp::Stream(_)) || first.status() < 400 || !crate::proxy::model_fallback_ok(&first) {
+        return first;
+    }
+    for sub in subs {
+        let Some((m, _)) = core::models::resolve_model(&sub) else { continue };
+        let mut b2 = b.clone();
+        b2["model"] = json!(sub);
+        crate::ext::v3::release_budgets(); // Reservierung des ausgefallenen Versuchs
+        let rs = core::routing::routes_for(m.i64("id"), None, Some(user));
+        let est = core::limits::est_request_candidates(&b2, Some(&rs)).0;
+        if crate::ext::v3::enforce_request_policies(user, key, &rq.headers, &b2, m.str("slug"), est).is_err() {
+            continue;
+        }
+        let note = format!("Modell-Fallback: {name} → {sub} ({})", first.status());
+        let mut out = Box::pin(create(st, rq, key, user, b2, Some(note))).await;
+        if out.status() < 400 {
+            out.set_header("x-llmrouter-substitute-for", &name);
+            return out;
+        }
+    }
+    first
+}
+
+async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: Option<String>) -> Rsp {
     let prev = b.get("previous_response_id").filter(|v| truthy(Some(v))).map(pystr);
     if let Some(p) = &prev {
         if !owns(user, p) {
@@ -287,7 +324,11 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value) -> Rsp 
         Ok(p) => p,
         Err(e) => return e,
     };
-    let (model, mut b, ticket, dec) = (pr.model, pr.body, pr.ticket, pr.decision);
+    let (model, mut b, ticket, mut dec) = (pr.model, pr.body, pr.ticket, pr.decision);
+    if let Some(n) = note {
+        dec.note = format!("{n} · {}", dec.note);
+        dec.why = "fallback".into();
+    }
     if had_audio && let Some(inp) = orig_input {
         b["input"] = inp;
     }

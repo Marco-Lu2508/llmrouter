@@ -438,6 +438,14 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
     if no_fb {
         cands.truncate(1);
     }
+    // Ersatzmodelle des Admins – nur ohne eigene Liste des Clients und nur für Chat (Embeddings verschiedener Modelle
+    // passen nicht zusammen). `own` = Modelle, die der Client selbst verlangt hat.
+    let own = cands.len();
+    if endpoint == "chat" && !no_fb && own == 1 && !truthy(body.get("models")) && !matches!(api_label, Some("cascade" | "shadow")) {
+        cands.extend(core::models::substitutes(&cands[0], user, key));
+    }
+    // Ein Residenz-Wunsch am ersten Modellnamen (`a:eu`) gilt auch für jedes weitere Modell ohne eigenen.
+    let first_geo = core::models::peel_suffixes(&cands[0]).2;
     let mut last: Option<Rsp> = None;
     let mut body_opt = Some(body);
     let last_idx = cands.len().saturating_sub(1);
@@ -450,6 +458,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         };
         if i > 0 {
             b["model"] = json!(slug);
+            if let Some(g) = first_geo.filter(|_| core::models::peel_suffixes(slug).2.is_none()) {
+                let hdr = b.get("_lr_geo_wish").and_then(Value::as_str).map(|h| format!("{h},")).unwrap_or_default();
+                b["_lr_geo_wish"] = json!(format!("{hdr}{g}"));
+            }
         }
         // Kaskade und Shadow schicken den Request noch einmal los – mit dem Body von vor `prepare`: ohne Canary-Marker und
         // Tresor-Platzhalter, aber mit allen Vorgaben des Clients (`provider`, Geo-Suffix, Host).
@@ -458,6 +470,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         let mut pr = match prepare(in_fmt, endpoint, key, user, b) {
             Ok(p) => p,
             Err(e) => {
+                if i >= own {
+                    continue; // Ersatz passt nicht zu diesem Request: Es bleibt beim Fehler des verlangten Modells
+                }
                 if i < cands.len() - 1 && model_fallback_ok(&e) {
                     last = Some(e);
                     continue;
@@ -473,6 +488,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             pr.decision.why = "fallback".into();
         }
         if let Err(e) = stages::check_policies(rq, in_fmt, key, user, &pr) {
+            if i >= own {
+                continue;
+            }
             return e;
         }
         stages::rank_routes(rq, user, &mut pr);
@@ -550,6 +568,11 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         drop(slot);
         let mslug = pr.model.str("slug").to_string();
+        // Die Antwort eines Ersatzmodells nie als Antwort des verlangten Modells zwischenspeichern.
+        if i >= own && resp.status() < 400 {
+            resp.set_header("x-llmrouter-substitute-for", &cands[0]);
+            return if want_stream && rc.is_some() { as_stream(resp, in_fmt) } else { resp };
+        }
         if let (Some(rc), Rsp::Json(r)) = (&rc, &resp)
             && r.status < 400
         {
@@ -564,6 +587,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         if cascade && want_stream && resp.status() < 400 {
             return as_stream(resp, in_fmt);
+        }
+        if i >= own {
+            continue;
         }
         if matches!(resp, Rsp::Stream(_)) || resp.status() < 400 || i == cands.len() - 1 || !model_fallback_ok(&resp) {
             return resp;

@@ -383,6 +383,123 @@ async fn test_key_form_offers_only_created_endpoints() {
 }
 
 #[tokio::test]
+async fn test_substitute_model_is_optional_and_keeps_every_rule() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let (eu, _gl) = setup().await;
+    let (_uid, raw) = user("ersatz");
+    // Modell nur bei einem Anbieter, und der ist ausgefallen
+    let mid = model("acme/ep-lokal", "acme/ep-lokal", "acme");
+    db::ex("DELETE FROM routes WHERE model_id=?", &[&mid]);
+    route(mid, eu, "gp-up", 1.0, 1.0);
+    let base = db::q1("SELECT base_url b FROM providers WHERE id=?", &[&eu]).unwrap().str("b").to_string();
+    db::ex("UPDATE providers SET base_url='http://127.0.0.1:1/v1' WHERE id=?", &[&eu]);
+    llmrouter::proxy::models::invalidate();
+    let subs = |v: Option<&str>| {
+        db::ex("UPDATE models SET fallback_models=? WHERE id=?", &[&v.map(str::to_string), &mid]);
+    };
+    let url = "/v1/chat/completions";
+    let sent = || db::q1("SELECT COUNT(*) n FROM usage WHERE provider='ep-global'", &[]).unwrap().i64("n");
+
+    // Ohne Einstellung wie bisher: Fehler, kein anderes Modell
+    subs(None);
+    let n = sent();
+    assert!(chat(&app, url, &raw, "acme/ep-lokal", &[]).await.status().as_u16() >= 500);
+    assert_eq!(sent(), n);
+
+    subs(Some("acme/gibtsnicht, acme/ep-other"));
+    let r = chat(&app, url, &raw, "acme/ep-lokal", &[]).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["x-llmrouter-substitute-for"], "acme/ep-lokal");
+    let j: Value = r.json().await.unwrap();
+    assert_eq!(j["model"], "acme/ep-other");
+    assert_eq!((last().str("model"), last().str("route_why")), ("acme/ep-other", "fallback"));
+    // Alle Formate, auch als Stream
+    let msgs = json!([{"role": "user", "content": "hi"}]);
+    for (path, body) in [
+        ("/v1/messages", json!({"model": "acme/ep-lokal", "max_tokens": 5, "messages": msgs})),
+        ("/v1/responses", json!({"model": "acme/ep-lokal", "input": "hi"})),
+        ("/v1/responses", json!({"model": "acme/ep-lokal", "input": "hi", "stream": true})),
+        (url, json!({"model": "acme/ep-lokal", "stream": true, "messages": msgs})),
+        (url, json!({"model": "acme/ep-lokal", "stream": true, "cache": true, "messages": msgs})),
+    ] {
+        let r = app.client.post(app.url(path)).bearer_auth(&raw).json(&body).send().await.unwrap();
+        let ok = r.status() == 200 && r.headers().contains_key("x-llmrouter-substitute-for");
+        let t = r.text().await.unwrap();
+        assert!(ok, "{path} {body}: {t}");
+        assert!(!body["stream"].as_bool().unwrap_or(false) || t.contains("data:"), "{path}: kein Stream: {t}");
+    }
+
+    // Kein Ersatz: strikter Modus, Residenz-Suffix, Header, Key-Freigabe und Endpoints des Keys
+    let n = sent();
+    for (m, h) in [
+        ("acme/ep-lokal", vec![("x-lr-no-fallback", "1")]),
+        ("acme/ep-lokal:eu", vec![]),
+        ("acme/ep-lokal", vec![("x-lr-geo", "eu")]),
+    ] {
+        let st = chat(&app, url, &raw, m, &h).await.status().as_u16();
+        assert!(st >= 500, "{m} {h:?}: {st}");
+    }
+    for p in ["/v1/responses"] {
+        let r = app.client.post(app.url(p)).bearer_auth(&raw).json(&json!({"model": "acme/ep-lokal:eu", "input": "hi"})).send().await.unwrap();
+        assert!(r.status().as_u16() >= 500, "{p}: {}", r.status());
+    }
+    let kh = security::hash_key(&raw);
+    db::ex("UPDATE api_keys SET allowed_models='[\"acme/ep-lokal\"]' WHERE key_hash=?", &[&kh]);
+    assert!(chat(&app, url, &raw, "acme/ep-lokal", &[]).await.status().as_u16() >= 500);
+    db::ex("UPDATE api_keys SET allowed_models=NULL WHERE key_hash=?", &[&kh]);
+    bind(&raw, &[endpoint("eu", json!({"name": "EU", "geo": "eu"}))]);
+    assert!(chat(&app, url, &raw, "acme/ep-lokal", &[]).await.status().as_u16() >= 500);
+    db::ex("UPDATE api_keys SET endpoints=NULL WHERE key_hash=?", &[&kh]);
+    // Auch eine Liste des Clients verliert den Residenz-Wunsch des ersten Modells nicht
+    let b = json!({"model": "acme/ep-lokal:eu", "models": ["acme/ep-other"], "messages": msgs});
+    let r = app.client.post(app.url(url)).bearer_auth(&raw).json(&b).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+    assert_eq!(sent(), n, "nichts davon darf den globalen Anbieter erreichen");
+
+    // Läuft das Modell wieder, antwortet es selbst – auch mit Antwort-Cache
+    db::ex("UPDATE providers SET base_url=? WHERE id=?", &[&base, &eu]);
+    db::ex("UPDATE usage SET status=200 WHERE provider='ep-eu'", &[]);
+    let b = json!({"model": "acme/ep-lokal", "stream": true, "cache": true, "messages": msgs});
+    let r = app.client.post(app.url(url)).bearer_auth(&raw).json(&b).send().await.unwrap();
+    assert!(r.status() == 200 && !r.headers().contains_key("x-llmrouter-substitute-for"));
+    assert!(r.text().await.unwrap().contains("acme/ep-lokal"));
+    clear();
+}
+
+#[tokio::test]
+async fn test_admin_sets_substitute_models() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let _p = setup().await;
+    let (uid, _raw) = user("ersatz-admin");
+    db::ex("UPDATE users SET role='admin' WHERE id=?", &[&uid]);
+    app.login("ep-ersatz-admin@firma.de").await;
+    let id = |slug: &str| db::q1("SELECT id FROM models WHERE slug=?", &[&slug]).unwrap().i64("id");
+    let (a, b) = (id("acme/ep"), id("acme/ep-other"));
+    let csrf = TestApp::csrf_of(&app.get_text(&format!("/admin/models/{a}")).await).expect("csrf");
+    let save = async |mid: i64, slug: &str, subs: Option<&str>| {
+        let mut f = vec![("csrf", csrf.as_str()), ("slug", slug), ("name", slug), ("enabled", "1"), ("input_modalities", "text")];
+        f.extend(subs.map(|s| ("fallback_models", s)));
+        app.client.post(app.url(&format!("/admin/models/{mid}"))).header("origin", app.url("")).form(&f).send().await.unwrap();
+        db::q1("SELECT fallback_models f FROM models WHERE id=?", &[&a]).unwrap().opt_str("f").map(str::to_string)
+    };
+    let set = Some("acme/ep-other".to_string());
+    assert_eq!(save(a, "acme/ep", Some("acme/ep-other, acme/ep-other")).await, set);
+    assert_eq!(save(a, "acme/ep", None).await, set, "ohne Feld bleibt der Bestand");
+    assert_eq!(save(a, "acme/ep", Some("acme/gibtsnicht")).await, set);
+    assert_eq!(save(a, "acme/ep", Some("acme/ep")).await, set, "nicht sich selbst");
+    assert_eq!(save(b, "acme/ep-neu", None).await.as_deref(), Some("acme/ep-neu"), "Umbenennen zieht mit");
+    save(b, "acme/ep-other", None).await;
+    assert_eq!(save(a, "acme/ep", Some("")).await, None);
+    clear();
+}
+
+#[tokio::test]
 async fn test_endpoints_in_docs_and_admin() {
     let _g = serial().await;
     clear();
