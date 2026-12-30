@@ -195,6 +195,16 @@ fn css_layout_and_template_hardening_v2928() {
     for w in css.split("(max-width:").skip(1).map(|r| r.split(')').next().unwrap()) {
         assert!(["640px", "760px", "980px", "1180px"].contains(&w), "Breakpoint {w}");
     }
+    // Jeder Selektor steht je Breite nur einmal: Änderungen am oberen Block hätte sonst der untere überschrieben
+    let (mut media, mut seen) = ("", std::collections::HashSet::new());
+    for l in css.lines().map(str::trim) {
+        match l.split_once('{') {
+            Some((m, "")) if m.starts_with("@media") => media = m,
+            Some((sel, _)) if !sel.starts_with(['@', '/']) => assert!(seen.insert((media, sel)), "{sel} steht doppelt {media}"),
+            None if l == "}" => media = "",
+            _ => {}
+        }
+    }
     let sheets = css.clone() + &read("app/static/util.css");
     for v in sheets.split("var(--").skip(1).map(|r| r.split([')', ',']).next().unwrap()) {
         assert!(sheets.contains(&format!("--{v}:")), "--{v} ist nirgends definiert");

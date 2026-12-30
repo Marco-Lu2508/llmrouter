@@ -52,7 +52,7 @@ pub fn azure_secret_ok(base_url: &str) -> bool {
     if is_azure_host(base_url) {
         return true;
     }
-    cfg!(debug_assertions) && matches!(crate::net::public::host_of(base_url).as_deref(), Some("127.0.0.1") | Some("localhost") | Some("::1"))
+    cfg!(debug_assertions) && crate::net::public::host_of(base_url).is_some_and(|h| crate::net::public::is_loopback_host(&h))
 }
 
 /// Dialekt einer Route: `anthropic` (Messages) oder `openai` (Chat/Responses/Embeddings).

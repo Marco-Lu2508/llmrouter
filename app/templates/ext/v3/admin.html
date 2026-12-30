@@ -58,7 +58,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Output-Guardrails (inkl. Streaming-Puffer)', 'Output guardrails (incl. streaming buffer)') }}</b>
-          <span>{{ tr('Prüft Antworten von Modellen, Agents und der Suche laufend auf PII, gesperrte Begriffe (aus den Guardrails: global, Account, Key) und Leaks.', 'Continuously inspects responses from models, agents, and search for PII, blocked terms (from the guardrails: global, account, key), and leaks.') }}</span>
+          <span>{{ tr('Prüft Antworten von Modellen, Agents, MCP-Servern und der Suche laufend auf PII, gesperrte Begriffe (aus den Guardrails: global, Account, Key) und Leaks.', 'Continuously inspects responses from models, agents, MCP servers, and search for PII, blocked terms (from the guardrails: global, account, key), and leaks.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="output_guardrails_on" value="1"{% if cfg.output_guardrails_on %} checked{% endif %}>
       </label>

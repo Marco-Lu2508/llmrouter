@@ -161,7 +161,7 @@ fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
     if host.is_empty() {
         return Err(format!("{key}: Host fehlt"));
     }
-    let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
+    let is_loopback = crate::net::public::is_loopback_host(host);
     let scheme_ok = u.scheme() == "https" || (cfg!(debug_assertions) && u.scheme() == "http" && is_loopback);
     if !scheme_ok {
         return Err(format!("{key}: nur https:// erlaubt"));
@@ -261,6 +261,10 @@ pub async fn save(req: Request) -> Response {
     if !fuel.is_empty() && !fuel.parse::<u64>().is_ok_and(|f| (1_000..=super::wasm_sandbox::FUEL_CEILING).contains(&f)) {
         return refuse(&info, &u, &s, "WASM-Rechenlimit: ganze Zahl von 1.000 bis 100.000.000");
     }
+    let ret = pairs.get("log_retention_days").map(|x| x.trim()).unwrap_or("");
+    if !ret.is_empty() && !ret.parse::<u32>().is_ok_and(|d| d >= super::retention::MIN_DAYS) {
+        return refuse(&info, &u, &s, "Log-Aufbewahrung: mindestens 35 Tage oder leer (nie löschen)");
+    }
     db::set_setting("wasm_max_fuel", fuel);
     if pairs.contains_key("cascade_models") {
         db::set_setting("cascade_models", &cascade);
@@ -300,10 +304,7 @@ pub async fn save(req: Request) -> Response {
     db::set_setting("admin_private_only", flag("admin_private_only"));
     db::set_setting("idp_jwt_api_on", flag("idp_jwt_api_on"));
     db::set_setting("webhook_require_timestamp", flag("webhook_require_timestamp"));
-    let ret = pairs.get("log_retention_days").map(|x| x.trim()).unwrap_or("");
-    if ret.is_empty() || ret.parse::<u32>().is_ok() {
-        db::set_setting("log_retention_days", ret);
-    }
+    db::set_setting("log_retention_days", ret);
     db::set_setting("required_params", pairs.get("required_params").map(|x| x.trim()).unwrap_or(""));
     let sp = pairs.get("search_provider").map(|x| x.trim()).unwrap_or("");
     if matches!(sp, "" | "tavily" | "brave" | "exa" | "perplexity" | "firecrawl") {

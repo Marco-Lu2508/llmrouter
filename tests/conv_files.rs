@@ -108,6 +108,9 @@ async fn conv_crud_and_ownership() {
     let (st, one) = get_j(&app, &format!("/v1/conversations/{cid}/items/{iid}"), oa_hdr(&key_a)).await;
     assert_eq!(st, 200, "{one}");
     assert_eq!(one["id"], iid);
+    // Nur dokumentierte Parameter gehen weiter
+    get_j(&app, &format!("/v1/conversations/{cid}/items?limit=5&include[]=a&include[]=b&project=fremd&after=x"), oa_hdr(&key_a)).await;
+    assert_eq!(fake::CONV_SEEN.lock().last().unwrap().1, json!("limit=5&include%5B%5D=a&include%5B%5D=b&after=x"));
     let (st, list) = get_j(&app, &format!("/v1/conversations/{cid}/items"), oa_hdr(&key_a)).await;
     assert_eq!(st, 200, "{list}");
     assert_eq!(list["data"].as_array().unwrap().len(), 2, "{list}"); // Start-Item + neues Item

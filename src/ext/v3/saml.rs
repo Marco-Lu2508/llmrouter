@@ -635,7 +635,7 @@ pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_u
         return Err("saml_idp_sso_url muss http(s) nutzen".to_string());
     }
     if target.scheme() == "http"
-        && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+        && !target.host_str().is_some_and(crate::net::public::is_loopback_host)
     {
         return Err("saml_idp_sso_url muss HTTPS nutzen".to_string());
     }

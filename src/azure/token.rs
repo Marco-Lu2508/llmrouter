@@ -36,7 +36,7 @@ fn token_base_ok(b: &str) -> bool {
     if u.scheme() != "http" && u.scheme() != "https" {
         return false;
     }
-    matches!(u.host_str(), Some("127.0.0.1") | Some("localhost") | Some("::1"))
+    u.host_str().is_some_and(crate::net::public::is_loopback_host)
 }
 
 /// Hash über (tenant, client, secret, scope) → (Token, gültig bis)

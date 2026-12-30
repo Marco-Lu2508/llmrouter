@@ -323,6 +323,14 @@ pub fn group(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// Query für den Anbieter: nur die dokumentierten Parameter `allowed`, Listen auch als `name[]`. Leer oder mit `?` davor.
+pub fn forward_query(rq: &Rq, allowed: &[&str]) -> String {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.extend_pairs(rq.query.iter().filter(|(k, _)| allowed.contains(&k.strip_suffix("[]").unwrap_or(k))));
+    let q = q.finish();
+    if q.is_empty() { q } else { format!("?{q}") }
+}
+
 /// Liest eine Upstream-Antwort streaming bis maximal `max_bytes` Bytes (OOM-DoS-Schutz).
 pub async fn read_limited(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
     if resp.content_length().is_some_and(|n| n > max_bytes as u64) {

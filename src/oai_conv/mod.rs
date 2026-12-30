@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 
 use crate::db::{self, Row, RowExt};
-use crate::proxy::util::{Rsp, err, now, pystr, truthy};
+use crate::proxy::util::{Rsp, err, forward_query, now, pystr, truthy};
 use crate::proxy::{MAX_BODY, authenticate};
 use crate::state::AppState;
 
@@ -345,11 +345,21 @@ async fn items_create_handler(State(st): State<AppState>, Path(cid): Path<String
     }
 }
 
-/// GET /v1/conversations/{id}/items (Query wird durchgereicht: limit/after/order/include).
+/// Gespeicherte Nachrichten mit Output-Guardrails, wie beim Abruf einer gespeicherten Response.
+fn checked_resp(status: u16, mut v: Value, user: &Row, key: &Row) -> Response {
+    use crate::ext::v3::{alerts, output_guard};
+    if let Err(reason) = output_guard::check_json(&mut v, &output_guard::terms(user, key)) {
+        alerts::emit("guardrail_block".into(), "high".into(), format!("conversation items blocked: {reason}"));
+        return err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter")).into_response();
+    }
+    json_resp(status, &v)
+}
+
+/// GET /v1/conversations/{id}/items (Query: limit/after/order/include).
 async fn items_list_handler(State(st): State<AppState>, Path(cid): Path<String>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (_key, user) = match auth(&rq) {
+    let (key, user) = match auth(&rq) {
         Ok(a) => a,
         Err(e) => return e,
     };
@@ -361,13 +371,9 @@ async fn items_list_handler(State(st): State<AppState>, Path(cid): Path<String>,
         return bad(404, "Conversation nicht gefunden").into_response();
     };
     let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
-    let mut url = format!("{}/conversations/{cid}/items", base_of(&p));
-    if !rq.query.is_empty() {
-        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
-        url = format!("{url}?{q}");
-    }
+    let url = format!("{}/conversations/{cid}/items{}", base_of(&p), forward_query(&rq, &["limit", "after", "order", "include"]));
     match upstream(&st, reqwest::Method::GET, &url, &hdr, None).await {
-        Ok((status, v)) => json_resp(status, &v),
+        Ok((status, v)) => checked_resp(status, v, &user, &key),
         Err(e) => e,
     }
 }
@@ -376,7 +382,7 @@ async fn items_list_handler(State(st): State<AppState>, Path(cid): Path<String>,
 async fn item_get_handler(State(st): State<AppState>, Path((cid, iid)): Path<(String, String)>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = crate::proxy::util::Rq::from_parts(&parts);
-    let (_key, user) = match auth(&rq) {
+    let (key, user) = match auth(&rq) {
         Ok(a) => a,
         Err(e) => return e,
     };
@@ -391,13 +397,9 @@ async fn item_get_handler(State(st): State<AppState>, Path((cid, iid)): Path<(St
         return bad(404, "Conversation nicht gefunden").into_response();
     };
     let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
-    let mut url = format!("{}/conversations/{cid}/items/{iid}", base_of(&p));
-    if !rq.query.is_empty() {
-        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
-        url = format!("{url}?{q}");
-    }
+    let url = format!("{}/conversations/{cid}/items/{iid}{}", base_of(&p), forward_query(&rq, &["include"]));
     match upstream(&st, reqwest::Method::GET, &url, &hdr, None).await {
-        Ok((status, v)) => json_resp(status, &v),
+        Ok((status, v)) => checked_resp(status, v, &user, &key),
         Err(e) => e,
     }
 }

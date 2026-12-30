@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
-use axum::extract::{Multipart, Path};
+use axum::extract::{Multipart, Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -113,8 +113,8 @@ async fn items_create(Path(id): Path<String>, axum::Json(body): axum::Json<Value
     axum::Json(list_obj(&created)).into_response()
 }
 
-async fn items_list(Path(id): Path<String>) -> Response {
-    CONV_SEEN.lock().push((format!("GET /conversations/{id}/items"), Value::Null));
+async fn items_list(Path(id): Path<String>, RawQuery(q): RawQuery) -> Response {
+    CONV_SEEN.lock().push((format!("GET /conversations/{id}/items"), json!(q)));
     match CONV_ITEMS.lock().get(&id) {
         Some(items) => axum::Json(list_obj(items)).into_response(),
         None => err(404, "conversation not found"),

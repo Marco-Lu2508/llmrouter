@@ -37,7 +37,8 @@ pub fn admit(key: &Row, user: &Row, fmt: &str) -> Result<(), Rsp> {
     core::gate::gate(key, user, core::gate::Use::Infer, None, true).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))
 }
 
-fn authenticate_with(rq: &Rq, fmt: &str, gate: impl FnOnce(&Row, &Row) -> Result<(), core::gate::Deny>) -> Result<(Row, Row), Rsp> {
+/// Anmeldung mit eigener Prüfung `gate` anstelle der üblichen.
+pub fn authenticate_with(rq: &Rq, fmt: &str, gate: impl FnOnce(&Row, &Row) -> Result<(), core::gate::Deny>) -> Result<(Row, Row), Rsp> {
     let ip = crate::ext::security_ext::current_ip().unwrap_or_default();
     let Some((key, user)) = core::key::lookup_key(&raw_key(rq)) else {
         // Weiches Fehlversuchs-Limit pro IP (60 / 60 s): gültige Keys werden nie gebremst,

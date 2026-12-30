@@ -11,6 +11,9 @@ use llmrouter::db::{self, RowExt};
 use llmrouter::{provider_keys, security};
 use serde_json::{Value, json};
 
+/// Speichern im Admin-Bereich vergisst, welche Anbieter die Kennung ablehnen – solche Tests nie gleichzeitig.
+static REJECTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Ein Upstream-Aufruf: Header `authorization` und `x-user-id`, Body.
 type Log = Arc<Mutex<Vec<(String, String, Value)>>>;
 
@@ -117,6 +120,7 @@ async fn every_endpoint_sends_one_key_per_conversation() {
 
 #[tokio::test]
 async fn header_mode_and_rejecting_providers_work() {
+    let _g = REJECTIONS.lock().await;
     init_env();
     let app = TestApp::spawn().await;
     let (up, log) = fake(true).await;
@@ -197,6 +201,7 @@ async fn a_long_conversation_keeps_its_pool_key() {
 
 #[tokio::test]
 async fn admin_form_saves_and_shows_the_setting() {
+    let _g = REJECTIONS.lock().await;
     init_env();
     let app = TestApp::spawn().await;
     let (up, _) = fake(false).await;

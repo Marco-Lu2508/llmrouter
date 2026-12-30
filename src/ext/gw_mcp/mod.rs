@@ -1,11 +1,13 @@
 //! Port von app/ext/gw_mcp.py – MCP-Gateway: Admin registriert MCP-Server (Streamable HTTP), Nutzer greifen über
 //! /mcp/<name> mit ihrem Key zu. Weitergereicht werden nur die MCP-Header; die Client-Authorization geht nie an den
 //! Upstream – stattdessen der hinterlegte Auth-Header. Geloggt wird pro Aufruf nur JSON-RPC-Methode, Status, Dauer.
+pub mod guard;
 pub mod pages;
 pub mod sessions;
 
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::Router;
@@ -17,8 +19,10 @@ use axum::routing::get;
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::core::gate;
 use crate::core::key::{lookup_key, touch_key};
 use crate::db::{self, Row, RowExt};
+use crate::ext::v3::output_guard;
 use crate::proxy::util::{now, raw_key};
 use crate::proxy::Rq;
 use crate::security::decrypt;
@@ -32,6 +36,11 @@ const FWD_RESP: &[&str] = &["content-type", "mcp-session-id", "mcp-protocol-vers
 const MAX_BODY: usize = 4_000_000;
 /// So viele Aufrufe darf ein JSON-RPC-Batch enthalten.
 const MAX_BATCH: usize = 50;
+/// So lange darf der Server bis zum Beginn seiner Antwort brauchen, ohne Stream bis zu ihrem Ende. Streams selbst haben
+/// keine Grenze für die Gesamtdauer, nur die des HTTP-Clients für Stille.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
+/// So oft (ms) prüft ein offener Stream, ob Key, Nutzer und Freigabe noch gelten.
+pub static RECHECK_MS: AtomicU64 = AtomicU64::new(60_000);
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 pub(crate) static HDR_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,64}$").expect("static regex"));
@@ -177,23 +186,42 @@ fn log(uid: i64, server: &str, method: &str, status: u16, t0: Instant) {
     );
 }
 
-/// Authentifizierung für MCP über die zentrale Key-Prüfung (inkl. Team-/Org-Sperren und Management-Key-Verbot).
-fn auth(parts: &axum::http::request::Parts) -> Result<(Row, Row), Response> {
-    let rq = Rq::from_parts(parts);
-    let Some((key, user)) = lookup_key(&raw_key(&rq)) else {
+/// Authentifizierung für MCP über die zentrale Key-Prüfung (inkl. Team-/Org-Sperren und Management-Key-Verbot). Zählt noch
+/// nichts – das macht `admit`, wenn der Request alle Prüfungen bestanden hat.
+fn auth(raw: &str) -> Result<(Row, Row), Response> {
+    let Some((key, user)) = lookup_key(raw) else {
         return Err(rpc_err(401, "Ungültiger API-Key (Authorization: Bearer sk-lr-…)"));
     };
-    if let Err(d) = crate::core::gate::gate(&key, &user, crate::core::gate::Use::Infer, None, true) {
+    if let Err(d) = gate::check(&key, &user, gate::Use::Infer, None, false) {
         return Err(rpc_err(d.status, &d.why));
     }
     touch_key(key.i64("id"));
     Ok((key, user))
 }
 
+/// Zählt den Request auf Requests/Minute und das Kontingent eines Sub-Keys.
+fn admit(key: &Row, user: &Row) -> Result<(), Response> {
+    gate::gate(key, user, gate::Use::Infer, None, true).map_err(|d| rpc_err(d.status, &d.why))
+}
+
+/// Access Group des Keys bzw. Nutzers. Admins sind ausgenommen, ihre Sub-Keys nicht.
+fn group_allows(key: &Row, user: &Row, server: &str) -> bool {
+    (user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(key)) || crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), server)
+}
+
+/// Gilt alles noch, was beim Öffnen des Streams galt?
+fn still_allowed(raw: &str, server: &str) -> bool {
+    let Some((key, user)) = lookup_key(raw) else { return false };
+    gate::check(&key, &user, gate::Use::Infer, None, false).is_ok()
+        && db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&server]).is_some_and(|s| may_use(&s, &user))
+        && group_allows(&key, &user, server)
+}
+
 async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
-    let (key, user) = match auth(&parts) {
+    let raw_key = raw_key(&Rq::from_parts(&parts));
+    let (key, user) = match auth(&raw_key) {
         Ok(a) => a,
         Err(e) => return e,
     };
@@ -238,12 +266,21 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         if let Err((status, why)) = crate::ext::v3::residency::check(crate::ext::v3::residency::Service::Mcp, &duties) {
             return rpc_err(status, why);
         }
-        if !(user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(&key))
-            && !crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), &name)
-        {
+        if !group_allows(&key, &user, &name) {
             return rpc_err(403, "MCP-Server durch zugewiesene Access Group gesperrt");
         }
     }
+    // Client-Query-Strings niemals blind an die Admin-konfigurierte Upstream-URL anhängen (HPP-Schutz!).
+    let url = srv.str("url").to_string();
+    let Ok(parsed_url) = url::Url::parse(&url) else {
+        log(uid, &name, &log_method, 502, t0);
+        return rpc_err(502, "MCP-Server-URL ist ungültig");
+    };
+    if let Err(why) = crate::net::public::check_url(&parsed_url) {
+        log(uid, &name, &log_method, 403, t0);
+        return rpc_err(403, &format!("MCP-Server-Ziel blockiert ({why})"));
+    }
+
     if method == Method::POST {
         raw = match axum::body::to_bytes(body, MAX_BODY).await {
             Ok(b) => b.to_vec(),
@@ -281,6 +318,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                 }
                 params.extend(obj.get("params").cloned());
             }
+            if let Err(e) = admit(&key, &user) {
+                return e;
+            }
             if !params.is_empty() {
                 let mut probe = serde_json::json!({"input": {"_wrap": params}, "_lr_host": host});
                 if let Some(w) = &wish {
@@ -300,33 +340,25 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                 raw = j.to_string().into_bytes();
             }
         }
-    }
-
-    // Client-Query-Strings niemals blind an die Admin-konfigurierte Upstream-URL anhängen (HPP-Schutz!).
-    let url = srv.str("url").to_string();
-    let Ok(parsed_url) = url::Url::parse(&url) else {
-        log(uid, &name, &log_method, 502, t0);
-        return rpc_err(502, "MCP-Server-URL ist ungültig");
-    };
-    if let Err(why) = crate::net::public::check_url(&parsed_url) {
-        log(uid, &name, &log_method, 403, t0);
-        return rpc_err(403, &format!("MCP-Server-Ziel blockiert ({why})"));
+    } else if let Err(e) = admit(&key, &user) {
+        return e;
     }
 
     // SSRF- & DNS-Rebinding-Schutz: öffentliche Ziele über GuardResolver (blockiert Link-Local/Metadata/Private-IPs außer LR_FETCH_ALLOW_HOSTS).
     let mcp_client = crate::net::public::client();
-    let mut rb = mcp_client.request(method.clone(), parsed_url.as_str()).timeout(std::time::Duration::from_secs(60));
+    let mut rb = mcp_client.request(method.clone(), parsed_url.as_str());
     for (k, v) in upstream_headers(&srv, Some(&parts.headers), fwd_sid.as_deref()) {
         rb = rb.header(k.as_str(), v.as_str());
     }
     if method == Method::POST {
         rb = rb.body(raw.clone());
     }
-    let up = match rb.send().await {
-        Ok(u) => u,
-        Err(e) => {
+    let up = match tokio::time::timeout(REPLY_TIMEOUT, rb.send()).await {
+        Ok(Ok(u)) => u,
+        other => {
             log(uid, &name, &log_method, 502, t0);
-            return rpc_err(502, &format!("MCP-Server nicht erreichbar ({})", err_name(&e)));
+            let why = other.map_or("TimeoutException", |r| r.err().map_or("RequestError", |e| err_name(&e)));
+            return rpc_err(502, &format!("MCP-Server nicht erreichbar ({why})"));
         }
     };
     let status = up.status().as_u16();
@@ -352,14 +384,57 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         hdrs.entry("cache-control").or_insert(HeaderValue::from_static("no-cache"));
         hdrs.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     }
-    let mut resp = Response::new(Body::from_stream(async_stream::stream! {
-        use futures::StreamExt;
-        let _guard = _conn_guard;
-        let mut s = up.bytes_stream();
-        while let Some(chunk) = s.next().await {
-            yield chunk;
+    let mut checker = output_guard::enabled().then(|| guard::McpGuard::new(output_guard::terms(&user, &key)));
+    let body = if is_sse {
+        let server = name.clone();
+        Body::from_stream(async_stream::stream! {
+            use futures::StreamExt;
+            let _guard = _conn_guard;
+            let mut s = up.bytes_stream();
+            let every = Duration::from_millis(RECHECK_MS.load(Ordering::Relaxed).max(10));
+            let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            loop {
+                tokio::select! {
+                    chunk = s.next() => match (chunk, &mut checker) {
+                        (Some(Ok(c)), Some(g)) => match g.push(&c) {
+                            Some(out) if out.is_empty() => {}
+                            Some(out) => yield Ok(axum::body::Bytes::from(out)),
+                            None => break,
+                        },
+                        (Some(Ok(c)), None) => yield Ok(c),
+                        (Some(Err(e)), _) => {
+                            yield Err(e);
+                            break;
+                        }
+                        (None, g) => {
+                            let rest = g.as_mut().map(guard::McpGuard::finish).unwrap_or_default();
+                            if !rest.is_empty() {
+                                yield Ok(axum::body::Bytes::from(rest));
+                            }
+                            break;
+                        }
+                    },
+                    // Früher endete jeder Stream nach 60 s. Ohne diese Grenze muss eine Sperre von selbst greifen.
+                    _ = recheck.tick() => if !still_allowed(&raw_key, &server) {
+                        break;
+                    },
+                }
+            }
+        })
+    } else {
+        let read = crate::proxy::util::read_limited(up, guard::MAX_MESSAGE);
+        let Ok(Ok(raw)) = tokio::time::timeout(REPLY_TIMEOUT, read).await else {
+            return rpc_err(502, "Antwort des MCP-Servers unvollständig oder zu groß");
+        };
+        match &mut checker {
+            Some(g) => match g.whole(raw) {
+                Some(b) => Body::from(b),
+                None => return rpc_err(502, "Antwort durch Output-Guardrail blockiert"),
+            },
+            None => Body::from(raw),
         }
-    }));
+    };
+    let mut resp = Response::new(body);
     *resp.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
     *resp.headers_mut() = hdrs;
     if !called_tools.is_empty() {

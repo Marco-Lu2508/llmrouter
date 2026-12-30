@@ -19,12 +19,15 @@ pub const GIB: f64 = 1_073_741_824.0;
 
 /// Auth wie /v1/files (Zentrale Key-Prüfung, Management-Key-Sperre & RPM-Tracking inklusive).
 pub fn auth(rq: &Rq) -> Result<(Row, Row), Response> {
-    let (key, user) = crate::proxy::handle::authenticate_use(rq, "openai", core::gate::Use::Files, true).map_err(|e| e.into_response())?;
-    // Laufen weiter und kosten Speicher, wenn der Sub-Key längst abgelaufen ist (wie Batches und Videos).
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
-        return Err(err(403, "Ephemeral Keys dürfen keine Container oder Vector Stores nutzen"));
-    }
-    Ok((key, user))
+    crate::proxy::handle::authenticate_with(rq, "openai", |key, user| {
+        // Laufen weiter und kosten Speicher, wenn der Sub-Key längst abgelaufen ist (wie Batches und Videos). Vor dem Zählen,
+        // damit die Ablehnung kein Kontingent verbraucht.
+        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+            return Err(core::gate::Deny { status: 403, why: "Ephemeral Keys dürfen keine Container oder Vector Stores nutzen".into(), kind: "forbidden" });
+        }
+        core::gate::gate(key, user, core::gate::Use::Files, None, true)
+    })
+    .map_err(|e| e.into_response())
 }
 
 pub fn err(status: u16, msg: &str) -> Response {

@@ -1655,6 +1655,8 @@
 ["Die Access Group erlaubt {} nicht", "The access group does not allow {}", 1],
 ["a und b müssen ganze 32-Bit-Zahlen sein", "a and b must be 32-bit integers"],
 ["WASM-Sandbox: höchstens 2 Läufe gleichzeitig pro Nutzer", "WASM sandbox: at most 2 concurrent runs per user"],
+["Log-Aufbewahrung: mindestens 35 Tage oder leer (nie löschen)", "Log retention: at least 35 days, or empty (never delete)"],
+["Antwort des MCP-Servers unvollständig oder zu groß", "The MCP server's response is incomplete or too large"],
 ["WASM-Rechenlimit: ganze Zahl von 1.000 bis 100.000.000", "WASM compute limit: integer from 1,000 to 100,000,000"],
 ["Zertifikat nicht prüfen ist auf diesem Server gesperrt (LR_LDAP_REQUIRE_VERIFY)", "Skipping certificate verification is disabled on this server (LR_LDAP_REQUIRE_VERIFY)"],
 ["COSE_Key RS256: n/e fehlt", "COSE_Key RS256: n/e missing"],

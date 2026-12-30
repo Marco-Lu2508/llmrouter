@@ -10,11 +10,14 @@ use crate::db::{self, RowExt};
 
 use super::admin_auth::Admin;
 
+/// Kürzeste Aufbewahrung: Monatslimits brauchen den ganzen laufenden Monat.
+pub const MIN_DAYS: u32 = 35;
+
 /// Archiviert abgelaufene `usage`-Zeilen atomar in `usage_archive_monthly`, bevor sie gelöscht werden
 /// (verhindert "Infinite Money"-Glitch bei der Bilanzberechnung!). Mindest-Retention: **35 Tage**.
 pub fn prune_old(now: f64) -> usize {
     let days: f64 = db::get_setting("log_retention_days").parse().unwrap_or(0.0);
-    if !days.is_finite() || days < 35.0 {
+    if !days.is_finite() || days < f64::from(MIN_DAYS) {
         return 0;
     }
     let cutoff = now - days * 86400.0;

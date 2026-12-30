@@ -151,6 +151,12 @@ pub fn host_of(url_str: &str) -> Option<String> {
     url::Url::parse(url_str).ok().and_then(|u| u.host_str().map(str::to_lowercase))
 }
 
+/// Dieser Rechner? `localhost` oder eine Loopback-Adresse; IPv6 mit und ohne Klammern (`Url::host_str` liefert `[::1]`).
+pub fn is_loopback_host(host: &str) -> bool {
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    bare.eq_ignore_ascii_case("localhost") || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// `host` ist `domain` oder endet auf `.domain` (echter Host-Vergleich, kein Präfix).
 pub fn host_is(host: &str, domain: &str) -> bool {
     let h = host.trim_end_matches('.').to_lowercase();

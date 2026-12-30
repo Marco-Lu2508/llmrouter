@@ -22,7 +22,7 @@ use crate::core;
 use crate::db::{self, Row, RowExt};
 use crate::proxy::attempt::{Call, handle_routes};
 use crate::proxy::billing::estimate;
-use crate::proxy::util::{Reply, Rq, Rsp, clean_title, clean_url, err, json_response, pystr, truthy, ua_app};
+use crate::proxy::util::{Reply, Rq, Rsp, clean_title, clean_url, err, forward_query, json_response, pystr, truthy, ua_app};
 use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare};
 use crate::state::AppState;
 use crate::{autorouter, presets};
@@ -1069,11 +1069,8 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     let Some(p) = provider_of_response(&user, rid) else {
         return bad(404, "Response nicht gefunden").into_response();
     };
-    let mut url = format!("{}/responses/{rid}{suffix}", p.str("base_url").trim_end_matches('/'));
-    if !rq.query.is_empty() {
-        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
-        url = format!("{url}?{q}");
-    }
+    let known = ["include", "include_obfuscation", "starting_after", "stream", "limit", "after", "before", "order"];
+    let url = format!("{}/responses/{rid}{suffix}{}", p.str("base_url").trim_end_matches('/'), forward_query(rq, &known));
     let want_stream = rq.query.iter().any(|(k, v)| k == "stream" && v == "true");
     let mut rb = st.client.request(method.clone(), &url).timeout(Duration::from_secs(60));
     for (k, v) in crate::proxy::credentials::fixed_provider_headers(&p).await {
@@ -1117,11 +1114,8 @@ async fn resume_sse(st: &AppState, user: &Row, key: &Row, rid: &str, rq: &Rq) ->
     let Some(route) = background::route_of_job(&job) else {
         return bad(404, "Response nicht gefunden").into_response();
     };
-    let mut url = format!("{}/responses/{}", route.base_url.trim_end_matches('/'), rid);
-    if !rq.query.is_empty() {
-        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
-        url = format!("{url}?{q}");
-    }
+    let known = ["include", "include_obfuscation", "starting_after", "stream"];
+    let url = format!("{}/responses/{rid}{}", route.base_url.trim_end_matches('/'), forward_query(rq, &known));
     let mut rb = st.client.get(&url).timeout(Duration::from_secs(300));
     for (k, v) in crate::proxy::credentials::fixed_headers(&route, None).await {
         rb = rb.header(k.as_str(), v.as_str());

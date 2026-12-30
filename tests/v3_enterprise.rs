@@ -1151,6 +1151,16 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .unwrap();
     assert_eq!(ok_url_r.status().as_u16(), 200);
     assert_eq!(db::get_setting("saml_idp_sso_url"), "https://idp.example.org/saml/sso");
+    // Aufbewahrung unter 35 Tagen wird abgelehnt statt still abgeschaltet; IPv6-Loopback zählt wie 127.0.0.1
+    for (field, value, want) in [("log_retention_days", "30", 400), ("log_retention_days", "abc", 400), ("log_retention_days", "90", 200), ("log_retention_days", "", 200),
+        ("vault_addr", "http://[::1]:8200", 200), ("vault_addr", "http://[::2]:8200", 400), ("vault_addr", "", 200)]
+    {
+        let r = no_red.post(app.url("/admin/enterprise")).header("cookie", &adm_cookie.0).form(&[("csrf", adm_cookie.1.as_str()), (field, value)]).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), want, "{field}={value}");
+        if want == 200 {
+            assert_eq!(db::get_setting(field), value);
+        }
+    }
 
     // v2.9.29 Regressionstests:
     // 1) localhost. (Trailing Dot) wird in net::public::check_url blockiert!

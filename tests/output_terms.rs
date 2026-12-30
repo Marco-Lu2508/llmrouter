@@ -129,5 +129,12 @@ async fn blocked_terms_apply_to_every_answer() {
         "names": ["Anna", "Ben"]});
     assert_eq!(check(same.clone()).unwrap(), same);
     assert_eq!(check(json!({"m": ["Anna", "b@example.org", "Carl"]})).unwrap(), json!({"m": ["Anna", "[EMAIL]", "Carl"]}));
+    // MCP: Bilder bleiben heil, Textdateien werden geprüft, ein Satz ohne Satzzeichen ist keine Datei
+    let img = json!({"content": [{"type": "image", "data": B64.encode((0u8..=255).collect::<Vec<_>>()), "mimeType": "image/png"}]});
+    assert_eq!(check(img.clone()).unwrap(), img);
+    assert_eq!(check(json!({"contents": [{"uri": "x:y", "blob": B64.encode("Notiz: Projekt Phönix")}]})), Err("blocked_term".into()));
+    let plain = Terms::new(&["geheim"]);
+    let words = json!({"data": format!("{} geheim", "wort ".repeat(15).trim_end())});
+    assert_eq!(output_guard::check_json(&mut words.clone(), &plain), Err("blocked_term".into()));
     db::set_setting("output_guardrails_on", "0");
 }

@@ -1,8 +1,12 @@
-//! Desktop-Edge-Daemon (`llmrouter edge --upstream https://... --bind 127.0.0.1:4141`).
+//! Desktop-Edge-Daemon (`llmrouter edge https://router.example.org 127.0.0.1:4141`, beides auch über `LLMROUTER_UPSTREAM`
+//! und `LLMROUTER_EDGE_BIND`).
 //!
 //! Leichtgewichtiger lokaler HTTP-Proxy für Coding-Agents (Claude Code, Codex, OpenCode, Cursor).
 //! Liest den API-Key ausschließlich aus `$LLMROUTER_API_KEY` (niemals aus Dateien oder CLI-Args!)
 //! und leitet alle Requests und Antworten gestreamt ans konfigurierte Gateway weiter.
+//!
+//! Im LAN nur mit `LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1`: Dann geht jede IP-Adresse als Host, Namen nur aus
+//! `LLMROUTER_EDGE_HOSTS=pc.lan,edge`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -12,6 +16,8 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+
+use crate::net::public::is_loopback_host;
 
 /// So viel wie das Gateway selbst annimmt.
 const MAX_EDGE_BODY: usize = crate::proxy::MAX_BODY;
@@ -24,11 +30,17 @@ struct EdgeState {
     upstream: String,
     api_key: String,
     client: reqwest::Client,
+    lan: Option<Vec<String>>,
 }
 
-/// Zeigt der Host-Header auf diesen Rechner? Versteht auch `[::1]` mit und ohne Port.
-fn is_local_host(host: &str) -> bool {
-    host.parse::<axum::http::uri::Authority>().is_ok_and(|a| !a.as_str().contains('@') && matches!(a.host(), "127.0.0.1" | "localhost" | "[::1]"))
+/// Darf der Host-Header hierher zeigen? Immer Loopback, mit und ohne Port. Im LAN-Betrieb (`lan`) zusätzlich jede IP-Adresse
+/// und die eingetragenen Namen: DNS-Rebinding braucht einen fremden Namen, eine Adresse ist also unbedenklich.
+fn host_ok(host: &str, lan: Option<&[String]>) -> bool {
+    let Ok(a) = host.parse::<axum::http::uri::Authority>() else { return false };
+    let h = a.host();
+    let bare = h.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(h);
+    !a.as_str().contains('@')
+        && (is_loopback_host(h) || lan.is_some_and(|names| bare.parse::<std::net::IpAddr>().is_ok() || names.iter().any(|n| n.eq_ignore_ascii_case(bare.trim_end_matches('.')))))
 }
 
 /// Header, die das Gateway auswertet. Zugangsdaten, Cookies und Proxy-Angaben des Clients bleiben hier.
@@ -50,7 +62,7 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     let (parts, body) = req.into_parts();
     // DNS-Rebinding- & Browser-Cross-Origin-Schutz: sonst kann jede Webseite $LLMROUTER_API_KEY missbrauchen!
     let host = parts.headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !is_local_host(host) {
+    if !host_ok(host, st.lan.as_deref()) {
         return (StatusCode::FORBIDDEN, "edge: invalid host header").into_response();
     }
     if parts.headers.contains_key("origin") {
@@ -85,8 +97,8 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     (resp.status(), headers, axum::body::Body::from_stream(resp.bytes_stream())).into_response()
 }
 
-/// Fertiger Router des Daemons.
-pub fn router(upstream: String, api_key: String) -> Result<Router, String> {
+/// Fertiger Router des Daemons. `lan` = zusätzliche Hostnamen, wenn er nicht nur an Loopback hängt.
+pub fn router(upstream: String, api_key: String, lan: Option<Vec<String>>) -> Result<Router, String> {
     if upstream.parse::<Uri>().ok().is_none_or(|u| u.host().is_none() || !matches!(u.scheme_str(), Some("http" | "https"))) {
         return Err(format!("ungültige Upstream-Adresse: {upstream}"));
     }
@@ -96,7 +108,7 @@ pub fn router(upstream: String, api_key: String) -> Result<Router, String> {
         .read_timeout(READ_TIMEOUT)
         .build()
         .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
-    Ok(Router::new().fallback(edge_proxy).with_state(Arc::new(EdgeState { upstream, api_key, client })))
+    Ok(Router::new().fallback(edge_proxy).with_state(Arc::new(EdgeState { upstream, api_key, client, lan })))
 }
 
 /// CLI-Unterbefehl `llmrouter edge [upstream-url] [bind-addr]`.
@@ -123,7 +135,11 @@ pub fn cli(args: &[String]) -> i32 {
         return 2;
     }
     let api_key = std::env::var("LLMROUTER_API_KEY").unwrap_or_default();
-    let app = match router(upstream.clone(), api_key) {
+    let lan = (!addr.ip().is_loopback()).then(|| {
+        let names = std::env::var("LLMROUTER_EDGE_HOSTS").unwrap_or_default();
+        names.split(',').map(|n| n.trim().trim_end_matches('.').to_string()).filter(|n| !n.is_empty()).collect()
+    });
+    let app = match router(upstream.clone(), api_key, lan) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("edge: {e}");
@@ -157,11 +173,20 @@ mod tests {
 
     #[test]
     fn local_hosts_only() {
-        for h in ["127.0.0.1", "127.0.0.1:4141", "localhost", "localhost:4141", "[::1]", "[::1]:4141"] {
-            assert!(is_local_host(h), "{h}");
+        for h in ["127.0.0.1", "127.0.0.1:4141", "localhost", "localhost:4141", "[::1]", "[::1]:4141", "Localhost:4141"] {
+            assert!(host_ok(h, None), "{h}");
         }
         for h in ["", "evil.example", "localhost.evil.example", "[::2]", "[::1", "::1", "localhost@evil.example", "127.0.0.1.evil.example:80"] {
-            assert!(!is_local_host(h), "{h}");
+            assert!(!host_ok(h, None), "{h}");
+        }
+        // LAN-Betrieb: Adressen und eingetragene Namen
+        let names = ["pc.lan".to_string()];
+        for h in ["192.168.1.10:4141", "[fd00::5]:4141", "localhost", "PC.lan:4141", "pc.lan."] {
+            assert!(host_ok(h, Some(&names)), "{h}");
+        }
+        assert!(!host_ok("192.168.1.10:4141", None));
+        for h in ["evil.example:4141", "pc.lan.evil.example", "x@192.168.1.10"] {
+            assert!(!host_ok(h, Some(&names)), "{h}");
         }
     }
 

@@ -120,7 +120,7 @@ fn is_technical(key: &str, value: &str) -> bool {
         && (k == "id" || key.ends_with("Id") || k.ends_with("_id") || matches!(k.as_str(), "jsonrpc" | "method" | "kind" | "role" | "type" | "state" | "timestamp" | "mimetype"))
 }
 
-/// Inhalt eines `bytes`-Felds (Datei als Base64, z. B. A2A `FileWithBytes`).
+/// Inhalt eines Felds, in dem Dateien als Base64 stehen (A2A `bytes`, MCP `data` und `blob`).
 enum FileData {
     Text(String),
     Binary,
@@ -130,10 +130,13 @@ enum FileData {
 
 fn file_data(key: &str, value: &str) -> FileData {
     use base64::Engine;
-    if key != "bytes" {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    // Nur Zeilenumbrüche sind in Base64 üblich. Ein Satz ohne Satzzeichen sähe sonst auch wie eine Datei aus.
+    if !matches!(key, "bytes" | "data" | "blob" | "encrypted_content") || value.contains([' ', '\t']) {
         return FileData::Plain;
     }
-    let raw = base64::engine::general_purpose::STANDARD.decode(value.split_whitespace().collect::<String>());
+    let flat: String = value.split_whitespace().collect();
+    let raw = STANDARD.decode(&flat).or_else(|_| URL_SAFE_NO_PAD.decode(flat.trim_end_matches('=')));
     match raw.map(String::from_utf8) {
         Ok(Ok(t)) if !t.contains('\0') => FileData::Text(t),
         Ok(_) if value.len() > 64 => FileData::Binary,
@@ -141,18 +144,19 @@ fn file_data(key: &str, value: &str) -> FileData {
     }
 }
 
-/// Alle Texte eines Dokuments in Reihenfolge, mit dem Namen ihres Felds. Dateien prüft `check_files`.
+/// Alle Texte eines Dokuments in Reihenfolge, mit dem Namen ihres Felds. Dateien prüft `check_files`; kurze Werte, die nur
+/// zufällig wie Base64 aussehen, zählen zusätzlich als Text.
 fn collect<'a>(v: &'a mut serde_json::Value, key: &'a str, out: &mut Vec<(&'a str, &'a mut String)>) {
     use serde_json::Value;
     match v {
-        Value::String(s) if !is_technical(key, s) && matches!(file_data(key, s), FileData::Plain) => out.push((key, s)),
+        Value::String(s) if !is_technical(key, s) && (s.len() <= 64 || matches!(file_data(key, s), FileData::Plain)) => out.push((key, s)),
         Value::Array(a) => a.iter_mut().for_each(|x| collect(x, key, out)),
         Value::Object(o) => o.iter_mut().for_each(|(k, x)| collect(x, k, out)),
         _ => {}
     }
 }
 
-/// Textdateien in `bytes`-Feldern dekodiert prüfen. Andere Dateien (Bilder, PDF) bleiben unverändert.
+/// Textdateien in Base64-Feldern dekodiert prüfen. Andere Dateien (Bilder, PDF) bleiben unverändert.
 fn check_files(v: &mut serde_json::Value, key: &str, terms: &Terms, block: bool) -> Result<(), String> {
     use base64::Engine;
     use serde_json::Value;
@@ -210,6 +214,118 @@ pub fn check_docs(docs: &mut [serde_json::Value], terms: &Terms) -> Result<(), S
     Ok(())
 }
 
+/// Prüft eine Folge eigenständiger Nachrichten (MCP), ohne sie zurückzuhalten: jede für sich, dazu das Ende der vorigen
+/// zusammen mit dem Anfang der nächsten.
+pub struct MessageGuard {
+    tail: String,
+    terms: Terms,
+}
+
+impl MessageGuard {
+    pub fn new(terms: Terms) -> Self {
+        Self { tail: String::new(), terms }
+    }
+
+    /// Maskiert die Nachricht oder lehnt sie ab. Eine abgelehnte darf nicht weitergegeben werden.
+    pub fn check(&mut self, doc: &mut serde_json::Value) -> Result<(), String> {
+        if !enabled() {
+            return Ok(());
+        }
+        let joined = |tail: &str, doc: &mut serde_json::Value| {
+            let mut texts = Vec::new();
+            collect(doc, "", &mut texts);
+            texts.iter().fold(tail.to_string(), |all, (_, t)| all + t)
+        };
+        // Zuerst die Grenze zur vorigen Nachricht, noch unmaskiert: Das Ende einer IBAN sähe allein wie eine Telefonnummer aus.
+        // Der Anfang ist schon beim Client, maskieren ginge also nicht mehr.
+        let all = joined(&self.tail, doc);
+        let border = self.tail.len();
+        if canary::inspect_text(&all, None).is_some() {
+            return Err("markdown_exfiltration".into());
+        }
+        if self.terms.hit(&all) {
+            return Err("blocked_term".into());
+        }
+        if mixed_spans(&all).iter().any(|(_, s, e)| *s < border && border < *e) {
+            return Err("pii_output".into());
+        }
+        check_docs(std::slice::from_mut(doc), &self.terms)?;
+        let mut all = joined(&self.tail, doc);
+        let mut cut = all.len().saturating_sub(self.terms.max_len().max(256));
+        while !all.is_char_boundary(cut) {
+            cut += 1;
+        }
+        // An einer Wortgrenze schneiden, sonst wird aus dem Rest von „scat“ das Wort „cat“
+        if cut > 0 {
+            cut += all[cut..].find(char::is_whitespace).unwrap_or(0);
+        }
+        self.tail = all.split_off(cut);
+        Ok(())
+    }
+}
+
+/// Ein Server-Sent Event: `head` mit den geprüften Zeilen `event`/`id`/`retry`, `data` als zusammengesetzter Text.
+/// Kommentare und unbekannte Felder entfallen.
+#[derive(Default)]
+pub struct SseEvent {
+    pub head: String,
+    pub data: Option<String>,
+}
+
+impl SseEvent {
+    /// `block` steht zwischen zwei Leerzeilen, Zeilenenden sind schon `\n`.
+    pub fn parse(block: &str, terms: &Terms) -> Self {
+        let mut ev = SseEvent::default();
+        for line in block.split('\n') {
+            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            let plain = (1..=128).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.:/".contains(&b));
+            match field {
+                "data" => match &mut ev.data {
+                    Some(d) => {
+                        d.push('\n');
+                        d.push_str(value);
+                    }
+                    None => ev.data = Some(value.to_string()),
+                },
+                "event" | "id" if plain && matches!(check_text(value, None, terms, true, false), OutAction::Allow(_)) => {
+                    ev.head.push_str(&format!("{field}: {value}\n"));
+                }
+                "retry" if value.len() <= 9 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => ev.head.push_str(&format!("retry: {value}\n")),
+                _ => {}
+            }
+        }
+        ev
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.head.is_empty() && self.data.is_none()
+    }
+
+    /// Daten als JSON; Text ohne JSON (z. B. `[DONE]`) als JSON-String.
+    pub fn json(&self) -> serde_json::Value {
+        self.data.as_ref().map_or(serde_json::Value::Null, |d| serde_json::from_str(d).unwrap_or_else(|_| serde_json::json!(d)))
+    }
+
+    /// Fertiges Event mit den geprüften Daten `new`. Unveränderte Daten bleiben Zeichen für Zeichen gleich.
+    pub fn render(&self, new: &serde_json::Value, out: &mut String) {
+        out.push_str(&self.head);
+        if let Some(raw) = &self.data {
+            let text = match new {
+                v if *v == self.json() => raw.clone(),
+                serde_json::Value::String(s) if serde_json::from_str::<serde_json::Value>(raw).is_err() => s.clone(),
+                v => v.to_string(),
+            };
+            for l in text.split('\n') {
+                out.push_str("data: ");
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out.push('\n');
+    }
+}
+
 /// Wie Stücke zusammengehören – davon hängt ab, was über ihre Grenzen hinweg als Fund zählt.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Join {
@@ -220,6 +336,13 @@ enum Join {
     /// Verschiedene Felder: nur Funde mit Prüfziffer oder festem Aufbau. Zwei Zahlenfelder ergeben sonst schnell eine
     /// „Telefonnummer“, Name und Handle eine „E-Mail-Adresse“.
     Mixed,
+}
+
+/// Funde, die auch über fremde Stücke hinweg eindeutig sind (`Join::Mixed`).
+fn mixed_spans(all: &str) -> Vec<(&'static str, usize, usize)> {
+    let mut spans = pii::spans(all, &["iban", "card", "secret"]);
+    spans.retain(|(k, s, e)| *k != "card" || all[*s..*e].contains([' ', '-']));
+    spans
 }
 
 /// Prüft die Stücke als einen Text. Eine Fundstelle über mehrere Stücke wird im ersten ersetzt und aus den übrigen entfernt.
@@ -239,10 +362,7 @@ fn check_joined(parts: &mut [&mut String], terms: &Terms, block: bool, how: Join
     if terms.hit(&all) {
         return Err("blocked_term".into());
     }
-    let mut spans = if how == Join::Mixed { pii::spans(&all, &["iban", "card", "secret"]) } else { pii::spans(&all, &pii::KINDS) };
-    if how == Join::Mixed {
-        spans.retain(|(k, s, e)| *k != "card" || all[*s..*e].contains([' ', '-']));
-    }
+    let mut spans = if how == Join::Mixed { mixed_spans(&all) } else { pii::spans(&all, &pii::KINDS) };
     if spans.is_empty() {
         return Ok(());
     }
