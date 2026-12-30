@@ -2,7 +2,7 @@
 //! Preise = `:batch`-Endpoint. Fehler (z. B. 402/404) → Items lokal abarbeiten (Normalpreis).
 use serde_json::{Value, json};
 
-use super::common::{batch_host, batch_no_fallback, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
+use super::common::{NOT_ALLOWED, batch_no_fallback, now, route_allowed, route_of, upstream_body, upstream_err_text, with_headers};
 use super::worker::kick;
 use crate::db::{self, Row, RowExt};
 use crate::state::AppState;
@@ -21,18 +21,12 @@ pub async fn submit_openrouter(app: &AppState, b: &Row, rid: i64, items: &[Row])
     let Some(route) = route_of(rid) else { return };
     // Re-Check (M3): gespeicherte Route gegen die ANNAHME-Pflicht (Host+Geo) und gegen
     // die aktuelle Pflicht mit demselben Host pruefen; sonst errored statt eingereicht.
-    {
-        let bu = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
-        let bk = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
-        let duties = crate::proxy::prepare::effective_with_host_duties(bu.as_ref(), bk.as_ref(), None, &batch_host(b));
-        let strict_mismatch = batch_no_fallback(b) && route.route_id != rid;
-        if strict_mismatch || !route_geo_ok(b, &route) || !crate::proxy::prepare::route_satisfies_duties(&route, &duties) {
-            let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
-            for it in items {
-                db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
-            }
-            return;
+    if (batch_no_fallback(b) && route.route_id != rid) || !route_allowed(b, &route) {
+        let res = json!({"type": "api_error", "message": NOT_ALLOWED}).to_string();
+        for it in items {
+            db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
         }
+        return;
     }
     let (mid, tag) = or_split(&route.upstream_model);
     let emb = b.str("endpoint") == "embeddings";

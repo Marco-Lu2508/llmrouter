@@ -222,7 +222,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         let mut hdrs = route_headers_key(route, client_beta, cred.key());
         take_extra_betas(&mut payload, &mut hdrs);
         if endpoint != "embeddings" {
-            hdrs.extend(super::cache_key::header(body, route));
+            super::cache_key::add_header(&mut hdrs, body, route);
         }
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);

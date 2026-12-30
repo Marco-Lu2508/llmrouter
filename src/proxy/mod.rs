@@ -30,5 +30,5 @@ pub use endpoints::router;
 pub use handle::{MAX_BODY, authenticate, authenticate_any, handle, model_candidates, model_fallback_ok};
 pub use prepare::{effective_with_host, geo_filter, log_reject, prepare, request_host_of};
 pub use tools::{count_images, drop_hosted_tools, has_audio_input, has_image_input, wants_json};
-pub use upstream::{build_upstream, provider_headers, route_headers};
+pub use upstream::{build_upstream, route_headers};
 pub use util::{Rq, Rsp, err, redact};

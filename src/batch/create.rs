@@ -167,14 +167,71 @@ struct Reservation {
 
 static BATCH_RESERVATIONS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Reservation>>> = std::sync::LazyLock::new(Default::default);
 
+const OPEN_BATCHES: &str = "status IN ('validating','in_progress','finalizing','submitting','cancelling')";
+
+/// Reservierungen offener Batches nach einem Neustart aus der Datenbank wiederherstellen – für alles, was noch nicht gebucht
+/// ist. Schon bekannte Batches bleiben unverändert.
+pub fn restore_reservations() {
+    for b in db::q(&format!("SELECT * FROM batches WHERE {OPEN_BATCHES}"), &[]) {
+        let bid = b.str("id").to_string();
+        if BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&bid) {
+            continue;
+        }
+        let (uid, kid) = (b.i64("user_id"), b.i64("key_id"));
+        let (mut cost, mut tok, mut after) = (0.0f64, 0.0f64, 0i64);
+        let mut by_model: HashMap<String, f64> = HashMap::new();
+        let mut routes: HashMap<i64, Option<Route>> = HashMap::new();
+        loop {
+            // Häppchen: Die Requests eines Batches können zusammen groß sein
+            let items = db::q(
+                "SELECT id, model, route_id, request FROM batch_items WHERE batch_id=? AND id>? AND usage_id IS NULL \
+                 AND status IN ('pending','running','submitted') ORDER BY id LIMIT 200",
+                &[&bid, &after],
+            );
+            let Some(last) = items.last() else { break };
+            after = last.i64("id");
+            for it in &items {
+                let rid = it.i64("route_id");
+                let Some(route) = routes.entry(rid).or_insert_with(|| super::common::route_of(rid)) else { continue };
+                let body: Value = serde_json::from_str(it.str("request")).unwrap_or(Value::Null);
+                let (c, t) = est_request(&body, Some(route));
+                let c = c * batch_factor(route);
+                cost += c;
+                tok += t as f64;
+                *by_model.entry(it.str("model").to_string()).or_insert(0.0) += c;
+            }
+        }
+        let tags: Vec<String> = serde_json::from_str(b.str("lr_tags")).unwrap_or_default();
+        let id_of = |sql: &str, id: i64| db::q1(sql, &[&id]).and_then(|r| r.opt_i64("v"));
+        let res = Reservation {
+            uid,
+            kid,
+            tid: id_of("SELECT team_id v FROM api_keys WHERE id=?", kid).unwrap_or(0),
+            depts: load_dept_lims(id_of("SELECT department_id v FROM users WHERE id=?", uid)).0,
+            cost,
+            tok,
+            _budgets: crate::ext::v3::BudgetHolds::of(crate::ext::v3::finops::hold_unchecked(uid, kid, &by_model, &tags, b.i64("lr_project"))),
+        };
+        BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).entry(bid).or_insert(res);
+    }
+}
+
+/// Alle Reservierungen vergessen wie bei einem Neustart (Tests).
+#[doc(hidden)]
+pub fn forget_reservations() {
+    BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Reservierungen abgeschlossener Batches freigeben (Worker-Takt und vor jeder Budget-Prüfung).
 pub fn release_finished() {
+    static RESTORED: std::sync::Once = std::sync::Once::new();
+    RESTORED.call_once_force(|_| restore_reservations());
     let mut map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
     if map.is_empty() {
         return;
     }
     let active: std::collections::HashSet<String> =
-        db::q("SELECT id FROM batches WHERE status IN ('validating','in_progress','finalizing','submitting','cancelling')", &[])
+        db::q(&format!("SELECT id FROM batches WHERE {OPEN_BATCHES}"), &[])
             .into_iter()
             .map(|r| r.str("id").to_string())
             .collect();
@@ -374,7 +431,7 @@ pub fn insert_host_wish(
     let meta = crate::pyjson::dumps(if metadata.is_null() { &empty } else { metadata });
     let meta: String = meta.chars().take(4000).collect();
     let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
-    let geo_saved = if duties.conflict { "conflict".to_string() } else { duties.canon() };
+    let geo_saved = duties.policy();
     // Strikter No-Fallback je Batch festhalten (Key/Nutzer; Header setzt ihn der Aufrufer über die
     // serverseitig gestempelten Felder – hier nur DB-Wahrheit).
     let strict_fb = key.opt_i64("no_fallback").unwrap_or(0) != 0 || user.opt_i64("no_fallback").unwrap_or(0) != 0;

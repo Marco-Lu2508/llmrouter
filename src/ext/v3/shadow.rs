@@ -179,7 +179,7 @@ async fn run(state: &AppState, key: &Row, user: &Row, body: Value, rule: &Rule, 
     let cred = credentials::resolve(&route, None, None, credentials::cached_conv(&pr.body)).await;
     let mut hdrs = upstream::route_headers_key(&route, None, cred.key());
     upstream::take_extra_betas(&mut payload, &mut hdrs);
-    hdrs.extend(crate::proxy::cache_key::header(&pr.body, &route));
+    crate::proxy::cache_key::add_header(&mut hdrs, &pr.body, &route);
     let t0 = now();
     let mut rb = state.client.post(&url).timeout(Duration::from_secs(60)).body(serde_json::to_vec(&payload).unwrap_or_default());
     for (k, v) in &hdrs {

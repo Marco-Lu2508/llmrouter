@@ -6,7 +6,6 @@ use super::book::book_item;
 use super::common::now;
 use super::poll_or::poll_openrouter;
 use crate::db::{self, Row, RowExt};
-use crate::proxy;
 use crate::state::AppState;
 
 /// Upstream-Job abfragen (Python `_poll_native`). Nicht erreichbar/Fehler → unverändert, später erneut.
@@ -19,7 +18,7 @@ pub async fn poll_native(app: &AppState, b: &Row, j: &Row) {
     if upstream.is_empty() {
         return;
     }
-    let hdr = proxy::upstream::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let base = p.str("base_url").trim_end_matches('/').to_string();
     db::ex("UPDATE batch_jobs SET checked_at=? WHERE id=?", &[&now(), &j.i64("id")]);
     let kind = j.str("kind").to_string();
@@ -147,7 +146,7 @@ pub async fn cancel_native(app: &AppState, j: &Row) {
     } else {
         format!("{base}/batches/{upstream}/cancel")
     };
-    let hdr = proxy::upstream::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let _ = super::common::with_headers(app.client.post(path), &hdr).timeout(std::time::Duration::from_secs(60)).send().await;
     db::ex("UPDATE batch_jobs SET status='canceling' WHERE id=?", &[&j.i64("id")]);
 }

@@ -2,11 +2,10 @@
 //! Fehler → Items laufen lokal weiter (Normalpreis), kein Verlust.
 use serde_json::{Value, json};
 
-use super::common::{batch_host, batch_no_fallback, now, route_geo_ok, route_of, upstream_body_hdrs, upstream_err_text};
+use super::common::{NOT_ALLOWED, batch_no_fallback, now, route_allowed, route_of, upstream_body_hdrs, upstream_err_text};
 use super::worker::kick;
 use crate::core::Route;
 use crate::db::{self, Row, RowExt};
-use crate::proxy;
 use crate::state::AppState;
 
 /// Offene Items eines Batches in native Gruppen (je Provider) und lokale Items aufteilen; danach einreichen.
@@ -44,21 +43,11 @@ pub async fn submit_pending(app: &AppState, b: &Row) {
         // Datenresidenz (M3): gespeicherte Route gegen die ANNAHME-Pflicht pruefen
         // (Host + Geo, im Batch festgehalten) UND gegen die aktuelle Pflicht mit
         // demselben Host – nie mit leerem Host (EU-Host-Batch nie ueber US-Route).
-        {
-            let bu = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
-            let bk = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
-            let duties = crate::proxy::prepare::effective_with_host_duties(bu.as_ref(), bk.as_ref(), None, &batch_host(b));
-            let strict_mismatch = batch_no_fallback(b) && it.i64("route_id") != 0 && route.route_id != it.i64("route_id");
-            if duties.conflict
-                || duties.unknown
-                || strict_mismatch
-                || !route_geo_ok(b, &route)
-                || !crate::proxy::prepare::route_satisfies_duties(&route, &duties)
-            {
-                let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
-                db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
-                continue;
-            }
+        let strict_mismatch = batch_no_fallback(b) && it.i64("route_id") != 0 && route.route_id != it.i64("route_id");
+        if strict_mismatch || !route_allowed(b, &route) {
+            let res = json!({"type": "api_error", "message": NOT_ALLOWED}).to_string();
+            db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);
+            continue;
         }
         let key = if (it.str("batch_api") == "openai" || it.str("batch_api") == "anthropic") && it.str("batch_api") == it.str("ptype") {
             GroupKey::Provider(it.i64("pid"))
@@ -97,7 +86,7 @@ pub async fn submit_native(app: &AppState, b: &Row, pid: i64, items: &[Row]) {
     let endpoint = b.str("endpoint").to_string();
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=?", &[&pid]) else { return };
     let batch_api = p.str("batch_api").to_string();
-    let hdr = proxy::upstream::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let base = p.str("base_url").trim_end_matches('/').to_string();
     let token = super::common::oid("subtok");
     let jid = db::ex(

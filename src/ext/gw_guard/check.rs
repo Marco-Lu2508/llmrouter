@@ -343,7 +343,7 @@ pub async fn moderate_geo_wish(st: &AppState, tx: &[String], user: Option<&Row>,
     let url = format!("{}/moderations", p.str("base_url").trim_end_matches('/'));
     let payload = json!({"model": DEFAULT_MOD_MODEL, "input": input});
     let mut req = st.client.post(url).timeout(Duration::from_secs(30)).json(&payload);
-    for (k, v) in crate::proxy::provider_headers(&p) {
+    for (k, v) in crate::proxy::credentials::fixed_provider_headers(&p).await {
         req = req.header(k, v);
     }
     let r = req.send().await.map_err(|e| ModerationError(format!("Netzfehler {}", net_name(&e))))?;

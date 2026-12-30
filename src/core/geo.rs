@@ -123,6 +123,22 @@ impl Duties {
             _ => String::new(),
         }
     }
+    /// Wie `canon`, aber mit den Endpoints des Keys: Darf der Request über mehrere laufen, stehen deren Pflichten als
+    /// Alternativen (`eu|local`). Leer nur, wenn wirklich jeder Ort möglich ist. Für Regeln und gespeicherte Batches.
+    pub fn policy(&self) -> String {
+        let Some(via) = self.via.as_ref().filter(|_| !self.conflict && !self.unknown) else { return self.canon() };
+        let mut out = std::collections::BTreeSet::new();
+        for e in via.iter() {
+            match combine_duties(&[duty_raw(self), e.required_geo()]).canon().as_str() {
+                "" => return String::new(),
+                "conflict" => {}
+                g => {
+                    out.insert(g.to_string());
+                }
+            }
+        }
+        if out.is_empty() { "conflict".into() } else { out.into_iter().collect::<Vec<_>>().join("|") }
+    }
     /// Anzeige-Label für Meldungen (echte Pflicht, nie erfundene Annahme wie früher `"eu"`).
     pub fn label(&self) -> String {
         if self.conflict || self.unknown {

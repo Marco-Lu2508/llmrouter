@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use llmrouter::db::{self, RowExt};
 use llmrouter::media_direct as md;
 use llmrouter::openrouter::util::{now, sqlv};
-use llmrouter::{proxy, security};
+use llmrouter::security;
 use serde_json::{Map, Value};
 
 use super::vectors::{all, dump};
@@ -111,7 +111,7 @@ async fn run_step(step: &Value, ids: &HashMap<String, i64>, client: &reqwest::Cl
         "deepinfra" => {
             let p = db::q1("SELECT * FROM providers WHERE name=?", &[&step["provider"].as_str().unwrap_or("")]).expect("Provider");
             let items: Vec<Value> = step["items"].as_array().cloned().unwrap_or_default();
-            md::sync_deepinfra(client, &p, &items, &proxy::provider_headers(&p)).await
+            md::sync_deepinfra(client, &p, &items, &llmrouter::proxy::credentials::fixed_provider_headers(&p).await).await
         }
         f => {
             let pid = ids.get(step["pid"].as_str().unwrap_or("_")).copied();

@@ -196,6 +196,23 @@ pub fn reserve_budgets(user_id: i64, key_id: i64, model_slug: &str, tags: &[Stri
     Ok(hold)
 }
 
+/// Reserviert die Kosten eines schon angenommenen Batches auf seinen Budgets, ohne sie noch einmal zu prüfen (Neustart).
+pub fn hold_unchecked(user_id: i64, key_id: i64, by_model: &std::collections::HashMap<String, f64>, tags: &[String], project_id: i64) -> Hold {
+    let mut hold = Hold::default();
+    for (slug, cost) in by_model {
+        hold.add(format!("model:{key_id}:{slug}"), *cost);
+    }
+    let total: f64 = by_model.values().sum();
+    for tag in tags {
+        hold.add(format!("tag:{tag}"), total);
+    }
+    if project_id > 0 {
+        hold.add(format!("project:{project_id}"), total);
+    }
+    hold.add(format!("sub:{user_id}"), total);
+    hold
+}
+
 /// Ausgaben eines Projekts im laufenden Monat.
 fn project_spent(project_id: i64) -> f64 {
     let month = chrono::Utc::now().format("%Y-%m").to_string();

@@ -646,6 +646,7 @@
 ["Kein OTLP-Endpoint hinterlegt.", "No OTLP endpoint configured."],
 ["kein Preis gefunden", "no price found"],
 ["kein Provider erfüllt die Datenresidenz", "no provider meets the data residency requirement"],
+["kein Provider erfüllt die Datenresidenz oder die Regeln des Endpoints", "no provider meets the data residency requirement or the rules of the endpoint"],
 ["kein Provider erreichbar", "No provider reachable"],
 ["Kein Provider für '{slug}' erfüllt die provider-Vorgaben (max_price/require_parameters/data_collection/zdr/only/ignore)", "No provider for '{slug}' meets the provider requirements (max_price/require_parameters/data_collection/zdr/only/ignore)", 1],
 ["Kein Provider passt zu deinen provider-Vorgaben", "No provider matches your provider preferences"],

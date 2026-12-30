@@ -73,12 +73,28 @@ pub fn route_geo_ok(b: &Row, route: &Route) -> bool {
     let want = batch_geo(b).filter(|g| !g.is_empty());
     match want.as_deref() {
         Some("conflict") => false,
-        Some(w) => {
+        // `eu|local`: Der Key durfte bei der Annahme über mehrere Endpoints laufen – einer davon muss passen.
+        Some(w) => w.split('|').any(|w| {
             let d = crate::core::geo::duties_of(w);
             crate::core::geo::satisfies_all(&d, crate::core::geo::route_geo(route).as_deref(), route.pgeo_also.as_deref())
-        }
+        }),
         None => true,
     }
+}
+
+/// Meldung eines Items, dessen Route die Vorgaben nicht mehr erfüllt.
+pub const NOT_ALLOWED: &str = "kein Provider erfüllt die Datenresidenz oder die Regeln des Endpoints";
+
+/// Darf die gespeicherte Route eines Batches jetzt noch benutzt werden? Es gelten die Pflicht der Annahme, die heutige von
+/// Nutzer und Key (mit dem Host der Annahme) und die heutigen Regeln des Endpoints, über den der Batch kam.
+pub fn route_allowed(b: &Row, route: &Route) -> bool {
+    let user = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
+    let key = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
+    let host = batch_host(b);
+    let duties = crate::proxy::prepare::effective_with_host_duties(user.as_ref(), key.as_ref(), None, &host);
+    route_geo_ok(b, route)
+        && crate::proxy::prepare::route_satisfies_duties(route, &duties)
+        && core::endpoints::by_host(&host).is_none_or(|e| e.allows_model(&route.mslug) && e.route_ok(route).is_ok())
 }
 
 /// No-Fallback eines Batches aus Zeile/Key/Nutzer (Annahme + Worker gleich rechnen).
@@ -324,6 +340,7 @@ pub fn route_of(rid: i64) -> Option<Route> {
          p.token_field, p.stream_usage, p.cache_key, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
          p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.region pregion, COALESCE(r.geo, p.geo) pgeo \
          , CASE WHEN r.geo IS NOT NULL AND r.geo<>'' THEN NULL ELSE p.geo_also END pgeo_also, COALESCE(p.no_fallback,0) pno_fb \
+         , m.slug mslug, p.zdr pzdr, p.type pkind \
          FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id \
          JOIN models m ON m.id=r.model_id WHERE r.id=?",
         routing::PTYPE_SQL,

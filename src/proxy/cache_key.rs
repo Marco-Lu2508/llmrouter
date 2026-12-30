@@ -95,8 +95,14 @@ pub fn apply(payload: &mut Map<String, Value>, body: &Value, route: &Route) {
     };
 }
 
-/// Header für Anbieter, die die Kennung dort erwarten.
-pub fn header(body: &Value, route: &Route) -> Option<(String, String)> {
+/// Kennung als Header setzen, wo der Anbieter sie dort erwartet – ein gleichnamiger fester Header des Providers weicht.
+pub fn add_header(hdrs: &mut super::upstream::Hdrs, body: &Value, route: &Route) {
+    if let Some((name, value)) = header(body, route) {
+        super::upstream::set_h(hdrs, &name, value);
+    }
+}
+
+fn header(body: &Value, route: &Route) -> Option<(String, String)> {
     let Way::Header(name) = way(route) else { return None };
     Some((name, key(body)?))
 }
@@ -109,6 +115,35 @@ pub fn rejected(status: u16, error: &str, payload: &Value, route: &Route) -> boo
     tracing::warn!("{} ({}) lehnt {FIELD} ab, sende es dort nicht mehr", route.pname, route.upstream_model);
     REJECTED.lock().insert(route.route_id);
     true
+}
+
+/// Antwort auf `post`: angenommen oder abgelehnt (Status, Fehler-Body).
+pub enum Sent {
+    Ok(reqwest::Response),
+    Failed(u16, Vec<u8>),
+}
+
+/// Request mit Kennung senden; lehnt der Anbieter das Feld ab, sofort einmal ohne. Für Wege ohne die Schleife in `attempt`.
+pub async fn post(client: &reqwest::Client, url: &str, mut hdrs: super::upstream::Hdrs, payload: &mut Value, body: &Value, route: &Route) -> Result<Sent, reqwest::Error> {
+    add_header(&mut hdrs, body, route);
+    loop {
+        let mut rb = client.post(url).body(serde_json::to_vec(payload).unwrap_or_default());
+        for (k, v) in &hdrs {
+            rb = rb.header(k.as_str(), v.as_str());
+        }
+        let resp = rb.send().await?;
+        let status = resp.status().as_u16();
+        if status < 400 {
+            return Ok(Sent::Ok(resp));
+        }
+        let raw = super::util::err_body_bytes(resp).await;
+        if !rejected(status, &String::from_utf8_lossy(&raw[..raw.len().min(4000)]), payload, route) {
+            return Ok(Sent::Failed(status, raw.to_vec()));
+        }
+        if let Some(o) = payload.as_object_mut() {
+            o.shift_remove(FIELD);
+        }
+    }
 }
 
 /// Nach dem Speichern eines Providers gilt seine Einstellung wieder.

@@ -164,7 +164,7 @@ async fn create_handler(State(st): State<AppState>, req: Request) -> Response {
             b_send["items"] = new_items.clone();
         }
     }
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations", base_of(&p));
     let (status, v) = match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b_send)).await {
         Ok(x) => x,
@@ -224,7 +224,7 @@ async fn get_handler(State(st): State<AppState>, Path(cid): Path<String>, req: R
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations/{cid}", base_of(&p));
     match upstream(&st, reqwest::Method::GET, &url, &hdr, None).await {
         Ok((status, v)) => json_resp(status, &v),
@@ -251,7 +251,7 @@ async fn update_handler(State(st): State<AppState>, Path(cid): Path<String>, req
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations/{cid}", base_of(&p));
     match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b)).await {
         Ok((status, v)) => {
@@ -279,7 +279,7 @@ async fn delete_handler(State(st): State<AppState>, Path(cid): Path<String>, req
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations/{cid}", base_of(&p));
     match upstream(&st, reqwest::Method::DELETE, &url, &hdr, None).await {
         Ok((status, v)) => {
@@ -332,7 +332,7 @@ async fn items_create_handler(State(st): State<AppState>, Path(cid): Path<String
             b_send["items"] = new_items.clone();
         }
     }
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations/{cid}/items", base_of(&p));
     match upstream(&st, reqwest::Method::POST, &url, &hdr, Some(&b_send)).await {
         Ok((status, v)) => {
@@ -360,7 +360,7 @@ async fn items_list_handler(State(st): State<AppState>, Path(cid): Path<String>,
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let mut url = format!("{}/conversations/{cid}/items", base_of(&p));
     if !rq.query.is_empty() {
         let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
@@ -390,7 +390,7 @@ async fn item_get_handler(State(st): State<AppState>, Path((cid, iid)): Path<(St
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let mut url = format!("{}/conversations/{cid}/items/{iid}", base_of(&p));
     if !rq.query.is_empty() {
         let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(rq.query.iter()).finish();
@@ -420,7 +420,7 @@ async fn item_delete_handler(State(st): State<AppState>, Path((cid, iid)): Path<
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return bad(404, "Conversation nicht gefunden").into_response();
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/conversations/{cid}/items/{iid}", base_of(&p));
     match upstream(&st, reqwest::Method::DELETE, &url, &hdr, None).await {
         Ok((status, v)) => {

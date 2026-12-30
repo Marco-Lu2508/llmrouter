@@ -285,7 +285,7 @@ async fn test_deepinfra_media() {
     let pid = provider("di-media", "DeepInfra", "https://api.deepinfra.com/v1/openai", "di-key");
     let p = db::q1("SELECT * FROM providers WHERE id=?", &[&pid]).expect("Provider");
     let items: Vec<Value> = di_items().as_array().cloned().unwrap_or_default();
-    let hdr = llmrouter::proxy::provider_headers(&p);
+    let hdr = llmrouter::proxy::credentials::fixed_provider_headers(&p).await;
     let c = client();
     let res = md::sync_deepinfra(&c, &p, &items, &hdr).await;
     let g = |k: &str| res[k].as_i64().unwrap_or(-1);

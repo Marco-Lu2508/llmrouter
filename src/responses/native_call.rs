@@ -18,7 +18,8 @@ use crate::core::{self, Route};
 use crate::db::{self, Row, RowExt};
 use crate::proxy::billing::{bill_tokens, cost_cols, cost_details, tps};
 use crate::proxy::stream::err_name;
-use crate::proxy::util::{Reply, Rsp, err, err_body_bytes, now, redact, redact_cut, truthy};
+use crate::proxy::cache_key;
+use crate::proxy::util::{Reply, Rsp, err, now, redact, redact_cut, truthy};
 use crate::proxy::RETRY_STATUS;
 use crate::state::AppState;
 use crate::translate::{self as tr, Meter, SseParser};
@@ -263,11 +264,8 @@ pub async fn call(c: NativeCall<'_>) -> Native {
         ("app_url", opt_s(c.app_url)),
     ]);
     let t0 = now();
-    let mut rb = c.state.client.post(&url).body(serde_json::to_vec(&payload).unwrap_or_default());
-    for (k, v) in crate::proxy::credentials::fixed_headers(route, None).await {
-        rb = rb.header(k.as_str(), v.as_str());
-    }
-    let resp = match rb.send().await {
+    let hdrs = crate::proxy::credentials::fixed_headers(route, None).await;
+    let sent = match cache_key::post(&c.state.client, &url, hdrs, &mut payload, b, route).await {
         Ok(r) => r,
         Err(ex) => {
             let m = format!("{}: {}", route.pname, err_name(&ex));
@@ -280,27 +278,28 @@ pub async fn call(c: NativeCall<'_>) -> Native {
             return Native::Next(502, m);
         }
     };
-    let status = resp.status().as_u16();
-    if status >= 400 {
-        let raw = err_body_bytes(resp).await;
-        let msg = tr::upstream_error_message(&raw);
-        let msg = redact_cut(&msg, 1000);
-        let mut kw = log;
-        kw.insert("gen_id".into(), json!(local_id));
-        kw.insert("status".into(), json!(status));
-        kw.insert("latency_ms".into(), json!(ms(now() - t0)));
-        kw.insert("error".into(), json!(redact_cut(&lossy(&raw, 2000), 500)));
-        core::record_usage(kw);
-        if RETRY_STATUS.contains(&status) {
-            return Native::Next(status, format!("{}: {msg}", route.pname));
+    let resp = match sent {
+        cache_key::Sent::Ok(r) => r,
+        cache_key::Sent::Failed(status, raw) => {
+            let msg = tr::upstream_error_message(&raw);
+            let msg = redact_cut(&msg, 1000);
+            let mut kw = log;
+            kw.insert("gen_id".into(), json!(local_id));
+            kw.insert("status".into(), json!(status));
+            kw.insert("latency_ms".into(), json!(ms(now() - t0)));
+            kw.insert("error".into(), json!(redact_cut(&lossy(&raw, 2000), 500)));
+            core::record_usage(kw);
+            if RETRY_STATUS.contains(&status) {
+                return Native::Next(status, format!("{}: {msg}", route.pname));
+            }
+            if status == 401 || status == 402 || status == 403 {
+                return Native::Done(err("openai", 502, &format!("Provider {} hat den Request abgelehnt – bitte Admin informieren", route.pname), None));
+            }
+            let t: String = redact(&msg).chars().take(1000).collect();
+            let body = json!({"error": {"message": format!("Upstream {} ({status}): {t}", route.pname), "type": "invalid_request_error", "code": status}});
+            return Native::Done(Rsp::json(if status < 500 { status } else { 502 }, body));
         }
-        if status == 401 || status == 402 || status == 403 {
-            return Native::Done(err("openai", 502, &format!("Provider {} hat den Request abgelehnt – bitte Admin informieren", route.pname), None));
-        }
-        let t: String = redact(&msg).chars().take(1000).collect();
-        let body = json!({"error": {"message": format!("Upstream {} ({status}): {t}", route.pname), "type": "invalid_request_error", "code": status}});
-        return Native::Done(Rsp::json(if status < 500 { status } else { 502 }, body));
-    }
+    };
     core::live::live_start(
         &local_id,
         row(&[("model", json!(slug)), ("provider", json!(route.pname)), ("user", json!(c.user.str("email"))), ("uid", json!(c.user.i64("id"))), ("stream", json!(stream))]),

@@ -23,7 +23,7 @@ use crate::db::{self, Row, RowExt};
 use crate::proxy::attempt::{Call, handle_routes};
 use crate::proxy::billing::estimate;
 use crate::proxy::util::{Reply, Rq, Rsp, clean_title, clean_url, err, json_response, pystr, truthy, ua_app};
-use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare, provider_headers};
+use crate::proxy::{MAX_BODY, authenticate, authenticate_any, drop_hosted_tools, hooks, log_reject, prepare};
 use crate::state::AppState;
 use crate::{autorouter, presets};
 
@@ -641,19 +641,15 @@ async fn conv_native_call(
         ("stream", json!(i64::from(stream))),
         ("app_name", app_name.map(Value::from).unwrap_or(Value::Null)),
         ("app_url", app_url.map(Value::from).unwrap_or(Value::Null)),
-        ("endpoint", crate::core::endpoints::current().map(|e| json!(e.slug)).unwrap_or(Value::Null)),
+        ("endpoint", crate::core::endpoints::current().or_else(|| route.ep.clone()).map(|e| json!(e.slug)).unwrap_or(Value::Null)),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    crate::vertex::warm(route.api_key_enc.as_deref()).await;
+    let hdrs = crate::proxy::credentials::fixed_headers(route, None).await;
     let t0 = crate::proxy::util::now();
     let url = format!("{}/responses", route.base_url.trim_end_matches('/'));
-    let mut rb = st.client.post(&url).body(serde_json::to_vec(&payload).unwrap_or_default());
-    for (k, v) in crate::proxy::upstream::route_headers_key(route, None, None) {
-        rb = rb.header(k.as_str(), v.as_str());
-    }
-    let resp = match rb.send().await {
+    let sent = match crate::proxy::cache_key::post(&st.client, &url, hdrs, &mut payload, b, route).await {
         Ok(r) => r,
         Err(ex) => {
             let m = format!("{}: {ex}", route.pname);
@@ -665,23 +661,24 @@ async fn conv_native_call(
             return err("openai", 502, "Provider nicht erreichbar – bitte erneut versuchen", None);
         }
     };
-    let status = resp.status().as_u16();
-    if status >= 400 {
-        let raw = crate::proxy::util::err_body_bytes(resp).await;
-        let msg = crate::translate::resp::upstream_error_message(&raw);
-        log.insert("gen_id".into(), json!(local_id));
-        log.insert("status".into(), json!(status));
-        log.insert("latency_ms".into(), json!(((crate::proxy::util::now() - t0) * 1000.0) as i64));
-        log.insert("error".into(), json!(crate::proxy::util::redact_cut(&String::from_utf8_lossy(&raw), 500).to_string()));
-        core::record_usage(log);
-        if crate::proxy::RETRY_STATUS.contains(&status) {
-            return err("openai", status, &format!("Provider {} ({status}): {}", route.pname, crate::proxy::util::redact_cut(&msg, 500)), None);
+    let resp = match sent {
+        crate::proxy::cache_key::Sent::Ok(r) => r,
+        crate::proxy::cache_key::Sent::Failed(status, raw) => {
+            let msg = crate::translate::resp::upstream_error_message(&raw);
+            log.insert("gen_id".into(), json!(local_id));
+            log.insert("status".into(), json!(status));
+            log.insert("latency_ms".into(), json!(((crate::proxy::util::now() - t0) * 1000.0) as i64));
+            log.insert("error".into(), json!(crate::proxy::util::redact_cut(&String::from_utf8_lossy(&raw), 500).to_string()));
+            core::record_usage(log);
+            if crate::proxy::RETRY_STATUS.contains(&status) {
+                return err("openai", status, &format!("Provider {} ({status}): {}", route.pname, crate::proxy::util::redact_cut(&msg, 500)), None);
+            }
+            if [401u16, 402, 403].contains(&status) {
+                return err("openai", 502, "Provider ist gerade nicht verfügbar – bitte Admin informieren", None);
+            }
+            return err("openai", if status < 500 { status } else { 502 }, &format!("Upstream {} ({status}): {}", route.pname, crate::proxy::util::redact_cut(&msg, 1000)), Some("invalid_request_error"));
         }
-        if [401u16, 402, 403].contains(&status) {
-            return err("openai", 502, "Provider ist gerade nicht verfügbar – bitte Admin informieren", None);
-        }
-        return err("openai", if status < 500 { status } else { 502 }, &format!("Upstream {} ({status}): {}", route.pname, crate::proxy::util::redact_cut(&msg, 1000)), Some("invalid_request_error"));
-    }
+    };
     core::live::live_start(
         &local_id,
         [("model", json!(slug.clone())), ("provider", json!(route.pname.clone())), ("user", json!(user.str("email"))), ("uid", json!(user.i64("id"))), ("stream", json!(stream))]
@@ -1072,7 +1069,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     }
     let want_stream = rq.query.iter().any(|(k, v)| k == "stream" && v == "true");
     let mut rb = st.client.request(method.clone(), &url).timeout(Duration::from_secs(60));
-    for (k, v) in provider_headers(&p) {
+    for (k, v) in crate::proxy::credentials::fixed_provider_headers(&p).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };
@@ -1197,7 +1194,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
     };
     let url = format!("{}/responses/{}/cancel", p.str("base_url").trim_end_matches('/'), rid);
     let mut rb = st.client.post(&url).timeout(Duration::from_secs(60));
-    for (k, v) in provider_headers(&p) {
+    for (k, v) in crate::proxy::credentials::fixed_provider_headers(&p).await {
         rb = rb.header(k.as_str(), v.as_str());
     }
     let Ok(r) = rb.send().await else { return err("openai", 502, "Upstream lieferte kein JSON", None).into_response() };

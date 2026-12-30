@@ -93,7 +93,7 @@ pub async fn decisions_handler(req: Request) -> Response {
             "complexity": c.tier,
             "score": c.score,
             "reasons": c.reasons,
-            "geo_duties": duties.canon(),
+            "geo_duties": duties.policy(),
         })),
     )
         .into_response()

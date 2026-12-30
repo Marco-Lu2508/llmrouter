@@ -37,7 +37,7 @@ pub fn pause(map: &Mutex<HashMap<i64, f64>>, id: i64, until: f64) {
 
 pub type Hdrs = Vec<(String, String)>;
 
-fn set_h(h: &mut Hdrs, k: &str, v: String) {
+pub fn set_h(h: &mut Hdrs, k: &str, v: String) {
     h.retain(|(n, _)| !n.eq_ignore_ascii_case(k));
     h.push((k.to_string(), v));
 }
@@ -137,12 +137,6 @@ pub fn beta_header_for(route: &Route, client_beta: Option<&str>) -> Option<Strin
     let cb = client_beta.filter(|b| !b.is_empty())?;
     let betas: Vec<&str> = cb.split(',').map(str::trim).filter(|b| AN_BETAS.contains(b)).collect();
     if betas.is_empty() { None } else { Some(betas.join(",")) }
-}
-
-/// Für /models-Abruf im Admin (Provider-Zeile statt Route-Zeile).
-pub fn provider_headers(p: &crate::db::Row) -> Hdrs {
-    use crate::db::RowExt;
-    headers(p.str("type"), p.opt_str("api_key_enc"), p.opt_str("extra_headers"), "", None)
 }
 
 /// Map kurz als Value bearbeiten (die Helfer in thoughts/autocache arbeiten auf `Value`).

@@ -125,9 +125,9 @@ fn lifecycle(rt: &Row, it: Option<&Value>, now: f64, res: &mut Value) {
 }
 
 /// Provider-Header für reqwest (ungültige Namen/Werte überspringen).
-fn header_map(p: &Row) -> reqwest::header::HeaderMap {
+async fn header_map(p: &Row) -> reqwest::header::HeaderMap {
     let mut hm = reqwest::header::HeaderMap::new();
-    for (k, v) in crate::proxy::provider_headers(p) {
+    for (k, v) in crate::proxy::credentials::fixed_provider_headers(p).await {
         if let (Ok(n), Ok(val)) = (
             reqwest::header::HeaderName::from_bytes(k.as_bytes()),
             reqwest::header::HeaderValue::from_str(&v),
@@ -142,7 +142,7 @@ fn header_map(p: &Row) -> reqwest::header::HeaderMap {
 async fn fetch_list(client: &reqwest::Client, p: &Row) -> Option<Vec<Value>> {
     let r = client
         .get(di_list())
-        .headers(header_map(p))
+        .headers(header_map(p).await)
         .timeout(Duration::from_secs(30))
         .send()
         .await
@@ -238,7 +238,7 @@ pub async fn sync_deepinfra(state: &AppState) -> Value {
             }
         }
         // Medien (Bild/Video/TTS/STT/Rerank) über die native API; Summe über alle Provider in res["media"]
-        let mres = crate::media_direct::sync_deepinfra(client, &p, &items, &crate::proxy::provider_headers(&p)).await;
+        let mres = crate::media_direct::sync_deepinfra(client, &p, &items, &crate::proxy::credentials::fixed_provider_headers(&p).await).await;
         let mut media = res.get("media").and_then(Value::as_object).cloned().unwrap_or_default();
         for (k, v) in mres {
             let sum = media.get(&k).and_then(Value::as_i64).unwrap_or(0) + v.as_i64().unwrap_or(0);

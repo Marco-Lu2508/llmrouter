@@ -440,6 +440,12 @@ pub struct ReqCtx {
 #[derive(Default)]
 pub struct BudgetHolds(Vec<ledger::Hold>);
 
+impl BudgetHolds {
+    pub fn of(h: ledger::Hold) -> Self {
+        BudgetHolds(vec![h])
+    }
+}
+
 impl Clone for BudgetHolds {
     fn clone(&self) -> Self {
         BudgetHolds::default()
@@ -570,7 +576,7 @@ pub fn check_cel_rules(
     let host = crate::proxy::prepare::request_host_of(headers);
     let wish = crate::proxy::prepare::geo_wish_of(headers);
     let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
-    let geo = duties.canon().to_string();
+    let geo = duties.policy();
     let ctx = cel::RequestVars {
         model: model_slug,
         user_id: user.i64("id"),

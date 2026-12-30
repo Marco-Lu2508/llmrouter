@@ -87,9 +87,29 @@ async fn account(route: &Route) -> (String, Option<String>) {
 /// Auth-Header für einen Anbieter ohne Route (Passthrough, Modellliste, Verbindungstest) – mit denselben Zugangsdaten wie
 /// echte Requests. `dialect` überschreibt den API-Dialekt (Azure bietet OpenAI und Anthropic unter einem Zugang).
 pub async fn provider_headers(p: &Row, dialect: Option<&str>) -> super::upstream::Hdrs {
+    let route = provider_route(p, dialect);
+    let creds = resolve(&route, None, None, None).await;
+    super::upstream::route_headers_key(&route, None, creds.key())
+}
+
+/// Wie `provider_headers`, aber immer dasselbe Konto (`resolve_fixed`): Dateien, Conversations, native Batches.
+pub async fn fixed_provider_headers(p: &Row) -> super::upstream::Hdrs {
+    fixed_headers(&provider_route(p, None), None).await
+}
+
+/// Schlüssel zu `resolve_fixed` für Verbindungen, die ihre Header selbst bauen (Realtime, Video).
+pub async fn fixed_key(provider_id: i64, api_key_enc: Option<&str>) -> String {
+    let route = Route { provider_id, api_key_enc: api_key_enc.map(str::to_string), ..Default::default() };
+    match resolve_fixed(&route).await.key() {
+        Some(k) => k.to_string(),
+        None => crate::security::decrypt(api_key_enc),
+    }
+}
+
+fn provider_route(p: &Row, dialect: Option<&str>) -> Route {
     let kind = p.str("type").to_string();
     let text = |k: &str| p.opt_str(k).map(str::to_string);
-    let route = Route {
+    Route {
         provider_id: p.i64("id"),
         ptype: dialect.unwrap_or(if kind == "azure" { "openai" } else { &kind }).to_string(),
         pkind: kind.clone(),
@@ -98,9 +118,7 @@ pub async fn provider_headers(p: &Row, dialect: Option<&str>) -> super::upstream
         api_key_enc: text("api_key_enc"),
         extra_headers: text("extra_headers"),
         ..Default::default()
-    };
-    let creds = resolve(&route, None, None, None).await;
-    super::upstream::route_headers_key(&route, None, creds.key())
+    }
 }
 
 /// Provider-Key als JSON mit `token_url`, `client_id`, `client_secret` → Token holen (gecacht). None = normaler Key.

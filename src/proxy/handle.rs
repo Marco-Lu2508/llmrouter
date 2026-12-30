@@ -495,6 +495,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
         }
         stages::rank_routes(rq, user, &mut pr);
         if let Err(e) = stages::apply_sla(rq, in_fmt, &mut pr) {
+            if i >= own {
+                continue;
+            }
             return e;
         }
         let shield = stages::Shield::apply(rq, in_fmt, endpoint, user, &mut pr);
@@ -503,11 +506,13 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
             match v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est) {
                 Ok(g) => eph_guard = Some(g),
+                Err(_) if i >= own => continue,
                 Err((sc, msg)) => return err(in_fmt, sc, &msg, Some("budget_exceeded")),
             }
         }
         // Die dienende Route steht erst nach der Antwort fest (Fallback) – Region je Route für die Quittung merken.
         let regions: std::collections::HashMap<i64, String> = pr.routes.iter().map(|r| (r.route_id, r.pregion.clone().unwrap_or_default())).collect();
+        let zdr_routes: std::collections::HashSet<i64> = pr.routes.iter().filter(|r| r.ep.as_ref().is_some_and(|e| e.zdr)).map(|r| r.route_id).collect();
         let call = Call { state, rq, in_fmt, endpoint, key, user, api_label };
         let started = now();
         let mut resp = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
@@ -551,7 +556,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     }
                     if receipt {
                         let tok = |k: &str| r.body.get("usage").and_then(|u| u.get(k)).and_then(Value::as_i64).unwrap_or(0);
-                        let zdr = core::endpoints::current().is_some_and(|e| e.zdr);
+                        let zdr = core::endpoints::current().is_some_and(|e| e.zdr) || zdr_routes.contains(&route_id);
                         let region = regions.get(&route_id).unwrap_or(&served_geo);
                         if let Some(jws) = v3::receipts::issue_and_store(&gen_id, user.i64("id"), &model_slug, region, &served_geo, zdr, tok("prompt_tokens"), tok("completion_tokens"), cost) {
                             r.headers.push(("x-lr-receipt".into(), jws));

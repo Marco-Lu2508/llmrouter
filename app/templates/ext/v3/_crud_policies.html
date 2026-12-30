@@ -5,7 +5,7 @@
       <div class="set-f"><label>Name</label><input name="name" required placeholder="block-expensive"></div>
       <div class="set-f"><label>Action</label><select name="action"><option value="block">block</option><option value="log">log</option><option value="allow">allow</option></select></div>
       <div class="set-f col-full"><label>{{ tr('Ausdruck', 'Expression') }}</label><input name="expr" class="mono" required placeholder="est_cost > 10.0">
-        <p class="set-hint">{{ tr('Variablen', 'Variables') }}: <code>model, user_id, key_id, est_cost, role, geo, tag, prompt_chars</code> · {{ tr('allow beendet die Prüfung, log schreibt nur ins Guardrail-Protokoll.', 'allow stops evaluation, log only writes to the guardrail log.') }}</p></div>
+        <p class="set-hint">{{ tr('Variablen', 'Variables') }}: <code>model, user_id, key_id, est_cost, role, geo, tag, prompt_chars</code> · {{ tr('allow beendet die Prüfung, log schreibt nur ins Guardrail-Protokoll.', 'allow stops evaluation, log only writes to the guardrail log.') }} {{ tr('geo ist leer, wenn jeder Ort erlaubt ist; bei Keys mit mehreren Endpoints z. B. eu|local.', 'geo is empty if any location is allowed; for keys with several endpoints e.g. eu|local.') }}</p></div>
       <div class="set-f"><label>{{ tr('Priorität', 'Priority') }}</label><input name="priority" type="number" data-type="num" value="100"></div>
       <div class="set-f"><button class="btn pri" type="submit">{{ tr('CEL-Regel anlegen', 'Add CEL rule') }}</button></div>
     </form>

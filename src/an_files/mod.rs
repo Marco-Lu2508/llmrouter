@@ -240,7 +240,7 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
     let Some(p) = direct_provider_for(Some(&user), Some(&key), &host, wish.as_deref()) else {
         return err_resp("anthropic", 400, "Files-API geht nur bei Anthropic direkt – kein passendes Konto eingerichtet");
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/files", base_of(&p));
     let mp = (fname.clone(), content.clone(), ctype.clone());
     let (status, v) = match upstream_json(&st, reqwest::Method::POST, &url, &hdr, None, Some(mp), expires.as_deref()).await {
@@ -294,7 +294,7 @@ pub async fn an_get(State(st): State<AppState>, Path(fid): Path<String>, req: Re
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return err_resp("anthropic", 404, "Datei nicht gefunden");
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/files/{fid}", base_of(&p));
     match upstream_json(&st, reqwest::Method::GET, &url, &hdr, None, None, None).await {
         Ok((status, v)) => json_resp(status, &with_local_id(v, &fid)),
@@ -317,7 +317,7 @@ pub async fn an_delete(State(st): State<AppState>, Path(fid): Path<String>, req:
     let Some(p) = db::q1("SELECT * FROM providers WHERE id=? AND enabled=1", &[&o.i64("provider_id")]) else {
         return err_resp("anthropic", 404, "Datei nicht gefunden");
     };
-    let hdr = crate::proxy::provider_headers(&p);
+    let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/files/{fid}", base_of(&p));
     match upstream_json(&st, reqwest::Method::DELETE, &url, &hdr, None, None, None).await {
         Ok((status, v)) => {

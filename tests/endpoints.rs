@@ -469,6 +469,63 @@ async fn test_substitute_model_is_optional_and_keeps_every_rule() {
     clear();
 }
 
+/// Mehrere Endpoints am Key: Regeln und Batches sehen die Alternativen, die Quittung die ZDR-Zusage; Grenzen des Requests
+/// überspringen ein zu teures Ersatzmodell.
+#[tokio::test]
+async fn test_key_endpoints_in_rules_receipts_and_limits() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let (eu, gl) = setup().await;
+    let (_uid, raw) = user("policy");
+    let url = "/v1/chat/completions";
+    let (e_lo, e_eu, e_gl) = (endpoint("lokal", json!({"geo": "local"})), endpoint("eu", json!({"geo": "eu", "zdr": 1})), endpoint("global", json!({})));
+    db::ex("UPDATE providers SET zdr=1 WHERE id=?", &[&eu]);
+    db::ex("DELETE FROM cel_rules", &[]);
+    let rule = db::ex("INSERT INTO cel_rules(name, expr, action, enabled, priority, created_at) VALUES('ohne-ort','geo == \"\"','block',1,1,0)", &[]);
+    let policy = || {
+        let k = db::q1("SELECT * FROM api_keys WHERE key_hash=?", &[&security::hash_key(&raw)]);
+        llmrouter::proxy::prepare::effective_with_host_duties(None, k.as_ref(), None, "").policy()
+    };
+    assert_eq!(chat(&app, url, &raw, "acme/ep", &[]).await.status(), 403, "ohne Festlegung ist jeder Ort möglich");
+    bind(&raw, &[e_lo, e_eu]);
+    assert_eq!(policy(), "eu|local");
+    let r = chat(&app, url, &raw, "acme/ep", &[("x-lr-receipt", "1")]).await;
+    assert_eq!(r.status(), 200);
+    let jws = r.headers()["x-lr-receipt"].to_str().unwrap().to_string();
+    assert_eq!(llmrouter::ext::v3::receipts::verify_receipt(&jws).unwrap()["zdr"], true);
+    bind(&raw, &[e_eu, e_gl]);
+    assert_eq!(policy(), "");
+    assert_eq!(chat(&app, url, &raw, "acme/ep", &[]).await.status(), 403);
+    db::ex("DELETE FROM cel_rules WHERE id=?", &[&rule]);
+    bind(&raw, &[e_gl]);
+    let r = chat(&app, url, &raw, "acme/ep", &[("x-lr-receipt", "1")]).await;
+    let jws = r.headers()["x-lr-receipt"].to_str().unwrap().to_string();
+    assert_eq!(llmrouter::ext::v3::receipts::verify_receipt(&jws).unwrap()["zdr"], false);
+
+    // Gespeicherte Alternativen eines Batches
+    let batch: db::Row = [("lr_geo".to_string(), json!("eu|local"))].into_iter().collect();
+    let at = |geo: &str| core::Route { pgeo: Some(geo.into()), ..Default::default() };
+    let ok = |geo: &str| llmrouter::batch::common::route_geo_ok(&batch, &at(geo));
+    assert!(ok("eu") && ok("local") && !ok("us") && !ok("global"));
+
+    // Erstes Ersatzmodell sprengt X-LR-Max-Cost → das zweite antwortet; passt keines, bleibt der Fehler des Originals
+    db::ex("UPDATE api_keys SET endpoints=NULL WHERE key_hash=?", &[&security::hash_key(&raw)]);
+    let (aus, teuer) = (model("acme/ep-aus", "acme/ep-aus", "acme"), model("acme/ep-teuer", "acme/ep-teuer", "acme"));
+    db::ex("DELETE FROM routes WHERE model_id IN (?,?)", &[&aus, &teuer]);
+    route(aus, eu, "gp-up", 1.0, 1.0);
+    route(teuer, gl, "gp-up", 100_000.0, 100_000.0);
+    db::ex("UPDATE providers SET base_url='http://127.0.0.1:1/v1' WHERE id=?", &[&eu]);
+    llmrouter::proxy::models::invalidate();
+    for (subs, want) in [("acme/ep-teuer, acme/ep-other", 200), ("acme/ep-teuer", 502)] {
+        db::ex("UPDATE models SET fallback_models=? WHERE id=?", &[&subs, &aus]);
+        let r = chat(&app, url, &raw, "acme/ep-aus", &[("x-lr-max-cost", "0.01")]).await;
+        assert_eq!(r.status(), want, "{subs}");
+    }
+    clear();
+}
+
 #[tokio::test]
 async fn test_admin_sets_substitute_models() {
     let _g = serial().await;

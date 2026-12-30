@@ -137,6 +137,28 @@ async fn header_mode_and_rejecting_providers_work() {
 }
 
 #[tokio::test]
+async fn native_responses_retry_without_the_field_and_send_the_header_once() {
+    init_env();
+    let app = TestApp::spawn().await;
+    let (up, log) = fake(true).await;
+    let pid = model("ck/nativ", &up, Some("body"));
+    db::ex("UPDATE providers SET name='openai' WHERE id=?", &[&pid]);
+    let key = user_key("ck-4@example.org");
+    let b = json!({"model": "ck/nativ", "input": [{"role": "user", "content": "eins"}]});
+    for _ in 0..2 {
+        send(&app, &key, "/v1/responses", b.clone()).await;
+    }
+    let with: Vec<bool> = log.lock().unwrap().iter().map(|c| c.2.get("prompt_cache_key").is_some()).collect();
+    assert_eq!(with, [true, false, false]);
+    // Fester Header gleichen Namens am Provider: Die Kennung ersetzt ihn, im Chat wie nativ
+    db::ex("UPDATE providers SET cache_key='header:x-user-id', extra_headers='{\"X-User-Id\": \"fest\"}' WHERE id=?", &[&pid]);
+    send(&app, &key, "/v1/responses", b).await;
+    send(&app, &key, "/v1/chat/completions", chat("ck/nativ", "eins", 0)).await;
+    let sent: Vec<String> = log.lock().unwrap()[3..].iter().map(|c| c.1.clone()).collect();
+    assert!(sent.len() == 2 && sent.iter().all(|h| h.len() == 32), "{sent:?}");
+}
+
+#[tokio::test]
 async fn a_long_conversation_keeps_its_pool_key() {
     init_env();
     let app = TestApp::spawn().await;

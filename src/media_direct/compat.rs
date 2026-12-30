@@ -43,7 +43,7 @@ pub fn xiaomi_media() -> Vec<(&'static str, Value, Vec<&'static str>)> {
 async fn sync_table(client: &reqwest::Client, wh: &str, provider_id: Option<i64>, table: Vec<(&'static str, Value, Vec<&'static str>)>, text: &[super::openai::OaiText], api: &str, author: &str, checked: &str) -> Map<String, Value> {
     let mut res = res0();
     for p in providers_like(wh, provider_id) {
-        let hdr = crate::proxy::provider_headers(&p);
+        let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
         let Some(ids) = openai_style_ids(client, &p, &hdr).await.filter(|s| !s.is_empty()) else { continue };
         super::openai::sync_text_table(&p, author, text, &ids, &mut res);
         let pid = p.i64("id");

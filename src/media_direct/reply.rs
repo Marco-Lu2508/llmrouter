@@ -231,7 +231,7 @@ pub async fn run_video(vid: &str, routes: &[Row], body: &Value, client: &reqwest
             }
         };
         let t0 = std::time::Instant::now();
-        let hdr = vec![("Authorization".to_string(), format!("Bearer {}", route_key(route)))];
+        let hdr = vec![("Authorization".to_string(), format!("Bearer {}", crate::proxy::credentials::fixed_key(route.i64("provider_id"), route.opt_str("api_key_enc")).await))];
         let r = match req.send(client, &hdr, 1800.0).await {
             Ok(r) => r,
             Err(e) => {

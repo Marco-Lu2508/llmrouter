@@ -46,7 +46,7 @@ async fn poll_ds(st: &AppState, v: Row, task: &str) -> (Row, Option<Value>) {
     let id = v.str("id").to_string();
     let Some(route) = route_by_id(v.i64("route_id")) else { return (v, None) };
     db::ex("UPDATE videos SET checked_at=? WHERE id=?", &[&db::now(), &id]);
-    let key = crate::media_direct::route_key(&route);
+    let key = crate::proxy::credentials::fixed_key(route.i64("provider_id"), route.opt_str("api_key_enc")).await;
     let r = st.client.get(md::dashscope::task_url(&route, task)).bearer_auth(key).timeout(std::time::Duration::from_secs(60)).send().await;
     let Ok(r) = r else { return (v, None) };
     let code = r.status().as_u16();

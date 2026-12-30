@@ -296,9 +296,10 @@ fn ws_url(route: &Route) -> String {
 async fn connect_upstream(route: &Route, beta: Option<&str>) -> Result<Up, String> {
     let url = ws_url(route);
     let mut req = url.as_str().into_client_request().map_err(|_| "Upstream-URL ungültig".to_string())?;
-    let key_dec = crate::security::decrypt(route.api_key_enc.as_deref());
-    if !key_dec.is_empty()
-        && let Ok(v) = format!("Bearer {key_dec}").parse()
+    // Zugangsdaten wie im HTTP-Weg (OAuth-Token, Pool-Key): Der hinterlegte Wert kann eine JSON-Konfiguration samt Secret sein.
+    let hdrs = crate::proxy::credentials::fixed_headers(route, None).await;
+    if let Some((_, auth)) = hdrs.iter().find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        && let Ok(v) = auth.parse()
     {
         req.headers_mut().insert("Authorization", v);
     }

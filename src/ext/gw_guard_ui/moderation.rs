@@ -107,7 +107,7 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
 
     let url = format!("{}/moderations", p.str("base_url").trim_end_matches('/'));
     let mut up = st.client.post(url).timeout(Duration::from_secs(60)).json(&json!({"model": model, "input": inp}));
-    for (k, v) in proxy::provider_headers(&p) {
+    for (k, v) in crate::proxy::credentials::fixed_provider_headers(&p).await {
         up = up.header(k, v);
     }
     let r = match up.send().await {

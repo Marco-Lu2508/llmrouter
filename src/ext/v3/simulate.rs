@@ -70,7 +70,7 @@ pub async fn simulate_handler(req: Request) -> Response {
     let wish_body = v.get("geo").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
     let wish = wish_body.or(wish_hdr.as_deref());
     let duties = effective_with_host_duties(Some(&user), Some(&key), wish, &host);
-    trace.push(json!({"step": "geo_duties", "ok": !duties.unknown && !duties.conflict, "canon": duties.canon(), "unknown": duties.unknown, "conflict": duties.conflict}));
+    trace.push(json!({"step": "geo_duties", "ok": !duties.unknown && !duties.conflict, "canon": duties.policy(), "unknown": duties.unknown, "conflict": duties.conflict}));
     if duties.unknown || duties.conflict {
         return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
     }
@@ -93,7 +93,7 @@ pub async fn simulate_handler(req: Request) -> Response {
     let in_tok = v.get("input_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or((prompt_chars / 4.0).max(1.0)).min(100_000_000.0);
     let out_tok = v.get("output_tokens").and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(256.0).min(100_000_000.0);
     let est_cost = routes.iter().map(|r| (in_tok * r.price_in + out_tok * r.price_out) / 1_000_000.0).fold(0.0, f64::max);
-    let geo = duties.canon().to_string();
+    let geo = duties.policy();
     let ctx = cel::RequestVars {
         model: &slug,
         user_id: user.i64("id"),

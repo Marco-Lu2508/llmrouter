@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use super::common::{now, route_of, with_headers};
 use crate::db::{self, Row, RowExt};
-use crate::proxy;
 use crate::state::AppState;
 
 const FINDER_SECS: f64 = 600.0;
@@ -117,7 +116,7 @@ async fn find_upstream(app: &AppState, o: &OrphanJob) -> Option<String> {
         (r.base_url.trim_end_matches('/').to_string(), crate::proxy::credentials::fixed_headers(&r, None).await)
     } else {
         let p = db::q1("SELECT * FROM providers WHERE id=?", &[&o.provider_id])?;
-        (p.str("base_url").trim_end_matches('/').to_string(), proxy::upstream::provider_headers(&p))
+        (p.str("base_url").trim_end_matches('/').to_string(), crate::proxy::credentials::fixed_provider_headers(&p).await)
     };
     let mut after: Option<String> = None;
     for _ in 0..MAX_LIST_PAGES {

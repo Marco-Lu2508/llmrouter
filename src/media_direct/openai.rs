@@ -407,7 +407,7 @@ pub async fn sync_openai(client: &reqwest::Client, provider_id: Option<i64>) -> 
     use super::synccommon::*;
     let mut res = res0();
     for p in providers_like("base_url LIKE '%api.openai.com%'", provider_id) {
-        let hdr = crate::proxy::provider_headers(&p);
+        let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
         let Some(ids) = openai_style_ids(client, &p, &hdr).await.filter(|s| !s.is_empty()) else { continue };
         sync_text_table(&p, "openai", OPENAI_TEXT, &ids, &mut res);
         let pid = p.i64("id");

@@ -17,7 +17,6 @@ use super::price::{Prices, cost_of, minute_cost, sanitize_for, transcription_cos
 use super::{Checked, DRAIN_S, MAX_SECONDS, RECHECK_S, Variant, err_event, limits_ok, ws_url_for};
 use crate::core;
 use crate::db::{Row, RowExt};
-use crate::security::decrypt;
 
 type Up = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type UpTx = SplitSink<Up, TMsg>;
@@ -477,10 +476,6 @@ async fn u2c(rx: &mut UpRx, cl_tx: &ClTx, sh: &Shared) -> &'static str {
     }
 }
 
-fn dec(c: &Checked) -> String {
-    decrypt(Some(c.rt.str("api_key_enc")))
-}
-
 async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     let base_raw = c.rt.str("base_url");
     let bu = url::Url::parse(base_raw).map_err(|_| ("InvalidURL".to_string(), None))?;
@@ -512,7 +507,8 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     let safe_addr = addrs[0];
     let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
     let mut req = url.as_str().into_client_request().map_err(|_| ("InvalidURL".to_string(), None))?;
-    if let Ok(v) = format!("Bearer {}", dec(c)).parse() {
+    let key = crate::proxy::credentials::fixed_key(c.rt.i64("provider_id"), c.rt.opt_str("api_key_enc")).await;
+    if let Ok(v) = format!("Bearer {key}").parse() {
         req.headers_mut().insert("Authorization", v);
     }
     if beta {

@@ -465,3 +465,79 @@ async fn test_fixba_eu_host_batch_local_never_us_route() {
     llmrouter::core::endpoints::invalidate();
     llmrouter::proxy::models::invalidate();
 }
+
+/// Native Einreichung: heutige Regeln des Endpoints gelten auch für schon angelegte Batches, ein Key mit ZDR-Endpoint kommt durch,
+/// und ein Anbieter ohne primären Key nutzt seinen Pool-Key – beim Einreichen und beim Abholen.
+#[tokio::test]
+async fn test_fixba_native_submit_rechecks_endpoint_and_uses_pool_key() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _up = ba_scenario().await;
+    crate::fake2::clear();
+    set_batch_api("anthropic", "anthropic", 0.5);
+    let pid = db::q1("SELECT id FROM providers WHERE name='anthropic'", &[]).unwrap().i64("id");
+    db::ex("UPDATE providers SET api_key_enc=NULL, zdr=0 WHERE id=?", &[&pid]);
+    db::ex("INSERT INTO provider_keys(provider_id, label, api_key_enc, enabled, weight, created_at) VALUES(?,'p',?,1,1,?)", &[&pid, &llmrouter::security::encrypt("sk-pool"), &db::now()]);
+    db::ex("DELETE FROM endpoints", &[]);
+    let ep = db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES('zdr','ZDR','zdr.llm.firma.de','',1,1,0,0,0)", &[]);
+    llmrouter::core::endpoints::invalidate();
+    core::reset_caches();
+    let (_uid, kid, key) = paid_user("fixba-epzdr@example.org", true);
+    let create = async |host: &str| {
+        let r = app.client.post(app.url("/v1/messages/batches")).headers(an_hdr(&key)).header("Host", host)
+            .json(&json!({"requests": [an_item("c1", an_params("anthropic/claude-opus-5-5", json!({})))]})).send().await.unwrap();
+        let st = r.status();
+        let b: Value = r.json().await.unwrap();
+        assert_eq!(st, 200, "{b}");
+        b["id"].as_str().unwrap().to_string()
+    };
+    let bid = create("zdr.llm.firma.de").await;
+    db::ex("UPDATE endpoints SET zdr=1 WHERE id=?", &[&ep]);
+    llmrouter::core::endpoints::invalidate();
+    pump(&app, 2).await;
+    assert_eq!(*crate::fake2::CREATE_COUNT.lock(), 0, "Endpoint verlangt inzwischen ZDR");
+    let it = db::q1("SELECT status, result FROM batch_items WHERE batch_id=?", &[&bid]).unwrap();
+    assert!(it.str("status") == "errored" && it.str("result").contains("Regeln des Endpoints"), "{it:?}");
+
+    db::ex("UPDATE providers SET zdr=1 WHERE id=?", &[&pid]);
+    db::ex("UPDATE api_keys SET endpoints=? WHERE id=?", &[&json!([ep]).to_string(), &kid]);
+    let bid = create("localhost").await;
+    pump(&app, 3).await;
+    assert_eq!(*crate::fake2::CREATE_COUNT.lock(), 1, "Key mit ZDR-Endpoint wird nativ eingereicht");
+    assert_eq!(usage_rows(&bid).len(), 1);
+    let seen: Vec<String> = calls().iter().filter(|c| c.path.contains("batches")).map(|c| c.headers.get("x-api-key").cloned().unwrap_or_default()).collect();
+    assert!(seen.len() >= 2 && seen.iter().all(|k| k == "sk-pool"), "{seen:?}");
+    db::ex("DELETE FROM provider_keys WHERE provider_id=?", &[&pid]);
+    db::ex("DELETE FROM endpoints", &[]);
+    llmrouter::core::endpoints::invalidate();
+}
+
+/// Neustart: Offene Batches zählen weiter gegen Limits und Budgets.
+#[tokio::test]
+async fn test_fixba_open_batches_keep_their_reservation_after_restart() {
+    use llmrouter::batch::create::{forget_reservations, restore_reservations};
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _up = ba_scenario().await;
+    set_batch_api("anthropic", "local", 1.0);
+    core::reset_caches();
+    let (uid, kid, key) = paid_user("fixba-restart@example.org", true);
+    db::ex("UPDATE api_keys SET limit_cost=0.4 WHERE id=?", &[&kid]); // ein Batch kostet bis zu 0,25 $
+    let body = json!({"requests": [an_item("r1", an_params("anthropic/claude-opus-5-5", json!({"max_tokens": 10000})))]});
+    let (st, b) = post_j(&app, "/v1/messages/batches", an_hdr(&key), &body).await;
+    assert_eq!(st, 200, "{b}");
+    forget_reservations();
+    let sub = format!("sub:{uid}");
+    assert_eq!(llmrouter::ext::v3::ledger::inflight(&sub), 0.0);
+    restore_reservations();
+    let held = llmrouter::ext::v3::ledger::inflight(&sub);
+    assert!((0.24..0.3).contains(&held), "{held}");
+    restore_reservations(); // nicht doppelt
+    assert_eq!(llmrouter::ext::v3::ledger::inflight(&sub), held);
+    let (st, b) = post_j(&app, "/v1/messages/batches", an_hdr(&key), &body).await;
+    assert_eq!(st, 400, "{b}");
+    db::ex("UPDATE batches SET status='cancelled' WHERE user_id=?", &[&uid]);
+    db::ex("UPDATE batch_items SET status='canceled' WHERE batch_id IN (SELECT id FROM batches WHERE user_id=?)", &[&uid]);
+    llmrouter::batch::create::release_finished();
+    assert_eq!(llmrouter::ext::v3::ledger::inflight(&sub), 0.0);
+}
