@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::core::gate::Use;
 use crate::db::{self, RowExt};
-use crate::proxy::handle::authenticate_use;
+use crate::proxy::handle::{admit, authenticate_check, authenticate_use};
 use crate::proxy::util::{Rq, read_limited};
 use crate::{net, security};
 
@@ -137,7 +137,7 @@ pub fn check_residency(key: &db::Row, user: &db::Row, wish: Option<&str>, host: 
 pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
+    let (key, user) = match authenticate_check(&rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -159,6 +159,9 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
     if let Err(why) = check_residency(&key, &user, wish.as_deref(), &host) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": why}}))).into_response();
+    }
+    if let Err(e) = admit(&key, &user, "openai") {
+        return e.into_response();
     }
     // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays (z. B. JSON-RPC-Batches) vollständig scannt!
     let mut probe = json!({"input": {"_wrap": parsed_in}, "_lr_host": host});

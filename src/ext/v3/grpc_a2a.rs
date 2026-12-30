@@ -11,8 +11,7 @@ use http_body::Frame;
 use http_body_util::StreamBody;
 use serde_json::{Value, json};
 
-use crate::core::gate::Use;
-use crate::proxy::handle::authenticate_use;
+use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::Rq;
 
 use super::a2a::{AgentBody, CallErr, call_agent};
@@ -80,7 +79,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
     let (parts, body) = req.into_parts();
     let grpc_response = |status: &str, payload: &[u8]| grpc_response(parts.version, status, payload);
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
+    let (key, user) = match authenticate_check(&rq, "openai") {
         Ok(a) => a,
         Err(_) => return grpc_response("16", b"{\"error\":\"unauthenticated\"}"),
     };
@@ -110,6 +109,9 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
             if super::a2a::check_residency(&key, &user, wish.as_deref(), &host).is_err() {
                 return grpc_response("7", b"{\"error\":\"data_residency_violation\"}");
+            }
+            if admit(&key, &user, "openai").is_err() {
+                return grpc_response("8", b"{\"error\":\"rate_limited\"}");
             }
             // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays vollständig scannt!
             let body_raw = v.get("payload").cloned().unwrap_or_else(|| json!({}));

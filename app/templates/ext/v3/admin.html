@@ -82,7 +82,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Admin-UI nur aus privaten/internen Netzen', 'Admin UI restricted to private/internal networks') }}</b>
-          <span>{{ tr('Blockiert /admin-, /internal/-, /metrics-, /api/agents- und /scim/-Aufrufe von öffentlichen IPs.', 'Blocks /admin, /internal/, /metrics, /api/agents, and /scim/ requests from public IPs.') }}</span>
+          <span>{{ tr('Blockiert /admin-, /internal/-, /metrics-, /api/agents-, /passthrough/- und /scim/-Aufrufe von öffentlichen IPs.', 'Blocks /admin, /internal/, /metrics, /api/agents, /passthrough/, and /scim/ requests from public IPs.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="admin_private_only" value="1"{% if cfg.admin_private_only %} checked{% endif %}>
       </label>
@@ -139,7 +139,7 @@
           <option value="{{ p }}"{% if cfg.search_provider == p %} selected{% endif %}>{{ p }}</option>
           {% endfor %}
         </select>
-        <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen. API-Keys unterstützen vault:Pfad#Feld.', 'Used by POST /v1/search. API keys support vault:path#field.') }}</p>
+        <p class="set-hint">{{ tr('Wird über POST /v1/search angesprochen. Access Groups, Budgets und CEL-Regeln gelten unter dem Namen search/<Anbieter>, z. B. search/tavily. API-Keys unterstützen vault:Pfad#Feld.', 'Used by POST /v1/search. Access groups, budgets, and CEL rules apply under the name search/<provider>, e.g. search/tavily. API keys support vault:path#field.') }}</p>
       </div>
 
       {% for id, key, zkey, label in [("ent-sg", "search_geo", "search_zdr", tr('Standort Search-Provider', 'Search provider location')), ("ent-mg", "mcp_default_geo", "mcp_default_zdr", tr('Standort MCP-Server', 'MCP server location')), ("ent-ag", "a2a_default_geo", "a2a_default_zdr", tr('Standort A2A-Agents', 'A2A agent location'))] %}

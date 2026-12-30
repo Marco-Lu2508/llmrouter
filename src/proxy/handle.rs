@@ -23,6 +23,21 @@ pub fn authenticate(rq: &Rq, fmt: &str) -> Result<(Row, Row), Rsp> {
 
 /// Wie `authenticate`, aber mit expliziter Eingangsklasse statt Pfad-Erkennung.
 pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool) -> Result<(Row, Row), Rsp> {
+    authenticate_with(rq, fmt, |k, usr| core::gate::gate(k, usr, u, None, track_rpm))
+}
+
+/// Wie `authenticate_use` für kostenpflichtige Eingänge, zählt aber noch nichts: weder Requests/Minute noch das Kontingent
+/// eines Sub-Keys. Der Aufrufer prüft erst den Request und ruft dann `admit` auf – Abgelehntes kostet so nichts.
+pub fn authenticate_check(rq: &Rq, fmt: &str) -> Result<(Row, Row), Rsp> {
+    authenticate_with(rq, fmt, |k, usr| core::gate::check(k, usr, core::gate::Use::Infer, None, false))
+}
+
+/// Zählt den geprüften Request (siehe `authenticate_check`).
+pub fn admit(key: &Row, user: &Row, fmt: &str) -> Result<(), Rsp> {
+    core::gate::gate(key, user, core::gate::Use::Infer, None, true).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))
+}
+
+fn authenticate_with(rq: &Rq, fmt: &str, gate: impl FnOnce(&Row, &Row) -> Result<(), core::gate::Deny>) -> Result<(Row, Row), Rsp> {
     let ip = crate::ext::security_ext::current_ip().unwrap_or_default();
     let Some((key, user)) = core::key::lookup_key(&raw_key(rq)) else {
         // Weiches Fehlversuchs-Limit pro IP (60 / 60 s): gültige Keys werden nie gebremst,
@@ -36,7 +51,7 @@ pub fn authenticate_use(rq: &Rq, fmt: &str, u: core::gate::Use, track_rpm: bool)
         }
         return Err(err(fmt, 401, "Ungültiger API-Key", Some("invalid_api_key")));
     };
-    core::gate::gate(&key, &user, u, None, track_rpm).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;
+    gate(&key, &user).map_err(|d| err(fmt, d.status, &d.why, Some(d.kind)))?;
     core::key::touch_key(key.i64("id"));
     Ok((key, user))
 }

@@ -281,7 +281,7 @@ pub async fn list_projects(req: Request) -> Response {
 pub async fn create_project(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, false) {
+    let (k, user) = match authenticate_use(&rq, "openai", Use::Manage, false) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -351,14 +351,16 @@ pub fn check_project_access(user_id: i64, is_admin: bool, project_ref: &str, mod
             &[&pr, &user_id, &user_id, &user_id],
         )
     };
+    // Fremde Projekte sehen aus wie nicht vorhandene, sonst ließen sich IDs durchprobieren.
+    let missing = || (404, format!("Projekt '{pr}' nicht gefunden"));
     let Some(p) = row else {
-        return Err((404, format!("Projekt '{pr}' nicht gefunden")));
+        return Err(missing());
     };
     let pid = p.i64("id");
     if !is_admin && p.i64("owner_user_id") != user_id {
         let tid = p.opt_i64("team_id").unwrap_or(-1);
         if tid <= 0 || db::q1("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?", &[&tid, &user_id]).is_none() {
-            return Err((403, "Kein Zugriff auf dieses Projekt".into()));
+            return Err(missing());
         }
     }
     let am_raw = p.opt_str("allowed_models").unwrap_or("").trim();

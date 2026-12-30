@@ -425,6 +425,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(!route_controls::is_private_ip("::ffff:8.8.8.8"));
     assert!(!route_controls::allowed("/api/v1/admin/export/usage", "8.8.8.8"));
     assert!(!route_controls::allowed("/docs/admin", "8.8.8.8"));
+    assert!(!route_controls::allowed("/passthrough/openai/models", "8.8.8.8") && route_controls::allowed("/passthrough/openai/models", "10.0.0.5"));
     db::set_setting("admin_private_only", "0");
 
     // 2) Stripe Refund wird ignoriert; SEPA DBIT wird ignoriert; CRDT mit Ccy="EUR" akzeptiert

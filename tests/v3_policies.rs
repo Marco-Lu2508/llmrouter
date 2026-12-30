@@ -31,6 +31,16 @@ async fn reply(path: &str, body: &Value, raw: &str) -> Response {
     if path == "/jwks" {
         return axum::Json(json!({"keys": [{"kty": "OKP", "crv": "Ed25519", "use": "sig", "kid": "k1", "x": URL_SAFE_NO_PAD.encode(jwt_pair().1)}]})).into_response();
     }
+    if path == "/v1/search" {
+        let q = body["query"].as_str().unwrap_or("");
+        if q.contains("langsam") {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        }
+        if q.contains("fehler") {
+            return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "kaputt").into_response();
+        }
+        return if q.contains("html") { "<html>".into_response() } else { axum::Json(json!({"data": [{"title": "t"}]})).into_response() };
+    }
     if path == "/mcp" {
         return axum::Json(json!([])).into_response();
     }
@@ -271,6 +281,113 @@ async fn live_sessions_check_groups_and_isolate_sub_keys() {
     }
     assert_eq!(status(cl.delete(app.url(&format!("/v1/live/sessions/{parent}"))).bearer_auth(&sub)).await, 404);
     assert_eq!(status(cl.delete(app.url(&format!("/v1/live/sessions/{own}"))).bearer_auth(&sub)).await, 200);
+}
+
+fn used(sub: &str) -> i64 {
+    db::q1("SELECT used_requests n FROM ephemeral_keys WHERE key_hash=?", &[&security::hash_key(sub)]).unwrap().i64("n")
+}
+
+/// Die Suche folgt denselben Regeln wie ein Modell und bucht jede abgeschickte Anfrage.
+#[tokio::test]
+async fn search_follows_policies_and_books_every_sent_request() {
+    let (app, up, log) = setup().await;
+    for (k, v) in [("search_provider", "firecrawl".to_string()), ("search_base_url", up.base.clone()), ("search_api_key_enc", security::encrypt("fc-key"))] {
+        db::set_setting(k, &v);
+    }
+    let uid = mkuser("pol-search@example.org", "user");
+    let (kid, key) = mkkey(uid);
+    let (_, free) = mkkey(uid);
+    let sub = sub_key(&app, &free, json!({"max_requests": 50, "max_cost": 0.045})).await;
+    let cl = reqwest::Client::new();
+    let ask = |key: &str, q: &str| cl.post(app.url("/v1/search")).bearer_auth(key).json(&json!({"query": q}));
+    let sent = || hits(&log, "/v1/search");
+    let booked = || db::q1("SELECT COUNT(*) n, COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND model='search/firecrawl'", &[&uid]).map(|r| (r.i64("n"), (r.f64("c") * 1000.0).round() as i64)).unwrap();
+
+    // Access Group
+    access_groups::upsert("pol-search", &["openai/*".into()], &[], &[]);
+    access_groups::assign(access_groups::Target::Key(kid), "pol-search");
+    assert_eq!(status(ask(&key, "x")).await, 403);
+    access_groups::upsert("pol-search", &["openai/*".into(), "search/*".into()], &[], &[]);
+    assert_eq!(status(ask(&key, "x")).await, 200);
+    assert_eq!((sent(), booked()), (1, (1, 10)));
+
+    // CEL, Modell-Budget, Projekt und fehlerhafte Anfragen: kein Aufruf, keine Buchung, kein Kontingent
+    let rule = db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('pol-search', 'model == \"search/firecrawl\"', 'deny', 1, 1, ?)", &[&db::now()]);
+    assert_eq!(status(ask(&sub, "x")).await, 403);
+    db::ex("DELETE FROM cel_rules WHERE id=?", &[&rule]);
+    db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?, 'search/firecrawl', 0.015)", &[&kid]);
+    assert_eq!(status(ask(&key, "x")).await, 402);
+    let other = mkuser("pol-search-2@example.org", "user");
+    let foreign = db::ex("INSERT INTO projects(owner_user_id, name, created_at) VALUES(?, 'fremd', ?)", &[&other, &db::now()]);
+    let mut answers = Vec::new();
+    for id in [foreign, 987_654] {
+        let r = ask(&free, "x").header("x-lr-project", id.to_string()).send().await.unwrap();
+        answers.push((r.status().as_u16(), r.text().await.unwrap().replace(&id.to_string(), "ID")));
+    }
+    assert!(answers[0].0 == 404 && answers[0] == answers[1], "{answers:?}");
+    let own = db::ex("INSERT INTO projects(owner_user_id, name, allowed_models, created_at) VALUES(?, 'eng', '[\"openai/*\"]', ?)", &[&uid, &db::now()]);
+    assert_eq!(status(ask(&free, "x").header("x-lr-project", own.to_string())).await, 403);
+    assert_eq!(status(ask(&sub, "")).await, 400);
+    assert_eq!((sent(), booked(), used(&sub)), (1, (1, 10), 0));
+
+    // Tarif: 0,01 $ je Suche. Anbieterfehler kostet nichts, unlesbare Antwort schon
+    assert_eq!(status(ask(&sub, "fehler")).await, 500);
+    assert_eq!((booked(), used(&sub)), ((1, 10), 1));
+    assert_eq!(status(ask(&sub, "html")).await, 200);
+    assert_eq!(booked(), (2, 20));
+    // Client legt auf: Der Anbieter hat die Suche trotzdem bekommen
+    assert!(ask(&sub, "langsam 1").timeout(std::time::Duration::from_millis(300)).send().await.is_err());
+    for _ in 0..40 {
+        if booked().0 == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(booked(), (3, 30));
+    // 0,025 $ sind frei: Von drei gleichzeitigen Suchen passen zwei
+    let (a, b, c) = tokio::join!(status(ask(&sub, "langsam 2")), status(ask(&sub, "langsam 3")), status(ask(&sub, "langsam 4")));
+    let mut all = [a, b, c];
+    all.sort_unstable();
+    assert_eq!(all, [200, 200, 429]);
+    assert_eq!((booked(), used(&sub)), ((5, 50), 5));
+    db::set_setting("search_provider", "");
+}
+
+/// Abgelehnte Aufrufe zählen weder auf das Kontingent eines Sub-Keys noch auf die Requests pro Minute.
+#[tokio::test]
+async fn rejected_requests_cost_no_quota() {
+    let (app, up, _) = setup().await;
+    mkmodel("quota/m", &up);
+    let uid = mkuser("pol-quota@example.org", "user");
+    let (kid, key) = mkkey(uid);
+    let sub = sub_key(&app, &key, json!({"max_requests": 3})).await;
+    let cl = reqwest::Client::new();
+    let post = |key: &str, path: &str, b: Value| cl.post(app.url(path)).bearer_auth(key).json(&b);
+    assert_eq!(status(post(&sub, "/v1/live/sessions", json!({"model": "a b"}))).await, 400);
+    assert_eq!(status(post(&sub, "/api/v1/projects", json!({"name": "p"}))).await, 403);
+    assert_eq!(status(post(&sub, "/api/v1/sandbox/wasm", json!({}))).await, 400);
+    assert_eq!(status(post(&sub, "/a2a/gibtsnicht/rpc", json!({}))).await, 404);
+    assert_eq!(used(&sub), 0);
+    assert_eq!(status(post(&sub, "/v1/live/sessions", json!({"model": "quota/m"}))).await, 201);
+    assert_eq!(used(&sub), 1);
+    for i in 0..19 {
+        db::ex("INSERT INTO live_sessions(id, user_id, key_id, model, state, window_seconds, created_at, updated_at, sub_key_hash) VALUES(?,?,?,'m','active',30,?,?,'')", &[&format!("ls_q{i}"), &uid, &kid, &db::now(), &db::now()]);
+    }
+    assert_eq!(status(post(&sub, "/v1/live/sessions", json!({"model": "quota/m"}))).await, 429);
+    assert_eq!(used(&sub), 1);
+    db::ex("DELETE FROM live_sessions WHERE user_id=?", &[&uid]);
+
+    // Ein Request pro Minute: Der abgelehnte davor nimmt ihn nicht weg
+    db::ex("UPDATE api_keys SET rpm=1 WHERE id=?", &[&kid]);
+    assert_eq!(status(post(&key, "/v1/live/sessions", json!({"model": "a b"}))).await, 400);
+    assert_eq!(status(post(&key, "/v1/live/sessions", json!({"model": "quota/m"}))).await, 201);
+    assert_eq!(status(post(&key, "/v1/live/sessions", json!({"model": "quota/m"}))).await, 429);
+
+    // Am Kostenlimit bleibt die Verwaltung offen
+    db::ex("UPDATE api_keys SET rpm=NULL, limit_cost=0.001 WHERE id=?", &[&kid]);
+    db::ex("INSERT INTO usage(gen_id, ts, month, user_id, key_id, model, cost, status) VALUES('pol-quota', ?, strftime('%Y-%m','now'), ?, ?, 'x', 1.0, 200)", &[&db::now(), &uid, &kid]);
+    assert_eq!(status(chat(&app, &key, "quota/m", "x")).await, 429);
+    assert_eq!(status(post(&key, "/api/v1/projects", json!({"name": "p"}))).await, 201);
 }
 
 #[tokio::test]

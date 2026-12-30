@@ -13,8 +13,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 use wasmi::{Config, Engine as WasmEngine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
-use crate::core::gate::Use;
-use crate::proxy::handle::authenticate_use;
+use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::Rq;
 
 const MAX_WASM_BYTES: usize = 512 * 1024;
@@ -143,7 +142,7 @@ pub fn max_fuel() -> u64 {
 pub async fn run_wasm_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (k, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
+    let (k, user) = match authenticate_check(&rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -193,6 +192,9 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     let Ok(permit) = WASM_SEM.try_acquire() else {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
     };
+    if let Err(e) = admit(&k, &user, "openai") {
+        return e.into_response();
+    }
     let join = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         // Beide Plätze gehören dem Lauf: Bricht der Client ab, rechnet das Modul trotzdem noch zu Ende.
         let _held = (slot, permit);

@@ -29,6 +29,7 @@ fn is_admin_path(path: &str) -> bool {
         || path.starts_with("/internal/")
         || path.starts_with("/metrics")
         || path.starts_with("/scim/")
+        || path.starts_with("/passthrough/")
 }
 
 /// Globale Middleware für `admin_private_only=1` (läuft nach `client_ip_layer`).

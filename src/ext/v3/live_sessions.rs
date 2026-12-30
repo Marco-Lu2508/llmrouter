@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::core::gate::Use;
 use crate::db::{self, RowExt};
-use crate::proxy::handle::authenticate_use;
+use crate::proxy::handle::{admit, authenticate_check, authenticate_use};
 use crate::proxy::util::Rq;
 
 const LIVE_SESSION_TTL_S: f64 = 7200.0;
@@ -36,7 +36,7 @@ pub fn prune_stale_sessions(now: f64) -> usize {
 pub async fn create_session(req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
+    let (key, user) = match authenticate_check(&rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -61,6 +61,14 @@ pub async fn create_session(req: Request) -> Response {
     let sid = format!("ls_{}", uuid::Uuid::new_v4().simple());
     let now = db::now();
     let cutoff = now - LIVE_SESSION_TTL_S;
+    // Volles Limit schon hier melden, bevor der Request zählt; verbindlich prüft die Transaktion unten.
+    let full = "SELECT COUNT(*) AS n FROM live_sessions WHERE user_id=? AND state='active' AND updated_at >= ?";
+    if !is_admin && db::q1(full, &[&user.i64("id"), &cutoff]).is_some_and(|r| r.i64("n") >= 20) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "Maximal 20 aktive Live-Sessions pro Nutzer"}}))).into_response();
+    }
+    if let Err(e) = admit(&key, &user, "openai") {
+        return e.into_response();
+    }
     let id = match (|| -> Result<i64, (StatusCode, &'static str)> {
         let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
