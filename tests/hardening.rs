@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use common::{TestApp, init_env};
 use hmac::{Hmac, KeyInit, Mac};
 use llmrouter::db::{self, RowExt};
-use llmrouter::ext::v3::{once, passkeys, pii_vault, saml, wasm_sandbox};
+use llmrouter::ext::v3::{a2a, once, output_guard, passkeys, pii_vault, saml, wasm_sandbox};
 use llmrouter::security;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha384, Sha512};
@@ -62,6 +62,85 @@ async fn sepa_redelivery_and_partial_files_never_double_credit() {
     // Dritter Eintrag unzulässig: Die ganze Datei wird abgelehnt, auch die gültigen davor
     let (st, _) = sepa(&app, &doc(&[ntry("1.00", "d"), ntry("2.00", "e"), ntry("999999.00", "f")])).await;
     assert_eq!((st, sum()), (400, (4, 26.0)));
+}
+
+/// Eine echte Referenz hinter einem NOTPROVIDED zählt, und Buchungen unter der früheren Kennung werden wiedererkannt.
+#[tokio::test]
+async fn sepa_uses_the_first_real_reference() {
+    init_env();
+    let app = TestApp::spawn().await;
+    db::set_setting("sepa_webhook_secret_enc", &security::encrypt("hard-sepa"));
+    db::set_setting("webhook_require_timestamp", "0");
+    let uid = mkuser("sepa-ref@example.org", "user");
+    let doc = |acct: &str, tx: &str, day: &str| {
+        format!(
+            "<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy=\"USD\">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>{day}</Dt></BookgDt>\
+             <AcctSvcrRef>{acct}</AcctSvcrRef><NtryDtls><TxDtls><Refs>{tx}</Refs><RmtInf><Ustrd>LR-UID-{uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"
+        )
+    };
+    let n = |j: &Value| (j["entries"].as_i64(), j["duplicates"].as_i64());
+    for acct in ["NOTPROVIDED", "", " notprovided "] {
+        let id = format!("<TxId>hard-tx-{}</TxId>", acct.len());
+        assert_eq!(n(&sepa(&app, &doc(acct, &id, "2026-12-02")).await.1), (Some(1), Some(0)), "{acct:?}");
+        // gleiche Zahlung, anderer Auszug
+        assert_eq!(n(&sepa(&app, &doc(acct, &id, "2026-12-03")).await.1), (Some(0), Some(1)), "{acct:?}");
+    }
+    assert!(db::q1("SELECT 1 FROM payment_events WHERE event_id='sepa:hard-tx-11'", &[]).is_some());
+    // Bisher unter der Inhalts-Kennung gebucht (ohne TxId entsteht genau diese)
+    assert_eq!(n(&sepa(&app, &doc("NOTPROVIDED", "", "2026-12-04")).await.1), (Some(1), Some(0)));
+    assert_eq!(n(&sepa(&app, &doc("NOTPROVIDED", "<TxId>hard-tx-neu</TxId>", "2026-12-04")).await.1), (Some(0), Some(1)));
+}
+
+// ---- A2A-Streams ----
+
+#[test]
+fn agent_streams_are_checked_across_events() {
+    init_env();
+    // Ausgeschaltet: unverändert
+    db::set_setting("output_guardrails_on", "0");
+    let raw = ": hi\r\ndata: \"hello\"\r\n\r\n";
+    assert_eq!(a2a::guard_events(raw).unwrap(), raw);
+    db::set_setting("output_guardrails_on", "1");
+    let ev = |t: &str| format!("data: {}\n\n", json!({"kind": "text", "text": t}));
+    let texts = |s: &str| -> Vec<String> {
+        s.lines().filter_map(|l| l.strip_prefix("data: ")).map(|d| serde_json::from_str::<Value>(d).unwrap()["text"].as_str().unwrap().to_string()).collect()
+    };
+
+    // JSON bleibt gültig und unverändert, auch Zeichenketten und Zahlenformat
+    let same = "event: message\nid: 7\ndata: \"hello\"\n\ndata: {\"b\":1.0,  \"a\":\"x\"}\n\ndata: [DONE]\n\n";
+    assert_eq!(a2a::guard_events(same).unwrap(), same);
+    assert_eq!(a2a::guard_events("data: \"a@example.org\"\n\n").unwrap(), "data: \"[EMAIL]\"\n\n");
+
+    // Verteilt auf zwei und auf viele Events
+    let out = a2a::guard_events(&(ev("Konto DE89 3704 ") + &ev("0044 0532 0130 00 danke"))).unwrap();
+    assert_eq!(texts(&out), ["Konto [IBAN]", " danke"]);
+    let chars: String = "x a.b@example.org y".chars().map(|c| ev(&c.to_string())).collect();
+    let out = texts(&a2a::guard_events(&chars).unwrap()).concat();
+    assert!(out.starts_with("x [EMAIL]") && out.ends_with(" y") && !out.contains("a.b@"), "{out}");
+    // Vollständige Adresse am Ende eines Events: Das nächste Wort bleibt stehen
+    assert_eq!(texts(&a2a::guard_events(&(ev("an a@example.org") + &ev("Danke"))).unwrap()), ["an [EMAIL]", "Danke"]);
+    // Reiner Text, mehrere data-Zeilen und \r als Zeilenende
+    let out = a2a::guard_events("data: DE89 3704 \r\rdata: 0044 0532 0130 00\r\r").unwrap();
+    assert!(out.contains("[IBAN]") && !out.contains("0532"), "{out}");
+
+    // Kommentare, unbekannte Felder und auffällige Kennungen kommen nicht durch
+    let out = a2a::guard_events(": a@example.org\nfoo: a@example.org\nid: a@example.org\nevent: a b\nretry: 500\ndata: 1\n\n").unwrap();
+    assert_eq!(out, "retry: 500\ndata: 1\n\n");
+
+    // Auch in einer einzelnen JSON-Antwort, und hinter der ersten Million Zeichen
+    let mut v = json!({"parts": [{"text": "DE89 3704 "}, {"text": "0044 0532 0130 00"}], "id": "a@example.org"});
+    output_guard::check_json(&mut v).unwrap();
+    assert_eq!(v, json!({"parts": [{"text": "[IBAN]"}, {"text": ""}], "id": "a@example.org"}));
+    let mut v = json!({"text": format!("{} a@example.org", "ä ".repeat(600_000))});
+    output_guard::check_json(&mut v).unwrap();
+    assert!(v["text"].as_str().unwrap().ends_with("ä  [EMAIL]"));
+
+    // Modus „sperren“
+    db::set_setting("output_guardrails_pii_mode", "block");
+    let blocked = a2a::guard_events(&(ev("DE89 3704 ") + &ev("0044 0532 0130 00")));
+    db::set_setting("output_guardrails_pii_mode", "");
+    db::set_setting("output_guardrails_on", "0");
+    assert_eq!(blocked, Err("pii_output".to_string()));
 }
 
 // ---- Weiterleitungen und Formulare ----

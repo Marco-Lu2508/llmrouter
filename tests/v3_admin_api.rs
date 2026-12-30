@@ -306,7 +306,11 @@ async fn email_preview_needs_csrf_token() {
     let body = json!({"subject": "Hallo", "body": "Text"});
     assert_eq!(app.client.post(&url).json(&body).send().await.unwrap().status().as_u16(), 403);
     let token = TestApp::csrf_of(&app.get_text("/admin/enterprise").await).expect("csrf");
-    assert_eq!(app.client.post(&url).header("x-csrf-token", &token).json(&body).send().await.unwrap().status().as_u16(), 200);
+    let r = app.client.post(&url).header("x-csrf-token", &token).json(&body).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    // Inline-Styles der E-Mail sind erlaubt, sonst nichts
+    let csp = r.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.starts_with("default-src 'none'; style-src 'unsafe-inline';") && csp.ends_with("sandbox"), "{csp}");
 }
 
 /// Leere Liste = nichts erlaubt, und gRPC prüft dieselbe Freigabe wie JSON-RPC.

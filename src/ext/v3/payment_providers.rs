@@ -69,17 +69,17 @@ fn valid_booking(eid: &str, user_id: i64, amount_usd: f64) -> bool {
     !eid.is_empty() && eid.len() <= 110 && user_id > 0 && amount_usd.is_finite() && amount_usd > 0.0 && amount_usd <= 100_000.0
 }
 
-/// Gutschrift in einer laufenden Transaktion. `alias`: weitere Kennung, unter der dieselbe Zahlung schon gebucht sein kann.
-fn book_on(t: &rusqlite::Connection, eid: &str, alias: Option<&str>, user_id: i64, amount_usd: f64, provider: &str) -> rusqlite::Result<Booked> {
+/// Gutschrift in einer laufenden Transaktion. `aliases`: weitere Kennungen, unter denen dieselbe Zahlung schon gebucht sein kann.
+fn book_on(t: &rusqlite::Connection, eid: &str, aliases: &[String], user_id: i64, amount_usd: f64, provider: &str) -> rusqlite::Result<Booked> {
     let event_id = format!("{provider}:{eid}");
     let now = db::now();
     if db::q1_on(t, "SELECT 1 FROM users WHERE id=?", &[&user_id])?.is_none() {
         return Ok(Booked::UnknownUser);
     }
-    if let Some(a) = alias
-        && db::q1_on(t, "SELECT 1 FROM payment_events WHERE event_id=?", &[&format!("{provider}:{a}")])?.is_some()
-    {
-        return Ok(Booked::Duplicate);
+    for a in aliases {
+        if db::q1_on(t, "SELECT 1 FROM payment_events WHERE event_id=?", &[&format!("{provider}:{a}")])?.is_some() {
+            return Ok(Booked::Duplicate);
+        }
     }
     let ins = db::ex_count_on(
         t,
@@ -103,7 +103,7 @@ fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &st
     if !valid_booking(eid, user_id, amount_usd) {
         return Err("Ungültige Buchungsparameter".into());
     }
-    match db::tx(|t| book_on(t, eid, None, user_id, amount_usd, provider)).map_err(|e| e.to_string())? {
+    match db::tx(|t| book_on(t, eid, &[], user_id, amount_usd, provider)).map_err(|e| e.to_string())? {
         Booked::New => Ok(true),
         Booked::Duplicate => Ok(false),
         Booked::UnknownUser => Err("Unbekannter Nutzer".into()),
@@ -125,7 +125,7 @@ fn legacy_key(content: &str, booked: usize, ignored: usize) -> String {
 
 struct Entry {
     key: String,
-    alias: Option<String>,
+    aliases: Vec<String>,
     uid: i64,
     usd: f64,
 }
@@ -367,7 +367,7 @@ pub async fn sepa_webhook(req: Request) -> Response {
             let real = |s: &&str| !s.is_empty() && !s.eq_ignore_ascii_case("NOTPROVIDED");
             let text_of = |n: Option<roxmltree::Node>| n.and_then(|n| n.text().map(|t| t.trim().to_string())).unwrap_or_default();
             let refs = tx_dtls.and_then(|t| child_named(t, "Refs"));
-            let bank_ref = [
+            let bank_refs: Vec<String> = [
                 child_named(ntry, "AcctSvcrRef"),
                 child_named(ntry, "NtryRef"),
                 refs.and_then(|r| child_named(r, "TxId")),
@@ -376,15 +376,18 @@ pub async fn sepa_webhook(req: Request) -> Response {
             ]
             .into_iter()
             .flatten()
-            .next();
+            .map(|n| text_of(Some(n)))
+            .collect();
+            // Erste echte Referenz: Banken füllen einzelne Felder mit NOTPROVIDED und nennen die richtige erst dahinter.
+            let bank_ref = bank_refs.iter().find(|r| real(&r.as_str())).cloned();
             if uid <= 0 {
                 ignored += 1;
                 continue;
             }
-            let (key, alias) = if real(&e2e.as_str()) {
-                (e2e, None)
-            } else if let Some(r) = Some(text_of(bank_ref)).filter(|r| real(&r.as_str())) {
-                (r, None)
+            let (key, aliases) = if real(&e2e.as_str()) {
+                (e2e, vec![])
+            } else if let Some(r) = bank_refs.first().filter(|r| real(&r.as_str())) {
+                (r.clone(), vec![])
             } else {
                 let date = |name: &str| text_of(child_named(ntry, name).and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm"))));
                 let addtl = text_of(child_named(ntry, "AddtlNtryInf"));
@@ -392,15 +395,20 @@ pub async fn sepa_webhook(req: Request) -> Response {
                 let old = legacy_key(&content, entries.len(), ignored);
                 let nth = seen.entry(content.clone()).or_insert(0);
                 *nth += 1;
-                (content_key(&content, *nth), Some(old))
+                let by_content = content_key(&content, *nth);
+                match bank_ref {
+                    // Früher zählte hier nur das erste Feld: Eine damals gebuchte Zahlung steht noch unter der Inhalts-Kennung.
+                    Some(r) => (r, vec![old, by_content]),
+                    None => (by_content, vec![old]),
+                }
             };
             if !valid_booking(&key, uid, usd_amt) {
                 return (StatusCode::BAD_REQUEST, Json(json!({"error": "Ungültige Buchungsparameter"}))).into_response();
             }
-            entries.push(Entry { key, alias, uid, usd: usd_amt });
+            entries.push(Entry { key, aliases, uid, usd: usd_amt });
         }
     }
-    let booked = db::tx(|t| entries.iter().map(|e| book_on(t, &e.key, e.alias.as_deref(), e.uid, e.usd, "sepa")).collect::<rusqlite::Result<Vec<_>>>());
+    let booked = db::tx(|t| entries.iter().map(|e| book_on(t, &e.key, &e.aliases, e.uid, e.usd, "sepa")).collect::<rusqlite::Result<Vec<_>>>());
     let booked = match booked {
         Ok(b) => b,
         Err(e) => {

@@ -275,20 +275,68 @@ pub async fn call_agent(agent: &db::Row, user: &db::Row, key: &db::Row, body: Ve
     Ok(Reply { status, body })
 }
 
-/// Output-Guardrails auf jede `data:`-Zeile einer SSE-Antwort.
-fn guard_events(text: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(text.len());
-    for line in text.lines() {
-        match line.strip_prefix("data:").map(str::trim) {
-            Some(d) => {
-                // Zeilen ohne JSON (z. B. `[DONE]` oder reiner Text) als Text prüfen
-                let mut v = serde_json::from_str::<Value>(d).unwrap_or_else(|_| json!(d));
-                let text_only = v.is_string();
-                super::output_guard::check_json(&mut v)?;
-                out.push_str("data: ");
-                out.push_str(&if text_only { v.as_str().unwrap_or("").to_string() } else { v.to_string() });
+/// Output-Guardrails auf eine gesammelte SSE-Antwort. Geprüft wird über alle Events hinweg; Kommentare und unbekannte
+/// Felder entfallen, `event`/`id`/`retry` nur in der üblichen Form. Unveränderte Daten bleiben Zeichen für Zeichen gleich.
+pub fn guard_events(text: &str) -> Result<String, String> {
+    use super::output_guard;
+    if !output_guard::enabled() {
+        return Ok(text.to_string());
+    }
+    // SSE erlaubt \r\n, \n und \r als Zeilenende
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let mut heads: Vec<String> = Vec::new();
+    let mut raws: Vec<Option<String>> = Vec::new();
+    for block in text.split("\n\n") {
+        let (mut head, mut data) = (String::new(), None::<String>);
+        for line in block.split('\n') {
+            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            let plain = |max: usize| (1..=max).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.:/".contains(&b));
+            match field {
+                "data" => match &mut data {
+                    Some(d) => {
+                        d.push('\n');
+                        d.push_str(value);
+                    }
+                    None => data = Some(value.to_string()),
+                },
+                "event" | "id" if plain(128) && matches!(output_guard::check_text(value, None, &[], true, false), output_guard::OutAction::Allow(_)) => {
+                    head.push_str(&format!("{field}: {value}\n"));
+                }
+                "retry" if value.len() <= 9 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => head.push_str(&format!("retry: {value}\n")),
+                _ => {}
             }
-            None => out.push_str(line),
+        }
+        if !head.is_empty() || data.is_some() {
+            heads.push(head);
+            raws.push(data);
+        }
+    }
+    // Daten ohne JSON (z. B. `[DONE]` oder reiner Text) als Text prüfen
+    let parsed: Vec<(bool, Value)> = raws
+        .iter()
+        .map(|d| match d {
+            Some(d) => serde_json::from_str(d).map_or_else(|_| (false, json!(d)), |v| (true, v)),
+            None => (true, Value::Null),
+        })
+        .collect();
+    let (is_json, before): (Vec<bool>, Vec<Value>) = parsed.into_iter().unzip();
+    let mut docs = before.clone();
+    output_guard::check_docs(&mut docs)?;
+    let mut out = String::with_capacity(text.len());
+    for (i, head) in heads.iter().enumerate() {
+        out.push_str(head);
+        if let Some(raw) = &raws[i] {
+            let new = match &docs[i] {
+                v if *v == before[i] => raw.clone(),
+                Value::String(s) if !is_json[i] => s.clone(),
+                v => v.to_string(),
+            };
+            for l in new.split('\n') {
+                out.push_str("data: ");
+                out.push_str(l);
+                out.push('\n');
+            }
         }
         out.push('\n');
     }

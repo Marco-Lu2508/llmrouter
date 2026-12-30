@@ -56,7 +56,7 @@
   D.querySelectorAll("button[data-ent-del]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const url = btn.dataset.entDel;
-      const msg = btn.dataset.confirm || window.LR_TR("Eintrag wirklich löschen?", "Really delete this entry?");
+      const msg = btn.dataset.confirm || (window.LR_TR ? window.LR_TR("Eintrag wirklich löschen?", "Really delete this entry?") : "Eintrag wirklich löschen?");
       if (!await window.lrConfirm(msg, { danger: true, ok: btn.textContent.trim() })) return;
       btn.disabled = true;
       try {

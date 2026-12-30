@@ -3,7 +3,13 @@
 //! Liegt in SQLite, übersteht also einen Neustart, und geht über den Cluster-Bus an die anderen Knoten (Abgleich alle 2 s).
 //! Gespeichert wird nur der Hash. Entfernt werden ausschließlich abgelaufene Einträge.
 
-use crate::{db, security};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use parking_lot::Mutex;
+
+use crate::db::{self, RowExt};
+use crate::security;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS once_tokens(
   kind TEXT NOT NULL,
@@ -13,8 +19,14 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS once_tokens(
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_once_tokens_exp ON once_tokens(expires_at);";
 
-/// Mehr gleichzeitig gültige Einträge gibt es nur bei einem Angriff; dann werden neue abgelehnt statt alte vergessen.
+/// Obergrenze je Art. So viele gültige Einträge gibt es nur bei einem Angriff; dann werden neue abgelehnt statt alte
+/// vergessen – und nur diese Art ist betroffen, nicht die anderen Anmeldewege.
 const MAX_LIVE: i64 = 200_000;
+/// Abgelaufene Einträge höchstens so oft entfernen.
+const PRUNE_S: f64 = 60.0;
+
+/// Zeitpunkt des letzten Aufräumens und Zahl der Einträge je Art seitdem.
+static LIVE: LazyLock<Mutex<(f64, HashMap<String, i64>)>> = LazyLock::new(Default::default);
 
 /// Verbraucht `token`. `false`: schon benutzt – oder der Speicher ist nicht verfügbar (dann lieber ablehnen).
 pub fn consume(kind: &str, token: &str, expires_at: f64) -> bool {
@@ -39,9 +51,24 @@ pub fn consumed_remote(payload: &str) {
 }
 
 fn store(kind: &str, k: &str, expires_at: f64) -> bool {
-    db::ex("DELETE FROM once_tokens WHERE expires_at <= ?", &[&db::now()]);
-    db::ex_count(
-        "INSERT OR IGNORE INTO once_tokens(kind, k, expires_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM once_tokens) < ?",
-        &[&kind, &k, &expires_at, &MAX_LIVE],
-    ) == 1
+    if !has_room(kind) {
+        return false;
+    }
+    let new = db::ex_count("INSERT OR IGNORE INTO once_tokens(kind, k, expires_at) VALUES(?,?,?)", &[&kind, &k, &expires_at]) == 1;
+    if new {
+        *LIVE.lock().1.entry(kind.to_string()).or_insert(0) += 1;
+    }
+    new
+}
+
+/// Räumt bei Bedarf auf und zählt dabei neu; dazwischen genügt der Zähler im Speicher.
+fn has_room(kind: &str) -> bool {
+    let now = db::now();
+    let mut live = LIVE.lock();
+    if (now - live.0).abs() >= PRUNE_S {
+        db::ex("DELETE FROM once_tokens WHERE expires_at <= ?", &[&now]);
+        let counts = db::q("SELECT kind, COUNT(*) AS n FROM once_tokens GROUP BY kind", &[]);
+        *live = (now, counts.iter().map(|r| (r.str("kind").to_string(), r.i64("n"))).collect());
+    }
+    live.1.get(kind).is_none_or(|n| *n < MAX_LIVE)
 }

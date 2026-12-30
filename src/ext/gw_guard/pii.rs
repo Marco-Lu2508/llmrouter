@@ -25,7 +25,8 @@ pub fn kind_label(k: &str) -> &'static str {
     }
 }
 
-fn token(k: &str) -> &'static str {
+/// Platzhalter einer Kategorie.
+pub fn token(k: &str) -> &'static str {
     match k {
         "email" => "[EMAIL]",
         "phone" => "[TELEFON]",
@@ -269,6 +270,28 @@ pub fn replace(text: &str, kinds: &[&str], f: &mut dyn FnMut(&'static str, &str)
         }
     }
     text
+}
+
+/// Fundstellen `(kategorie, start, ende)` im Originaltext, sortiert und ohne Überschneidung.
+pub fn spans(text: &str, kinds: &[&str]) -> Vec<(&'static str, usize, usize)> {
+    let mut text = text.to_string();
+    let mut found = Vec::new();
+    for d in DETECTORS.iter().filter(|d| kinds.contains(&d.kind)) {
+        for (r, pre, post) in &d.res {
+            let hits: Vec<(usize, usize)> = r
+                .find_iter(&text)
+                .filter(|m| ctx_ok(&text, m.start(), m.end(), pre, post, d.kind) && d.ok.is_none_or(|ok| ok(m.as_str())))
+                .map(|m| (m.start(), m.end()))
+                .collect();
+            for (s, e) in hits {
+                // gleich lang überschreiben: Positionen bleiben gültig, spätere Muster finden die Stelle nicht noch einmal
+                text.replace_range(s..e, &"\u{1}".repeat(e - s));
+                found.push((d.kind, s, e));
+            }
+        }
+    }
+    found.sort_unstable_by_key(|x| x.1);
+    found
 }
 
 /// Nur-Lesen-Variante für die Block-Prüfung ohne Maskierung (gleiche Detektoren).

@@ -813,5 +813,8 @@ async fn email_preview_handler(admin_auth::AdminJson(_, v): admin_auth::AdminJso
     let body_t = v.get("body").and_then(Value::as_str).unwrap_or("");
     let color = v.get("color").and_then(Value::as_str).unwrap_or("#2563eb");
     let html = email_brand::render_html(&subj, body_t, color);
-    (StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html).into_response()
+    // E-Mails brauchen Inline-Styles. Nur dieses Dokument darf sie, dafür abgeschottet: keine Skripte, Formulare oder Ladevorgänge.
+    let csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox";
+    let headers = [("content-type", "text/html; charset=utf-8"), ("content-security-policy", csp), ("x-frame-options", "SAMEORIGIN")];
+    (StatusCode::OK, headers, html).into_response()
 }

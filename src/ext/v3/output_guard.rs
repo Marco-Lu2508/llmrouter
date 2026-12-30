@@ -43,15 +43,15 @@ pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &[String]
             return OutAction::Block("blocked_term".to_string());
         }
     }
-    if pii_block {
-        let (_, hits) = pii::scan(text, &pii::KINDS);
-        if !hits.is_empty() {
-            return OutAction::Block("pii_output".to_string());
-        }
-    } else if mask_pii {
-        let (masked, hits) = pii::scan(text, &pii::KINDS);
-        if !hits.is_empty() {
-            return OutAction::Mask(masked);
+    if pii_block || mask_pii {
+        // `replace` statt `scan`: ohne Längengrenze, sonst bliebe das Ende sehr langer Antworten ungeprüft
+        let mut hits = 0usize;
+        let masked = pii::replace(text, &pii::KINDS, &mut |k, _| {
+            hits += 1;
+            pii::token(k).to_string()
+        });
+        if hits > 0 {
+            return if pii_block { OutAction::Block("pii_output".to_string()) } else { OutAction::Mask(masked) };
         }
     }
     OutAction::Allow(text.to_string())
@@ -114,21 +114,88 @@ fn is_technical(key: &str) -> bool {
 
 /// Prüft alle Texte einer beliebigen JSON-Antwort (z. B. von A2A-Agents) mit den eingestellten Output-Guardrails.
 pub fn check_json(v: &mut serde_json::Value) -> Result<(), String> {
+    check_docs(std::slice::from_mut(v))
+}
+
+/// Wie `check_json` für mehrere zusammengehörige Dokumente (Events eines Streams). Texte desselben Feldes werden auch
+/// aneinandergehängt geprüft: Ein Secret, das auf mehrere Events oder `parts` verteilt ist, fällt sonst nicht auf.
+pub fn check_docs(docs: &mut [serde_json::Value]) -> Result<(), String> {
     use serde_json::Value;
-    fn walk(v: &mut Value, pii_block: bool) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    fn collect<'a>(v: &'a mut Value, key: &str, out: &mut BTreeMap<String, Vec<&'a mut String>>) {
         match v {
-            Value::String(s) => match check_text(s, None, &[], true, pii_block) {
-                OutAction::Block(r) => return Err(r),
-                OutAction::Mask(m) => *s = m,
-                OutAction::Allow(_) => {}
-            },
-            Value::Array(a) => a.iter_mut().try_for_each(|x| walk(x, pii_block))?,
-            Value::Object(o) => o.iter_mut().filter(|(k, x)| !(x.is_string() && is_technical(k))).try_for_each(|(_, x)| walk(x, pii_block))?,
+            Value::String(s) if !is_technical(key) => out.entry(key.to_string()).or_default().push(s),
+            Value::Array(a) => a.iter_mut().for_each(|x| collect(x, key, out)),
+            Value::Object(o) => o.iter_mut().for_each(|(k, x)| collect(x, k, out)),
             _ => {}
         }
-        Ok(())
     }
-    if enabled() { walk(v, block_pii()) } else { Ok(()) }
+    if !enabled() {
+        return Ok(());
+    }
+    let block = block_pii();
+    let mut fields = BTreeMap::new();
+    docs.iter_mut().for_each(|d| collect(d, "", &mut fields));
+    for parts in fields.values_mut() {
+        if parts.len() > 1 {
+            check_joined(parts, block)?;
+        }
+        for s in parts.iter_mut() {
+            match check_text(s, None, &[], true, block) {
+                OutAction::Block(r) => return Err(r),
+                OutAction::Mask(m) => **s = m,
+                OutAction::Allow(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prüft die Stücke als einen Text. Eine Fundstelle über mehrere Stücke wird im ersten ersetzt und aus den übrigen entfernt.
+fn check_joined(parts: &mut [&mut String], block: bool) -> Result<(), String> {
+    let mut ends = Vec::with_capacity(parts.len());
+    let mut all = String::new();
+    for p in parts.iter() {
+        all.push_str(p);
+        ends.push(all.len());
+    }
+    if canary::inspect_text(&all, None).is_some() {
+        return Err("markdown_exfiltration".into());
+    }
+    let mut spans = pii::spans(&all, &pii::KINDS);
+    if spans.is_empty() {
+        return Ok(());
+    }
+    if block {
+        return Err("pii_output".into());
+    }
+    for (kind, s, e) in spans.iter_mut().filter(|x| x.0 == "email") {
+        // „a@x.de“ + „Danke“ sieht zusammen wie eine längere Adresse aus: am Stückende aufhören, wenn sie dort schon vollständig ist
+        let from = ends.partition_point(|b| *b <= *s);
+        if let Some(b) = ends[from..].iter().take_while(|b| **b < *e).find(|b| pii::spans(&all[*s..**b], &[*kind]) == [(*kind, 0, **b - *s)]) {
+            *e = *b;
+        }
+    }
+    let (mut start, mut i) = (0, 0);
+    for (p, end) in parts.iter_mut().zip(ends) {
+        let (mut out, mut pos) = (String::new(), start);
+        while i < spans.len() && spans[i].1 < end {
+            let (kind, s, e) = spans[i];
+            if s >= start {
+                out.push_str(&all[pos..s]);
+                out.push_str(pii::token(kind));
+            }
+            pos = e.min(end);
+            if e > end {
+                break; // geht im nächsten Stück weiter
+            }
+            i += 1;
+        }
+        out.push_str(&all[pos..end]);
+        **p = out;
+        start = end;
+    }
+    Ok(())
 }
 
 /// Prüft alle Textfelder einer OpenAI-Responses-API-Antwort

@@ -588,6 +588,7 @@
       if (!me) {
         if (openSel) openSel.close();
         const pop = D.createElement("div"); pop.className = "lr-sel-pop"; pop.setAttribute("role", "listbox");
+        pop.addEventListener("mousedown", (e) => e.preventDefault()); // auch an der Bildlaufleiste bleibt der Fokus im Feld
         (inp.closest("dialog") || D.body).appendChild(pop);
         me = openSel = { btn: inp, pop, close, place: () => {
           const r = inp.getBoundingClientRect();
@@ -600,7 +601,7 @@
       hi = -1;
       me.pop.replaceChildren(...hits.map((v) => {
         const b = D.createElement("button"); b.type = "button"; b.className = "lr-sel-opt"; b.tabIndex = -1; b.setAttribute("role", "option"); b.textContent = v;
-        b.addEventListener("mousedown", (e) => { e.preventDefault(); pick(v); });
+        b.addEventListener("mousedown", () => pick(v));
         return b;
       }));
       me.place();
@@ -638,7 +639,7 @@
       lbl.textContent = d ? fmt(d, { day: "2-digit", month: "2-digit", year: "numeric" }) : (name || TX("Datum wählen", "Pick a date"));
       lbl.classList.toggle("mut", !d); wrap.hidden = inp.hidden; btn.disabled = inp.disabled;
       if (inp.validity.valid) wrap.classList.remove("bad");
-      btn.setAttribute("aria-label", `${name}: ${lbl.textContent}`);
+      btn.setAttribute("aria-label", name && d ? `${name}: ${lbl.textContent}` : lbl.textContent);
     };
     const nat = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
     Object.defineProperty(inp, "value", { configurable: true, get() { return nat.get.call(this); }, set(v) { nat.set.call(this, v); sync(); } });
@@ -650,15 +651,16 @@
     const set = (v) => { inp.value = v; ["input", "change"].forEach((t) => inp.dispatchEvent(new Event(t, { bubbles: true }))); if (openSel) openSel.close(); btn.focus(); };
     const open = () => {
       if (openSel) openSel.close();
-      let cur = parseIso(inp.value) || new Date();
-      const pop = D.createElement("div"); pop.className = "lr-sel-pop lr-cal"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", name || TX("Datum", "Date"));
+      const ok = (v) => (!inp.min || v >= inp.min) && (!inp.max || v <= inp.max);
+      const clamp = (d) => { const v = iso(d); return (inp.min && v < inp.min && parseIso(inp.min)) || (inp.max && v > inp.max && parseIso(inp.max)) || d; };
+      let cur = clamp(parseIso(inp.value) || new Date());
+      const pop = D.createElement("div"); pop.className = "lr-sel-pop lr-cal"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", name || TX("Datum", "Date")); pop.tabIndex = -1;
       const mk = (cls, txt, on, aria) => { const b = D.createElement("button"); b.type = "button"; b.className = cls; b.textContent = txt; if (aria) b.setAttribute("aria-label", aria); b.addEventListener("click", on); return b; };
       const go = (days, months) => {
         const n = new Date(cur);
         if (months) { n.setDate(1); n.setMonth(n.getMonth() + months); n.setDate(Math.min(cur.getDate(), new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate())); } else n.setDate(n.getDate() + days);
-        cur = n; draw(true);
+        cur = months ? n : clamp(n); draw(true);
       };
-      const ok = (v) => (!inp.min || v >= inp.min) && (!inp.max || v <= inp.max);
       const draw = (focus) => {
         const head = D.createElement("div"); head.className = "lr-cal-h";
         const t = D.createElement("b"); t.textContent = fmt(cur, { month: "long", year: "numeric" }); t.setAttribute("aria-live", "polite");
@@ -666,18 +668,20 @@
         const grid = D.createElement("div"); grid.className = "lr-cal-g";
         for (let i = 0; i < 7; i++) { const w = D.createElement("span"); w.textContent = fmt(new Date(2024, 0, 1 + i), { weekday: "short" }).slice(0, 2); grid.appendChild(w); }
         const first = new Date(cur.getFullYear(), cur.getMonth(), 1), last = new Date(cur.getFullYear(), cur.getMonth() + 1, 0).getDate(), today = iso(new Date());
+        // Ist der Tag gesperrt, den nächstgelegenen wählbaren des Monats nehmen
+        const near = clamp(cur); if (near.getMonth() === cur.getMonth() && near.getFullYear() === cur.getFullYear()) cur = near;
         for (let d = 1; d <= last; d++) {
           const day = new Date(cur.getFullYear(), cur.getMonth(), d), v = iso(day);
           const b = mk("lr-cal-d", String(d), () => set(v), fmt(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
           if (d === 1) b.classList.add("c" + ((first.getDay() + 6) % 7 + 1));
-          b.classList.toggle("on", v === inp.value); b.classList.toggle("now", v === today); b.disabled = !ok(v); b.tabIndex = d === cur.getDate() ? 0 : -1;
+          b.classList.toggle("on", v === inp.value); b.classList.toggle("now", v === today); b.disabled = !ok(v); b.tabIndex = d === cur.getDate() && !b.disabled ? 0 : -1;
           grid.appendChild(b);
         }
         const foot = D.createElement("div"); foot.className = "lr-cal-f";
         const now = mk("btn ghost sm", TX("Heute", "Today"), () => set(today)); now.disabled = !ok(today); foot.append(now);
         if (!inp.required) foot.append(mk("btn ghost sm", TX("Leeren", "Clear"), () => set("")));
         pop.replaceChildren(head, grid, foot);
-        if (focus) { const f = pop.querySelector('.lr-cal-d[tabindex="0"]'); if (f) f.focus({ preventScroll: true }); }
+        if (focus) { const f = pop.querySelector('.lr-cal-d[tabindex="0"]'); (f || pop).focus({ preventScroll: true }); }
       };
       const place = () => {
         const r = btn.getBoundingClientRect();
