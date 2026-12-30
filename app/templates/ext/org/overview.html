@@ -2,7 +2,7 @@
 {% block orgcontent %}
 <div class="row between wrap gap-12">
   <h1 class="m-0">{{ tr('Organisation · Kostenübersicht', 'Organization · Spend Overview') }}</h1>
-  <form method="get" action="/org" class="row" style="gap:8px;align-items:flex-end">
+  <form method="get" action="/org" class="u-gap-8 u-ai-flex-end row">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
     <a class="btn" href="/org?m={{ prev_m }}">{{ icon('chevl','s14') }} {{ tr('Vormonat', 'Previous') }}</a>
     <a class="btn" href="/org?m={{ next_m }}">{{ tr('Folgemonat', 'Next') }} {{ icon('chevr','s14') }}</a>
@@ -41,24 +41,24 @@
       {% if c.d.cost_center %}<span class="pill mono">{{ c.d.cost_center }}</span>{% endif %}
     </div>
     {% if c.masked %}
-    <p class="small mut" style="margin:14px 0 0">{{ c.members }} {{ tr('Person', 'member') if c.members == 1 else tr('Personen', 'members') }} – {{ tr('zu wenige für eine Auswertung im Datenschutz-Modus (mindestens', 'below privacy threshold (minimum') }} {{ c.min }}).</p>
+    <p class="u-m-14-0-0 small mut">{{ c.members }} {{ tr('Person', 'member') if c.members == 1 else tr('Personen', 'members') }} – {{ tr('zu wenige für eine Auswertung im Datenschutz-Modus (mindestens', 'below privacy threshold (minimum') }} {{ c.min }}).</p>
     {% else %}
     <div class="grid g2 mt-14">
-      <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div style="font-weight:700;font-size:20px" class="num">${{ '%.2f'|format(c.cost or 0) }}</div>
+      <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div class="u-fw-700 u-fs-20 num">${{ '%.2f'|format(c.cost or 0) }}</div>
         <div class="small mut">{% if c.delta_pct is not none %}{{ '%+.1f%%'|format(c.delta_pct) }} {{ tr('zum Vormonat', 'vs previous month') }}{% else %}– {{ tr('zum Vormonat', 'vs previous month') }}{% endif %}</div></div>
-      <div><div class="k small mut">Requests · Tokens</div><div style="font-weight:700;font-size:20px" class="num">{{ c.requests|int }}</div>
+      <div><div class="k small mut">Requests · Tokens</div><div class="u-fw-700 u-fs-20 num">{{ c.requests|int }}</div>
         <div class="small mut">{{ c.tokens|short }} Tokens · {{ c.members }} {{ tr('Mitglieder', 'members') }}</div></div>
     </div>
     {% if c.budget_pct is not none %}
     <div class="mt-14">
       <div class="row between small"><span>Budget{% if c.limit_cost %} · ${{ '%.0f'|format(c.limit_cost) }}/{{ tr('Monat', 'mo') }}{% elif c.limit_tokens %} · {{ c.limit_tokens|short }} Tokens{% endif %}</span><span class="num">{{ '%.0f'|format(c.budget_pct) }}%</span></div>
-      <div style="height:8px;background:var(--line);border-radius:99px;margin-top:6px;overflow:hidden"><div style="height:100%;width:{{ c.budget_bar }}%;background:{{ '#dc2626' if c.budget_pct >= 100 else ('#f59e0b' if c.budget_warn else 'var(--acc)') }}"></div></div>
+      <div class="bar mt-6"><div class="fill p-{{ c.budget_bar|round|int }}{{ ' bad' if c.budget_pct >= 100 else (' warn' if c.budget_warn else '') }}"></div></div>
     </div>
     {% endif %}
-    <div class="row" style="align-items:flex-end;gap:4px;height:72px;margin-top:16px" aria-hidden="true">
+    <div class="u-ai-flex-end u-gap-4 u-h-72 u-mt-16 row" aria-hidden="true">
       {% for s in c.series %}{% set h = (s.cost / ns.gmax * 100) if ns.gmax > 0 else 0 %}
-      <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%">
-        <div title="{{ s.m|month }}: ${{ '%.2f'|format(s.cost or 0) }}" style="height:{{ [h, 3]|max }}%;background:{{ 'var(--acc)' if s.m == month else 'var(--line)' }};border-radius:4px 4px 0 0"></div>
+      <div class="u-flex-1 u-d-flex u-dir-column u-jc-flex-end u-h-100pc">
+        <div title="{{ s.m|month }}: ${{ '%.2f'|format(s.cost or 0) }}" class="mbar hp-{{ [[h, 3]|max, 100]|min|round|int }}{{ ' on' if s.m == month }}"></div>
       </div>
       {% endfor %}
     </div>
@@ -72,14 +72,14 @@
   <div class="card pad na-card">
     <h3 class="m-0">{{ tr('Ohne Abteilung', 'Unassigned') }}</h3>
     <div class="grid g2 mt-14">
-      <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div style="font-weight:700;font-size:20px" class="num">${{ '%.2f'|format(no_dept.cost or 0) }}</div></div>
-      <div><div class="k small mut">Requests · Tokens</div><div style="font-weight:700;font-size:20px" class="num">{{ no_dept.requests|int }}</div>
+      <div><div class="k small mut">{{ tr('Kosten', 'Spend') }}</div><div class="u-fw-700 u-fs-20 num">${{ '%.2f'|format(no_dept.cost or 0) }}</div></div>
+      <div><div class="k small mut">Requests · Tokens</div><div class="u-fw-700 u-fs-20 num">{{ no_dept.requests|int }}</div>
         <div class="small mut">{{ no_dept.tokens|short }} Tokens · {{ no_dept.members }} {{ tr('Mitglieder', 'members') }}</div></div>
     </div>
-    <div class="row" style="align-items:flex-end;gap:4px;height:72px;margin-top:16px" aria-hidden="true">
+    <div class="u-ai-flex-end u-gap-4 u-h-72 u-mt-16 row" aria-hidden="true">
       {% for s in no_dept.series %}{% set h = (s.cost / ns.gmax * 100) if ns.gmax > 0 else 0 %}
-      <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%">
-        <div title="{{ s.m|month }}: ${{ '%.2f'|format(s.cost or 0) }}" style="height:{{ [h, 3]|max }}%;background:{{ 'var(--acc)' if s.m == month else 'var(--line)' }};border-radius:4px 4px 0 0"></div>
+      <div class="u-flex-1 u-d-flex u-dir-column u-jc-flex-end u-h-100pc">
+        <div title="{{ s.m|month }}: ${{ '%.2f'|format(s.cost or 0) }}" class="mbar hp-{{ [[h, 3]|max, 100]|min|round|int }}{{ ' on' if s.m == month }}"></div>
       </div>
       {% endfor %}
     </div>

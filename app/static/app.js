@@ -5,6 +5,14 @@
   const E = (v) => String(v ?? "").replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
   const C = (c) => (/^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\)|rgba?\([0-9.,\s%]+\)|hsla?\([0-9.,\s%a-z]+\))$/i.test(String(c)) ? c : "#94a3b8");
   const N = (v) => (Number.isFinite(+v) ? +v : 0);
+  // Modellseite. Ohne führende Schrägstriche, sonst würde aus "/x" die fremde Adresse "//x".
+  const mUrl = (slug) => "/" + String(slug).replace(/^[\/\\]+/, "");
+  // Farben und Maße aus Daten: Die CSP verbietet style-Attribute in HTML, über das DOM gesetzt sind sie erlaubt.
+  window.lrPaint = (root) => root.querySelectorAll("[data-bg],[data-h],[data-w]").forEach((e) => {
+    if (e.dataset.bg) e.style.background = C(e.dataset.bg);
+    if (e.dataset.h) e.style.height = N(e.dataset.h) + "%";
+    if (e.dataset.w) e.style.width = N(e.dataset.w) + "%";
+  });
   window.lrE = E;
   let saved = null;
   try { saved = localStorage.getItem("lr-theme"); } catch {}
@@ -40,7 +48,10 @@
   // ---- Klicks: Menüs, Kopieren, Tabs, Favoriten, Popovers ---------------------
   D.addEventListener("click", async (e) => {
     const m = e.target.closest("[data-menu]");
-    D.querySelectorAll(".menu.open,.pop.open").forEach((x) => {
+    // Klicks in einer Auswahlliste oder einem Kalender schließen das Fenster darunter nicht (nach der Auswahl ist das
+    // Element schon entfernt).
+    const inList = !e.target.isConnected || e.target.closest(".lr-sel-pop");
+    if (!inList) D.querySelectorAll(".menu.open,.pop.open").forEach((x) => {
       if (!x.contains(e.target)) {
         x.classList.remove("open");
         const trig = x.querySelector("[data-menu]");
@@ -81,7 +92,7 @@
       try {
         const r = await fetch("/api/favorite", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": CSRF() }, body: JSON.stringify({ slug: st.dataset.fav }) });
         if (r.status === 401 || r.redirected) { location.href = "/login?next=" + encodeURIComponent(location.pathname); return; }
-        if (!r.ok) { if (r.status === 403) alert(window.LR_TR ? LR_TR("Sitzung abgelaufen – bitte Seite neu laden.", "Session expired – please reload the page.") : "Sitzung abgelaufen – bitte Seite neu laden."); return; }
+        if (!r.ok) { if (r.status === 403) lrAlert(window.LR_TR ? LR_TR("Sitzung abgelaufen – bitte Seite neu laden.", "Session expired – please reload the page.") : "Sitzung abgelaufen – bitte Seite neu laden."); return; }
         const j = await r.json();
         D.querySelectorAll(`[data-fav="${CSS.escape(st.dataset.fav)}"]`).forEach((x) => x.classList.toggle("on", j.on));
       } catch {}
@@ -123,17 +134,15 @@
       const n = doc.body.firstElementChild;
       if (!n || n.tagName !== "SPAN") return "";
       const cls = (n.getAttribute("class") || "").replace(/[^\w\s-]/g, "");
-      const st = (n.getAttribute("style") || "").replace(/[^a-zA-Z0-9\s:#%.,()\-;]/g, "");
-      if (/url\s*\(|expression\s*\(|@import/i.test(st)) return "";
       const img = n.firstElementChild;
       if (img && img.tagName === "IMG") {
         const src = img.getAttribute("src") || "";
         if (!src.startsWith("/static/logos/") || src.includes("..")) return "";
         const w = Math.max(8, Math.min(128, parseInt(img.getAttribute("width") || "18", 10) || 18));
         const h = Math.max(8, Math.min(128, parseInt(img.getAttribute("height") || String(w), 10) || w));
-        return `<span class="${E(cls)}" style="${E(st)}" aria-hidden="true"><img src="${E(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
+        return `<span class="${E(cls)}" aria-hidden="true"><img src="${E(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
       }
-      return `<span class="${E(cls)}" style="${E(st)}" aria-hidden="true">${E((n.textContent || "").slice(0, 4))}</span>`;
+      return `<span class="${E(cls)}" aria-hidden="true">${E((n.textContent || "").slice(0, 4))}</span>`;
     } catch { return ""; }
   };
   if (inp && box && !cmdk) {
@@ -145,7 +154,7 @@
       const ms = (await loadModels().catch(() => [])).filter((m) => wantEmb || m.kind !== "embed");
       items = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 8);
       idx = 0;
-      box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="/${E(m.slug)}" class="${i === idx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
+      box.innerHTML = `<div class="grp">${window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle"}</div>` + (items.length ? items.map((m, i) => `<a href="${E(mUrl(m.slug))}" class="${i === idx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="u-d-block u-fw-500 ell">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("") : `<div class="empty">${window.LR_TR ? LR_TR("Kein Treffer", "No matches") : "Kein Treffer"}</div>`)
         + `<div class="grp">${window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten"}</div><a href="/models?q=${encodeURIComponent(inp.value)}">${window.LR_TR ? LR_TR("Alle Modelle durchsuchen …", "Browse all models …") : "Alle Modelle durchsuchen …"}</a><a href="/rankings">Rankings</a><a href="/chat">Chat</a>`;
       box.classList.add("open");
     };
@@ -190,15 +199,15 @@
       const models = (q ? ms.map((m) => [score(m, q), m]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]).map((x) => x[1]) : ms.slice().sort((a, b) => (b.tokens7 || 0) - (a.tokens7 || 0))).slice(0, 7);
       const pages = navMatches(q);
       cItems = [
-        ...models.map((m) => ({ href: "/" + m.slug, title: m.name, sub: m.slug, logo: m.logo || "" })),
+        ...models.map((m) => ({ href: mUrl(m.slug), title: m.name, sub: m.slug, logo: m.logo || "" })),
         ...pages.map(([label, href]) => ({ href, title: label, sub: window.LR_TR ? LR_TR("Seite", "Page") : "Seite", logo: "" })),
       ];
       cIdx = 0;
       if (!cItems.length) { cmdkList.innerHTML = `<div class="cmdk-empty">${window.LR_TR ? LR_TR("Keine Treffer", "No matches") : "Keine Treffer"}</div>`; return; }
       const grp = (label) => `<div class="cmdk-grp">${label}</div>`;
       let html = "";
-      if (models.length) html += grp(window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle") + models.map((m, i) => `<a href="/${E(m.slug)}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="ell" style="display:block;font-weight:500">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
-      if (pages.length) html += grp(window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="grow" style="font-weight:500">${E(label)}</span><span class="xs mut">${window.LR_TR ? LR_TR("Seite", "Page") : "Seite"}</span></a>`; }).join("");
+      if (models.length) html += grp(window.LR_TR ? LR_TR("Modelle", "Models") : "Modelle") + models.map((m, i) => `<a href="${E(mUrl(m.slug))}" data-i="${i}" class="${i === cIdx ? "on" : ""}">${safeLogo(m.logo)}<span class="grow"><span class="u-d-block u-fw-500 ell">${E(m.name)}</span><span class="xs mut mono">${E(m.slug)}</span></span><span class="xs mut">${E(m.ctx)}</span></a>`).join("");
+      if (pages.length) html += grp(window.LR_TR ? LR_TR("Seiten", "Pages") : "Seiten") + pages.map(([label, href], j) => { const i = models.length + j; return `<a href="${href}" data-i="${i}" class="${i === cIdx ? "on" : ""}"><span class="u-fw-500 grow">${E(label)}</span><span class="xs mut">${window.LR_TR ? LR_TR("Seite", "Page") : "Seite"}</span></a>`; }).join("");
       cmdkList.innerHTML = html;
       cmdkList.querySelectorAll("a[data-i]").forEach((a) => {
         a.addEventListener("mousemove", () => { cIdx = +a.dataset.i; cmdkList.querySelectorAll("a").forEach((x) => x.classList.toggle("on", +x.dataset.i === cIdx)); });
@@ -250,7 +259,7 @@
   // ---- L-Frame Sidebar Toggle (Desktop einklappen + Mobile Drawer) -----------
   const sbBtn = D.getElementById("sb-toggle"), shell = D.getElementById("app-shell"), sbDrop = D.getElementById("sb-backdrop");
   if (sbBtn && shell) {
-    const isMob = () => innerWidth <= 960;
+    const isMob = () => innerWidth <= 980;
     try { if (!isMob() && localStorage.getItem("lr-sb") === "1") shell.classList.add("sb-collapsed"); } catch {}
     const setOpen = (on) => {
       shell.classList.toggle("sb-open", on);
@@ -292,7 +301,24 @@
 
   // ---- Charts -------------------------------------------------------------
   const tip = () => D.getElementById("charttip") || Object.assign(D.body.appendChild(D.createElement("div")), { id: "charttip", className: "charttip" });
-  window.lrTip = (ev, html) => { const t = tip(); if (!html) { t.style.display = "none"; return; } t.innerHTML = html; t.style.display = "block";
+  // Rückfrage bzw. Hinweis im eigenen Dialog. Ergebnis: true = bestätigt.
+  const ask = (msg, opt = {}) => new Promise((done) => {
+    const t = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
+    const d = D.createElement("dialog"); d.className = "dlg dlg-w-sm"; d.setAttribute("role", "alertdialog");
+    const p = D.createElement("p"); p.className = "dlg-msg"; p.id = "lr-ask"; p.textContent = msg; d.setAttribute("aria-labelledby", p.id);
+    const end = (v) => { d.close(); d.remove(); done(v); };
+    const row = D.createElement("div"); row.className = "row gap-8 dlg-act";
+    const mk = (cls, txt, v) => { const b = D.createElement("button"); b.type = "button"; b.className = cls; b.textContent = txt; b.addEventListener("click", () => end(v)); return b; };
+    const ok = mk("btn " + (opt.danger ? "danger" : "pri"), opt.info ? "OK" : (opt.ok || t("Bestätigen", "Confirm")), true);
+    if (!opt.info) row.append(mk("btn", t("Abbrechen", "Cancel"), false));
+    row.append(ok); d.append(p, row); D.body.appendChild(d);
+    d.addEventListener("cancel", (e) => { e.preventDefault(); end(false); });
+    d.showModal(); (opt.danger && row.firstChild !== ok ? row.firstChild : ok).focus();
+  });
+  window.lrConfirm = (msg, opt) => ask(msg, opt);
+  window.lrAlert = (msg) => ask(msg, { info: true });
+
+  window.lrTip = (ev, html) => { const t = tip(); if (!html) { t.style.display = "none"; return; } t.innerHTML = html; lrPaint(t); t.style.display = "block";
     const x = Math.min(innerWidth - t.offsetWidth - 12, ev.clientX + 14), y = Math.max(8, ev.clientY - t.offsetHeight - 12); t.style.left = x + "px"; t.style.top = y + "px"; };
 
   // Liniendiagramm: series=[{name,color,points:[v|null]}], labels=[..]
@@ -329,7 +355,7 @@
     hit.onmousemove = (ev) => {
       const r = svg.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W, i = Math.max(0, Math.min(n - 1, Math.round(((px - P) / (W - P - 6)) * (n - 1))));
       hov.setAttribute("x1", x(i)); hov.setAttribute("x2", x(i)); hov.setAttribute("opacity", ".5");
-      const rows = series.filter((s) => s.points[i] != null).sort((a, b) => b.points[i] - a.points[i]).map((s) => `<div><span class="dot" style="background:${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.points[i]))}</span></div>`).join("");
+      const rows = series.filter((s) => s.points[i] != null).sort((a, b) => b.points[i] - a.points[i]).map((s) => `<div><span class="dot" data-bg="${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.points[i]))}</span></div>`).join("");
       lrTip(ev, `<div class="h">${E(labels[i])}</div>${rows || `<span class="mut">${window.LR_TR ? LR_TR("keine Daten", "no data") : "keine Daten"}</span>`}`);
     };
     hit.onmouseleave = () => { hov.setAttribute("opacity", "0"); lrTip(null, null); };
@@ -339,9 +365,10 @@
   window.lrStack = (el, labels, series, opt = {}) => {
     const n = labels.length, tot = labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0)), mx = Math.max(0, ...tot) || 1;   // nicht auf ≥ 1 klemmen – sonst sind Tage mit < 1 $ unsichtbar
     el.classList.toggle("empty", !tot.some(Boolean));
-    el.innerHTML = labels.map((l, i) => `<div data-i="${i}" style="height:${N(tot[i] ? Math.max(2, (tot[i] / mx) * 100) : 1.2)}%">${series.map((s) => s.values[i] ? `<i style="height:${N((s.values[i] / tot[i]) * 100)}%;background:${C(s.color)}"></i>` : "").join("")}</div>`).join("");
+    el.innerHTML = labels.map((l, i) => `<div data-i="${i}" data-h="${N(tot[i] ? Math.max(2, (tot[i] / mx) * 100) : 1.2)}">${series.map((s) => s.values[i] ? `<i data-h="${N((s.values[i] / tot[i]) * 100)}" data-bg="${C(s.color)}"></i>` : "").join("")}</div>`).join("");
+    lrPaint(el);
     el.querySelectorAll("[data-i]").forEach((b) => {
-      b.onmousemove = (ev) => { const i = +b.dataset.i; const rows = series.filter((s) => s.values[i]).sort((a, c) => c.values[i] - a.values[i]).slice(0, 10).map((s) => `<div><span class="dot" style="background:${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.values[i]))}</span></div>`).join("");
+      b.onmousemove = (ev) => { const i = +b.dataset.i; const rows = series.filter((s) => s.values[i]).sort((a, c) => c.values[i] - a.values[i]).slice(0, 10).map((s) => `<div><span class="dot" data-bg="${C(s.color)}"></span><span>${E(s.name)}</span><span>${E((opt.fmt || lrFmt.short)(s.values[i]))}</span></div>`).join("");
         lrTip(ev, `<div class="h">${E(labels[i])} · ${E((opt.fmt || lrFmt.short)(tot[i]))}</div>${rows || `<span class="mut">${window.LR_TR ? LR_TR("nichts", "nothing") : "nichts"}</span>`}`); };
       b.onmouseleave = () => lrTip(null, null);
     });
@@ -408,21 +435,18 @@
     if (sel.form) sel.form.addEventListener("reset", () => setTimeout(() => items.forEach((it) => { it.cb.checked = it.o.selected; })));
   };
 
-  // ---- Stellwerk Custom-Select-Enhancer (für alle nativen <select>) ----
+  // ---- Eigene Auswahlliste für alle nativen <select> ----
   // Das native <select> bleibt im DOM und behält Name, Wert und Events; der Button zeigt nur seinen Zustand.
   let openSel = null;   // { btn, close, place } der offenen Liste
   const enhanceSelect = (sel) => {
     if (sel.dataset.lrEnhanced || sel.dataset.native != null || sel.multiple || sel.size > 1) return;
-    if (sel.closest(".chatbar, .toolbar")) return;
     sel.dataset.lrEnhanced = "1";
     const wrap = D.createElement("div"); wrap.className = "lr-sel";
     const btn = D.createElement("button"); btn.type = "button"; btn.className = "lr-sel-btn";
     // Breite und Abstand der Vorlage gelten für die Hülle, Klassen und Innenabstand für den Button.
-    const st = sel.style;
-    ["width", "maxWidth", "minWidth", "flex", "marginTop", "marginRight", "marginBottom", "marginLeft"].forEach((k) => { if (st[k]) wrap.style[k] = st[k]; });
-    if (st.paddingLeft) btn.style.paddingLeft = st.paddingLeft;
+    [...sel.classList].forEach((c) => { if (/^u-(w|minw|maxw|flex|m|m[tblr])-/.test(c)) { sel.classList.remove(c); wrap.classList.add(c); } });
     if (sel.classList.contains("na-pill-in")) btn.classList.add("na-pill-in");
-    if (st.width === "auto" || sel.classList.contains("na-pill-in")) wrap.classList.add("lr-auto");
+    if (wrap.classList.contains("u-w-auto") || sel.classList.contains("na-pill-in")) wrap.classList.add("lr-auto");
     if (sel.classList.contains("grow")) wrap.classList.add("grow");
     sel.parentNode.insertBefore(wrap, sel);
     sel.classList.add("lr-sel-native"); sel.tabIndex = -1;
@@ -542,6 +566,138 @@
     });
   };
 
+  // ---- Vorschläge aus <datalist> in der eigenen Liste. `data-multi`: mehrere Werte, durch Komma getrennt. ----
+  const enhanceCombo = (inp) => {
+    const src = D.getElementById(inp.getAttribute("list") || "");
+    if (!src || inp.dataset.lrEnhanced) return;
+    inp.dataset.lrEnhanced = "1"; inp.removeAttribute("list"); inp.autocomplete = "off";
+    inp.setAttribute("role", "combobox"); inp.setAttribute("aria-expanded", "false"); inp.setAttribute("aria-autocomplete", "list");
+    const all = Array.from(src.options, (o) => o.value), multi = inp.dataset.multi != null;
+    let me = null, hi = -1;
+    const part = () => (multi ? inp.value.slice(inp.value.lastIndexOf(",") + 1) : inp.value).trim().toLowerCase();
+    const close = () => { if (me && openSel === me) openSel = null; if (me) me.pop.remove(); me = null; hi = -1; inp.setAttribute("aria-expanded", "false"); };
+    const pick = (v) => {
+      const cut = multi ? inp.value.lastIndexOf(",") + 1 : 0;
+      inp.value = (cut ? inp.value.slice(0, cut) + " " : "") + v;
+      ["input", "change"].forEach((t) => inp.dispatchEvent(new Event(t, { bubbles: true })));
+      close(); inp.focus();
+    };
+    const show = () => {
+      const q = part(), hits = all.filter((v) => v.toLowerCase().includes(q) && v.toLowerCase() !== q).slice(0, 50);
+      if (!hits.length) return close();
+      if (!me) {
+        if (openSel) openSel.close();
+        const pop = D.createElement("div"); pop.className = "lr-sel-pop"; pop.setAttribute("role", "listbox");
+        (inp.closest("dialog") || D.body).appendChild(pop);
+        me = openSel = { btn: inp, pop, close, place: () => {
+          const r = inp.getBoundingClientRect();
+          if (!inp.isConnected || !r.width || r.bottom < 0 || r.top > W.innerHeight) return close();
+          pop.style.minWidth = `${Math.round(r.width)}px`;
+          pinTo(pop, Math.max(8, Math.min(r.left, W.innerWidth - pop.offsetWidth - 8)), flipTop(r, pop.offsetHeight, 4));
+        } };
+        inp.setAttribute("aria-expanded", "true");
+      }
+      hi = -1;
+      me.pop.replaceChildren(...hits.map((v) => {
+        const b = D.createElement("button"); b.type = "button"; b.className = "lr-sel-opt"; b.tabIndex = -1; b.setAttribute("role", "option"); b.textContent = v;
+        b.addEventListener("mousedown", (e) => { e.preventDefault(); pick(v); });
+        return b;
+      }));
+      me.place();
+    };
+    inp.addEventListener("input", (e) => { if (e.isTrusted) show(); });
+    inp.addEventListener("click", show);
+    inp.addEventListener("blur", close);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" && !me) { e.preventDefault(); return show(); }
+      if (!me) return;
+      const o = me.pop.children;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); hi = (hi + (e.key === "ArrowDown" ? 1 : -1) + o.length) % o.length;
+        Array.from(o).forEach((b, i) => b.classList.toggle("hi", i === hi)); o[hi].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter" && hi >= 0) { e.preventDefault(); pick(o[hi].textContent); }
+    });
+  };
+
+  // ---- Datumsfelder: Das native Feld behält Name, Wert und Prüfung, Anzeige und Kalender sind überall gleich. ----
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const parseIso = (v) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+  const enhanceDate = (inp) => {
+    if (inp.dataset.lrEnhanced) return;
+    inp.dataset.lrEnhanced = "1";
+    const loc = D.documentElement.lang === "en" ? "en-GB" : "de-DE", fmt = (d, o) => d.toLocaleDateString(loc, o);
+    const wrap = D.createElement("div"); wrap.className = "lr-date";
+    const btn = D.createElement("button"); btn.type = "button"; btn.className = "lr-sel-btn"; btn.setAttribute("aria-haspopup", "dialog"); btn.setAttribute("aria-expanded", "false");
+    if (inp.classList.contains("na-pill-in")) { btn.classList.add("na-pill-in"); wrap.classList.add("lr-auto"); }
+    const lbl = D.createElement("span"); lbl.className = "lr-sel-lbl"; btn.appendChild(lbl);
+    const name = inp.getAttribute("aria-label") || (inp.labels && inp.labels[0] ? inp.labels[0].textContent.trim() : "");
+    inp.parentNode.insertBefore(wrap, inp); wrap.append(inp, btn); inp.classList.add("lr-sel-native"); inp.tabIndex = -1;
+    const sync = () => {
+      const d = parseIso(inp.value);
+      lbl.textContent = d ? fmt(d, { day: "2-digit", month: "2-digit", year: "numeric" }) : (name || TX("Datum wählen", "Pick a date"));
+      lbl.classList.toggle("mut", !d); wrap.hidden = inp.hidden; btn.disabled = inp.disabled;
+      if (inp.validity.valid) wrap.classList.remove("bad");
+      btn.setAttribute("aria-label", `${name}: ${lbl.textContent}`);
+    };
+    const nat = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(inp, "value", { configurable: true, get() { return nat.get.call(this); }, set(v) { nat.set.call(this, v); sync(); } });
+    new MutationObserver(sync).observe(inp, { attributes: true, attributeFilter: ["hidden", "disabled", "min", "max", "required"] });
+    inp.addEventListener("change", sync); inp.addEventListener("focus", () => { if (!wrap.classList.contains("bad")) btn.focus(); });
+    inp.addEventListener("invalid", () => wrap.classList.add("bad"));
+    if (inp.form) inp.form.addEventListener("reset", () => setTimeout(sync));
+    sync();
+    const set = (v) => { inp.value = v; ["input", "change"].forEach((t) => inp.dispatchEvent(new Event(t, { bubbles: true }))); if (openSel) openSel.close(); btn.focus(); };
+    const open = () => {
+      if (openSel) openSel.close();
+      let cur = parseIso(inp.value) || new Date();
+      const pop = D.createElement("div"); pop.className = "lr-sel-pop lr-cal"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", name || TX("Datum", "Date"));
+      const mk = (cls, txt, on, aria) => { const b = D.createElement("button"); b.type = "button"; b.className = cls; b.textContent = txt; if (aria) b.setAttribute("aria-label", aria); b.addEventListener("click", on); return b; };
+      const go = (days, months) => {
+        const n = new Date(cur);
+        if (months) { n.setDate(1); n.setMonth(n.getMonth() + months); n.setDate(Math.min(cur.getDate(), new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate())); } else n.setDate(n.getDate() + days);
+        cur = n; draw(true);
+      };
+      const ok = (v) => (!inp.min || v >= inp.min) && (!inp.max || v <= inp.max);
+      const draw = (focus) => {
+        const head = D.createElement("div"); head.className = "lr-cal-h";
+        const t = D.createElement("b"); t.textContent = fmt(cur, { month: "long", year: "numeric" }); t.setAttribute("aria-live", "polite");
+        head.append(mk("btn ghost icon sm", "‹", () => go(0, -1), TX("Voriger Monat", "Previous month")), t, mk("btn ghost icon sm", "›", () => go(0, 1), TX("Nächster Monat", "Next month")));
+        const grid = D.createElement("div"); grid.className = "lr-cal-g";
+        for (let i = 0; i < 7; i++) { const w = D.createElement("span"); w.textContent = fmt(new Date(2024, 0, 1 + i), { weekday: "short" }).slice(0, 2); grid.appendChild(w); }
+        const first = new Date(cur.getFullYear(), cur.getMonth(), 1), last = new Date(cur.getFullYear(), cur.getMonth() + 1, 0).getDate(), today = iso(new Date());
+        for (let d = 1; d <= last; d++) {
+          const day = new Date(cur.getFullYear(), cur.getMonth(), d), v = iso(day);
+          const b = mk("lr-cal-d", String(d), () => set(v), fmt(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+          if (d === 1) b.classList.add("c" + ((first.getDay() + 6) % 7 + 1));
+          b.classList.toggle("on", v === inp.value); b.classList.toggle("now", v === today); b.disabled = !ok(v); b.tabIndex = d === cur.getDate() ? 0 : -1;
+          grid.appendChild(b);
+        }
+        const foot = D.createElement("div"); foot.className = "lr-cal-f";
+        const now = mk("btn ghost sm", TX("Heute", "Today"), () => set(today)); now.disabled = !ok(today); foot.append(now);
+        if (!inp.required) foot.append(mk("btn ghost sm", TX("Leeren", "Clear"), () => set("")));
+        pop.replaceChildren(head, grid, foot);
+        if (focus) { const f = pop.querySelector('.lr-cal-d[tabindex="0"]'); if (f) f.focus({ preventScroll: true }); }
+      };
+      const place = () => {
+        const r = btn.getBoundingClientRect();
+        if (!btn.isConnected || !r.width || r.bottom < 0 || r.top > W.innerHeight) return close();
+        pinTo(pop, Math.max(8, Math.min(r.left, W.innerWidth - pop.offsetWidth - 8)), flipTop(r, pop.offsetHeight, 4));
+      };
+      const onOut = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target) && e.target.isConnected) close(); };
+      const close = () => { pop.remove(); btn.setAttribute("aria-expanded", "false"); D.removeEventListener("mousedown", onOut); if (openSel && openSel.btn === btn) openSel = null; };
+      pop.addEventListener("keydown", (e) => {
+        const act = { ArrowLeft: [-1], ArrowRight: [1], ArrowUp: [-7], ArrowDown: [7], PageUp: [0, -1], PageDown: [0, 1] }[e.key];
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); }
+        else if (act) { e.preventDefault(); go(...act); }
+      });
+      pop.addEventListener("focusout", (e) => { if (e.relatedTarget && !pop.contains(e.relatedTarget) && e.relatedTarget !== btn) close(); });
+      (inp.closest("dialog") || D.body).appendChild(pop); D.addEventListener("mousedown", onOut);
+      openSel = { btn, pop, close, place }; btn.setAttribute("aria-expanded", "true"); draw(false); place(); draw(true);
+    };
+    btn.addEventListener("click", () => { if (openSel && openSel.btn === btn) openSel.close(); else open(); });
+  };
+
   // Offene Listen und Menüs folgen ihrem Auslöser.
   const follow = (e) => {
     const t = e.target;
@@ -555,6 +711,8 @@
   W.lrEnhanceSelects = (root = D) => {
     root.querySelectorAll("select[multiple]").forEach(enhanceMultiSelect);
     root.querySelectorAll("select").forEach(enhanceSelect);
+    root.querySelectorAll("input[list]").forEach(enhanceCombo);
+    root.querySelectorAll('input[type="date"]').forEach(enhanceDate);
   };
   W.lrEnhanceSelects();
 })();

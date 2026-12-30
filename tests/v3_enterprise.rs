@@ -837,10 +837,10 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let mb_r1 = llmrouter::ext::v3::key_rotation::rotate_key(mb_k1, user_id, 60.0).unwrap();
     // $4.50 schon verbraucht + $1.00 Estimate > $5.00 Limit -> MUSS 402 liefern!
     assert!(llmrouter::ext::v3::finops::check_tag_and_model_budgets(mb_r1.new_key_id, "openai/gpt-5", &[], 1.0, 0.0, db::now()).is_err());
-    // 2) passkey_challenges persistent in SQLite & einmalig verbraucht
+    // 2) Passkey-Challenge gilt genau einmal, auch nach einem Neustart (once_tokens in SQLite)
     let pk_ch = llmrouter::ext::v3::passkeys::issue_challenge("example.org", db::now());
-    assert!(db::q1("SELECT 1 FROM passkey_challenges WHERE challenge=?", &[&pk_ch]).is_some());
     assert!(llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
+    assert!(db::q1("SELECT 1 FROM once_tokens WHERE kind='passkey'", &[]).is_some());
     assert!(!llmrouter::ext::v3::passkeys::consume_challenge(&pk_ch, "example.org", db::now()));
 
     // v2.9.23:

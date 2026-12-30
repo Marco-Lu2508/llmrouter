@@ -4,7 +4,7 @@
 <main id="main" class="page {% if show_shell %}app-main{% endif %}">
   {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
   {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
-  <div class="row between" style="flex-wrap:wrap;gap:10px">
+  <div class="u-wrap-wrap u-gap-10 row between">
     <div>
       <h1 class="m-0 mb-6">Playground</h1>
       <div class="fg2">{% if is_en %}Try images, videos, speech output, transcription and rerank – billed as via the API (<a class="link" href="/settings/activity">Activity</a>). Text models are available in the <a class="link" href="/chat">Chat</a>.{% else %}Bilder, Videos, Sprachausgabe, Transkription und Rerank ausprobieren – abgerechnet wie über die API (<a class="link" href="/settings/activity">Aktivität</a>). Text-Modelle gibt es im <a class="link" href="/chat">Chat</a>.{% endif %}</div>
@@ -29,7 +29,7 @@
       <div id="mempty" class="card mpg-empty"><div class="mpg-empty-i" id="memptyi">{{ icon({'image':'image','video':'video','speech':'audio','transcription':'file','rerank':'list'}[kind]) }}</div><b>{{ tr('Noch nichts erzeugt', 'Nothing generated yet') }}</b><div class="mut small">{{ tr('Links Eingaben machen und starten – Ergebnisse erscheinen hier, das neueste oben.', 'Enter your inputs on the left and start – results appear here, newest first.') }}</div></div>
       <div id="mresults"></div>
       {% if vids %}<div id="mvids" {{ 'hidden' if kind != 'video' }}>
-        <h3 style="margin:18px 0 8px">{{ tr('Deine letzten Videos', 'Your recent videos') }}</h3>
+        <h3 class="u-m-18-0-8">{{ tr('Deine letzten Videos', 'Your recent videos') }}</h3>
         <div class="mgrid">{% for v in vids %}<div class="card mres" data-vid="{{ v.id }}" data-status="{{ v.status }}">
           <div class="row between small"><b>{{ v.model }}</b><span class="pill {{ 'ok' if v.status == 'completed' else ('bad' if v.status in ('failed','cancelled','expired') else 'warn') }}">{{ v.status }}</span></div>
           {% if v.status == 'completed' %}<video controls preload="metadata" src="/api/media/videos/{{ v.id }}/content"></video>{% endif %}

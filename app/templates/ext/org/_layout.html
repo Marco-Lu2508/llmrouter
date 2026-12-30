@@ -2,7 +2,7 @@
 {% block title %}{{ tr('Organisation', 'Organization') }} · {{ site }}{% endblock %}
 {% block content %}
 <div class="console-body">
-  <nav class="row wrap" style="gap:8px;margin-bottom:18px" aria-label="{{ tr('Organisation', 'Organization') }}">
+  <nav class="u-gap-8 u-mb-18 row wrap" aria-label="{{ tr('Organisation', 'Organization') }}">
     <a class="btn sm {{ 'pri' if path == '/org' }}" href="/org">{{ tr('Übersicht & Kosten', 'Overview & Spend') }}</a>
     {% if me.role == 'admin' %}<a class="btn sm" href="/admin/org">{{ tr('Abteilungen & Regeln verwalten', 'Manage departments & rules') }}</a>{% endif %}
   </nav>

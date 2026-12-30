@@ -240,53 +240,35 @@ pub fn scan(text: &str, kinds: &[&str]) -> (String, BTreeMap<String, usize>) {
     } else {
         text.to_string()
     };
-    let mut text = capped;
-    if text.is_empty() {
-        return (text, found);
-    }
-    for d in DETECTORS.iter() {
-        if !kinds.contains(&d.kind) {
-            continue;
-        }
+    let out = replace(&capped, kinds, &mut |kind, _| {
+        *found.entry(kind.to_string()).or_insert(0) += 1;
+        token(kind).to_string()
+    });
+    (out, found)
+}
+
+/// Ersetzt jeden Treffer der Kategorien `kinds` durch das Ergebnis von `f(kategorie, treffer)`.
+pub fn replace(text: &str, kinds: &[&str], f: &mut dyn FnMut(&'static str, &str) -> String) -> String {
+    let mut text = text.to_string();
+    for d in DETECTORS.iter().filter(|d| kinds.contains(&d.kind)) {
         for (r, pre, post) in &d.res {
-            let kind = d.kind;
-            let ok = d.ok;
-            // Treffer sammeln, dann von hinten maskieren (Positionen bleiben gültig)
-            let mut hits: Vec<(usize, usize, String)> = Vec::new();
-            for c in r.captures_iter(&text) {
-                let Some(m) = c.get(0) else { continue };
-                let (s, e) = (m.start(), m.end());
-                if !ctx_ok(&text, s, e, pre, post, kind) {
-                    continue;
-                }
-                let ms = m.as_str();
-                if let Some(f) = ok
-                    && !f(ms)
-                {
-                    continue;
-                }
-                hits.push((s, e, ms.to_string()));
-            }
-            if hits.is_empty() {
-                continue;
-            }
-            // Überlappungen vermeiden (wie replace_all: erster Treffer gewinnt)
-            let mut out = String::with_capacity(text.len());
+            let mut out = String::new();
             let mut pos = 0usize;
-            for (s, e, _) in &hits {
-                if *s < pos {
-                    continue;
+            for m in r.find_iter(&text) {
+                let (s, e) = (m.start(), m.end());
+                if ctx_ok(&text, s, e, pre, post, d.kind) && d.ok.is_none_or(|ok| ok(m.as_str())) {
+                    out.push_str(&text[pos..s]);
+                    out.push_str(&f(d.kind, m.as_str()));
+                    pos = e;
                 }
-                out.push_str(&text[pos..*s]);
-                out.push_str(token(kind));
-                *found.entry(kind.to_string()).or_insert(0) += 1;
-                pos = *e;
             }
-            out.push_str(&text[pos..]);
-            text = out;
+            if pos > 0 {
+                out.push_str(&text[pos..]);
+                text = out;
+            }
         }
     }
-    (text, found)
+    text
 }
 
 /// Nur-Lesen-Variante für die Block-Prüfung ohne Maskierung (gleiche Detektoren).

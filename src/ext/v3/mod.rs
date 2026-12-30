@@ -38,6 +38,7 @@ pub mod live_sessions;
 pub mod loop_breaker;
 pub mod mcp_next;
 pub mod oauth_mint;
+pub mod once;
 pub mod output_guard;
 pub mod passkeys;
 pub mod payment_providers;
@@ -334,11 +335,6 @@ CREATE TABLE IF NOT EXISTS model_budget_carry(
   day_start REAL NOT NULL,
   carry_cost REAL NOT NULL DEFAULT 0,
   PRIMARY KEY(key_id, model_slug)
-);
-CREATE TABLE IF NOT EXISTS passkey_challenges(
-  challenge TEXT PRIMARY KEY,
-  rp_id TEXT NOT NULL,
-  expires_at REAL NOT NULL
 );
 "#;
 

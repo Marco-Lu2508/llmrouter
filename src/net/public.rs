@@ -1,6 +1,6 @@
 //! Öffentlicher HTTP-Client für URLs aus Upstream-Antworten / Nutzerdaten (Bild-/Video-Ergebnis-URLs,
 //! Icon-Downloads). Anbieter-Base-URLs, IdPs und MCP-Server sind admin-konfiguriert und laufen bewusst
-//! über den normalen Client (`state.rs`) – dieser Client hier gilt nur für fremdgesteuerte URLs.
+//! über den normalen Client (`state.rs`) – hier unterscheidet `Source`, welche Freigaben gelten.
 //!
 //! Schutz: nur https (http nur mit Test-Schalter `LR_ALLOW_PRIVATE_FETCH=1`), nach der DNS-Auflösung
 //! werden private/Loopback/Link-Local/CGNAT/Multicast/Reserve-IPs verweigert (eigener
@@ -14,34 +14,65 @@ pub fn allow_private() -> bool {
     cfg!(debug_assertions) && matches!(std::env::var("LR_ALLOW_PRIVATE_FETCH").as_deref(), Ok("1") | Ok("true") | Ok("yes"))
 }
 
-/// Betreiber-Freigabe für Hosts im eigenen Netz (z. B. ein lokaler Bild-Server, dessen Ergebnis-URLs auf
-/// `http://192.168.…` zeigen): `LR_FETCH_ALLOW_HOSTS=comfy.lan,192.168.1.20` **plus** optionale DB-gestützte
-/// Enterprise-LAN-Allowlist (`settings.lan_allowlist`, audit-geloggt über `/admin/enterprise`, kein Neustart nötig!).
-/// Nur genau diese Hosts, auch per http. Default bleibt strikt fail-closed.
+/// Woher eine URL stammt – davon hängt ab, ob die LAN-Allowlist der Oberfläche für sie gilt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Vom Admin eingetragen (Vault, IdP, Suche, Agent-Card). Die Freigabe gilt nur für genau diesen Host, nicht für Umleitungen.
+    Config,
+    /// Antwort eines Anbieters im eigenen Netz (z. B. ein Bild-Server, der auf einen zweiten Host verweist).
+    LocalProvider,
+    /// Fremdgesteuert (Antwort eines Cloud-Anbieters, Icons): nur `LR_FETCH_ALLOW_HOSTS`.
+    Foreign,
+}
+
+impl Source {
+    /// Quelle für Ergebnis-URLs eines Anbieters.
+    pub fn of_provider(base_url: &str, geo: Option<&str>) -> Source {
+        let local = geo == Some("local")
+            || host_of(base_url).is_some_and(|h| {
+                let bare = h.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+                host_allowed(bare)
+                    || !bare.contains(['.', ':'])
+                    || bare.parse::<IpAddr>().is_ok_and(ip_blocked)
+                    || [".lan", ".local", ".internal", ".home.arpa", ".localhost"].iter().any(|d| bare.ends_with(d))
+            });
+        if local { Source::LocalProvider } else { Source::Foreign }
+    }
+}
+
+/// Betreiber-Freigabe über die Umgebung: `LR_FETCH_ALLOW_HOSTS=comfy.lan,192.168.1.20`. Gilt für jeden Abruf, auch für
+/// URLs aus fremden Antworten, und auch per http. Nur genau diese Hosts.
+fn env_allowed(host: &str) -> bool {
+    static ENV_HOSTS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| host_list(&std::env::var("LR_FETCH_ALLOW_HOSTS").unwrap_or_default()));
+    host_in(&ENV_HOSTS, host)
+}
+
+fn host_list(raw: &str) -> Vec<String> {
+    raw.split([',', '\n', ';'])
+        .map(|h| h.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// Freigabe für vom Admin eingetragene Ziele: `LR_FETCH_ALLOW_HOSTS` oder die LAN-Allowlist der Oberfläche
+/// (`settings.lan_allowlist`, audit-geloggt, kein Neustart nötig). Ohne Eintrag bleibt alles gesperrt.
 pub fn host_allowed(host: &str) -> bool {
-    static ENV_HOSTS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        std::env::var("LR_FETCH_ALLOW_HOSTS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|h| h.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase())
-            .filter(|h| !h.is_empty())
-            .collect()
-    });
-    if host_in(&ENV_HOSTS, host) {
-        return true;
+    env_allowed(host) || (crate::db::pool().is_some() && host_in(&host_list(&crate::db::get_setting("lan_allowlist")), host))
+}
+
+fn freed(host: &str, lan: bool) -> bool {
+    if lan { host_allowed(host) } else { env_allowed(host) }
+}
+
+/// Link-Local samt Cloud-Metadaten (169.254.169.254, fd00:ec2::254): bleibt auch hinter einem freigegebenen Namen gesperrt.
+pub fn is_metadata_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.is_link_local(),
+            None => v6.is_unicast_link_local() || v6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
+        },
     }
-    if crate::db::pool().is_some() {
-        let raw = crate::db::get_setting("lan_allowlist");
-        if !raw.trim().is_empty() {
-            let db_hosts: Vec<String> = raw
-                .split([',', '\n', ';'])
-                .map(|h| h.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase())
-                .filter(|h| !h.is_empty())
-                .collect();
-            return host_in(&db_hosts, host);
-        }
-    }
-    false
 }
 
 /// Exakter Host-Vergleich gegen eine Freigabeliste (keine Subdomains, keine Präfixe).
@@ -120,24 +151,28 @@ pub fn base_host_is(base: &str, domain: &str) -> bool {
 }
 
 /// URL für den öffentlichen Abruf prüfen: Schema https (http nur mit Test-Schalter), Host vorhanden,
-/// IP-Literal nicht verboten, "localhost" verboten (ohne Schalter).
+/// IP-Literal nicht verboten, "localhost" verboten (ohne Schalter). Für vom Admin eingetragene URLs.
 pub fn check_url(u: &url::Url) -> Result<(), String> {
+    check_url_lan(u, true)
+}
+
+fn check_url_lan(u: &url::Url, lan: bool) -> Result<(), String> {
     let host = u.host_str().ok_or("kein Host")?;
-    let freed = allow_private() || host_allowed(host);
+    let freed = allow_private() || freed(host, lan);
     let ok_scheme = u.scheme() == "https" || (freed && u.scheme() == "http");
     if !ok_scheme {
         return Err(format!("Schema {} nicht erlaubt", u.scheme()));
+    }
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok();
+    if !allow_private() && ip.is_some_and(is_metadata_ip) {
+        return Err(format!("verbotene Ziel-IP {host}"));
     }
     if !freed {
         let host_no_dot = host.trim_end_matches('.');
         if host_no_dot.eq_ignore_ascii_case("localhost") || host_no_dot.ends_with(".localhost") {
             return Err("localhost nicht erlaubt".into());
         }
-        // IPv6-Hosts kommen aus host_str() mit [klammern] – für den IP-Parse abstreifen.
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
-        if let Ok(ip) = bare.parse::<IpAddr>()
-            && ip_blocked(ip)
-        {
+        if ip.is_some_and(ip_blocked) {
             return Err(format!("verbotene Ziel-IP {host}"));
         }
     }
@@ -145,12 +180,15 @@ pub fn check_url(u: &url::Url) -> Result<(), String> {
 }
 
 /// DNS-Resolver, der jede aufgelöste Adresse prüft (vor dem Connect, kein TOCTOU).
-#[derive(Debug, Default)]
-pub struct GuardResolver;
+#[derive(Debug)]
+pub struct GuardResolver {
+    lan: bool,
+}
 
 impl reqwest::dns::Resolve for GuardResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
+        let lan = self.lan;
         Box::pin(async move {
             let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
                 .await
@@ -159,9 +197,10 @@ impl reqwest::dns::Resolve for GuardResolver {
             if addrs.is_empty() {
                 return Err("keine Adresse".into());
             }
-            if !allow_private() && !host_allowed(&host) {
+            if !allow_private() {
+                let free = freed(&host, lan);
                 for a in &addrs {
-                    if ip_blocked(a.ip()) {
+                    if is_metadata_ip(a.ip()) || (!free && ip_blocked(a.ip())) {
                         return Err(format!("verbotene Ziel-IP {} für {host}", a.ip()).into());
                     }
                 }
@@ -176,21 +215,31 @@ impl reqwest::dns::Resolve for GuardResolver {
 /// Der Client wird einmal gebaut und wiederverwendet (`OnceLock`): Connection-Pool und DNS-Guard
 /// bleiben identisch, nur der Aufbau (TLS-Config) wird gespart.
 pub fn client() -> reqwest::Client {
-    if cfg!(debug_assertions) && std::env::var("LR_FETCH_CA").is_ok_and(|v| !v.trim().is_empty()) {
-        return build_client();
-    }
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(build_client).clone()
+    shared(&CLIENT, true)
 }
 
-fn build_client() -> reqwest::Client {
+/// Wie `client`, aber für fremdgesteuerte URLs: Die LAN-Allowlist der Oberfläche gilt nicht.
+fn foreign_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    shared(&CLIENT, false)
+}
+
+fn shared(cell: &'static std::sync::OnceLock<reqwest::Client>, lan: bool) -> reqwest::Client {
+    if cfg!(debug_assertions) && std::env::var("LR_FETCH_CA").is_ok_and(|v| !v.trim().is_empty()) {
+        return build_client(lan);
+    }
+    cell.get_or_init(|| build_client(lan)).clone()
+}
+
+fn build_client(lan: bool) -> reqwest::Client {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(900))
         .pool_idle_timeout(std::time::Duration::from_secs(90))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
-        .dns_resolver(GuardResolver);
+        .dns_resolver(GuardResolver { lan });
     // Test-CA (nur Debug-/Test-Builds: LR_FETCH_CA = Pfad zu einer PEM-Datei mit der Fake-CA).
     if cfg!(debug_assertions)
         && let Ok(path) = std::env::var("LR_FETCH_CA")
@@ -204,7 +253,7 @@ fn build_client() -> reqwest::Client {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .dns_resolver(GuardResolver)
+            .dns_resolver(GuardResolver { lan })
             .build()
             .expect("HTTP-Client ohne Redirects bauen")
     })
@@ -212,15 +261,20 @@ fn build_client() -> reqwest::Client {
 
 /// GET über den öffentlichen Client, Redirects (max. 5) manuell mit Prüfung je Hop.
 /// `headers` werden nur an denselben Origin (`scheme` + `host` + `port`) gesendet.
-pub async fn get_checked(url: &url::Url, headers: &[(String, String)]) -> Option<reqwest::Response> {
-    let client = client();
+pub async fn get_checked(source: Source, url: &url::Url, headers: &[(String, String)]) -> Option<reqwest::Response> {
     let mut cur = url.clone();
     let origin_of = |u: &url::Url| (u.scheme().to_ascii_lowercase(), u.host_str().map(str::to_lowercase), u.port_or_known_default());
     let first_origin = origin_of(&cur);
     for hop in 0..=5 {
-        if check_url(&cur).is_err() {
+        let lan = match source {
+            Source::Config => cur.host_str() == url.host_str(),
+            Source::LocalProvider => true,
+            Source::Foreign => false,
+        };
+        if check_url_lan(&cur, lan).is_err() {
             return None;
         }
+        let client = if lan { client() } else { foreign_client() };
         let mut rb = client.get(cur.clone()).timeout(std::time::Duration::from_secs(120));
         if hop == 0 || origin_of(&cur) == first_origin {
             for (k, v) in headers {
@@ -242,8 +296,8 @@ pub async fn get_checked(url: &url::Url, headers: &[(String, String)]) -> Option
 }
 
 /// Body streamend lesen und bei Überschreiten von `limit` abbrechen (None). Liefert (Bytes, Content-Type).
-pub async fn fetch_limited(url: &url::Url, headers: &[(String, String)], limit: usize) -> Option<(Vec<u8>, String)> {
-    let mut r = get_checked(url, headers).await?;
+pub async fn fetch_limited(source: Source, url: &url::Url, headers: &[(String, String)], limit: usize) -> Option<(Vec<u8>, String)> {
+    let mut r = get_checked(source, url, headers).await?;
     if r.status().as_u16() >= 400 {
         return None;
     }
@@ -284,6 +338,18 @@ mod unit {
     }
 
     use super::*;
+
+    #[test]
+    fn provider_sources() {
+        for (b, g) in [("http://comfy.lan:8188", None), ("http://192.168.1.5/v1", None), ("http://ollama:11434", None), ("https://img.example.org", Some("local"))] {
+            assert_eq!(Source::of_provider(b, g), Source::LocalProvider, "{b}");
+        }
+        for b in ["https://api.example.org/v1", "https://8.8.8.8/v1", "kaputt"] {
+            assert_eq!(Source::of_provider(b, Some("eu")), Source::Foreign, "{b}");
+        }
+        assert!(is_metadata_ip("169.254.169.254".parse().unwrap()) && is_metadata_ip("fd00:ec2::254".parse().unwrap()) && is_metadata_ip("fe80::1".parse().unwrap()));
+        assert!(!is_metadata_ip("192.168.1.1".parse().unwrap()) && !is_metadata_ip("fd00::1".parse().unwrap()));
+    }
 
     #[test]
     fn blocked_ip_ranges() {

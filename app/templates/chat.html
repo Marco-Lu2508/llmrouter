@@ -3,10 +3,10 @@
 {% block body %}
 <main id="main"><div class="chatwrap" id="cw">
   <aside class="chatside" id="chatside" aria-label="{{ tr('Chats', 'Chats') }}">
-    <div class="row between" style="padding:2px 4px"><b style="font-size:15px">Chat</b><button type="button" class="btn ghost icon sm" id="hideside" aria-label="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}" title="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}">{{ icon('panel','s14') }}</button></div>
-    <button type="button" class="btn" style="justify-content:flex-start" id="newroom">{{ icon('edit','s14') }} {{ tr('Neuer Chat', 'New chat') }} <span class="grow"></span><kbd class="k" data-mod>⌘</kbd><kbd class="k">/</kbd></button>
+    <div class="u-p-2-4 row between"><b class="u-fs-15">Chat</b><button type="button" class="btn ghost icon sm" id="hideside" aria-label="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}" title="{{ tr('Seitenleiste ausblenden', 'Hide sidebar') }}">{{ icon('panel','s14') }}</button></div>
+    <button type="button" class="u-jc-flex-start btn" id="newroom">{{ icon('edit','s14') }} {{ tr('Neuer Chat', 'New chat') }} <span class="grow"></span><kbd class="k" data-mod>⌘</kbd><kbd class="k">/</kbd></button>
     <div class="with-icon">{{ icon('search','s14') }}<label class="sr" for="rsearch">{{ tr('Chats durchsuchen', 'Search chats') }}</label><input id="rsearch" type="search" placeholder="{{ tr('Chats durchsuchen…', 'Search chats…') }}" autocomplete="off"></div>
-    <div class="row between small mut" style="padding:8px 6px 0;border-top:1px solid var(--line);margin-top:6px"><span id="rcount"></span><button type="button" class="btn ghost sm" id="clearrooms">{{ tr('Alle löschen', 'Delete all') }}</button></div>
+    <div class="u-p-8-6-0 u-bt-1-solid-line u-mt-6 row between small mut"><span id="rcount"></span><button type="button" class="btn ghost sm" id="clearrooms">{{ tr('Alle löschen', 'Delete all') }}</button></div>
     <div class="rooms" id="rooms" role="list"></div>
     <div class="chatundo small" id="undo" hidden></div>
     <div class="chatcost small mut" id="roomcost"></div>
@@ -22,16 +22,16 @@
       <div class="pop"><button type="button" class="btn icon setbtn" id="setbtn" data-menu aria-label="{{ tr('Einstellungen', 'Settings') }}" title="{{ tr('Einstellungen für diesen Chat', 'Settings for this chat') }}">{{ icon('settings') }}<span class="setdot" aria-hidden="true"></span></button>
         <div class="popbox chatset">
           <label for="sys">{{ tr('System-Prompt', 'System prompt') }}</label><textarea id="sys" rows="4" maxlength="20000" placeholder="{{ tr('Du bist ein hilfreicher Assistent.', 'You are a helpful assistant.') }}" data-setting="system"></textarea>
-          <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
+          <div class="u-cols-1fr-1fr u-mt-10 fields">
             <div><label for="temp">{{ tr('Temperatur', 'Temperature') }}</label><input id="temp" type="number" inputmode="decimal" step="0.1" min="0" max="2" placeholder="{{ tr('Standard', 'Default') }}" data-setting="temperature"></div>
             <div><label for="maxt">{{ tr('Max. Tokens', 'Max tokens') }}</label><input id="maxt" type="number" inputmode="numeric" step="1" min="1" placeholder="{{ tr('Standard', 'Default') }}" data-setting="max_tokens"></div>
           </div>
-          <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:10px">
+          <div class="u-cols-1fr-1fr u-mt-10 fields">
             <div><label for="reff">Reasoning</label><select id="reff" data-setting="reasoning"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
             <div><label for="tier">{{ tr('Service-Tier', 'Service tier') }}</label><select id="tier" data-setting="tier"><option value="">{{ tr('Standard', 'Default') }}</option></select></div>
           </div>
           <div class="xs mut mt-8">{{ tr('Gilt nur für diesen Chat. Reasoning wird je Modell auf die nächste unterstützte Stufe gesetzt; Tiers gibt es nur, wenn alle Modelle sie können (Flex = günstiger & langsamer, Fast = schneller & teurer).', 'Applies to this chat only. Reasoning is set to the closest level each model supports; tiers are offered only if every model supports them (Flex = cheaper & slower, Fast = faster & pricier).') }}</div>
-          <div class="row" style="margin-top:10px;justify-content:flex-end"><button type="button" class="btn ghost sm" id="resetset">{{ tr('Zurücksetzen', 'Reset') }}</button></div>
+          <div class="u-mt-10 u-jc-flex-end row"><button type="button" class="btn ghost sm" id="resetset">{{ tr('Zurücksetzen', 'Reset') }}</button></div>
         </div></div>
     </div>
     <div class="chatcols" id="cols"></div>

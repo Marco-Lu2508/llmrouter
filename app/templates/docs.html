@@ -34,17 +34,17 @@
     {% for tpl, aid, ttl, ic in ext_docs() %}<a href="#{{ aid }}">{{ icon(ic or 'blocks') }} {{ ttl }}</a>{% endfor %}
     <a href="#errors">{{ icon('info') }} {{ tr('Fehler', 'Errors') }}</a>
   </nav>
-  <article class="prose" style="min-width:0;max-width:980px">
+  <article class="u-minw-0 u-maxw-980 prose">
     <section class="msec" id="quickstart">
       <h1>Quickstart</h1>
       <p class="lead">{% if is_en %}{{ site }} is an API for all models – compatible with OpenAI, Anthropic and OpenRouter. Existing tools work when you swap the base URL and key. Every request automatically goes to the provider where it costs the least.{% else %}{{ site }} ist eine API für alle Modelle – kompatibel zu OpenAI, Anthropic und OpenRouter. Bestehende Tools laufen, wenn du Base-URL und Key tauschst. Jeder Request geht automatisch an den Anbieter, bei dem er am wenigsten kostet.{% endif %}</p>
       <div class="tbl-card mt-16"><table><tbody>
-        <tr><td style="width:240px"><b>{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</b></td><td><code>{{ base_url }}/api/v1</code> <span class="mut small">({{ tr('auch', 'also') }} <code>/v1</code>)</span></td></tr>
+        <tr><td class="u-w-240"><b>{{ tr('OpenAI-kompatibel', 'OpenAI-compatible') }}</b></td><td><code>{{ base_url }}/api/v1</code> <span class="mut small">({{ tr('auch', 'also') }} <code>/v1</code>)</span></td></tr>
         <tr><td><b>{{ tr('Anthropic-kompatibel', 'Anthropic-compatible') }}</b></td><td><code>{{ base_url }}</code> <span class="mut small">→ <code>/v1/messages</code></span></td></tr>
         <tr><td><b>OpenAI Responses</b></td><td><code>{{ base_url }}/api/v1/responses</code></td></tr>
         <tr><td><b>{{ tr('Modellliste', 'Model list') }}</b></td><td><code>GET {{ base_url }}/api/v1/models</code></td></tr>
       </tbody></table></div>
-      <ol class="fg2" style="margin-top:14px;line-height:1.7">
+      <ol class="u-mt-14 u-lh-1_7 fg2">
         <li>{% if is_en %}Create an API key under <a class="link" href="/settings/keys">Keys</a>.{% else %}Unter <a class="link" href="/settings/keys">Keys</a> einen API-Key anlegen.{% endif %}</li>
         {% if ca_name() %}<li>{% if is_en %}Install the <a class="link" href="#cert">root certificate</a> once – {{ site }} uses a certificate from its own CA.{% else %}Das <a class="link" href="#cert">Root-Zertifikat</a> einmal installieren – {{ site }} nutzt ein Zertifikat einer eigenen CA.{% endif %}</li>{% endif %}
         <li>{% if is_en %}Set up your client: <a class="link" href="#hermes"><b>Hermes Agent</b></a>, <a class="link" href="#opencode">OpenCode</a>, <a class="link" href="#claude-code">Claude Code</a>, <a class="link" href="#codex">Codex</a> or <a class="link" href="#tools">any other</a> – or directly via API:{% else %}Client einrichten: <a class="link" href="#hermes"><b>Hermes Agent</b></a>, <a class="link" href="#opencode">OpenCode</a>, <a class="link" href="#claude-code">Claude Code</a>, <a class="link" href="#codex">Codex</a> oder <a class="link" href="#tools">jeder andere</a> – oder direkt per API:{% endif %}</li>
@@ -71,7 +71,7 @@
     <section class="msec" id="cert"><h2>{{ tr('Zertifikat (einmalig)', 'Certificate (one-time)') }}</h2>
       <p class="fg2">{% if is_en %}{{ site }} uses a certificate from its <b>own CA</b>. Browsers and the system trust it once the CA is installed; Node/Bun programs (OpenCode, Claude Code, Cline …) also need <code>NODE_EXTRA_CA_CERTS</code>. Without it, you get <code>unable to verify the first certificate</code>.{% else %}{{ site }} nutzt ein Zertifikat einer <b>eigenen CA</b>. Browser und System vertrauen ihm, sobald die CA installiert ist; Node-/Bun-Programme (OpenCode, Claude Code, Cline …) brauchen zusätzlich <code>NODE_EXTRA_CA_CERTS</code>. Ohne das kommt <code>unable to verify the first certificate</code>.{% endif %}</p>
       <p class="fg2 small"><a class="btn sm" href="/ca.crt" download="{{ ca_name() }}">{% if is_en %}{{ icon('lock') }} Download {{ ca_name() }}{% else %}{{ icon('lock') }} {{ ca_name() }} herunterladen{% endif %}</a>
-        {% if ca_fingerprint() %}<span class="mut xs" style="margin-left:8px">SHA-256 <code>{{ ca_fingerprint() }}</code></span>{% endif %}</p>
+        {% if ca_fingerprint() %}<span class="u-ml-8 mut xs">SHA-256 <code>{{ ca_fingerprint() }}</code></span>{% endif %}</p>
       <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Linux / macOS – Datei nach ~/.config/ legen, dann in ~/.bashrc bzw. ~/.zshrc:
 export NODE_EXTRA_CA_CERTS="$HOME/.config/{{ ca_name() }}"
 
@@ -83,8 +83,8 @@ setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\.config\{{ ca_name() }}"</code></pre>
 
     <section class="msec" id="models"><h2>{{ tr('Modelle', 'Models') }}</h2>
       <p class="fg2">{% if is_en %}IDs use the format <code>autor/modell</code> like OpenRouter, e.g. <code>anthropic/claude-opus-5.5</code>, <code>openai/gpt-6.1-sol</code>, <code>google/gemini-3.8-flash</code>. The providers' original names (<code>claude-opus-5-5</code>, <code>gpt-6.1-sol</code>) and the name without the author are also accepted. All models with prices, context and benchmarks: <a class="link" href="/models">model list</a>, machine-readable via <code>GET /api/v1/models</code> (with key: only those enabled for you).{% else %}IDs haben das Format <code>autor/modell</code> wie bei OpenRouter, z. B. <code>anthropic/claude-opus-5.5</code>, <code>openai/gpt-6.1-sol</code>, <code>google/gemini-3.8-flash</code>. Akzeptiert werden auch die Original-Namen der Anbieter (<code>claude-opus-5-5</code>, <code>gpt-6.1-sol</code>) und der Name ohne Autor. Alle Modelle mit Preisen, Kontext und Benchmarks: <a class="link" href="/models">Modellliste</a>, maschinenlesbar per <code>GET /api/v1/models</code> (mit Key: nur die für dich freigegebenen).{% endif %}</p>
-      <div class="tbl-card tbl" style="margin:10px 0"><table><tbody>
-        <tr><td style="width:200px"><code>…:nitro</code></td><td>{{ tr('Anbieter mit dem höchsten Durchsatz statt dem günstigsten', 'Provider with the highest throughput instead of the cheapest') }}</td></tr>
+      <div class="u-m-10-0 tbl-card tbl"><table><tbody>
+        <tr><td class="u-w-200"><code>…:nitro</code></td><td>{{ tr('Anbieter mit dem höchsten Durchsatz statt dem günstigsten', 'Provider with the highest throughput instead of the cheapest') }}</td></tr>
         <tr><td><code>…:floor</code></td><td>{{ tr('immer der günstigste Anbieter, auch ohne warmen Cache', 'always the cheapest provider, even without a warm cache') }}</td></tr>
         <tr><td><code>…:batch</code></td><td>{% if is_en %}via the Batch API (see <a class="link" href="#caching">pricing</a>){% else %}über die Batch-API (siehe <a class="link" href="#caching">Preise</a>){% endif %}</td></tr>
         <tr><td><code>~…-latest</code></td><td>{% if is_en %}always the latest model in the family, e.g. <code>~anthropic/claude-sonnet-latest</code>{% else %}immer das neueste Modell der Familie, z. B. <code>~anthropic/claude-sonnet-latest</code>{% endif %}</td></tr>
@@ -143,7 +143,7 @@ hermes config set model.default anthropic/claude-sonnet-5.5
 # Verbindung & Modell prüfen (einmaliger Oneshot-Test):
 hermes chat -q "Antworte nur mit OK" --oneshot -Q --provider {{ brand_slug() }} -m deepseek/deepseek-v4.1-flash-1017</code></pre></div>
 
-      <div class="tbl-card tbl mt-12"><table><thead><tr><th style="width:190px">{{ tr('Thema', 'Topic') }}</th><th>{{ tr('Hinweis für den Betrieb mit Hermes Agent', 'Note for use with Hermes Agent') }}</th></tr></thead><tbody>
+      <div class="tbl-card tbl mt-12"><table><thead><tr><th class="u-w-190">{{ tr('Thema', 'Topic') }}</th><th>{{ tr('Hinweis für den Betrieb mit Hermes Agent', 'Note for use with Hermes Agent') }}</th></tr></thead><tbody>
         <tr><td><b>{{ tr('Modellwechsel', 'Switching models') }}</b></td><td>{% if is_en %}In the TUI via <code>/model</code> (reads live <code>GET {{ base_url }}/api/v1/models</code>) or via <code>hermes chat -m autor/modell --provider {{ brand_slug() }}</code>.{% else %}In der TUI per <code>/model</code> (liest live <code>GET {{ base_url }}/api/v1/models</code>) oder per <code>hermes chat -m autor/modell --provider {{ brand_slug() }}</code>.{% endif %}</td></tr>
         <tr><td><b>{{ tr('Reasoning-Stufen', 'Reasoning levels') }}</b></td><td>{% if is_en %}<code>/reasoning low|medium|high|max</code> or <code>hermes chat --reasoning high</code> – is sent as <code>reasoning_effort</code> and automatically translated by {{ site }} into each provider's dialect.{% else %}<code>/reasoning low|medium|high|max</code> bzw. <code>hermes chat --reasoning high</code> – wird als <code>reasoning_effort</code> gesendet und von {{ site }} automatisch in den Dialekt jedes Anbieters übersetzt.{% endif %}</td></tr>
         <tr><td><b>{{ tr('Prompt-Caching', 'Prompt caching') }}</b></td><td>{% if is_en %}For Claude models, either use <code>api_mode: anthropic_messages</code> or use {{ site }}'s auto-caching via Chat Completions.{% else %}Für Claude-Modelle entweder <code>api_mode: anthropic_messages</code> nutzen oder über Chat Completions {{ site }}s Auto-Caching verwenden.{% endif %}</td></tr>
@@ -157,7 +157,7 @@ hermes chat -q "Antworte nur mit OK" --oneshot -Q --provider {{ brand_slug() }} 
 
       <h3 class="mt-16">{{ tr('1. Konfiguration holen', '1. Get configuration') }}</h3>
       {% if me %}
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px">
+      <div class="u-d-flex u-wrap-wrap u-gap-8 u-ai-center u-m-8-0-12">
         {% if is_en %}<a class="btn pri sm" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} opencode.json for your account (OpenCode 2.x)</a>
         <a class="btn sm" href="/api/v1/clients/opencode.json?version=1&amp;download=1">{{ icon('file') }} For OpenCode 1.x</a>{% else %}<a class="btn pri sm" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} opencode.json für deinen Account (OpenCode 2.x)</a>
         <a class="btn sm" href="/api/v1/clients/opencode.json?version=1&amp;download=1">{{ icon('file') }} Für OpenCode 1.x</a>{% endif %}</div>
@@ -185,8 +185,8 @@ curl -fsS "{{ base_url }}/api/v1/clients/opencode.json?version=1" \
 opencode run -m "{{ brand_slug() }}/openai/gpt-6.1-sol#fast-high" "Refactor parseToken"
 # OpenCode 1.x
 opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refactor parseToken"</code></pre></div>
-      <div class="tbl-card tbl" style="margin:10px 0"><table>
-        <thead><tr><th style="width:250px">{{ tr('Variante', 'Variant') }}</th><th>{{ tr('Wirkung', 'Effect') }}</th></tr></thead><tbody>
+      <div class="u-m-10-0 tbl-card tbl"><table>
+        <thead><tr><th class="u-w-250">{{ tr('Variante', 'Variant') }}</th><th>{{ tr('Wirkung', 'Effect') }}</th></tr></thead><tbody>
         <tr><td>{% if is_en %}<code>low</code> to <code>max</code>{% else %}<code>low</code> bis <code>max</code>{% endif %}</td><td>{{ tr('Reasoning-Stufe – angeboten wird genau, was das Modell kann (steht auch auf der Modellseite)', 'Reasoning level – exactly what the model supports is offered (also shown on the model page)') }}</td></tr>
         <tr><td><code>none</code></td><td>{{ tr('Denken aus – nur bei Modellen, die das erlauben', 'Reasoning off – only for models that allow it') }}</td></tr>
         <tr><td><code>fast</code>, <code>fast-&lt;stufe&gt;</code></td><td>{% if is_en %}<b>Fast mode</b> (Priority): significantly faster, more expensive – Claude Opus 5.5/Fable/Mythos, GPT-5/6, Gemini, DeepInfra. Combined with a level, e.g. <code>fast-high</code>{% else %}<b>Fast-Mode</b> (Priority): deutlich schneller, teurer – Claude Opus 5.5/Fable/Mythos, GPT-5/6, Gemini, DeepInfra. Mit Stufe kombiniert, z. B. <code>fast-high</code>{% endif %}</td></tr>
@@ -198,7 +198,7 @@ opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refac
       <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>"agents": {"plan": {"model": "{{ brand_slug() }}/anthropic/claude-opus-5.5#high"}}</code></pre></div>
 
       <h3 class="mt-16">{{ tr('Probleme?', 'Problems?') }}</h3>
-      <div class="tbl-card tbl"><table><thead><tr><th style="width:250px">{{ tr('Meldung', 'Message') }}</th><th>{{ tr('Lösung', 'Solution') }}</th></tr></thead><tbody>
+      <div class="tbl-card tbl"><table><thead><tr><th class="u-w-250">{{ tr('Meldung', 'Message') }}</th><th>{{ tr('Lösung', 'Solution') }}</th></tr></thead><tbody>
         <tr><td><code>unable to verify the first certificate</code></td><td>{% if is_en %}<code>NODE_EXTRA_CA_CERTS</code> is missing or points to the wrong file (<a class="link" href="#cert">Certificate</a>). Reopen the terminal afterwards.{% else %}<code>NODE_EXTRA_CA_CERTS</code> fehlt oder zeigt auf die falsche Datei (<a class="link" href="#cert">Zertifikat</a>). Terminal danach neu öffnen.{% endif %}</td></tr>
         <tr><td>{% if is_en %}<code>401</code> / “Invalid API key”{% else %}<code>401</code> / „Ungültiger API-Key“{% endif %}</td><td>{% if is_en %}<code>{{ key_env() }}</code> not set or key disabled.{% else %}<code>{{ key_env() }}</code> nicht gesetzt oder Key deaktiviert.{% endif %}</td></tr>
         <tr><td><code>402</code></td><td>{{ tr('Monat noch nicht freigegeben – beim Admin melden.', 'Month not yet released – contact the admin.') }}</td></tr>
@@ -243,7 +243,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
       <p class="fg2">{% if is_en %}<a class="btn sm pri" href="/docs/clients">{{ icon('list') }} Guides for all harnesses &amp; clients</a> <span class="small mut">Claude Code, Codex, Aider, Cline, Continue, Zed, Open WebUI, SDKs, n8n …</span>{% else %}<a class="btn sm pri" href="/docs/clients">{{ icon('list') }} Anleitungen für alle Harnesse &amp; Clients</a> <span class="small mut">Claude Code, Codex, Aider, Cline, Continue, Zed, Open WebUI, SDKs, n8n …</span>{% endif %}</p>
       <p class="fg2 small">{% if is_en %}Anything that can use an “OpenAI-compatible” provider with its own base URL works: base URL <code>{{ base_url }}/api/v1</code>, API key = your key, model ID as in the <a class="link" href="/models">model list</a>.{% else %}Alles, was einen „OpenAI-kompatiblen“ Anbieter mit eigener Base-URL kann, funktioniert: Base-URL <code>{{ base_url }}/api/v1</code>, API-Key = dein Key, Modell-ID wie in der <a class="link" href="/models">Modellliste</a>.{% endif %}</p>
       <div class="tbl-card tbl"><table><tbody>
-        <tr><td style="width:190px"><b>Cline · Roo Code · Kilo Code</b></td><td>{% if is_en %}Provider “OpenAI Compatible” – enter base URL, key, model ID. Node-based: set <code>NODE_EXTRA_CA_CERTS</code> or start VS Code with the variable.{% else %}Provider „OpenAI Compatible“ – Base-URL, Key, Modell-ID eintragen. Node-basiert: <code>NODE_EXTRA_CA_CERTS</code> setzen bzw. VS Code mit der Variable starten.{% endif %}</td></tr>
+        <tr><td class="u-w-190"><b>Cline · Roo Code · Kilo Code</b></td><td>{% if is_en %}Provider “OpenAI Compatible” – enter base URL, key, model ID. Node-based: set <code>NODE_EXTRA_CA_CERTS</code> or start VS Code with the variable.{% else %}Provider „OpenAI Compatible“ – Base-URL, Key, Modell-ID eintragen. Node-basiert: <code>NODE_EXTRA_CA_CERTS</code> setzen bzw. VS Code mit der Variable starten.{% endif %}</td></tr>
         <tr><td><b>Continue</b></td><td><code>provider: openai</code>, <code>apiBase: {{ base_url }}/api/v1</code>, <code>model: anthropic/claude-sonnet-5.5</code></td></tr>
         <tr><td><b>LibreChat</b></td><td>{% if is_en %}Custom endpoint in <code>librechat.yaml</code>: <code>baseURL: "{{ base_url }}/api/v1"</code>, <code>models: {fetch: true}</code> – fetches all models automatically.{% else %}Custom Endpoint in <code>librechat.yaml</code>: <code>baseURL: "{{ base_url }}/api/v1"</code>, <code>models: {fetch: true}</code> – holt alle Modelle automatisch.{% endif %}</td></tr>
         <tr><td><b>Open WebUI</b></td><td>{% if is_en %}Settings → Connections → OpenAI API: URL <code>{{ base_url }}/api/v1</code>, key – models come via <code>/models</code>.{% else %}Einstellungen → Verbindungen → OpenAI-API: URL <code>{{ base_url }}/api/v1</code>, Key – Modelle kommen per <code>/models</code>.{% endif %}</td></tr>
@@ -292,8 +292,8 @@ env_key = "{{ key_env() }}"</code></pre></div>
 
     <section class="msec" id="reasoning"><h2>Reasoning</h2>
       <p class="fg2">{% if is_en %}You control how strongly a model reasons the same way in every format – {{ site }} translates it for the respective provider (OpenAI <code>reasoning_effort</code>, Claude <code>thinking</code>/<code>effort</code>, Gemini thinking level, DeepSeek/Qwen thinking toggle …).{% else %}Wie stark ein Modell nachdenkt, steuerst du in jedem Format gleich – {{ site }} übersetzt es für den jeweiligen Anbieter (OpenAI <code>reasoning_effort</code>, Claude <code>thinking</code>/<code>effort</code>, Gemini Thinking-Level, DeepSeek/Qwen Thinking-Schalter …).{% endif %}</p>
-      <div class="tbl-card tbl" style="margin:10px 0"><table>
-        <thead><tr><th style="width:170px">Format</th><th>{{ tr('Feld', 'Field') }}</th></tr></thead><tbody>
+      <div class="u-m-10-0 tbl-card tbl"><table>
+        <thead><tr><th class="u-w-170">Format</th><th>{{ tr('Feld', 'Field') }}</th></tr></thead><tbody>
         <tr><td>OpenAI Chat</td><td>{% if is_en %}<code>"reasoning": {"effort": "high"}</code> (OpenRouter) or <code>"reasoning_effort": "high"</code>{% else %}<code>"reasoning": {"effort": "high"}</code> (OpenRouter) oder <code>"reasoning_effort": "high"</code>{% endif %}</td></tr>
         <tr><td>Responses</td><td><code>"reasoning": {"effort": "high", "summary": "auto"}</code></td></tr>
         <tr><td>Anthropic</td><td>{% if is_en %}<code>"thinking": {"type": "adaptive"}</code> + <code>"output_config": {"effort": "high"}</code> – older clients with <code>budget_tokens</code> are converted accordingly{% else %}<code>"thinking": {"type": "adaptive"}</code> + <code>"output_config": {"effort": "high"}</code> – ältere Clients mit <code>budget_tokens</code> werden passend umgerechnet{% endif %}</td></tr>
@@ -352,7 +352,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
 
     <section class="msec" id="media"><h2>{{ tr('Bild, Video, Audio & Rerank', 'Image, Video, Audio & Rerank') }}</h2>
       <p class="fg2 small">{% if is_en %}The same endpoints as at OpenRouter, the same key. Which models are available: <code>GET /api/v1/models?output_modalities=image</code> (or <code>video</code>, <code>speech</code>, <code>transcription</code>, <code>rerank</code>, <code>embeddings</code> or <code>all</code>) or the <a class="link" href="/models">model list</a> with the “Type” filter. Try it out in the <a class="link" href="/playground">Playground</a>.{% else %}Dieselben Endpunkte wie bei OpenRouter, derselbe Key. Welche Modelle es gibt: <code>GET /api/v1/models?output_modalities=image</code> (bzw. <code>video</code>, <code>speech</code>, <code>transcription</code>, <code>rerank</code>, <code>embeddings</code> oder <code>all</code>) oder die <a class="link" href="/models">Modellliste</a> mit Filter „Art“. Ausprobieren im <a class="link" href="/playground">Playground</a>.{% endif %}</p>
-      <div class="tbl-card tbl" style="margin:10px 0"><table>
+      <div class="u-m-10-0 tbl-card tbl"><table>
         <thead><tr><th>{{ tr('Art', 'Type') }}</th><th>{{ tr('Endpunkt', 'Endpoint') }}</th><th>{{ tr('Antwort', 'Response') }}</th><th>{{ tr('Abrechnung', 'Billing') }}</th></tr></thead>
         <tbody>
           <tr><td>{{ tr('Bild', 'Image') }}</td><td><code>POST /api/v1/images</code><br><span class="xs mut">{% if is_en %}also <code>/v1/images/generations</code>, <code>/v1/images/edits</code>{% else %}auch <code>/v1/images/generations</code>, <code>/v1/images/edits</code>{% endif %}</span></td><td><code>data[].b64_json</code></td><td>{{ tr('pro Bild bzw. Bild-Token', 'per image or image token') }}</td></tr>
@@ -448,7 +448,7 @@ print(text.text)</code></pre></div>
     {% for tpl, aid, ttl, ic in ext_docs() %}{% include tpl %}{% endfor %}
 
     <section class="msec" id="errors"><h2>{{ tr('Fehler', 'Errors') }}</h2>
-      <div class="tbl-card"><table><thead><tr><th style="width:90px">Code</th><th>{{ tr('Bedeutung', 'Meaning') }}</th></tr></thead><tbody>
+      <div class="tbl-card"><table><thead><tr><th class="u-w-90">Code</th><th>{{ tr('Bedeutung', 'Meaning') }}</th></tr></thead><tbody>
         <tr><td><code>400</code></td><td>{% if is_en %}Invalid request (e.g. a field that no provider of the model supports, a blocked tool) – the message tells you what's missing. If only one provider rejects it, {{ site }} tries up to two others first; the message then starts with the provider name.{% else %}Ungültiger Request (z. B. Feld, das kein Anbieter des Modells kann, gesperrtes Tool) – die Meldung sagt, was fehlt. Lehnt nur ein Anbieter ab, probiert {{ site }} vorher bis zu zwei andere; die Meldung beginnt dann mit dem Anbieter-Namen.{% endif %}</td></tr>
         <tr><td><code>401</code></td><td>{{ tr('Key ungültig oder deaktiviert', 'Key invalid or disabled') }}</td></tr>
         <tr><td><code>402</code></td><td>{{ tr('Monat nicht freigegeben', 'Month not approved') }}</td></tr>

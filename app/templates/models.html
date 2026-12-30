@@ -122,9 +122,9 @@
       <div class="price-unit-seg" role="group" aria-label="{{ tr('Preiseinheit', 'Price unit') }}">
         <button type="button" data-price-unit-btn="1M" class="on">/1M</button><button type="button" data-price-unit-btn="1K">/1K</button>
       </div>
-      <div class="with-icon na-sort" style="width:160px">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
-        <select id="sortsel" name="sort" data-autosubmit style="padding-left:32px;padding-right:30px">{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
-      <label class="btn sm" style="cursor:pointer;{{ 'color:var(--acc);border-color:var(--acc)' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
+      <div class="u-w-160 with-icon na-sort">{{ icon('sort','s14') }}<label class="sr" for="sortsel">{{ tr('Sortierung', 'Sort') }}</label>
+        <select class="u-pl-32 u-pr-30" id="sortsel" name="sort" data-autosubmit>{% for k, l in sorts %}<option value="{{ k }}" {{ 'selected' if sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <label class="btn sm{{ ' pinned' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
       <a class="btn sm" href="/compare">{{ icon('columns','s14') }} {{ tr('Vergleich', 'Compare') }}</a>
       <div class="seg na-viewseg" role="group" aria-label="{{ tr('Ansicht', 'View') }}">
         <button name="view" value="grid" class="{{ 'on' if view == 'grid' }}" title="{{ tr('Raster', 'Grid') }}">{{ icon('grid','s14') }}</button>
@@ -164,8 +164,8 @@
     <div class="tbl-card tbl mt-12"><table class="mtable">
       {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr" aria-hidden="true">{{ icon('sort','s12') }}</span>{% endif %}</a></th>{% endmacro %}
       <thead><tr>{{ sh('popular', tr('Modell', 'Model'), '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', tr('Effektiv $/M', 'Effective $/M')) }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', tr('Effizienz', 'Efficiency')) }}{{ sh('context', tr('Kontext', 'Context')) }}{{ sh('throughput', tr('Durchsatz', 'Throughput')) }}{{ sh('latency', tr('Latenz', 'Latency')) }}</tr></thead>
-      <tbody>{% for r in rows %}<tr data-href="/{{ r.slug }}" style="cursor:pointer">
-        <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div style="min-width:0"><a class="ell" href="/{{ r.slug }}" style="font-weight:500" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div>{% if r.geo %}<span class="pill mini {{ 'local' if r.geo == 'local' else '' }}">{{ r.geo }}</span> {% endif %}</div></div></td>
+      <tbody>{% for r in rows %}<tr class="u-cur-pointer" data-href="/{{ r.slug }}">
+        <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div class="u-minw-0"><a class="u-fw-500 ell" href="/{{ r.slug }}" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div>{% if r.geo %}<span class="pill mini {{ 'local' if r.geo == 'local' else '' }}">{{ r.geo }}</span> {% endif %}</div></div></td>
         {% if r.media_unit is defined %}<td class="num r" colspan="3">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">{{ tr('nach Verbrauch', 'by usage') }}</span>{% endif %}</td><td class="num r">–</td>
         {% else %}<td class="num r" data-price-unit-txt>{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r" data-price-unit-txt>{{ r.price_out|pm }}</td><td class="num r" data-price-unit-txt>{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}</td>{% endif %}
         <td class="num r"><b>{{ r.eff|round(4)|price if r.eff is not none else '–' }}</b></td>

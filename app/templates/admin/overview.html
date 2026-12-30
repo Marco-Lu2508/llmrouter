@@ -61,10 +61,10 @@
 
 <section class="card pad cost-chart na-card" aria-label="{{ tr('Kostenverteilung', 'Spend Distribution') }}">
   <div class="row between chart-head">
-    <div class="row" style="gap:10px">
+    <div class="u-gap-10 row">
       <span class="kpi-badge kb-green">{{ icon('dollar','s14') }}</span>
       <div>
-        <div class="row" style="gap:10px"><b>{{ tr('Kostenverteilung', 'Spend Distribution') }}</b><span class="small mut mono">{{ tr('Gesamt', 'Total') }}: {{ span.cost|cost }}</span></div>
+        <div class="u-gap-10 row"><b>{{ tr('Kostenverteilung', 'Spend Distribution') }}</b><span class="small mut mono">{{ tr('Gesamt', 'Total') }}: {{ span.cost|cost }}</span></div>
       </div>
     </div>
     <div class="seg seg-chart" role="group" aria-label="{{ tr('Darstellung', 'Chart mode') }}">
@@ -80,10 +80,10 @@
 
 <section class="card pad cost-chart na-card" aria-label="{{ tr('Aufruf-Volumen & Verteilung', 'Call Volume & Breakdown') }}">
   <div class="row between chart-head">
-    <div class="row" style="gap:10px">
+    <div class="u-gap-10 row">
       <span class="kpi-badge kb-violet">{{ icon('trend','s14') }}</span>
       <div>
-        <div class="row" style="gap:10px"><b>{{ tr('Aufruf-Volumen & Verteilung', 'Call Volume & Breakdown') }}</b><span class="small mut mono">{{ tr('Gesamt', 'Total') }}: {{ span.requests|int }}</span></div>
+        <div class="u-gap-10 row"><b>{{ tr('Aufruf-Volumen & Verteilung', 'Call Volume & Breakdown') }}</b><span class="small mut mono">{{ tr('Gesamt', 'Total') }}: {{ span.requests|int }}</span></div>
       </div>
     </div>
     <div class="seg seg-chart" role="group" aria-label="{{ tr('Ansicht', 'View') }}">
@@ -119,7 +119,7 @@
 <div class="grid {{ 'g2' if not personal_billing else 'g4' }} mt-14">
   {% if not personal_billing %}
   <div class="card pad na-card"><div class="row between"><b>{{ tr('Kosten nach Abteilung', 'Spend by department') }}</b><a class="link small" href="/org">{{ tr('alle', 'all') }} {{ icon('chevr','s14') }}</a></div>
-    <p class="xs mut" style="margin:4px 0 8px">{{ tr('Kosten-Datenschutz ist an: nur Abteilungs- und Gesamtkosten, keine Einzelpersonen.', 'Cost privacy is on: per-department and total spend only, no individuals.') }}</p>
+    <p class="u-m-4-0-8 xs mut">{{ tr('Kosten-Datenschutz ist an: nur Abteilungs- und Gesamtkosten, keine Einzelpersonen.', 'Cost privacy is on: per-department and total spend only, no individuals.') }}</p>
     <div class="tbl"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
     {% for r in dept_costs %}<tr><td>{% if r.id %}<a class="link" href="/org/d/{{ r.id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.cc %}<div class="xs mut mono">{{ r.cc }}</div>{% endif %}</td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div></div>
   {% else %}

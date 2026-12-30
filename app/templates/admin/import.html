@@ -9,10 +9,10 @@
 <p class="mut small">{% if is_en %}Free fetch from <code>/models</code>, no model call. Names, context, and list prices come from a public model catalog if the model is known there (<span class="pill ok">✓ Catalog</span>). Same slug at multiple providers = one model with multiple providers. Prices are $/1M tokens and freely adjustable.{% else %}Kostenloser Abruf von <code>/models</code>, kein Modell-Call. Namen, Kontext und Listenpreise kommen aus einem öffentlichen Modell-Katalog, wenn das Modell dort bekannt ist (<span class="pill ok">✓ Katalog</span>). Gleicher Slug bei mehreren Providern = ein Modell mit mehreren Providern. Preise sind $/1 Mio. Tokens und frei anpassbar.{% endif %}</p>
 <form method="post" action="/admin/providers/{{ p.id }}/import" id="importform">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="card pad row" style="position:sticky;top:64px;z-index:5">
-    <div style="min-width:220px" class="grow"><label for="flt">Filter</label><input id="flt" placeholder="{{ tr('suchen …', 'search …') }}"></div>
-    <div style="width:150px"><label for="mg">{{ tr('Aufschlag %', 'Markup %') }}</label><input id="mg" name="margin" value="0" inputmode="decimal"></div>
-    <div style="align-self:flex-end" class="row">
+  <div class="u-pos-sticky u-top-64 u-z-5 card pad row">
+    <div class="u-minw-220 grow"><label for="flt">Filter</label><input id="flt" placeholder="{{ tr('suchen …', 'search …') }}"></div>
+    <div class="u-w-150"><label for="mg">{{ tr('Aufschlag %', 'Markup %') }}</label><input id="mg" name="margin" value="0" inputmode="decimal"></div>
+    <div class="u-as-flex-end row">
       <button class="btn" type="button" data-sel="sug">{{ tr('Empfohlene', 'Recommended') }}</button>
       <button class="btn" type="button" data-sel="vis">{{ tr('Sichtbare', 'Visible') }}</button>
       <button class="btn" type="button" data-sel="none">{{ tr('Keine', 'None') }}</button>
@@ -28,12 +28,12 @@
       <td class="mono small">{{ r.id }}{% if r.have %}<div><span class="pill ok">{{ tr('schon drin', 'already in') }}</span></div>{% endif %}{% if r.unusable %}<div><span class="pill" title="{% if is_en %}Image/video/audio model – {{ site }} only routes chat and embeddings{% else %}Bild-/Video-/Audio-Modell – {{ site }} routet nur Chat und Embeddings{% endif %}">{{ tr('nicht nutzbar', 'not usable') }}</span></div>{% elif r.kind == 'embed' %}<div><span class="pill">Embedding</span></div>{% endif %}{% if r.discount %}<div><span class="pill warn" title="{% if is_en %}Promotional discount at the provider – {{ site }} bills at list price because the discount can end at any time{% else %}Aktionsrabatt beim Provider – {{ site }} rechnet zum Listenpreis ab, weil der Rabatt jederzeit enden kann{% endif %}">{% if is_en %}−{{ (r.discount * 100)|round|int }} % promo{% else %}−{{ (r.discount * 100)|round|int }} % Aktion{% endif %}</span></div>{% endif %}
         {% if r.sku %}<div><span class="pill" title="{{ tr('Deployment-Typ (sku.name)', 'Deployment type (sku.name)') }}">{{ r.sku }}</span> <span class="pill {{ 'ok' if r.geo == 'eu' else '' }}" title="{{ tr('Geo der Route (Datenresidenz)', 'Geo of the route (data residency)') }}">Geo {{ r.geo or '?' }}</span>
         {% if r.price_source %}<div><span class="pill {{ 'ok' if r.price_source == 'Retail-API' else 'warn' }}" title="{{ tr('Preisquelle', 'Price source') }}">{{ r.price_source }}</span>{% if r.price_reason %} <span class="xs warn-t">{{ r.price_reason }}</span>{% endif %}</div>{% endif %}</div>{% endif %}</td>
-      <td><input name="slug::{{ r.id }}" value="{{ r.slug }}" class="mono" style="min-width:230px">{% if r.matched %}<div><span class="pill ok">{{ tr('✓ Katalog', '✓ Catalog') }}</span>{% if r.model_exists %} <span class="pill acc">{{ tr('+ Provider zu bestehendem Modell', '+ provider for existing model') }}</span>{% endif %}</div>{% endif %}</td>
-      <td><input name="name::{{ r.id }}" value="{{ r.name }}" style="min-width:180px"></td>
-      <td><input name="ctx::{{ r.id }}" value="{{ r.ctx or '' }}" style="width:100px"></td>
-      <td><input name="max::{{ r.id }}" value="{{ r.max_out or '' }}" style="width:90px"></td>
-      <td><input name="pin::{{ r.id }}" value="{{ '%g'|format(r.pin or 0) }}" style="width:80px">{% if not r.pin and not r.pout and not r.unusable and not (p.type == "kiro" and p.owner_user_id) %}<div class="xs warn-t" title="{{ tr('Ohne Preis wird das Modell nicht importiert', 'Without a price, the model will not be imported') }}">{{ tr('Preis fehlt', 'Price missing') }}</div>{% endif %}</td>
-      <td><input name="pout::{{ r.id }}" value="{{ '%g'|format(r.pout or 0) }}" style="width:80px"></td>
+      <td><input name="slug::{{ r.id }}" value="{{ r.slug }}" class="u-minw-230 mono">{% if r.matched %}<div><span class="pill ok">{{ tr('✓ Katalog', '✓ Catalog') }}</span>{% if r.model_exists %} <span class="pill acc">{{ tr('+ Provider zu bestehendem Modell', '+ provider for existing model') }}</span>{% endif %}</div>{% endif %}</td>
+      <td><input class="u-minw-180" name="name::{{ r.id }}" value="{{ r.name }}"></td>
+      <td><input class="u-w-100" name="ctx::{{ r.id }}" value="{{ r.ctx or '' }}"></td>
+      <td><input class="u-w-90" name="max::{{ r.id }}" value="{{ r.max_out or '' }}"></td>
+      <td><input class="u-w-80" name="pin::{{ r.id }}" value="{{ '%g'|format(r.pin or 0) }}">{% if not r.pin and not r.pout and not r.unusable and not (p.type == "kiro" and p.owner_user_id) %}<div class="xs warn-t" title="{{ tr('Ohne Preis wird das Modell nicht importiert', 'Without a price, the model will not be imported') }}">{{ tr('Preis fehlt', 'Price missing') }}</div>{% endif %}</td>
+      <td><input class="u-w-80" name="pout::{{ r.id }}" value="{{ '%g'|format(r.pout or 0) }}"></td>
     </tr>
     {% endfor %}
     </tbody></table></div>

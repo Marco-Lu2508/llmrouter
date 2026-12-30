@@ -24,7 +24,10 @@ for `/v1/realtime`, and the proxy secret (`LR_PROXY_SECRET` as header `X-LR-Prox
 trusts the forwarded client IP (`X-Real-IP`).
 
 - [`nginx.conf`](nginx.conf) — nginx with login throttling, SSE, and WebSockets
-- [`Caddyfile`](Caddyfile) — Caddy with automatic certificate
+- [`Caddyfile`](Caddyfile) — Caddy with automatic certificate; login throttling needs the `caddy-ratelimit` module
+  (block included as a comment)
+
+Both allow `/metrics` only from private networks and never expose `/internal/`.
 
 Afterwards, set the **public URL** in *Admin → Settings* (e.g. `https://llm.example.org`). It
 is used for doc examples, client configurations, and the redirect URIs of the SSO providers.

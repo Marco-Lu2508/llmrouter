@@ -4,7 +4,7 @@
 <p><a class="link" href="/admin/providers">← Provider</a></p>
 {% set n_on = prov|selectattr('excluded', 'equalto', false)|list|length %}
 <div class="card pad">
-  <div class="row between wrap" style="gap:12px;align-items:center">
+  <div class="u-gap-12 u-ai-center row between wrap">
     <h2 class="m-0">{{ tr('Zugang', 'Access') }}</h2>
     <div class="row wrap gap-8">
       <form method="post" action="/admin/providers/{{ p.id }}/openrouter/sync"><input type="hidden" name="csrf" value="{{ csrf }}">
@@ -30,7 +30,7 @@
       {{ st.routes }} {{ tr('Routen aktiv ·', 'routes active ·') }} {{ st.new_routes }} {{ tr('neu ·', 'new ·') }} {{ st.price_changes }} {{ tr('Preisänderungen ·', 'price changes ·') }} {{ st.off }} {{ tr('abgeschaltet ·', 'disabled ·') }} {{ st.new_models }} {{ tr('neue Modelle', 'new models') }}{% if st.tier_variants %} · {{ st.tier_variants }} {{ tr('Flex/Fast-Varianten', 'Flex/Fast variants') }}{% endif %}</div>{% endif %}
   </div>
   <details class="mt-16"><summary>{{ tr('So läuft es', 'How it works') }}</summary>
-    <ul style="margin:10px 0 0;padding-left:18px;line-height:1.65">
+    <ul class="u-m-10-0-0 u-pl-18 u-lh-1_65">
       <li>{{ tr('Jeder Anbieter hinter OpenRouter ist bei uns ein eigener Provider – mit echtem Namen und Logo. OpenRouter selbst taucht öffentlich nirgends auf.', 'Every provider behind OpenRouter is a separate provider here – with its real name and logo. OpenRouter itself never appears publicly.') }}</li>
       <li>{% if is_en %}Every request is pinned to exactly one endpoint (<code>provider.order</code> + <code>allow_fallbacks: false</code>). If it fails, {{ site }} itself falls back to the next route.{% else %}Jeder Request wird auf genau einen Endpoint festgenagelt (<code>provider.order</code> + <code>allow_fallbacks: false</code>). Fällt er aus, weicht {{ site }} selbst auf die nächste Route aus.{% endif %}</li>
       <li>{% if is_en %}Price = OpenRouter list price × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}, rounded up to 4 decimal places. Floor for every charge: what OpenRouter actually bills (<code>usage.cost</code>) × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}.{% else %}Preis = OpenRouter-Listenpreis × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}, auf 4 Stellen aufgerundet. Untergrenze jeder Abrechnung: was OpenRouter wirklich abbucht (<code>usage.cost</code>) × {{ ('%g'|format(1 + fee / 100))|replace('.', ',') }}.{% endif %}</li>
@@ -44,7 +44,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h2>{{ tr('Einstellungen', 'Settings') }}</h2>
   <div class="card pad">
-    <div class="fields" style="grid-template-columns:1fr 2fr">
+    <div class="u-cols-1fr-2fr fields">
       <div><label for="orfee">{{ tr('Gebühr in %', 'Fee in %') }}</label><input id="orfee" name="fee_pct" inputmode="decimal" value="{{ ('%g'|format(fee))|replace('.', ',') }}">
         <div class="xs mut mt-6">{{ tr('OpenRouter Standard: 5,5 % beim Credits-Kauf. Zahlt deine Karte Auslandsgebühr, die hier mit draufrechnen.', 'OpenRouter standard: 5.5% when buying credits. If your card charges a foreign transaction fee, add it here on top.') }}</div></div>
       <div><label for="orscope">{{ tr('Modelle', 'Models') }}</label><select id="orscope" name="scope">
@@ -64,7 +64,7 @@
           {% if x.direct %}<div class="xs mut">{{ tr('hast du direkt angebunden – aus = über OpenRouter nur bei Modellen, die du dort nicht direkt hast', 'you have connected directly – off = via OpenRouter only for models you don\'t have directly there') }}</div>{% endif %}</div></div></td>
         <td class="num">{{ x.endpoints }}</td><td class="num">{{ x.routes }}</td><td class="num">{{ x.models }}</td>
         <td class="r"><input type="hidden" name="known" value="{{ x.slug }}">
-          <label class="chk" style="justify-content:flex-end"><input type="checkbox" name="inc" value="{{ x.slug }}" {{ 'checked' if not x.excluded }}> {{ tr('an', 'on') }}</label></td>
+          <label class="u-jc-flex-end chk"><input type="checkbox" name="inc" value="{{ x.slug }}" {{ 'checked' if not x.excluded }}> {{ tr('an', 'on') }}</label></td>
       </tr>
     {% endfor %}
     </tbody></table></div>
@@ -72,7 +72,7 @@
   <div class="mt-14"><button class="btn pri" type="submit">{{ tr('Speichern & abgleichen', 'Save & reconcile') }}</button></div>
 </form>
 
-<dialog id="pedit{{ p.id }}" class="dlg" style="width:min(520px,94vw)">
+<dialog id="pedit{{ p.id }}" class="u-w-min-520-94vw dlg">
   <form method="post" action="/admin/providers">
     <div class="dlg-h"><b>{{ tr('OpenRouter-Key ändern', 'Change OpenRouter key') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}">
@@ -81,8 +81,8 @@
     <input type="hidden" name="token_field" value="max_tokens"><input type="hidden" name="stream_usage" value="1">
     {% if p.enabled %}<input type="hidden" name="enabled" value="1">{% endif %}
     <input type="hidden" name="fee_pct" value="{{ '%g'|format(fee) }}">
-    <label>{{ tr('Neuer API-Key', 'New API key') }}</label><input type="password" name="api_key" autocomplete="off" placeholder="sk-or-v1-…" required>
-    <div class="xs mut" style="margin:6px 0 12px">{% if is_en %}Checked free of charge when you save (<code>GET /api/v1/key</code>), stored encrypted and never shown again.{% else %}Wird beim Speichern kostenlos geprüft (<code>GET /api/v1/key</code>), verschlüsselt gespeichert und nie wieder angezeigt.{% endif %}</div>
+    <label for="openrouter-api_key">{{ tr('Neuer API-Key', 'New API key') }}</label><input id="openrouter-api_key" type="password" name="api_key" autocomplete="off" placeholder="sk-or-v1-…" required>
+    <div class="u-m-6-0-12 xs mut">{% if is_en %}Checked free of charge when you save (<code>GET /api/v1/key</code>), stored encrypted and never shown again.{% else %}Wird beim Speichern kostenlos geprüft (<code>GET /api/v1/key</code>), verschlüsselt gespeichert und nie wieder angezeigt.{% endif %}</div>
     <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>
   </form>
 </dialog>

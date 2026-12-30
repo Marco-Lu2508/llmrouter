@@ -59,24 +59,6 @@ fn clear_cookie(r: &mut Response) {
     }
 }
 
-fn consume_oidc_state_once(tok: &str, exp: f64) -> bool {
-    let key = security::hash_key(tok);
-    let now = db::now();
-    let keep_until = exp.max(now + 600.0);
-    db::ex("DELETE FROM oidc_used_states WHERE expires_at <= ?", &[&now]);
-    // DoS-Schutz: globale Obergrenze auf verbrauchte States
-    if db::q1("SELECT COUNT(*) n FROM oidc_used_states", &[]).map(|r| r.i64("n")).unwrap_or(0) >= 20_000 {
-        db::ex(
-            "DELETE FROM oidc_used_states WHERE state_hash IN (SELECT state_hash FROM oidc_used_states ORDER BY expires_at ASC LIMIT 2000)",
-            &[],
-        );
-    }
-    db::ex_count(
-        "INSERT OR IGNORE INTO oidc_used_states(state_hash, expires_at) VALUES(?, ?)",
-        &[&key, &keep_until],
-    ) == 1
-}
-
 fn state_unpack(tok: Option<&str>) -> Option<Map<String, Value>> {
     let tok = tok?;
     if tok.is_empty() || tok.len() > 6000 { return None; }
@@ -85,7 +67,7 @@ fn state_unpack(tok: Option<&str>) -> Option<Map<String, Value>> {
     let exp = d.get("exp").and_then(Value::as_f64).unwrap_or(0.0);
     if exp < db::now() { return None; }
     // Einmal-Verbrauch des State-Cookies gegen Replay innerhalb des 10-Minuten-Fensters.
-    if !consume_oidc_state_once(tok, exp) {
+    if !crate::ext::v3::once::consume("oidc", tok, exp + 1.0) {
         return None;
     }
     Some(d)

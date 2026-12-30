@@ -14,7 +14,7 @@
   {% else %}
   <p class="small">{% if is_en %}<span class="pill warn">No token</span> – without a token, the identity provider cannot sync users.{% else %}<span class="pill warn">Kein Token</span> – ohne Token kann der Identitätsanbieter keine Nutzer synchronisieren.{% endif %}</p>
   {% endif %}
-  <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+  <div class="u-gap-8 u-wrap-wrap u-mt-8 row">
     <button class="btn" type="submit" formaction="/admin/idp/{{ i.id }}/scim-token" formmethod="post">
       {% if is_en %}{{ icon('key', 's14') }} Generate new token{% else %}{{ icon('key', 's14') }} Neues Token erzeugen{% endif %}</button>
     {% if i.scim_set or (scim_status and scim_status.token_set) %}

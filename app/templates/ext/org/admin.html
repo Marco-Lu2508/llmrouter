@@ -20,7 +20,7 @@
 
 {% set slugs = all_models|map(attribute='slug')|list %}
 {% for t in tree %}{% set d = t.d %}
-<div class="card pad" style="margin-top:16px;{% if t.depth %}margin-left:min({{ t.depth * 24 }}px,96px){% endif %}">
+<div class="card pad mt-16 ind-{{ [t.depth, 4]|min }}">
   <div class="row between wrap gap-8">
     <div><b>{{ d.name }}</b>
       {% if d.cost_center %}<span class="pill mono">{{ d.cost_center }}</span>{% endif %}
@@ -32,13 +32,13 @@
   </div>
   <div class="mt-10">
     {% for m in t.members %}
-    <form class="inline" method="post" action="/admin/org/depts/{{ d.id }}/members/remove" style="margin:0 4px 4px 0">
+    <form class="u-m-0-4-4-0 inline" method="post" action="/admin/org/depts/{{ d.id }}/members/remove">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ m.id }}">
       <button class="btn sm" type="submit" data-confirm="{% if is_en %}Remove “{{ m.email }}” from this department?{% else %}„{{ m.email }}“ aus dieser Abteilung entfernen?{% endif %}" title="{{ tr('Entfernen', 'Remove') }}">{{ m.name or m.email }} ✕</button>
     </form>
     {% else %}<span class="mut small">{{ tr('Keine Mitglieder direkt in dieser Abteilung.', 'No members directly in this department.') }}</span>{% endfor %}
   </div>
-  <form method="post" action="/admin/org/depts/{{ d.id }}/members" class="row wrap" style="gap:8px;align-items:flex-end;margin-top:10px">
+  <form method="post" action="/admin/org/depts/{{ d.id }}/members" class="u-gap-8 u-ai-flex-end u-mt-10 row wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="set-f"><label for="add-{{ d.id }}">{{ tr('Nutzer hinzufügen (E-Mail-Auswahl)', 'Add user (select by email)') }}</label>
       <select id="add-{{ d.id }}" name="user_id"><option value="">{{ tr('– wählen oder E-Mail unten –', '– select or email below –') }}</option>{% for x in users %}<option value="{{ x.id }}">{{ x.email }}</option>{% endfor %}</select></div>
@@ -50,15 +50,15 @@
     <form method="post" action="/admin/org/depts/{{ d.id }}" class="mt-10">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="set-grid">
-        <div class="set-f"><label>Name</label><input name="name" required maxlength="80" value="{{ d.name }}"></div>
-        <div class="set-f"><label>{{ tr('Übergeordnet', 'Parent') }}</label><select name="parent_id"><option value="">{{ tr('– keine (oberste Ebene) –', '– none (top level) –') }}</option>{% for p in depts %}{% if p.id != d.id %}<option value="{{ p.id }}" {{ 'selected' if d.parent_id == p.id }}>{{ p.name }}</option>{% endif %}{% endfor %}</select></div>
-        <div class="set-f"><label>{{ tr('Kostenstelle', 'Cost center') }}</label><input name="cost_center" maxlength="40" value="{{ d.cost_center or '' }}"></div>
-        <div class="set-f"><label>{{ tr('Kosten-Limit $ / Monat (leer = ∞)', 'Cost limit $ / month (empty = ∞)') }}</label><input name="monthly_cost_limit" inputmode="decimal" value="{{ d.monthly_cost_limit or '' }}"></div>
-        <div class="set-f"><label>{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input name="monthly_token_limit" inputmode="numeric" value="{{ d.monthly_token_limit or '' }}"></div>
-        <div class="set-f"><label>{{ tr('Warnschwelle (%)', 'Warning threshold (%)') }}</label><input name="budget_warn_pct" type="number" min="1" max="100" value="{{ d.budget_warn_pct or 80 }}"></div>
-        <div class="set-f"><label>{% if is_en %}Required data residency <span class="xs mut">(applies to sub-departments with)</span>{% else %}Datenresidenz-Pflicht <span class="xs mut">(gilt für Unterabteilungen mit)</span>{% endif %}</label><select name="required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for gv, gl in [('eu','EU'),('us','US'),('apac','APAC'),('uk','UK'),('ch','CH')] %}<option value="{{ gv }}" {{ 'selected' if d.required_geo == gv }}>{{ gl }}</option>{% endfor %}</select></div>
-        <div class="set-f"><label>{% if is_en %}Can create keys themselves <span class="xs mut">(empty = inherit)</span>{% else %}Keys selbst anlegen <span class="xs mut">(leer = erben)</span>{% endif %}</label><select name="keys_self_service_dept"><option value="" {{ 'selected' if not d.keys_self_service }}>{{ tr('erben', 'inherit') }}</option><option value="1" {{ 'selected' if d.keys_self_service == '1' }}>{{ tr('erlauben', 'allow') }}</option><option value="0" {{ 'selected' if d.keys_self_service == '0' }}>{{ tr('verbieten', 'deny') }}</option></select></div>
-        <div class="set-f"><label>{% if is_en %}Max. keys per user <span class="xs mut">(empty = inherit)</span>{% else %}Max. Keys pro Nutzer <span class="xs mut">(leer = erben)</span>{% endif %}</label><input name="max_keys_dept" inputmode="numeric" value="{{ d.max_keys_per_user or '' }}"></div>
+        <div class="set-f"><label for="admin-name-{{ d.id }}">Name</label><input id="admin-name-{{ d.id }}" name="name" required maxlength="80" value="{{ d.name }}"></div>
+        <div class="set-f"><label for="admin-parent_id-{{ d.id }}">{{ tr('Übergeordnet', 'Parent') }}</label><select id="admin-parent_id-{{ d.id }}" name="parent_id"><option value="">{{ tr('– keine (oberste Ebene) –', '– none (top level) –') }}</option>{% for p in depts %}{% if p.id != d.id %}<option value="{{ p.id }}" {{ 'selected' if d.parent_id == p.id }}>{{ p.name }}</option>{% endif %}{% endfor %}</select></div>
+        <div class="set-f"><label for="admin-cost_center-{{ d.id }}">{{ tr('Kostenstelle', 'Cost center') }}</label><input id="admin-cost_center-{{ d.id }}" name="cost_center" maxlength="40" value="{{ d.cost_center or '' }}"></div>
+        <div class="set-f"><label for="admin-monthly_cost_limit-{{ d.id }}">{{ tr('Kosten-Limit $ / Monat (leer = ∞)', 'Cost limit $ / month (empty = ∞)') }}</label><input id="admin-monthly_cost_limit-{{ d.id }}" name="monthly_cost_limit" inputmode="decimal" value="{{ d.monthly_cost_limit or '' }}"></div>
+        <div class="set-f"><label for="admin-monthly_token_limit-{{ d.id }}">{{ tr('Token-Limit / Monat (leer = ∞)', 'Token limit / month (empty = ∞)') }}</label><input id="admin-monthly_token_limit-{{ d.id }}" name="monthly_token_limit" inputmode="numeric" value="{{ d.monthly_token_limit or '' }}"></div>
+        <div class="set-f"><label for="admin-budget_warn_pct-{{ d.id }}">{{ tr('Warnschwelle (%)', 'Warning threshold (%)') }}</label><input id="admin-budget_warn_pct-{{ d.id }}" name="budget_warn_pct" type="number" min="1" max="100" value="{{ d.budget_warn_pct or 80 }}"></div>
+        <div class="set-f"><label for="admin-required_geo-{{ d.id }}">{% if is_en %}Required data residency <span class="xs mut">(applies to sub-departments with)</span>{% else %}Datenresidenz-Pflicht <span class="xs mut">(gilt für Unterabteilungen mit)</span>{% endif %}</label><select id="admin-required_geo-{{ d.id }}" name="required_geo"><option value="">{{ tr('– keine –', '– none –') }}</option>{% for gv, gl in [('eu','EU'),('us','US'),('apac','APAC'),('uk','UK'),('ch','CH')] %}<option value="{{ gv }}" {{ 'selected' if d.required_geo == gv }}>{{ gl }}</option>{% endfor %}</select></div>
+        <div class="set-f"><label for="admin-keys_self_service_dept-{{ d.id }}">{% if is_en %}Can create keys themselves <span class="xs mut">(empty = inherit)</span>{% else %}Keys selbst anlegen <span class="xs mut">(leer = erben)</span>{% endif %}</label><select id="admin-keys_self_service_dept-{{ d.id }}" name="keys_self_service_dept"><option value="" {{ 'selected' if not d.keys_self_service }}>{{ tr('erben', 'inherit') }}</option><option value="1" {{ 'selected' if d.keys_self_service == '1' }}>{{ tr('erlauben', 'allow') }}</option><option value="0" {{ 'selected' if d.keys_self_service == '0' }}>{{ tr('verbieten', 'deny') }}</option></select></div>
+        <div class="set-f"><label for="admin-max_keys_dept-{{ d.id }}">{% if is_en %}Max. keys per user <span class="xs mut">(empty = inherit)</span>{% else %}Max. Keys pro Nutzer <span class="xs mut">(leer = erben)</span>{% endif %}</label><input id="admin-max_keys_dept-{{ d.id }}" name="max_keys_dept" inputmode="numeric" value="{{ d.max_keys_per_user or '' }}"></div>
       </div>
       <div class="mt-16">
         <label for="da-allow-{{ d.id }}">{% if is_en %}Only these models <span class="xs mut">(empty = all; with parent departments, the intersection applies)</span>{% else %}Nur diese Modelle <span class="xs mut">(leer = alle; mit Ober-Abteilungen gilt die Schnittmenge)</span>{% endif %}</label>
@@ -119,7 +119,7 @@
 <p class="lead">{{ tr('Gruppen aus einem Identitätsanbieter werden bei der Anmeldung auf Abteilungen, Rollen und Teams abgebildet. Vergleich ohne Groß/Klein, `*` am Ende heißt „beginnt mit“. Bei mehreren Treffern gewinnt die höchste Priorität.', 'Groups from an identity provider are mapped to departments, roles, and teams at sign-in. Comparison is case-insensitive; a trailing `*` means “starts with”. If multiple match, the highest priority wins.') }}</p>
 <div class="card pad">
   <h3 class="mt-0">{{ tr('Was als Gruppe eingetragen wird', 'What to enter as a group') }}</h3>
-  <ul class="small" style="margin:0;padding-left:18px">
+  <ul class="u-m-0 u-pl-18 small">
     <li>{% if is_en %}<b>Microsoft Entra ID:</b> group object IDs (from the “groups” claim; on overflow from Microsoft Graph).{% else %}<b>Microsoft Entra ID:</b> Gruppen-Objekt-IDs (aus dem Claim „groups“; bei Überlauf aus Microsoft Graph).{% endif %}</li>
     <li>{% if is_en %}<b>LDAP / Active Directory:</b> DN of the group (e.g. <span class="mono">CN=LLM,OU=Gruppen,DC=firma,DC=local</span>) or CN name (e.g. <span class="mono">LLM</span>) – depending on what the provider supplies.{% else %}<b>LDAP / Active Directory:</b> DN der Gruppe (z. B. <span class="mono">CN=LLM,OU=Gruppen,DC=firma,DC=local</span>) oder CN-Name (z. B. <span class="mono">LLM</span>) – je nachdem, was der Anbieter liefert.{% endif %}</li>
     <li>{% if is_en %}<b>Organizational units (OU):</b> The DN of an OU applies to all users below it, including in sub-OUs (e.g. <span class="mono">OU=Vertrieb,OU=Firma,DC=firma,DC=local</span>). OU DNs appear below as "OU: …".{% else %}<b>Organisationseinheiten (OU):</b> DN einer OU gilt für alle Nutzer darunter, auch in Unter-OUs (z. B. <span class="mono">OU=Vertrieb,OU=Firma,DC=firma,DC=local</span>). OU-DNs erscheinen unten als „OU: …“.{% endif %}</li>

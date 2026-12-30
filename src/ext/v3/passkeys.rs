@@ -4,7 +4,8 @@
 //! - einmalig konsumierbare CSPRNG-Challenge (`TTL = 120 s`, gegen Replay!)
 //! - `clientDataJSON`: `type == "webauthn.get"`, exakter `challenge`-Vergleich, exakter `origin`-Vergleich
 //! - `authenticatorData`: `rpIdHash == SHA-256(rp_id)`, `UP`-Flag (`0x01`), monotoner `sign_count`-Check
-//! - echte kryptografische Signaturprüfung via `aws-lc-rs` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`)
+//! - echte kryptografische Signaturprüfung via `aws-lc-rs` (`ECDSA_P256_SHA256_ASN1` für `alg = -7`, `ED25519` für `alg = -8`,
+//!   `RSA_PKCS1_2048_8192_SHA256` für `alg = -257`, z. B. Windows Hello)
 
 use axum::Json;
 use axum::extract::Request;
@@ -13,7 +14,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -21,31 +23,39 @@ use crate::db::{self, RowExt};
 use crate::security;
 
 const CHALLENGE_TTL_S: f64 = 120.0;
-const MAX_CHALLENGES: usize = 20_000;
+/// Angebotene Verfahren in der Reihenfolge der Vorliebe (`pubKeyCredParams`).
+pub const ALGS: [i64; 3] = [-7, -8, -257];
 
-/// Erstellt eine einmalig gültige WebAuthn-Challenge (CSPRNG 32 Bytes, SQLite-persistent).
-/// Überschreitet der Store `MAX_CHALLENGES`, werden keine aktiven legitimen Challenges verdrängt.
-pub fn issue_challenge(rp_id: &str, now: f64) -> String {
-    let mut bytes = [0u8; 32];
-    SystemRandom::new().fill(&mut bytes).expect("csprng");
-    let ch = URL_SAFE_NO_PAD.encode(bytes);
-    let exp = now + CHALLENGE_TTL_S;
-    db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
-    if db::q1("SELECT COUNT(*) n FROM passkey_challenges", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_CHALLENGES as i64 {
-        return String::new();
-    }
-    db::ex("INSERT OR REPLACE INTO passkey_challenges(challenge, rp_id, expires_at) VALUES(?,?,?)", &[&ch, &rp_id, &exp]);
-    ch
+fn challenge_mac(rp_id: &str, head: &[u8]) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(&security::hkdf_derive(b"webauthn-challenge")).expect("hmac");
+    mac.update(rp_id.as_bytes());
+    mac.update(&[0]);
+    mac.update(head);
+    mac.finalize().into_bytes()[..24].to_vec()
 }
 
-/// Konsumiert eine Challenge atomar in SQLite (Replay & Multi-Node-sicher).
+/// WebAuthn-Challenge: 24 Zufallsbytes, Ablaufzeit und Prüfsumme mit dem Server-Schlüssel. Ausgestellte Challenges belegen
+/// keinen Speicher – viele Anfragen können den Login also nicht für andere sperren. Gemerkt werden nur verbrauchte.
+pub fn issue_challenge(rp_id: &str, now: f64) -> String {
+    let mut head = vec![0u8; 24];
+    SystemRandom::new().fill(&mut head).expect("csprng");
+    head.extend_from_slice(&((now + CHALLENGE_TTL_S) as u64).to_be_bytes());
+    let mac = challenge_mac(rp_id, &head);
+    head.extend_from_slice(&mac);
+    URL_SAFE_NO_PAD.encode(head)
+}
+
+/// Prüft eine Challenge und verbraucht sie (in SQLite, übersteht also einen Neustart).
 pub fn consume_challenge(challenge: &str, expected_rp_id: &str, now: f64) -> bool {
-    db::ex("DELETE FROM passkey_challenges WHERE expires_at <= ?", &[&now]);
-    let Some(row) = db::q1("SELECT rp_id, expires_at FROM passkey_challenges WHERE challenge=?", &[&challenge]) else {
+    let Ok(raw) = URL_SAFE_NO_PAD.decode(challenge.as_bytes()) else { return false };
+    if raw.len() != 56 || !security::compare_digest(&raw[32..], &challenge_mac(expected_rp_id, &raw[..32])) {
         return false;
-    };
-    let removed = db::ex_count("DELETE FROM passkey_challenges WHERE challenge=?", &[&challenge]);
-    removed == 1 && row.f64("expires_at") > now && security::compare_digest(row.str("rp_id").as_bytes(), expected_rp_id.as_bytes())
+    }
+    let exp = u64::from_be_bytes(raw[24..32].try_into().expect("8 Bytes")) as f64;
+    if exp <= now {
+        return false;
+    }
+    super::once::consume("passkey", challenge, exp)
 }
 
 /// Verifiziert eine WebAuthn-Assertion kryptografisch via `aws-lc-rs`.
@@ -113,6 +123,9 @@ pub fn verify_assertion(
         -8 => UnparsedPublicKey::new(&ED25519, pub_key_bytes)
             .verify(&signed, signature)
             .map_err(|_| "Ed25519-Signatur ungültig")?,
+        -257 => UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, pub_key_bytes)
+            .verify(&signed, signature)
+            .map_err(|_| "RS256-Signatur ungültig")?,
         _ => return Err("Nicht unterstützter Passkey-Algorithmus"),
     }
     Ok(sign_count)
@@ -132,9 +145,6 @@ pub async fn challenge_handler(req: Request) -> Response {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "webauthn_rp_id nicht konfiguriert"}))).into_response();
     }
     let ch = issue_challenge(rp, db::now());
-    if ch.is_empty() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "challenge store full, retry shortly"}))).into_response();
-    }
     (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
 }
 
@@ -162,13 +172,15 @@ pub async fn verify_handler(req: Request) -> Response {
     };
     let cred_id = v.get("credential_id").and_then(Value::as_str).unwrap_or("");
     let challenge = v.get("challenge").and_then(Value::as_str).unwrap_or("");
-    let Some(cred) = db::q1("SELECT * FROM user_passkeys WHERE credential_id=?", &[&cred_id]) else {
-        return fail_auth(&bucket, "unknown credential_id");
-    };
-    let rp_id = cred.str("rp_id");
-    if !consume_challenge(challenge, rp_id, db::now()) {
+    // Zuerst die Challenge verbrauchen: Bekannte und unbekannte Passkeys nehmen denselben Weg.
+    let rp_id = db::get_setting("webauthn_rp_id").trim().to_string();
+    let rp_id = rp_id.as_str();
+    if rp_id.is_empty() || !consume_challenge(challenge, rp_id, db::now()) {
         return fail_auth(&bucket, "invalid or expired challenge");
     }
+    let Some(cred) = db::q1("SELECT * FROM user_passkeys WHERE credential_id=? AND rp_id=?", &[&cred_id, &rp_id]) else {
+        return fail_auth(&bucket, "unknown credential_id");
+    };
     let b64 = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| URL_SAFE_NO_PAD.decode(s.as_bytes()).ok());
     let (Some(cd), Some(ad), Some(sig), Some(pk)) = (
         b64("client_data_json"),
@@ -224,7 +236,8 @@ fn reg_challenge_scope(user_id: i64, rp_id: &str) -> String {
 }
 
 /// Minimaler, strikter CBOR-Parser für COSE_Key (RFC 8152) in WebAuthn `authenticatorData`.
-/// Unterstützt ES256 (`kty=2, alg=-7, crv=1, x(32), y(32)`) und Ed25519 (`kty=1, alg=-8, crv=6, x(32)`).
+/// Unterstützt ES256 (`kty=2, alg=-7, crv=1, x(32), y(32)`) und Ed25519 (`kty=1, alg=-8, crv=6, x(32)`)
+/// und RS256 (`kty=3, alg=-257, n, e`).
 fn cbor_read_len(data: &[u8], pos: &mut usize, add: u8) -> Result<usize, &'static str> {
     let val = match add {
         0..=23 => add as u64,
@@ -339,6 +352,7 @@ fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
     let mut kty: Option<i64> = None;
     let mut alg: Option<i64> = None;
     let mut crv: Option<i64> = None;
+    let mut n: Option<Vec<u8>> = None;
     let mut x: Option<Vec<u8>> = None;
     let mut y: Option<Vec<u8>> = None;
     for _ in 0..count {
@@ -350,6 +364,14 @@ fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
             (1, 0 | 1) => kty = Some(cbor_read_int(data, &mut pos)?),
             (3, 0 | 1) => alg = Some(cbor_read_int(data, &mut pos)?),
             (-1, 0 | 1) => crv = Some(cbor_read_int(data, &mut pos)?),
+            // RSA: -1 = Modulus n (EC-Schlüssel tragen hier die Kurve als Zahl)
+            (-1, 2) => {
+                pos += 1;
+                let blen = cbor_read_len(data, &mut pos, va)?;
+                let b = data.get(pos..pos + blen).ok_or("COSE_Key Byte-String abgeschnitten")?;
+                pos += blen;
+                n = Some(b.to_vec());
+            }
             (-2, 2) => {
                 pos += 1;
                 let blen = cbor_read_len(data, &mut pos, va)?;
@@ -390,8 +412,41 @@ fn parse_cose_pubkey(data: &[u8]) -> Result<(i64, Vec<u8>), &'static str> {
             }
             Ok((-8, xb))
         }
-        _ => Err("COSE_Key Algorithmus/Kurve nicht unterstützt (nur ES256/-7 oder Ed25519/-8)"),
+        (Some(3), Some(-257), None) => {
+            let (Some(n), Some(e)) = (n, x) else {
+                return Err("COSE_Key RS256: n/e fehlt");
+            };
+            if !(256..=1024).contains(&n.len()) || n[0] == 0 || !(1..=8).contains(&e.len()) {
+                return Err("COSE_Key RS256: Modulus muss 2048 bis 8192 Bit haben");
+            }
+            Ok((-257, rsa_public_key_der(&n, &e)))
+        }
+        _ => Err("COSE_Key Algorithmus/Kurve nicht unterstützt (nur ES256/-7, Ed25519/-8 oder RS256/-257)"),
     }
+}
+
+/// `RSAPublicKey` nach PKCS#1 (`SEQUENCE { INTEGER n, INTEGER e }`), das Format für die Signaturprüfung.
+fn rsa_public_key_der(n: &[u8], e: &[u8]) -> Vec<u8> {
+    fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        if body.len() < 128 {
+            out.push(body.len() as u8);
+        } else {
+            let len: Vec<u8> = body.len().to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
+            out.push(0x80 | len.len() as u8);
+            out.extend(len);
+        }
+        out.extend_from_slice(body);
+        out
+    }
+    fn int(v: &[u8]) -> Vec<u8> {
+        let mut v: Vec<u8> = v.iter().copied().skip_while(|b| *b == 0).collect();
+        if v.first().is_none_or(|b| b & 0x80 != 0) {
+            v.insert(0, 0);
+        }
+        tlv(2, &v)
+    }
+    tlv(0x30, &[int(n), int(e)].concat())
 }
 
 /// Verifiziert `clientDataJSON` und `authenticatorData` einer `webauthn.create`-Registrierung
@@ -503,10 +558,8 @@ pub async fn register_challenge_handler(req: Request) -> Response {
         return r;
     }
     let ch = issue_challenge(&reg_challenge_scope(u.i64("id"), rp), db::now());
-    if ch.is_empty() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "challenge store full, retry shortly"}))).into_response();
-    }
-    (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp}))).into_response()
+    let params: Vec<Value> = ALGS.iter().map(|a| json!({"type": "public-key", "alg": a})).collect();
+    (StatusCode::OK, [("cache-control", "no-store")], Json(json!({"challenge": ch, "rpId": rp, "pubKeyCredParams": params}))).into_response()
 }
 
 /// POST /settings/account/passkeys/register — neuen Passkey nur nach Re-Auth (Passwort + ggf. 2FA)

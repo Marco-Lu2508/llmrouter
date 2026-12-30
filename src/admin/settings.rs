@@ -37,7 +37,7 @@ pub async fn page(req: ReqInfo) -> Response {
         Err(e) => return e,
     };
     let keys = [
-        "site_name", "registration_open", "login_required", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
+        "site_name", "registration_open", "login_required", "strict_origin", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort",
         "public_url", "route_cache_rate", "vat_pct", "vat_from", "max_parallel", "response_cache", "rcache_embed_model",
         "default_required_geo", "keys_self_service", "max_keys_per_user", "default_lang", "codes_enabled", "privacy_hide_user_costs",
         "org_user_detail", "org_min_group",
@@ -157,6 +157,17 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
         Ok(v) => v,
         Err(e) => return err_go("/admin/settings", &e),
     };
+    // „Nur über die öffentliche Adresse“: nie so speichern, dass sich der Admin gerade selbst aussperrt
+    let strict_origin = fget(&f, "strict_origin").is_some_and(|v| !v.is_empty());
+    if strict_origin {
+        let want = url::Url::parse(&public_v).ok().map(|u| u.origin().ascii_serialization());
+        if want.is_none() {
+            return err_go("/admin/settings", "Dafür zuerst die öffentliche URL eintragen");
+        }
+        if req.header("origin").is_some_and(|o| Some(o) != want.as_deref()) {
+            return err_go("/admin/settings", "Diese Seite dafür über die öffentliche URL öffnen – sonst sperrst du dich aus");
+        }
+    }
     // MwSt: Feld fehlt → bisherigen Satz behalten
     let vat_raw = match fget(&f, "vat_pct") {
         Some(v) => v.to_string(),
@@ -232,6 +243,7 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
     }
     db::set_setting("registration_open", if reg_open { "1" } else { "0" });
     db::set_setting("login_required", if login_req { "1" } else { "0" });
+    db::set_setting("strict_origin", if strict_origin { "1" } else { "0" });
     if let Some(v) = &gd_v {
         db::set_setting("grace_days", v);
     }

@@ -7,6 +7,25 @@ llm.example.org {
 	# Interne Cluster-Sync-Routen nie ins Internet durchreichen!
 	@internal path /internal/*
 	respond @internal 403
+	# Metriken nur aus privaten Netzen
+	@metrics {
+		path /metrics
+		not remote_ip private_ranges
+	}
+	respond @metrics 403
+	# Caddy selbst kann nicht drosseln. Der Router begrenzt Anmeldeversuche von sich aus; zusätzlich davor geht es mit dem
+	# Modul github.com/mholt/caddy-ratelimit (xcaddy build --with …) und diesem Block:
+	#
+	# rate_limit {
+	# 	zone llm_auth {
+	# 		match {
+	# 			path_regexp "^/(login|signup|auth/|scim/)|/v1/(auth/keys|webhooks/)"
+	# 		}
+	# 		key {remote_host}
+	# 		events 20
+	# 		window 1m
+	# 	}
+	# }
 	reverse_proxy 127.0.0.1:8000 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-Host {host}

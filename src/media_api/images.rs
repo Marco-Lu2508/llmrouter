@@ -246,13 +246,14 @@ async fn generate_images(st: &AppState, rq: &Rq, key: &Row, user: &Row, body: Va
     // externe URLs SSRF-sicher serverseitig nachladen und inline als b64_json ausliefern.
     if bget(&body, "response_format").as_str() == Some("b64_json") {
         use base64::Engine;
+        let source = crate::net::public::Source::of_provider(route.str("base_url"), route.opt_str("pgeo"));
         for x in &mut imgs {
             if truthy(bget(x, "b64_json")) {
                 continue;
             }
             let Some(u_str) = bget(x, "url").as_str().map(str::to_string) else { continue };
             let Ok(u) = url::Url::parse(&u_str) else { continue };
-            if let Some((bytes, ct)) = crate::net::public::fetch_limited(&u, &[], 20 * 1024 * 1024).await
+            if let Some((bytes, ct)) = crate::net::public::fetch_limited(source, &u, &[], 20 * 1024 * 1024).await
                 && let Some(mt) = md::reply::image_media_type(&ct).or_else(|| sniff_image_type(&bytes).map(str::to_string))
                 && let Some(o) = x.as_object_mut()
             {

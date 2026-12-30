@@ -140,7 +140,7 @@ fn note_write(sql: &str) {
     let l: String = sql.trim_start().chars().take(160).collect::<String>().to_ascii_lowercase();
     match write_table(&l) {
         // reines Rauschen: kein Cache hängt davon ab
-        Some("sticky" | "response_cache" | "provider_meter" | "mcp_log") => {}
+        Some("sticky" | "response_cache" | "provider_meter" | "mcp_log" | "mcp_sessions" | "once_tokens" | "session_revoked" | "saml_seen_assertions" | "saml_pending_requests") => {}
         // Verbrauch/Abrechnung/Protokolle: ändern Nutzer- und Admin-Seiten, nicht den Katalog
         Some(
             "usage" | "audit" | "payments" | "batches" | "batch_items" | "batch_jobs" | "files" | "videos" | "cost_checks" | "provider_days"

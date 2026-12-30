@@ -106,6 +106,31 @@ pub fn check_response_body(
     Ok(())
 }
 
+/// Felder ohne Inhalt für Menschen (Kennungen, Typen, Dateidaten) – dort würde eine Maske das Protokoll zerstören.
+fn is_technical(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k == "id" || key.ends_with("Id") || k.ends_with("_id") || matches!(k.as_str(), "jsonrpc" | "method" | "kind" | "role" | "type" | "state" | "timestamp" | "mimetype" | "bytes")
+}
+
+/// Prüft alle Texte einer beliebigen JSON-Antwort (z. B. von A2A-Agents) mit den eingestellten Output-Guardrails.
+pub fn check_json(v: &mut serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    fn walk(v: &mut Value, pii_block: bool) -> Result<(), String> {
+        match v {
+            Value::String(s) => match check_text(s, None, &[], true, pii_block) {
+                OutAction::Block(r) => return Err(r),
+                OutAction::Mask(m) => *s = m,
+                OutAction::Allow(_) => {}
+            },
+            Value::Array(a) => a.iter_mut().try_for_each(|x| walk(x, pii_block))?,
+            Value::Object(o) => o.iter_mut().filter(|(k, x)| !(x.is_string() && is_technical(k))).try_for_each(|(_, x)| walk(x, pii_block))?,
+            _ => {}
+        }
+        Ok(())
+    }
+    if enabled() { walk(v, block_pii()) } else { Ok(()) }
+}
+
 /// Prüft alle Textfelder einer OpenAI-Responses-API-Antwort
 /// (`output_text`, `output[].content[].{text,refusal}`, `output[].summary[].text`, `output[].arguments`).
 pub fn check_responses_body(

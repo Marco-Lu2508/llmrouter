@@ -1,8 +1,11 @@
 //! Zero-Leak-PII-Vault (Reversible Tokenization im RAM).
 //!
 //! Ersetzt sensible Daten pro `(user_id, conv_id)` konsistent durch typisierte Platzhalter
-//! (`<EMAIL_1>`, `<IBAN_1>`, `<SECRET_1>`) und de-tokenisiert die Modell-Antwort auf dem Rückweg.
+//! (`<EMAIL_1>`, `<IBAN_1>`, `<SECRET_1>`, `<TERM_1>`) und de-tokenisiert die Modell-Antwort auf dem Rückweg.
 //! Isoliert pro User + Konversation, TTL 15 min, hartes Speicher-Cap.
+//!
+//! Bewusst nur im RAM und nicht im Cluster verteilt: Klartext verlässt den Knoten nie. Das genügt, weil jede Anfrage den
+//! ganzen Verlauf mitbringt – ein anderer Knoten vergibt die Platzhalter daraus neu, und die Antwort läuft über denselben.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -11,13 +14,94 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::bounded::Bounded;
+use crate::ext::gw_guard::pii;
 
 const VAULT_TTL_S: f64 = 900.0;
 const MAX_VAULT_SCOPES: usize = 10_000;
 const MAX_ENTRIES_PER_SCOPE: usize = 200;
 
-static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b").expect("email"));
-static IBAN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\s?[A-Z0-9]{1,4}\b").expect("iban"));
+/// Kategorien ohne eigene Einstellung. IP-Adressen fehlen bewusst: In Code und Logs braucht das Modell sie oft.
+pub const DEFAULT_KINDS: &str = "email,phone,iban,card,secret";
+
+/// Was ersetzt wird: Kategorien (`pii_vault_kinds`) und eigene Begriffe (`pii_vault_terms`, z. B. Namen).
+struct Rules {
+    kinds: Vec<&'static str>,
+    terms: Option<Regex>,
+}
+
+/// Eingeschaltete Kategorien.
+pub fn kinds() -> Vec<&'static str> {
+    rules().kinds.clone()
+}
+
+fn rules() -> std::sync::Arc<Rules> {
+    type Cached = Option<(String, std::sync::Arc<Rules>)>;
+    static CACHE: parking_lot::Mutex<Cached> = parking_lot::Mutex::new(None);
+    let (kinds, terms) = if crate::db::pool().is_some() { (crate::db::get_setting("pii_vault_kinds"), crate::db::get_setting("pii_vault_terms")) } else { Default::default() };
+    let key = format!("{kinds}\u{0}{terms}");
+    let mut g = CACHE.lock();
+    if let Some((k, r)) = g.as_ref()
+        && *k == key
+    {
+        return r.clone();
+    }
+    let on = if kinds.trim().is_empty() { DEFAULT_KINDS } else { &kinds };
+    let r = std::sync::Arc::new(Rules { kinds: pii::KINDS.iter().copied().filter(|k| on.split(',').any(|x| x.trim() == *k)).collect(), terms: terms_regex(&terms) });
+    *g = Some((key, r.clone()));
+    r
+}
+
+pub fn parse_terms(raw: &str) -> Vec<String> {
+    let mut t: Vec<String> = raw.split([',', '\n']).map(|x| x.trim().to_string()).filter(|x| x.chars().count() >= 2).collect();
+    t.sort_by_key(|x| std::cmp::Reverse(x.len())); // „Anna Schmidt“ vor „Anna“
+    t.dedup();
+    t
+}
+
+/// Ganze Wörter, Groß-/Kleinschreibung egal.
+fn terms_regex(raw: &str) -> Option<Regex> {
+    let t = parse_terms(raw);
+    if t.is_empty() {
+        return None;
+    }
+    let edge = |c: Option<char>| if c.is_some_and(|c| c.is_alphanumeric() || c == '_') { r"\b" } else { "" };
+    let alts: Vec<String> = t.iter().map(|x| format!("{}{}{}", edge(x.chars().next()), regex::escape(x), edge(x.chars().last()))).collect();
+    Regex::new(&format!("(?i)(?:{})", alts.join("|"))).ok()
+}
+
+fn tag(kind: &str) -> &'static str {
+    match kind {
+        "email" => "EMAIL",
+        "phone" => "PHONE",
+        "iban" => "IBAN",
+        "card" => "CARD",
+        "ip" => "IP",
+        "secret" => "SECRET",
+        _ => "TERM",
+    }
+}
+
+/// Alle Treffer der eingestellten Regeln ersetzen. Eigene Begriffe kommen nach den Mustern, damit ein Name
+/// innerhalb einer E-Mail-Adresse deren Erkennung nicht zerstört.
+fn replace_all(text: &str, f: &mut dyn FnMut(&'static str, &str) -> String) -> String {
+    let r = rules();
+    let out = pii::replace(text, &r.kinds, &mut |k, m| f(tag(k), m));
+    match &r.terms {
+        // Platzhalter überspringen, sonst träfe der Begriff „Email“ das Innere von <EMAIL_1>
+        Some(re) => {
+            let mut done = String::with_capacity(out.len());
+            let mut pos = 0;
+            for t in TOKEN_RE.find_iter(&out) {
+                done.push_str(&re.replace_all(&out[pos..t.start()], |c: &regex::Captures| f("TERM", &c[0])));
+                done.push_str(t.as_str());
+                pos = t.end();
+            }
+            done.push_str(&re.replace_all(&out[pos..], |c: &regex::Captures| f("TERM", &c[0])));
+            done
+        }
+        None => out,
+    }
+}
 
 #[derive(Default, Clone)]
 struct ScopeMap {
@@ -172,7 +256,13 @@ pub fn detokenize_response_body(user_id: i64, conv_id: &str, body: &mut Value, n
 }
 
 pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, usize) {
-    if !EMAIL_RE.is_match(text) && !IBAN_RE.is_match(text) {
+    // Erst nur suchen: Die meisten Textstücke enthalten nichts und brauchen den Tresor nicht.
+    let mut hits = 0usize;
+    replace_all(text, &mut |_, m| {
+        hits += 1;
+        m.to_string()
+    });
+    if hits == 0 {
         return (text.to_string(), 0);
     }
     if GC.once_per((), 60.0, now) {
@@ -183,29 +273,20 @@ pub fn tokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> (String, u
             *scope = ScopeMap::default();
         }
         scope.updated_at = now;
-        let mut count = 0usize;
-        let out1 = EMAIL_RE.replace_all(text, |caps: &regex::Captures| {
-            count += 1;
-            intern(scope, "EMAIL", &caps[0])
-        });
-        let out2 = IBAN_RE.replace_all(&out1, |caps: &regex::Captures| {
-            count += 1;
-            intern(scope, "IBAN", &caps[0])
-        });
-        (out2.into_owned(), count)
+        (replace_all(text, &mut |kind, m| intern(scope, kind, m)), hits)
     })
 }
 
 /// Für Text, der an Dritte geht, aber nicht zurückkommt (externe Guardrails, Moderation): Ist der Tresor an, werden
-/// E-Mail und IBAN endgültig durch `<EMAIL>`/`<IBAN>` ersetzt – auch ohne Konversations-ID.
+/// dieselben Daten endgültig ersetzt (`<EMAIL>`, `<IBAN>` …) – auch ohne Konversations-ID.
 pub fn mask_if_on(text: &str) -> String {
     if crate::db::get_setting("pii_vault_on") != "1" {
         return text.to_string();
     }
-    IBAN_RE.replace_all(&EMAIL_RE.replace_all(text, "<EMAIL>"), "<IBAN>").into_owned()
+    replace_all(text, &mut |kind, _| format!("<{kind}>"))
 }
 
-static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(?:EMAIL|IBAN)_\d+>").expect("tok"));
+static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(?:EMAIL|PHONE|IBAN|CARD|IP|SECRET|TERM)(?:_\d+)?>").expect("tok"));
 
 /// De-tokenisiert `<EMAIL_n>` / `<IBAN_n>` in einem einzigen Pass (keine kaskadierende Ersetzung!).
 pub fn detokenize(user_id: i64, conv_id: &str, text: &str, now: f64) -> String {

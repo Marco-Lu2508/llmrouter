@@ -247,7 +247,7 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
         cached
     } else {
         let u = url::Url::parse(&jwks_url).ok()?;
-        let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
+        let (raw, _ct) = net::public::fetch_limited(net::public::Source::Config, &u, &[], 512 * 1024).await?;
         let parsed: Value = serde_json::from_slice(&raw).ok()?;
         JWKS_CACHE.put(jwks_url.clone(), parsed.clone(), now);
         parsed
@@ -258,7 +258,7 @@ pub async fn authenticate_jwt(token: &str) -> Option<Row> {
             // Rate-limitierter Sofort-Refresh bei unbekannter kid (IdP-Key-Rotation ohne 5-min Ausfall!).
             crate::ui::hit(&format!("jwks-refetch:{jwks_url}"));
             let u = url::Url::parse(&jwks_url).ok()?;
-            let (raw, _ct) = net::public::fetch_limited(&u, &[], 512 * 1024).await?;
+            let (raw, _ct) = net::public::fetch_limited(net::public::Source::Config, &u, &[], 512 * 1024).await?;
             let fresh: Value = serde_json::from_slice(&raw).ok()?;
             JWKS_CACHE.put(jwks_url.clone(), fresh.clone(), now);
             verify_with_jwks(token, &fresh).ok()?

@@ -168,7 +168,7 @@ print(r.choices[0].message.content)</code></pre></div>
 </section>
 
 <section class="hsec" aria-labelledby="kd-h">
-  <div class="hsec-head row between" style="align-items:flex-end"><h2 id="kd-h">{{ tr('Mehr als Text', 'More than text') }}</h2><a class="link" href="/playground">{{ tr('Im Playground ausprobieren', 'Try it in the playground') }} {{ icon('arrowr','s14') }}</a></div>
+  <div class="u-ai-flex-end hsec-head row between"><h2 id="kd-h">{{ tr('Mehr als Text', 'More than text') }}</h2><a class="link" href="/playground">{{ tr('Im Playground ausprobieren', 'Try it in the playground') }} {{ icon('arrowr','s14') }}</a></div>
   <div class="kinds">
     {% for k, l, ic, d in [('chat','Chat','chat',tr('Text, Code und Bilder', 'Text, code and images')),('image',tr('Bild', 'Image'),'image',tr('Erzeugen und bearbeiten', 'Generate and edit')),('video','Video','video',tr('Aus Text oder Bild', 'From text or image')),('speech',tr('Sprachausgabe', 'Speech output'),'audio',tr('Text zu Sprache', 'Text to speech')),('transcription',tr('Transkription', 'Transcription'),'file',tr('Sprache zu Text', 'Speech to text')),('embed','Embeddings','blocks',tr('Für Suche und RAG', 'For search and RAG')),('rerank','Rerank','trend',tr('Treffer sortieren', 'Sort results'))] %}
     {% if kinds.get(k) %}<a class="kind" href="/models?kind={{ k }}">{{ icon(ic,'s18') }}<span><b>{{ l }}</b><span class="xs mut">{{ d }}</span></span><span class="kind-n"><b class="num">{{ kinds.get(k) }}</b> {{ tr('Modelle', 'models') }}</span></a>{% endif %}

@@ -193,7 +193,7 @@ pub async fn video_content(st: AppState, _rq: Rq, auth: Auth, vid: String, index
         }
         let expected = provider_host(&route, di);
         let send_hdrs: Vec<(String, String)> = if same_provider_host(&parsed, expected.as_deref()) { hdrs } else { Vec::new() };
-        let Some(up) = public::get_checked(&parsed, &send_hdrs).await else {
+        let Some(up) = public::get_checked(public::Source::Foreign, &parsed, &send_hdrs).await else {
             return err(502, "Video beim Provider nicht abrufbar");
         };
         return stream_video(up, vid);

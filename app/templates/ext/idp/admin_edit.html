@@ -5,10 +5,10 @@
 {% if preset_hint %}<p class="small mut mt-8">{{ preset_hint }}</p>{% endif %}
 
 {% if i.kind == 'oidc' and redirect_uri %}
-<div class="card pad" style="margin-top:20px;padding:14px 16px">
+<div class="u-mt-20 u-p-14-16 card pad">
   <b>Redirect-URI</b> <span class="small mut">{{ tr('– beim Identitätsanbieter als erlaubte Callback-URL eintragen', '– register with the identity provider as an allowed callback URL') }}</span>
-  <div class="row" style="margin-top:8px;gap:8px"><code id="idpredir" style="flex:1;word-break:break-all">{{ redirect_uri }}</code><button class="btn sm" type="button" data-copy="#idpredir">{% if is_en %}{{ icon('copy','s14') }} Copy{% else %}{{ icon('copy','s14') }} Kopieren{% endif %}</button></div>
-  {% if public_url_missing %}<p class="small" style="margin:8px 0 0;color:var(--warn,#b45309)">{% if is_en %}No public URL set – the address above comes from the Host header of this request. Set it under <a href="/admin/settings">Settings</a> so it stays fixed.{% else %}Keine öffentliche URL gesetzt – die Adresse oben stammt aus dem Host-Header dieses Aufrufs. Setze sie unter <a href="/admin/settings">Einstellungen</a>, damit sie fest ist.{% endif %}</p>{% endif %}
+  <div class="u-mt-8 u-gap-8 row"><code class="u-flex-1 u-wb-break-all" id="idpredir">{{ redirect_uri }}</code><button class="btn sm" type="button" data-copy="#idpredir">{% if is_en %}{{ icon('copy','s14') }} Copy{% else %}{{ icon('copy','s14') }} Kopieren{% endif %}</button></div>
+  {% if public_url_missing %}<p class="u-m-8-0-0 u-c-warn small">{% if is_en %}No public URL set – the address above comes from the Host header of this request. Set it under <a href="/admin/settings">Settings</a> so it stays fixed.{% else %}Keine öffentliche URL gesetzt – die Adresse oben stammt aus dem Host-Header dieses Aufrufs. Setze sie unter <a href="/admin/settings">Einstellungen</a>, damit sie fest ist.{% endif %}</p>{% endif %}
 </div>
 {% endif %}
 

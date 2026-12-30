@@ -2,76 +2,76 @@
   <details class="mt-12">
     <summary>{{ tr('Team-BYOK-Provider-Keys', 'Team BYOK provider keys') }} ({{ rows.team_keys|length }})</summary>
     <form data-ent-api="/api/v1/admin/enterprise/team-keys" class="set-grid g3 mb-12">
-      <div class="set-f"><label>{{ tr('Team-ID', 'Team ID') }}</label><input name="team_id" type="number" min="1" data-type="num" required></div>
-      <div class="set-f"><label>Provider</label><input name="provider" required placeholder="openai"></div>
-      <div class="set-f"><label>API-Key ({{ tr('verschlüsselt', 'encrypted') }})</label><input name="api_key" type="password" autocomplete="new-password" required></div>
+      <div class="set-f"><label for="crud-finops-team_id">{{ tr('Team', 'Team') }}</label><select id="crud-finops-team_id" data-type="num" name="team_id" required><option value="">{{ tr('– wählen –', '– select –') }}</option>{% for x in pick.teams %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></div>
+      <div class="set-f"><label for="crud-finops-provider">Provider</label><input id="crud-finops-provider" name="provider" required list="ent-provs" autocomplete="off" placeholder="openai"></div>
+      <div class="set-f"><label for="crud-finops-api_key">API-Key ({{ tr('verschlüsselt', 'encrypted') }})</label><input id="crud-finops-api_key" name="api_key" type="password" autocomplete="new-password" required></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Team-Key speichern', 'Save team key') }}</button></div></div>
     </form>
     {% if rows.team_keys %}<div class="tbl-wrap"><table class="ptable">
       <thead><tr><th>Team</th><th>Provider</th><th class="r"></th></tr></thead>
-      <tbody>{% for tk in rows.team_keys %}<tr><td class="num">{{ tk.team_id }}</td><td class="mono">{{ tk.provider }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/team-keys/{{ tk.team_id }}/{{ tk.provider|urlencode }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <tbody>{% for tk in rows.team_keys %}<tr><td>{{ names['team:' ~ tk.team_id] or tk.team_id }}</td><td class="mono">{{ tk.provider }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/team-keys/{{ tk.team_id }}/{{ tk.provider|urlencode }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
   </details>
 
   <details class="mt-12">
     <summary>{{ tr('Abo-Pläne / Quotas', 'Subscription plans / quotas') }} ({{ rows.subscriptions|length }})</summary>
     <form data-ent-api="/api/v1/admin/enterprise/subscriptions" class="set-grid g3 mb-12">
-      <div class="set-f"><label>{{ tr('User-ID', 'User ID') }}</label><input name="user_id" type="number" min="1" data-type="num" required></div>
-      <div class="set-f"><label>Plan</label><input name="plan_name" required placeholder="pro"></div>
-      <div class="set-f"><label>{{ tr('Quota USD/Periode', 'Quota USD/period') }}</label><input name="monthly_quota_usd" type="number" step="0.01" min="0" data-type="num" value="25"></div>
-      <div class="set-f"><label>{{ tr('Tage', 'Days') }}</label><input name="period_days" type="number" min="1" data-type="num" value="30"></div>
-      <div class="set-f"><button class="btn pri" type="submit">{{ tr('Plan zuweisen', 'Assign plan') }}</button></div>
+      <div class="set-f"><label for="crud-finops-user_id">{{ tr('Nutzer', 'User') }}</label><select id="crud-finops-user_id" data-type="num" name="user_id" required><option value="">{{ tr('– wählen –', '– select –') }}</option>{% for x in pick.users %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></div>
+      <div class="set-f"><label for="crud-finops-plan_name">Plan</label><input id="crud-finops-plan_name" name="plan_name" required placeholder="pro"></div>
+      <div class="set-f"><label for="crud-finops-monthly_quota_usd">{{ tr('Quota USD/Periode', 'Quota USD/period') }}</label><input id="crud-finops-monthly_quota_usd" name="monthly_quota_usd" type="number" step="0.01" min="0" data-type="num" value="25"></div>
+      <div class="set-f"><label for="crud-finops-period_days">{{ tr('Tage', 'Days') }}</label><input id="crud-finops-period_days" name="period_days" type="number" min="1" data-type="num" value="30"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Plan zuweisen', 'Assign plan') }}</button></div></div>
     </form>
     {% if rows.subscriptions %}<div class="tbl-wrap"><table class="ptable">
-      <thead><tr><th>User</th><th>Plan</th><th class="r">Used / Quota $</th><th class="r"></th></tr></thead>
-      <tbody>{% for s in rows.subscriptions %}<tr><td class="num">{{ s.user_id }}</td><td><span class="pill ok">{{ s.plan_name }}</span></td><td class="r num">{{ '%.2f'|format(s.used_usd or 0) }} / {{ '%.2f'|format(s.quota_usd or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/subscriptions/{{ s.user_id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>{{ tr('Nutzer', 'User') }}</th><th>Plan</th><th class="r">{{ tr('Verbraucht / Quota $', 'Used / quota $') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for s in rows.subscriptions %}<tr><td>{{ names['user:' ~ s.user_id] or s.user_id }}</td><td><span class="pill ok">{{ s.plan_name }}</span></td><td class="r num">{{ '%.2f'|format(s.used_usd or 0) }} / {{ '%.2f'|format(s.quota_usd or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/subscriptions/{{ s.user_id }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
   </details>
 
   <details class="mt-12">
     <summary>{{ tr('Tag- & Modell-Budgets', 'Tag & model budgets') }} ({{ rows.tag_budgets|length }} / {{ rows.model_budgets|length }})</summary>
     <form data-ent-api="/api/v1/admin/enterprise/tag-budgets" class="set-grid g3 mb-12">
-      <div class="set-f"><label>Tag</label><input name="tag" required placeholder="prod"></div>
-      <div class="set-f"><label>{{ tr('Max. $/Tag', 'Max. $/day') }}</label><input name="max_daily_cost" type="number" step="0.01" min="0" data-type="num" value="10"></div>
-      <div class="set-f"><button class="btn pri" type="submit">{{ tr('Tag-Budget speichern', 'Save tag budget') }}</button></div>
+      <div class="set-f"><label for="crud-finops-tag">Tag</label><input id="crud-finops-tag" name="tag" required placeholder="prod"></div>
+      <div class="set-f"><label for="crud-finops-max_daily_cost">{{ tr('Max. $/Tag', 'Max. $/day') }}</label><input id="crud-finops-max_daily_cost" name="max_daily_cost" type="number" step="0.01" min="0" data-type="num" value="10"></div>
+      <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Tag-Budget speichern', 'Save tag budget') }}</button></div></div>
     </form>
     {% if rows.tag_budgets %}<div class="tbl-wrap mb-12"><table class="ptable">
-      <thead><tr><th>Tag</th><th class="r">Spent / Max $/d</th><th class="r"></th></tr></thead>
-      <tbody>{% for b in rows.tag_budgets %}<tr><td class="mono">{{ b.tag }}</td><td class="r num">{{ '%.2f'|format(b.spent_today or 0) }} / {{ '%.2f'|format(b.max_daily_cost or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/tag-budgets/{{ b.tag|urlencode }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>Tag</th><th class="r">{{ tr('Heute / Max. $/Tag', 'Today / max $/day') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for b in rows.tag_budgets %}<tr><td class="mono">{{ b.tag }}</td><td class="r num">{{ '%.2f'|format(b.spent_today or 0) }} / {{ '%.2f'|format(b.max_daily_cost or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/tag-budgets/{{ b.tag|urlencode }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
     <form data-ent-api="/api/v1/admin/enterprise/model-budgets" class="set-grid g3 mb-12">
-      <div class="set-f"><label>{{ tr('Key-ID', 'Key ID') }}</label><input name="key_id" type="number" min="1" data-type="num" required></div>
-      <div class="set-f"><label>{{ tr('Modell-Slug', 'Model slug') }}</label><input name="model_slug" class="mono" required placeholder="openai/gpt-4o"></div>
-      <div class="set-f"><label>{{ tr('Max. $/Tag', 'Max. $/day') }}</label><input name="max_daily_cost" type="number" step="0.01" min="0" data-type="num" value="5"></div>
+      <div class="set-f"><label for="crud-finops-key_id">{{ tr('API-Key', 'API key') }}</label><select id="crud-finops-key_id" data-type="num" name="key_id" required><option value="">{{ tr('– wählen –', '– select –') }}</option>{% for x in pick.keys %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></div>
+      <div class="set-f"><label for="crud-finops-model_slug">{{ tr('Modell-Slug', 'Model slug') }}</label><input id="crud-finops-model_slug" name="model_slug" class="mono" required list="ent-models" autocomplete="off" placeholder="openai/gpt-4o"></div>
+      <div class="set-f"><label for="crud-finops-max_daily_cost2">{{ tr('Max. $/Tag', 'Max. $/day') }}</label><input id="crud-finops-max_daily_cost2" name="max_daily_cost" type="number" step="0.01" min="0" data-type="num" value="5"></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Modell-Budget speichern', 'Save model budget') }}</button></div></div>
     </form>
     {% if rows.model_budgets %}<div class="tbl-wrap"><table class="ptable">
-      <thead><tr><th>Key</th><th>Modell</th><th class="r">Max $/d</th><th class="r"></th></tr></thead>
-      <tbody>{% for b in rows.model_budgets %}<tr><td class="num">{{ b.key_id }}</td><td class="mono xs">{{ b.model_slug }}</td><td class="r num">{{ '%.2f'|format(b.max_daily_cost or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/model-budgets/{{ b.key_id }}/{{ b.model_slug|urlencode }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>Key</th><th>{{ tr('Modell', 'Model') }}</th><th class="r">{{ tr('Max. $/Tag', 'Max $/day') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for b in rows.model_budgets %}<tr><td>{{ names['key:' ~ b.key_id] or b.key_id }}</td><td class="mono xs">{{ b.model_slug }}</td><td class="r num">{{ '%.2f'|format(b.max_daily_cost or 0) }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/model-budgets/{{ b.key_id }}/{{ b.model_slug|urlencode }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
   </details>
 
   <details class="mt-12">
     <summary>{{ tr('Temporäre Budget-Boosts & User-Groups', 'Temp budget boosts & user groups') }} ({{ rows.boosts|length }} / {{ rows.user_groups|length }})</summary>
     <form data-ent-api="/api/v1/admin/enterprise/boosts" class="set-grid g3 mb-12">
-      <div class="set-f"><label>Scope</label><input name="scope" class="mono" required placeholder="user:1"></div>
-      <div class="set-f"><label>Extra $</label><input name="extra_cost" type="number" step="0.01" min="0.01" data-type="num" value="10"></div>
-      <div class="set-f"><label>{{ tr('Stunden', 'Hours') }}</label><input name="hours" type="number" min="1" max="720" data-type="num" value="24"></div>
-      <div class="set-f col-full"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" placeholder="Incident / Launch"></div>
+      <div class="set-f"><label for="crud-finops-scope">{{ tr('Gilt für', 'Applies to') }}</label><select id="crud-finops-scope" name="scope" required><option value="">{{ tr('– wählen –', '– select –') }}</option><optgroup label="{{ tr('Nutzer', 'Users') }}">{% for x in pick.users %}<option value="user:{{ x.id }}">{{ x.name }}</option>{% endfor %}</optgroup><optgroup label="API-Keys">{% for x in pick.keys %}<option value="key:{{ x.id }}">{{ x.name }}</option>{% endfor %}</optgroup></select></div>
+      <div class="set-f"><label for="crud-finops-extra_cost">Extra $</label><input id="crud-finops-extra_cost" name="extra_cost" type="number" step="0.01" min="0.01" data-type="num" value="10"></div>
+      <div class="set-f"><label for="crud-finops-hours">{{ tr('Stunden', 'Hours') }}</label><input id="crud-finops-hours" name="hours" type="number" min="1" max="720" data-type="num" value="24"></div>
+      <div class="set-f col-full"><label for="crud-finops-note">{{ tr('Notiz', 'Note') }}</label><input id="crud-finops-note" name="note" placeholder="Incident / Launch"></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('Boost anlegen', 'Add boost') }}</button></div></div>
     </form>
     {% if rows.boosts %}<div class="tbl-wrap mb-12"><table class="ptable">
-      <thead><tr><th>Scope</th><th class="r">Extra $</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r"></th></tr></thead>
-      <tbody>{% for b in rows.boosts %}<tr><td class="mono xs">{{ b.scope }}</td><td class="r num">{{ '%.2f'|format(b.extra_cost or 0) }}</td><td class="xs mut">{{ b.note }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/boosts/{{ b.id }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>{{ tr('Gilt für', 'Applies to') }}</th><th class="r">Extra $</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for b in rows.boosts %}<tr><td>{{ names[b.scope] or b.scope }}</td><td class="r num">{{ '%.2f'|format(b.extra_cost or 0) }}</td><td class="xs mut">{{ b.note }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/boosts/{{ b.id }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
     <form data-ent-api="/api/v1/admin/enterprise/user-groups" class="set-grid g3 mb-12">
-      <div class="set-f"><label>Name</label><input name="name" required placeholder="internal"></div>
-      <div class="set-f"><label>{{ tr('Faktor', 'Ratio') }}</label><input name="ratio" type="number" step="0.05" min="0.05" max="10" data-type="num" value="1.0"></div>
-      <div class="set-f"><label>{{ tr('Beschreibung', 'Description') }}</label><input name="description" placeholder="{{ tr('1.0 = Normalpreis', '1.0 = regular price') }}"></div>
+      <div class="set-f"><label for="crud-finops-name">Name</label><input id="crud-finops-name" name="name" required placeholder="internal"></div>
+      <div class="set-f"><label for="crud-finops-ratio">{{ tr('Faktor', 'Ratio') }}</label><input id="crud-finops-ratio" name="ratio" type="number" step="0.05" min="0.05" max="10" data-type="num" value="1.0"></div>
+      <div class="set-f"><label for="crud-finops-description">{{ tr('Beschreibung', 'Description') }}</label><input id="crud-finops-description" name="description" placeholder="{{ tr('1.0 = Normalpreis', '1.0 = regular price') }}"></div>
       <div class="set-f col-full"><div class="set-foot m-0"><button class="btn pri" type="submit">{{ tr('User-Group speichern', 'Save user group') }}</button></div></div>
     </form>
     {% if rows.user_groups %}<div class="tbl-wrap"><table class="ptable">
-      <thead><tr><th>Name</th><th class="r">Ratio</th><th>{{ tr('Beschreibung', 'Description') }}</th><th class="r"></th></tr></thead>
-      <tbody>{% for g in rows.user_groups %}<tr><td><b>{{ g.name }}</b></td><td class="r num">{{ g.ratio }}</td><td class="xs mut">{{ g.description }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/user-groups/{{ g.name|urlencode }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
+      <thead><tr><th>Name</th><th class="r">{{ tr('Faktor', 'Ratio') }}</th><th>{{ tr('Beschreibung', 'Description') }}</th><th class="r"></th></tr></thead>
+      <tbody>{% for g in rows.user_groups %}<tr><td><b>{{ g.name }}</b></td><td class="r num">{{ g.ratio }}</td><td class="xs mut">{{ g.description }}</td><td class="r"><button class="btn sm danger" type="button" data-ent-del="/api/v1/admin/enterprise/user-groups/{{ g.name|urlencode }}" data-confirm="{{ tr('Eintrag wirklich löschen?', 'Really delete this entry?') }}">{{ tr('Löschen', 'Delete') }}</button></td></tr>{% endfor %}</tbody>
     </table></div>{% endif %}
   </details>

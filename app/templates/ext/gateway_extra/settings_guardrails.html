@@ -14,7 +14,7 @@
   <form method="post" action="/settings/guardrails/save">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ me_scope }}">
     {{ gm.grfields(mine.cfg if mine else {}, inherit=True, parent=parent, uid='me') }}
-    <div class="row" style="gap:8px;margin-top:12px"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
+    <div class="u-gap-8 u-mt-12 row"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
   </form>
   {% if mine %}<form method="post" action="/settings/guardrails/delete" class="mt-8"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ me_scope }}"><button class="btn sm" type="submit">{{ tr('Eigene Einstellungen entfernen', 'Remove custom settings') }}</button></form>{% endif %}
   {% endif %}
@@ -31,7 +31,7 @@
     {% else %}
     <button class="btn sm" type="button" data-open-dialog="kg{{ x.k.id }}">{{ tr('Bearbeiten', 'Edit') }}</button>
     {% if x.raw %}<form class="inline" method="post" action="/settings/guardrails/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ x.scope }}"><button class="btn sm" type="submit">{{ tr('Zurücksetzen', 'Reset') }}</button></form>{% endif %}
-    <dialog id="kg{{ x.k.id }}" class="dlg" style="width:min(680px,94vw);text-align:left">
+    <dialog id="kg{{ x.k.id }}" class="u-w-min-680-94vw u-ta-left dlg">
       <form method="post" action="/settings/guardrails/save">
         <div class="dlg-h"><b>Key „{{ x.k.name or x.k.prefix }}“</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ x.scope }}">

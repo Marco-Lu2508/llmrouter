@@ -19,7 +19,9 @@ use crate::proxy::util::Rq;
 
 const MAX_WASM_BYTES: usize = 512 * 1024;
 const DEFAULT_FUEL: u64 = 500_000;
-const MAX_FUEL: u64 = 5_000_000;
+/// Obergrenze ohne Einstellung `wasm_max_fuel`; mehr als `FUEL_CEILING` lässt sich nicht einstellen.
+pub const MAX_FUEL: u64 = 5_000_000;
+pub const FUEL_CEILING: u64 = 100_000_000;
 const MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 static WASM_ENGINE: std::sync::LazyLock<WasmEngine> = std::sync::LazyLock::new(|| {
@@ -57,7 +59,7 @@ pub fn run_json_abi(
         .build();
     let mut store = Store::new(engine, limits);
     store.limiter(|s| s);
-    store.set_fuel(fuel_limit.clamp(1_000, MAX_FUEL)).map_err(|e| format!("Fuel-Setup fehlgeschlagen: {e}"))?;
+    store.set_fuel(fuel_limit.clamp(1_000, FUEL_CEILING)).map_err(|e| format!("Fuel-Setup fehlgeschlagen: {e}"))?;
     let linker = Linker::<StoreLimits>::new(engine);
     let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| format!("WASM-Instanziierung fehlgeschlagen: {e}"))?;
     let mem = instance.get_memory(&store, "memory").ok_or("Export 'memory' fehlt")?;
@@ -93,7 +95,7 @@ pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_l
         .build();
     let mut store = Store::new(engine, limits);
     store.limiter(|s| s);
-    store.set_fuel(fuel_limit.clamp(1_000, MAX_FUEL)).map_err(|e| format!("Fuel-Setup fehlgeschlagen: {e}"))?;
+    store.set_fuel(fuel_limit.clamp(1_000, FUEL_CEILING)).map_err(|e| format!("Fuel-Setup fehlgeschlagen: {e}"))?;
     // Komplett leerer Linker: keinerlei Host-Funktionen, kein WASI, kein Netz, kein Dateisystem.
     let linker = Linker::<StoreLimits>::new(engine);
     let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| format!("WASM-Instanziierung fehlgeschlagen: {e}"))?;
@@ -103,6 +105,40 @@ pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_l
 
 static WASM_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
 
+/// Höchstens so viele Läufe gleichzeitig je Nutzer, damit einer allein nicht alle Plätze belegt.
+const PER_USER: usize = 2;
+static RUNNING: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<i64, usize>>> = std::sync::LazyLock::new(Default::default);
+
+/// Belegter Platz eines Nutzers, frei beim Fallenlassen.
+pub struct Slot(i64);
+
+pub fn user_slot(uid: i64) -> Option<Slot> {
+    let mut m = RUNNING.lock();
+    let n = m.entry(uid).or_insert(0);
+    if *n >= PER_USER {
+        return None;
+    }
+    *n += 1;
+    Some(Slot(uid))
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = RUNNING.lock();
+        if let Some(n) = m.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Eingestelltes Rechenlimit je Lauf.
+pub fn max_fuel() -> u64 {
+    crate::db::get_setting("wasm_max_fuel").trim().parse::<u64>().ok().filter(|f| (1_000..=FUEL_CEILING).contains(f)).unwrap_or(MAX_FUEL)
+}
+
 /// POST /api/v1/sandbox/wasm — führt ein Base64-kodiertes WASM-Modul streng isoliert in `spawn_blocking` aus.
 pub async fn run_wasm_handler(req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -111,6 +147,12 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if crate::db::get_setting("wasm_sandbox_on") == "0" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet"}}))).into_response();
+    }
+    if !super::access_groups::key_allows_model(&k, "sandbox/wasm") {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die Access Group erlaubt sandbox/wasm nicht"}}))).into_response();
+    }
     let uid = crate::db::RowExt::i64(&user, "id");
     let bucket = format!("wasm:user:{uid}");
     if crate::ui::throttled(&bucket, 20, 60.0) {
@@ -132,14 +174,28 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     };
     let func = v.get("export").and_then(Value::as_str).unwrap_or("run").to_string();
     let json_input = v.get("input").cloned();
-    let a = v.get("a").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let b = v.get("b").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL);
+    let int = |k: &str| match v.get(k) {
+        None | Some(Value::Null) => Ok(0),
+        Some(x) => x.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or(()),
+    };
+    let (Ok(a), Ok(b)) = (int("a"), int("b")) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "a und b müssen ganze 32-Bit-Zahlen sein"}}))).into_response();
+    };
+    let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL).min(max_fuel());
+    // Projekt, Budgets und CEL-Regeln wie bei anderen Aufrufen; Modellname in Regeln: sandbox/wasm.
+    if let Err((code, msg)) = super::enforce_media_policies(&user, &k, &parts.headers, &v, "sandbox/wasm", 0.0) {
+        return (StatusCode::from_u16(code).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": msg}}))).into_response();
+    }
+    let Some(slot) = user_slot(uid) else {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox: höchstens 2 Läufe gleichzeitig pro Nutzer"}}))).into_response();
+    };
     // Semaphore erst NACH Body-Read & Parse belegen (verhindert Slowloris-Starvation!).
-    let Ok(_permit) = WASM_SEM.try_acquire() else {
+    let Ok(permit) = WASM_SEM.try_acquire() else {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
     };
     let join = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // Beide Plätze gehören dem Lauf: Bricht der Client ab, rechnet das Modul trotzdem noch zu Ende.
+        let _held = (slot, permit);
         if let Some(inp) = json_input {
             run_json_abi(&wasm, &func, &inp, fuel, MAX_MEMORY_BYTES)
         } else {

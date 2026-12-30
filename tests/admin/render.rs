@@ -194,7 +194,7 @@ async fn test_admin_payments_and_users_filled() {
     assert!(h.contains("✓ 7,50") && h.contains("✓ 12,34"), "bezahlte Zellen");
     assert!(h.contains("PayPal") && h.contains("Letzte Zahlungen"), "Notiz/Log");
     assert!(h.contains(&format!("/admin/users/{bonus}")) && h.contains("Bonus Beate") && h.contains("frei@example.org") && h.contains("weg@example.org"));
-    assert!(h.contains("Summe bezahlt") && h.contains("<th style=\"text-align:center\">7,50") && h.contains("<th style=\"text-align:center\">12,34"), "Summe bezahlt je Monat");
+    assert!(h.contains("Summe bezahlt") && h.contains("<th class=\"u-ta-center\">7,50") && h.contains("<th class=\"u-ta-center\">12,34"), "Summe bezahlt je Monat");
     assert!(h.contains("Anbieter-Abgleich") && h.contains("nachgebucht"), "Abgleich-Tabelle");
     assert!(h.contains("2026-11-30"), "provider_days");
     // Postpaid: laufender Monat „läuft“, Summe offen

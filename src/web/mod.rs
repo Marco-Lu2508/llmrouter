@@ -14,8 +14,8 @@ use crate::config;
 use crate::db;
 use crate::ui::{self, ReqInfo};
 
-/// Kein Inline-JS mehr im Frontend → strenge CSP. Inline-style bleibt erlaubt (nur Layout, kein Code).
-pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+/// Kein Inline-JS mehr im Frontend → strenge CSP. Auch Inline-Styles sind aus: Klassen stehen in util.css, Werte aus Daten setzt `lrPaint` (app.js).
+pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
 media-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
 frame-ancestors 'none'; manifest-src 'self'";
 pub const API_PREFIXES: [&str; 12] = [
@@ -110,7 +110,9 @@ fn default_detail(status: StatusCode) -> &'static str {
 pub async fn not_found(req: ReqInfo) -> Response {
     // Starlette `redirect_slashes`: "/x" passt nirgends, "/x/" aber auf `/{author}/{name:path}` → 307 mit absoluter URL
     let p = req.path.as_str();
-    if p.len() > 1 && !p.ends_with('/') && p.matches('/').count() == 1 {
+    // Nur harmlose Zeichen: Browser lesen "/\\evil.example" wie "//evil.example" und verließen die Seite.
+    let plain = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-._~%!$&'()*+,;=:@".contains(&b));
+    if p.len() > 1 && plain && !p.ends_with('/') && p.matches('/').count() == 1 {
         let q = if req.raw_query.is_empty() { String::new() } else { format!("?{}", req.raw_query) };
         // relativ: kein Host-Header in der Location (Host-Header-Vergiftung)
         let loc = format!("{p}/{q}");
@@ -226,9 +228,10 @@ pub async fn login_wall(req: Request, next: Next) -> Response {
     let open = is_api_path(&path)
         || ["/static/", "/auth/", "/scim/", "/lang/"].iter().any(|p| path.starts_with(p))
         || matches!(path.as_str(), "/login" | "/login/2fa" | "/signup" | "/logout" | "/ca.crt" | "/metrics" | "/.well-known/jwks.json" | "/favicon.ico" | "/robots.txt");
-    if open || !matches!(*req.method(), Method::GET | Method::HEAD) {
-        return next.run(req).await; // POSTs prüfen die Handler selbst (need_user)
+    if open || *req.method() == Method::OPTIONS {
+        return next.run(req).await;
     }
+    let reads = matches!(*req.method(), Method::GET | Method::HEAD);
     let (parts, body) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
     if ui::current(&info).is_some() {
@@ -238,7 +241,8 @@ pub async fn login_wall(req: Request, next: Next) -> Response {
         return json_err(StatusCode::UNAUTHORIZED, "Anmeldung erforderlich");
     }
     let next_q = if info.raw_query.is_empty() { path.clone() } else { format!("{path}?{}", info.raw_query) };
-    let loc = format!("/login?next={}", crate::ui::quote(&next_q));
+    // Ein Formular lässt sich nach dem Login nicht wiederholen, also ohne Rücksprung
+    let loc = if reads { format!("/login?next={}", crate::ui::quote(&next_q)) } else { "/login".to_string() };
     let mut r = Response::new(axum::body::Body::empty());
     *r.status_mut() = StatusCode::SEE_OTHER;
     if let Ok(v) = HeaderValue::from_str(&loc) {
@@ -253,7 +257,10 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     // frühe Ablehnungen bekommen dieselben Security-Header wie normale Antworten
     let mut resp = match ui_guard(req, &path) {
         Err(early) => early,
-        Ok(req) => next.run(req).await,
+        Ok(req) => match form_token(req, &path).await {
+            Err(early) => early,
+            Ok(req) => next.run(req).await,
+        },
     };
     apply_headers(&mut resp, &path);
     resp
@@ -292,7 +299,7 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
         let origin = hv("origin");
         let host = hv("host");
         let allow_http = !config::get().secure_cookies;
-        if !origin.is_empty() && origin != format!("https://{host}") && !(allow_http && origin == format!("http://{host}")) {
+        if !origin.is_empty() && !own_origin(&origin, &host, allow_http) {
             return Err(json_err(StatusCode::FORBIDDEN, "Fremde Herkunft (Origin) – Request abgelehnt"));
         }
         if hv("sec-fetch-site") == "cross-site" {
@@ -324,6 +331,47 @@ fn ui_guard(req: Request, path: &str) -> Result<Request, Response> {
         return Ok(Request::from_parts(parts, body));
     }
     Ok(req)
+}
+
+/// Ist `origin` die eigene Adresse? Zählt der Host des Requests oder die öffentliche URL (falls der Proxy den Host-Header
+/// ändert). Mit `strict_origin` zählen nur die öffentliche URL und die Hosts eigener Endpoints.
+fn own_origin(origin: &str, host: &str, allow_http: bool) -> bool {
+    let is_host = |h: &str| origin == format!("https://{h}") || (allow_http && origin == format!("http://{h}"));
+    if let Some(p) = public_origin()
+        && (origin == p || db::get_setting("strict_origin") == "1")
+    {
+        return origin == p || (crate::core::endpoints::by_own_host(host).is_some() && is_host(host));
+    }
+    is_host(host)
+}
+
+/// Origin der eingestellten öffentlichen URL (ohne Pfad), falls gesetzt.
+pub fn public_origin() -> Option<String> {
+    let u = url::Url::parse(db::get_setting("public_url").trim()).ok()?;
+    Some(u.origin().ascii_serialization()).filter(|o| o != "null")
+}
+
+/// Formular mit gültiger Session, aber ohne Herkunftsangabe des Browsers: Das Token muss im Formular stehen. So hängt der
+/// Schutz nicht allein an der Prüfung im jeweiligen Handler.
+async fn form_token(req: Request, path: &str) -> Result<Request, Response> {
+    let marked = ["origin", "sec-fetch-site", "x-csrf-token"].iter().any(|n| req.headers().get(*n).is_some_and(|v| !v.is_empty()));
+    let form = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("application/x-www-form-urlencoded"));
+    let login = matches!(path, "/login" | "/login/2fa" | "/signup") || path.starts_with("/auth/");
+    if *req.method() != Method::POST || is_api_path(path) || !form || login || marked {
+        return Ok(req);
+    }
+    let (parts, body) = req.into_parts();
+    let Some((_, session)) = ui::current(&ReqInfo::from_parts(&parts)) else {
+        return Ok(Request::from_parts(parts, body));
+    };
+    let Ok(bytes) = axum::body::to_bytes(body, FORM_MAX as usize).await else {
+        return Err(json_err(StatusCode::PAYLOAD_TOO_LARGE, "Request zu groß"));
+    };
+    let token = ui::req::parse_urlencoded(&bytes).into_iter().find(|(k, _)| k == "csrf").map(|(_, v)| v).unwrap_or_default();
+    if !crate::security::compare_digest(token.as_bytes(), session.csrf.as_bytes()) {
+        return Err(json_err(StatusCode::FORBIDDEN, "CSRF-Token fehlt – Seite neu laden"));
+    }
+    Ok(Request::from_parts(parts, axum::body::Body::from(bytes)))
 }
 
 fn apply_headers(resp: &mut Response, path: &str) {

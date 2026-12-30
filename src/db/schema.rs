@@ -419,6 +419,7 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("default_sort", "price"),
     ("route_cache_rate", "95"),
     ("public_url", ""),
+    ("strict_origin", "0"),
     ("max_parallel", "32"),
     ("vat_pct", "19"),
     ("default_required_geo", ""),

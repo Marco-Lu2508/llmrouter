@@ -1,15 +1,15 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}Enterprise{% endblock %}
 {% block admincontent %}
-<p class="lead" style="margin:0 0 18px;max-width:74ch">
+<p class="u-m-0-0-18 u-maxw-74ch lead">
   {{ tr('Optionale Sicherheits-, Compliance- und FinOps-Module. Normale API-Keys und lokal verschlüsselte Provider-Keys bleiben immer der Standard.',
         'Optional security, compliance, and FinOps modules. Standard API keys and locally encrypted provider keys always remain the default.') }}
 </p>
 
-<div class="na-kpi" style="margin-bottom:18px">
+<div class="u-mb-18 na-kpi">
   <div class="kpi-cell">
     <div class="kpi-top"><span class="kpi-lab">{{ tr('Audit-Hash-Kette', 'Audit hash chain') }}</span></div>
-    <div class="kpi-val" style="font-size:20px">
+    <div class="u-fs-20 kpi-val">
       {% if chain_ok %}<span class="pill ok">OK</span>{% else %}<span class="pill bad">{{ tr('Fehler', 'Error') }}</span>{% endif %}
     </div>
     <div class="kpi-sub">{{ chain_checked }} {{ tr('Einträge', 'entries') }}{% if not chain_ok and chain_error %} · {{ chain_error }}{% endif %}</div>
@@ -74,7 +74,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Reversibler PII-Vault (RAM, 15 min TTL)', 'Reversible PII vault (RAM, 15 min TTL)') }}</b>
-          <span>{{ tr('Ersetzt sensible Daten vor dem Upstream durch Platzhalter und stellt sie auf dem Rückweg wieder her.', 'Replaces sensitive data with placeholders before upstream calls and restores them on the way back.') }}</span>
+          <span>{{ tr('Ersetzt E-Mail-Adressen, Telefonnummern, IBANs, Kartennummern, API-Keys und deine eigenen Begriffe vor dem Upstream durch Platzhalter und stellt sie in der Antwort wieder her. Was genau, stellst du unten ein.', 'Replaces email addresses, phone numbers, IBANs, card numbers, API keys, and your own terms with placeholders before upstream calls and restores them in the response. Choose what to replace below.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="pii_vault_on" value="1"{% if cfg.pii_vault_on %} checked{% endif %}>
       </label>
@@ -102,6 +102,12 @@
         </span>
         <input class="sw" type="checkbox" name="webhook_require_timestamp" value="1"{% if cfg.webhook_require_timestamp %} checked{% endif %}>
       </label>
+    </div>
+    <div class="set-grid mt-16">
+      <div class="set-f"><span class="lab" id="pv-kinds">{{ tr('PII-Vault ersetzt', 'PII vault replaces') }}</span>
+        <div class="chk-grid" role="group" aria-labelledby="pv-kinds"><input type="hidden" name="pii_vault_kinds_set" value="1">{% for k, l in [('email', tr('E-Mail', 'Email')), ('phone', tr('Telefon', 'Phone')), ('iban', 'IBAN'), ('card', tr('Kreditkarte', 'Credit card')), ('secret', tr('API-Keys & Secrets', 'API keys & secrets')), ('ip', tr('IP-Adressen', 'IP addresses'))] %}<label class="chk"><input type="checkbox" name="pii_vault_kind_{{ k }}" value="1"{{ ' checked' if k in cfg.pii_vault_kinds }}> {{ l }}</label>{% endfor %}</div></div>
+      <div class="set-f"><label for="pv-terms">{{ tr('Eigene Begriffe für den PII-Vault', 'Custom PII vault terms') }}</label><textarea id="pv-terms" name="pii_vault_terms" rows="3" maxlength="20000" placeholder="{{ tr('Erika Mustermann, Projekt Atlas', 'Jane Doe, Project Atlas') }}">{{ cfg.pii_vault_terms }}</textarea>
+        <p class="set-hint">{{ tr('Namen, Kunden oder Projekte, getrennt durch Komma oder Zeile. Namen erkennt der Vault nicht von selbst.', 'Names, customers, or projects, separated by comma or line. The vault does not detect names on its own.') }}</p></div>
     </div>
   </section>
 
@@ -243,6 +249,7 @@
       <div class="set-f col-full">
         <label for="ent-sec-cert">{{ tr('SAML IdP-Zertifikat (PEM oder Base64-DER)', 'SAML IdP certificate (PEM or base64 DER)') }}</label>
         <textarea id="ent-sec-cert" name="saml_idp_cert" rows="5" class="mono" spellcheck="false" placeholder="{{ tr('gesetzt', 'set') if secrets_set.saml_idp_cert else '-----BEGIN CERTIFICATE-----' }}"></textarea>
+        <p class="set-hint">{{ tr('Der IdP muss die Assertion oder die ganze Antwort signieren: RSA ab 2048 Bit oder ECDSA (P-256, P-384, P-521) mit SHA-256, SHA-384 oder SHA-512. SHA-1 und verschlüsselte Assertions gehen nicht.', 'The IdP must sign either the assertion or the entire response: RSA with at least 2048 bits or ECDSA (P-256, P-384, P-521) with SHA-256, SHA-384, or SHA-512. SHA-1 and encrypted assertions are not supported.') }}</p>
       </div>
       {% for f, label in [
         ("search_api_key", tr("Search-API-Key", "Search API key")),
@@ -303,6 +310,8 @@
     </tbody>
   </table></div>
 
+  <datalist id="ent-models">{% for m in pick.models %}<option value="{{ m }}">{% endfor %}</datalist>
+  <datalist id="ent-provs">{% for m in pick.providers %}<option value="{{ m }}">{% endfor %}</datalist>
   {% include "ext/v3/_crud_policies.html" %}
   {% include "ext/v3/_crud_finops.html" %}
   {% include "ext/v3/_crud_gateways.html" %}

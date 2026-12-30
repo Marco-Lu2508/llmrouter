@@ -80,11 +80,11 @@
     <header class="set-head"><h2>{{ tr('Abgleich', 'Sync') }}</h2></header>
     {% if ldap_status %}
       <div class="small mt-6">{{ tr('Letzter Abgleich:', 'Last sync:') }} {{ ldap_status.ts_text }} · {{ ldap_status.n }} {{ tr('geprüft,', 'checked,') }} {{ ldap_status.deact }} {{ tr('gesperrt', 'blocked') }}
-      {% if ldap_status.err %} · <span style="color:var(--bad)">{{ ldap_status.err }}</span>{% endif %}</div>
+      {% if ldap_status.err %} · <span class="u-c-bad">{{ ldap_status.err }}</span>{% endif %}</div>
     {% else %}
       <div class="small mut mt-6">{{ tr('Noch kein Abgleich gelaufen.', 'No sync has run yet.') }}</div>
     {% endif %}
-    <div class="row" style="margin-top:10px;gap:8px">
+    <div class="u-mt-10 u-gap-8 row">
       <button type="submit" class="btn" formaction="/admin/idp/{{ i.id }}/ldap-sync" formmethod="post" data-confirm="{{ tr('Abgleich jetzt für alle verknüpften Nutzer ausführen?', 'Run sync now for all linked users?') }}">{{ tr('Jetzt abgleichen', 'Sync now') }}</button>
       <span class="small mut">{{ tr('Nicht mehr gefundene Nutzer werden gesperrt. Bei mehr als 30 % Sperrungen greift eine Schutzschwelle.', 'Users who are no longer found will be blocked. If more than 30% would be blocked, a safeguard threshold applies.') }}</span>
     </div>

@@ -9,6 +9,7 @@
 <link rel="preload" href="/static/fonts/plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('app.css') }}">
 <link rel="stylesheet" href="{{ asset('refine.css') }}">
+<link rel="stylesheet" href="{{ asset('util.css') }}">
 <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%232563eb'/%3E%3Cpath d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -68,9 +69,9 @@
         <div class="dd" role="menu">
           <div class="hd">{{ me.email }}{% if me.role == 'admin' %} · Admin{% elif me.role == 'finance' %} · {{ tr('Finanzen', 'Finance') }}{% endif %}</div>
           {% set _ok = access_state(me) %}
-          <a class="credit" href="/settings/credits" style="display:block">
+          <a class="u-d-block credit" href="/settings/credits">
             <div class="row between"><span class="small fg2">{{ now_month|month }}</span>{% if _ok[0] %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
-            <div style="font-weight:600;font-size:16px;margin-top:2px">{{ month_usage(me.id).cost|usd }} <span class="small mut" style="font-weight:450">{{ tr('verbraucht', 'spent') }}</span></div>
+            <div class="u-fw-600 u-fs-16 u-mt-2">{{ month_usage(me.id).cost|usd }} <span class="u-fw-450 small mut">{{ tr('verbraucht', 'spent') }}</span></div>
           </a>
           <a href="/settings/credits">{{ icon('credit') }} {{ tr('Mein Verbrauch & Budget', 'My Usage & Budget') if not personal_billing else tr('Credits & Abrechnung', 'Credits & billing') }}</a>
           <a href="/settings/activity">{{ icon('activity') }} {{ tr('Meine Aktivität', 'My activity') }}</a>
@@ -165,8 +166,8 @@
 </main>
 {% if not show_shell %}
 <footer class="foot"><div class="in">
-  <span class="row" style="gap:10px">{% include "_logo.html" %}<span>{{ site }} · {{ tr('Selbst gehostetes KI-Gateway', 'Self-hosted AI Gateway') }}</span></span>
-  <span class="row wrap" style="gap:18px"><a href="/models">{{ tr('Modelle', 'Models') }}</a><a href="/rankings">Rankings</a><a href="/docs">{{ tr('Doku', 'Docs') }}</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle aria-pressed="false">{{ icon('moon','s14') }} {{ tr('Hell/Dunkel', 'Light/Dark') }}</button></span>
+  <span class="u-gap-10 row">{% include "_logo.html" %}<span>{{ site }} · {{ tr('Selbst gehostetes KI-Gateway', 'Self-hosted AI Gateway') }}</span></span>
+  <span class="u-gap-18 row wrap"><a href="/models">{{ tr('Modelle', 'Models') }}</a><a href="/rankings">Rankings</a><a href="/docs">{{ tr('Doku', 'Docs') }}</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle aria-pressed="false">{{ icon('moon','s14') }} {{ tr('Hell/Dunkel', 'Light/Dark') }}</button></span>
 </div></footer>
 {% endif %}
 {% endblock %}

@@ -6,8 +6,8 @@
   {% if msg %}<div class="flash ok" role="status">{{ msg|tmsg }}</div>{% endif %}
   {% if errmsg %}<div class="flash bad" role="alert">{{ errmsg|tmsg }}</div>{% endif %}
   <div class="mhead">
-    <div style="min-width:0">
-      <div class="row" style="gap:10px">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
+    <div class="u-minw-0">
+      <div class="u-gap-10 row">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
       <div class="slugline">
         <span><a class="u" href="/models?author={{ m.author }}">{{ m.slug.split('/')[0] }}</a>/{{ m.slug.split('/', 1)[1] }}</span>
         <button class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="{{ tr('Slug kopieren', 'Copy slug') }}" title="{{ tr('Slug kopieren', 'Copy slug') }}">{{ icon('copy','s14') }}</button>

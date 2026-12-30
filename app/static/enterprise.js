@@ -9,6 +9,12 @@
     statusEl.hidden = false;
     statusEl.className = "flash " + (bad ? "bad" : "ok") + " mt-12";
     statusEl.textContent = txt;
+    if (bad) statusEl.scrollIntoView({ block: "nearest" });
+  };
+  // Fehler kommen als {"error": "Text"} oder {"error": {"message": "Text"}}
+  const errText = (data, res) => {
+    const e = data && data.error;
+    return (typeof e === "string" ? e : e && typeof e.message === "string" ? e.message : "") || "HTTP " + res.status;
   };
   const splitList = (s) => String(s || "").split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
 
@@ -35,7 +41,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          showMsg(data.error || ("HTTP " + res.status), true);
+          showMsg(errText(data, res), true);
           return;
         }
         window.location.reload();
@@ -50,8 +56,8 @@
   D.querySelectorAll("button[data-ent-del]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const url = btn.dataset.entDel;
-      const msg = btn.dataset.confirm || "Eintrag wirklich löschen?";
-      if (!window.confirm(msg)) return;
+      const msg = btn.dataset.confirm || window.LR_TR("Eintrag wirklich löschen?", "Really delete this entry?");
+      if (!await window.lrConfirm(msg, { danger: true, ok: btn.textContent.trim() })) return;
       btn.disabled = true;
       try {
         const res = await fetch(url, {
@@ -60,7 +66,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          showMsg(data.error || ("HTTP " + res.status), true);
+          showMsg(errText(data, res), true);
           btn.disabled = false;
           return;
         }

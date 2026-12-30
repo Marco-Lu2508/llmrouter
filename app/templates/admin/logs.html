@@ -34,19 +34,19 @@
 <tbody>
 {% for r in rows %}
 <tr>
-<td class="small nw"><div><time data-localtime="{{ '%d'|format(r.ts) }}" data-fmt="datetime">{{ r.ts|ts }}</time></div><div class="xs {{ 'okc' if r.status and r.status < 400 else 'badc' }}" style="font-weight:600">{{ tr('OK', 'OK') if r.status and r.status < 400 else ('HTTP ' ~ r.status) }}</div></td>
-<td class="small"><span class="pill {{ 'local' if 'local' in (r.provider or '') else ('acc' if 'eu' in (r.provider or '') else '') }}">{{ r.provider }}</span>{% if r.route_why and r.route_why != 'price' %}<div class="xs mut mt-6">{{ r.route_why }}</div>{% elif r.api_format %}<div class="xs mut mono mt-6">{{ r.api_format }}</div>{% endif %}</td>
+<td class="small nw"><div><time data-localtime="{{ '%d'|format(r.ts) }}" data-fmt="datetime">{{ r.ts|ts }}</time></div><div class="u-fw-600 xs {{ 'okc' if r.status and r.status < 400 else 'badc' }}">{{ tr('OK', 'OK') if r.status and r.status < 400 else ('HTTP ' ~ r.status) }}</div></td>
+<td class="small"><span class="pill {{ 'local' if 'local' in (r.provider or '') else ('acc' if 'eu' in (r.provider or '') else '') }}">{{ r.provider or '–' }}</span>{% if r.route_why and r.route_why != 'price' %}<div class="xs mut mt-6">{{ r.route_why }}</div>{% elif r.api_format %}<div class="xs mut mono mt-6">{{ r.api_format }}</div>{% endif %}</td>
 {% if strict_cost_privacy %}
-<td class="small"><span class="pill" style="border-radius:9999px">{{ r.dept_name or tr('Ohne Abteilung', 'Unassigned') }}</span></td>
+<td class="small"><span class="u-br-9999 pill">{{ r.dept_name or tr('Ohne Abteilung', 'Unassigned') }}</span></td>
 {% else %}
 <td class="small"><span class="uinline" title="{{ r.email or '' }}"><span class="uavatar uav-{{ r._initial or 0 }}" aria-hidden="true">{{ (r.email or '?')[0]|upper }}</span><span class="ell uemail">{{ r.email or '–' }}</span></span></td>
 {% endif %}
 <td class="small"><span class="mpill">{{ alogo(r._author or r.model, 16) }}<span class="mono ell" title="{{ r.model }}">{{ r.model.split('/')[-1] if '/' in r.model else r.model }}</span></span></td>
 <td class="small nw"><div class="{{ 'na-stream' if r.stream else 'mut' }}">{{ 'Stream' if r.stream else 'Non-stream' }}</div><div class="xs mut">{{ r.tps|tps }}</div></td>
-<td class="num small"><div class="nw" style="font-weight:500">{{ r.prompt_tokens|int }} / {{ r.completion_tokens|int }}</div>{% if r.cached_tokens or r.cache_write_tokens %}<div class="xs mut">{% if r.cached_tokens %}Cache ↓ {{ r.cached_tokens|int }}{% endif %}{% if r.cache_write_tokens %} ↑ {{ r.cache_write_tokens|int }}{% endif %}</div>{% endif %}</td>
+<td class="num small"><div class="u-fw-500 nw">{{ r.prompt_tokens|int }} / {{ r.completion_tokens|int }}</div>{% if r.cached_tokens or r.cache_write_tokens %}<div class="xs mut">{% if r.cached_tokens %}Cache ↓ {{ r.cached_tokens|int }}{% endif %}{% if r.cache_write_tokens %} ↑ {{ r.cache_write_tokens|int }}{% endif %}</div>{% endif %}</td>
 <td class="num small nw"><span class="cost-pill">{{ '$0.00' if not r.cost else ('$%.4f'|format(r.cost) if r.cost < 0.01 else '$%.2f'|format(r.cost)) }}</span></td>
 <td class="small"><div class="timing-box"><span class="timing-bar" aria-hidden="true"></span><div class="na-tlines"><div class="nw xs"><span class="mut">First token</span> <b class="okc">{{ '%.1fs'|format(r.ttft_ms / 1000) if r.ttft_ms else '–' }}</b></div><div class="nw xs"><span class="mut">Duration</span> <b class="okc">{{ '%.1fs'|format(r.latency_ms / 1000) if r.latency_ms else '–' }}</b></div></div></div></td>
-<td class="small">{% if r.rescued_by %}{{ statuspill(r.status, r.rescued_by) }}<div class="xs mut">{% if is_en %}continued via {{ r.rescued_by }}{% else %}weiter über {{ r.rescued_by }}{% endif %}</div>{% elif r.status and r.status >= 400 %}{{ statuspill(r.status, r.rescued_by) }}{% if r.error %}<details><summary class="xs badc">Error</summary><pre style="white-space:pre-wrap;max-width:300px;font-size:11px">{{ r.error }}</pre></details>{% endif %}{% else %}<span class="xs mut">Standard</span>{% endif %}</td>
+<td class="small">{% if r.rescued_by %}{{ statuspill(r.status, r.rescued_by) }}<div class="xs mut">{% if is_en %}continued via {{ r.rescued_by }}{% else %}weiter über {{ r.rescued_by }}{% endif %}</div>{% elif r.status and r.status >= 400 %}{{ statuspill(r.status, r.rescued_by) }}{% if r.error %}<details><summary class="xs badc">Error</summary><pre class="u-ws-pre-wrap u-maxw-300 u-fs-11">{{ r.error }}</pre></details>{% endif %}{% else %}<span class="xs mut">Standard</span>{% endif %}</td>
 </tr>
 {% else %}<tr><td colspan="9" class="mut">{{ tr('Keine Einträge.', 'No entries.') }}</td></tr>{% endfor %}
 </tbody></table></div>

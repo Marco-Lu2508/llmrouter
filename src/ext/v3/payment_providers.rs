@@ -14,7 +14,6 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use hmac::{Hmac, KeyInit, Mac};
-use rusqlite::TransactionBehavior;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
@@ -60,37 +59,75 @@ fn rate_limit_webhook(parts: &axum::http::request::Parts, name: &str) -> bool {
     true
 }
 
-fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &str) -> Result<bool, String> {
-    let eid = raw_eid.trim();
-    if eid.is_empty() || eid.len() > 110 || user_id <= 0 || !amount_usd.is_finite() || amount_usd <= 0.0 || amount_usd > 100_000.0 {
-        return Err("Ungültige Buchungsparameter".into());
-    }
+enum Booked {
+    New,
+    Duplicate,
+    UnknownUser,
+}
+
+fn valid_booking(eid: &str, user_id: i64, amount_usd: f64) -> bool {
+    !eid.is_empty() && eid.len() <= 110 && user_id > 0 && amount_usd.is_finite() && amount_usd > 0.0 && amount_usd <= 100_000.0
+}
+
+/// Gutschrift in einer laufenden Transaktion. `alias`: weitere Kennung, unter der dieselbe Zahlung schon gebucht sein kann.
+fn book_on(t: &rusqlite::Connection, eid: &str, alias: Option<&str>, user_id: i64, amount_usd: f64, provider: &str) -> rusqlite::Result<Booked> {
     let event_id = format!("{provider}:{eid}");
     let now = db::now();
-    let month = crate::core::month_of(None);
-    let mut conn = db::conn().map_err(|e| e.to_string())?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
-    if tx.query_row("SELECT 1 FROM users WHERE id=?", [user_id], |_| Ok(())).is_err() {
-        return Err("Unbekannter Nutzer".into());
+    if db::q1_on(t, "SELECT 1 FROM users WHERE id=?", &[&user_id])?.is_none() {
+        return Ok(Booked::UnknownUser);
     }
-    let ins = tx
-        .execute(
-            "INSERT OR IGNORE INTO payment_events(event_id, user_id, amount_usd, provider, created_at) VALUES(?,?,?,?,?)",
-            rusqlite::params![event_id, user_id, amount_usd, provider, now],
-        )
-        .map_err(|e| e.to_string())?;
+    if let Some(a) = alias
+        && db::q1_on(t, "SELECT 1 FROM payment_events WHERE event_id=?", &[&format!("{provider}:{a}")])?.is_some()
+    {
+        return Ok(Booked::Duplicate);
+    }
+    let ins = db::ex_count_on(
+        t,
+        "INSERT OR IGNORE INTO payment_events(event_id, user_id, amount_usd, provider, created_at) VALUES(?,?,?,?,?)",
+        &[&event_id, &user_id, &amount_usd, &provider, &now],
+    )?;
     if ins == 0 {
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok(false);
+        return Ok(Booked::Duplicate);
     }
-    tx.execute(
+    db::ex_count_on(
+        t,
         "INSERT INTO payments(user_id, month, amount, note, created_at) VALUES(?,?,?,?,?) \
          ON CONFLICT(user_id, month) DO UPDATE SET amount = amount + excluded.amount, note = excluded.note",
-        rusqlite::params![user_id, month, amount_usd, format!("{provider} ({event_id})"), now],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(true)
+        &[&user_id, &crate::core::month_of(None), &amount_usd, &format!("{provider} ({event_id})"), &now],
+    )?;
+    Ok(Booked::New)
+}
+
+fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &str) -> Result<bool, String> {
+    let eid = raw_eid.trim();
+    if !valid_booking(eid, user_id, amount_usd) {
+        return Err("Ungültige Buchungsparameter".into());
+    }
+    match db::tx(|t| book_on(t, eid, None, user_id, amount_usd, provider)).map_err(|e| e.to_string())? {
+        Booked::New => Ok(true),
+        Booked::Duplicate => Ok(false),
+        Booked::UnknownUser => Err("Unbekannter Nutzer".into()),
+    }
+}
+
+/// Buchung ohne Bankreferenz: Kennung aus dem Inhalt und der laufenden Nummer unter inhaltsgleichen Buchungen der Datei.
+/// Damit bleibt sie bei jeder Zustellung gleich, egal was davor schon gebucht war.
+fn content_key(content: &str, nth: usize) -> String {
+    use sha2::Digest;
+    format!("n-{}", hex::encode(&Sha256::digest(format!("{content}|{nth}").as_bytes())[..16]))
+}
+
+/// Kennung bis v2.9.44 (Position in der Datei). Wird nur noch erkannt, damit alte Dateien nicht erneut gutgeschrieben werden.
+fn legacy_key(content: &str, booked: usize, ignored: usize) -> String {
+    use sha2::Digest;
+    format!("h-{}", hex::encode(&Sha256::digest(format!("{content}|{booked}|{ignored}").as_bytes())[..16]))
+}
+
+struct Entry {
+    key: String,
+    alias: Option<String>,
+    uid: i64,
+    usd: f64,
 }
 
 /// POST /api/v1/webhooks/stripe — nur `checkout.session.completed` + `payment_status=paid` + `currency=usd`.
@@ -149,6 +186,32 @@ pub async fn paypal_webhook(req: Request) -> Response {
     if webhook_id.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
     }
+    let (parts, body) = req.into_parts();
+    if !rate_limit_webhook(&parts, "paypal") {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
+    }
+    let Ok(u) = url::Url::parse(target) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid verify url"}))).into_response();
+    };
+    if net::public::check_url(&u).is_err() {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "verify url blocked"}))).into_response();
+    }
+    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
+    };
+    let Ok(evt) = serde_json::from_slice::<Value>(&raw) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
+    };
+    if evt.get("event_type").and_then(Value::as_str) != Some("PAYMENT.CAPTURE.COMPLETED") {
+        return (StatusCode::OK, Json(json!({"ok": true, "ignored": true}))).into_response();
+    }
+    if evt.pointer("/resource/status").and_then(Value::as_str) != Some("COMPLETED") {
+        return (StatusCode::OK, Json(json!({"ok": true, "ignored": "not_completed"}))).into_response();
+    }
+    if !evt.pointer("/resource/amount/currency_code").and_then(Value::as_str).is_some_and(|c| c.eq_ignore_ascii_case("USD")) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported currency (expected USD)"}))).into_response();
+    }
     // Bevorzugt PayPal OAuth client_credentials mit automatischem Pre-Expiry-Refresh (kein 9h-Ablauf!).
     let pp_cid = db::get_setting("paypal_client_id");
     let pp_sec = security::decrypt(Some(&db::get_setting("paypal_client_secret_enc")));
@@ -170,32 +233,6 @@ pub async fn paypal_webhook(req: Request) -> Response {
     };
     if token.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
-    }
-    let Ok(u) = url::Url::parse(target) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid verify url"}))).into_response();
-    };
-    if net::public::check_url(&u).is_err() {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "verify url blocked"}))).into_response();
-    }
-    let (parts, body) = req.into_parts();
-    if !rate_limit_webhook(&parts, "paypal") {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
-    }
-    let raw = match axum::body::to_bytes(body, 256 * 1024).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
-    };
-    let Ok(evt) = serde_json::from_slice::<Value>(&raw) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
-    };
-    if evt.get("event_type").and_then(Value::as_str) != Some("PAYMENT.CAPTURE.COMPLETED") {
-        return (StatusCode::OK, Json(json!({"ok": true, "ignored": true}))).into_response();
-    }
-    if evt.pointer("/resource/status").and_then(Value::as_str) != Some("COMPLETED") {
-        return (StatusCode::OK, Json(json!({"ok": true, "ignored": "not_completed"}))).into_response();
-    }
-    if !evt.pointer("/resource/amount/currency_code").and_then(Value::as_str).is_some_and(|c| c.eq_ignore_ascii_case("USD")) {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported currency (expected USD)"}))).into_response();
     }
     let hdr = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let verify_body = json!({
@@ -262,9 +299,9 @@ pub async fn sepa_webhook(req: Request) -> Response {
     fn child_named<'a, 'b>(n: roxmltree::Node<'a, 'b>, name: &str) -> Option<roxmltree::Node<'a, 'b>> {
         n.children().find(|c| c.is_element() && c.tag_name().name() == name)
     }
-    let mut credited = 0.0f64;
-    let mut count = 0usize;
-    let mut duplicates = 0usize;
+    // Erst die ganze Datei lesen, dann alles in einer Transaktion buchen: Ein Formatfehler bucht nichts.
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut ignored = 0usize;
     for stmt in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Stmt") {
         for ntry in stmt.children().filter(|n| n.is_element() && n.tag_name().name() == "Ntry") {
@@ -327,49 +364,72 @@ pub async fn sepa_webhook(req: Request) -> Response {
             let uid: i64 = ustrd.strip_prefix("LR-UID-").and_then(|n| n.parse().ok()).unwrap_or(0);
             // "NOTPROVIDED" ist der SEPA-Standard-Platzhalter für fehlende E2E-IDs und darf
             // niemals als globale Idempotenz-ID dienen (würde ab der 2. Zahlung echte Eingänge verwerfen!).
-            let event_key = if !e2e.is_empty() && !e2e.eq_ignore_ascii_case("NOTPROVIDED") {
-                e2e
-            } else if let Some(aref) = child_named(ntry, "AcctSvcrRef")
-                .or_else(|| child_named(ntry, "NtryRef"))
-                .or_else(|| tx_dtls.and_then(|t| child_named(t, "Refs")).and_then(|r| child_named(r, "TxId").or_else(|| child_named(r, "InstrId")).or_else(|| child_named(r, "MsgId"))))
-                .and_then(|n| n.text())
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NOTPROVIDED"))
-            {
-                aref.to_string()
-            } else {
-                use sha2::{Digest, Sha256};
-                let bdt = child_named(ntry, "BookgDt")
-                    .and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm")))
-                    .and_then(|n| n.text())
-                    .map(str::trim)
-                    .unwrap_or("");
-                let vdt = child_named(ntry, "ValDt")
-                    .and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm")))
-                    .and_then(|n| n.text())
-                    .map(str::trim)
-                    .unwrap_or("");
-                let addtl = child_named(ntry, "AddtlNtryInf").and_then(|n| n.text()).map(str::trim).unwrap_or("");
-                let mut h = Sha256::new();
-                h.update(format!("{bdt}|{vdt}|{ccy}|{raw_amt:.4}|{ustrd}|{addtl}|{count}|{ignored}").as_bytes());
-                format!("h-{}", hex::encode(&h.finalize()[..16]))
-            };
-            if event_key.is_empty() || uid <= 0 {
+            let real = |s: &&str| !s.is_empty() && !s.eq_ignore_ascii_case("NOTPROVIDED");
+            let text_of = |n: Option<roxmltree::Node>| n.and_then(|n| n.text().map(|t| t.trim().to_string())).unwrap_or_default();
+            let refs = tx_dtls.and_then(|t| child_named(t, "Refs"));
+            let bank_ref = [
+                child_named(ntry, "AcctSvcrRef"),
+                child_named(ntry, "NtryRef"),
+                refs.and_then(|r| child_named(r, "TxId")),
+                refs.and_then(|r| child_named(r, "InstrId")),
+                refs.and_then(|r| child_named(r, "MsgId")),
+            ]
+            .into_iter()
+            .flatten()
+            .next();
+            if uid <= 0 {
                 ignored += 1;
                 continue;
             }
-            match credit_idempotent(&event_key, uid, usd_amt, "sepa") {
-                Ok(true) => {
-                    credited += usd_amt;
-                    count += 1;
-                }
-                Ok(false) => duplicates += 1,
-                Err(m) => return (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
+            let (key, alias) = if real(&e2e.as_str()) {
+                (e2e, None)
+            } else if let Some(r) = Some(text_of(bank_ref)).filter(|r| real(&r.as_str())) {
+                (r, None)
+            } else {
+                let date = |name: &str| text_of(child_named(ntry, name).and_then(|n| child_named(n, "Dt").or_else(|| child_named(n, "DtTm"))));
+                let addtl = text_of(child_named(ntry, "AddtlNtryInf"));
+                let content = format!("{}|{}|{ccy}|{raw_amt:.4}|{ustrd}|{addtl}", date("BookgDt"), date("ValDt"));
+                let old = legacy_key(&content, entries.len(), ignored);
+                let nth = seen.entry(content.clone()).or_insert(0);
+                *nth += 1;
+                (content_key(&content, *nth), Some(old))
+            };
+            if !valid_booking(&key, uid, usd_amt) {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": "Ungültige Buchungsparameter"}))).into_response();
+            }
+            entries.push(Entry { key, alias, uid, usd: usd_amt });
+        }
+    }
+    let booked = db::tx(|t| entries.iter().map(|e| book_on(t, &e.key, e.alias.as_deref(), e.uid, e.usd, "sepa")).collect::<rusqlite::Result<Vec<_>>>());
+    let booked = match booked {
+        Ok(b) => b,
+        Err(e) => {
+            // 5xx: Die Bank bzw. der Zubringer stellt die Datei erneut zu, gebucht ist nichts.
+            tracing::error!("SEPA-Datei nicht gebucht: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "booking failed, nothing was credited"}))).into_response();
+        }
+    };
+    let (mut credited, mut count, mut duplicates) = (0.0f64, 0usize, 0usize);
+    let mut unknown_users: Vec<i64> = Vec::new();
+    for (e, b) in entries.iter().zip(&booked) {
+        match b {
+            Booked::New => {
+                credited += e.usd;
+                count += 1;
+            }
+            Booked::Duplicate => duplicates += 1,
+            // Tippfehler im Verwendungszweck: Die übrigen Zahlungen der Datei zählen trotzdem.
+            Booked::UnknownUser => {
+                tracing::warn!("SEPA-Eingang ohne passenden Nutzer: LR-UID-{} über {:.2} USD", e.uid, e.usd);
+                unknown_users.push(e.uid);
             }
         }
     }
-    if count == 0 && duplicates == 0 {
+    if !unknown_users.is_empty() {
+        db::audit("sepa_unknown_user", json!({"user_ids": unknown_users}), None);
+    }
+    if count == 0 && duplicates == 0 && unknown_users.is_empty() {
         return (StatusCode::OK, Json(json!({"ok": true, "ignored": "not_credit", "ignored_entries": ignored}))).into_response();
     }
-    (StatusCode::OK, Json(json!({"ok": true, "credited": credited, "entries": count, "duplicates": duplicates, "ignored_entries": ignored}))).into_response()
+    (StatusCode::OK, Json(json!({"ok": true, "credited": credited, "entries": count, "duplicates": duplicates, "ignored_entries": ignored, "unknown_users": unknown_users}))).into_response()
 }

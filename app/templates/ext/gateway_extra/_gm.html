@@ -2,7 +2,7 @@
 {% macro grfields(cfg, inherit=True, parent=None, uid='g') %}
   {% set pii = cfg.pii or {} %}
   <div class="small mb-6"><b>{{ tr('Sensible Daten (PII)', 'Sensitive data (PII)') }}</b></div>
-  <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
+  <div class="u-cols-repeat-auto-fill-minmax-180-1fr fields">
     {% for k in kinds %}
     <div><label for="pii_{{ k }}_{{ uid }}">{{ kind_label[k] }}</label>
       <select id="pii_{{ k }}_{{ uid }}" name="pii_{{ k }}">
@@ -13,7 +13,7 @@
       </select></div>
     {% endfor %}
   </div>
-  <div class="fields" style="grid-template-columns:1fr 1fr;margin-top:12px">
+  <div class="u-cols-1fr-1fr u-mt-12 fields">
     <div><label for="mod_{{ uid }}">{{ tr('Moderation (OpenAI, kostenlos)', 'Moderation (OpenAI, free)') }}</label>
       <select id="mod_{{ uid }}" name="moderation">
         {% if inherit %}<option value="inherit" {{ 'selected' if 'moderation' not in cfg }}>{{ tr('erben', 'inherit') }}{% if parent %} ({{ 'blockieren' if parent.moderation == 'block' else 'aus' }}){% endif %}</option>{% endif %}
@@ -29,10 +29,10 @@
 
 {% macro effpills(eff) %}
   {% set any = namespace(v=false) %}
-  {% for k in kinds %}{% set v = eff.pii.get(k, 'off') %}{% if v != 'off' %}{% set any.v = true %}<span class="pill {{ 'bad' if v == 'block' else 'acc' }}" style="margin:0 4px 4px 0">{{ kind_label[k] }}: {{ 'blockieren' if v == 'block' else 'maskieren' }}</span>{% endif %}{% endfor %}
-  {% if eff.moderation == 'block' %}{% set any.v = true %}<span class="pill bad" style="margin:0 4px 4px 0">Moderation</span>{% endif %}
-  {% if eff.blocked_terms %}{% set any.v = true %}<span class="pill" style="margin:0 4px 4px 0">{% if is_en %}{{ eff.blocked_terms|length }} blocked terms{% else %}{{ eff.blocked_terms|length }} gesperrte Begriffe{% endif %}</span>{% endif %}
-  {% if eff.max_input_chars %}{% set any.v = true %}<span class="pill" style="margin:0 4px 4px 0">{% if is_en %}max. {{ eff.max_input_chars }} characters{% else %}max. {{ eff.max_input_chars }} Zeichen{% endif %}</span>{% endif %}
+  {% for k in kinds %}{% set v = eff.pii.get(k, 'off') %}{% if v != 'off' %}{% set any.v = true %}<span class="u-m-0-4-4-0 pill {{ 'bad' if v == 'block' else 'acc' }}">{{ kind_label[k] }}: {{ 'blockieren' if v == 'block' else 'maskieren' }}</span>{% endif %}{% endfor %}
+  {% if eff.moderation == 'block' %}{% set any.v = true %}<span class="u-m-0-4-4-0 pill bad">Moderation</span>{% endif %}
+  {% if eff.blocked_terms %}{% set any.v = true %}<span class="u-m-0-4-4-0 pill">{% if is_en %}{{ eff.blocked_terms|length }} blocked terms{% else %}{{ eff.blocked_terms|length }} gesperrte Begriffe{% endif %}</span>{% endif %}
+  {% if eff.max_input_chars %}{% set any.v = true %}<span class="u-m-0-4-4-0 pill">{% if is_en %}max. {{ eff.max_input_chars }} characters{% else %}max. {{ eff.max_input_chars }} Zeichen{% endif %}</span>{% endif %}
   {% if not any.v %}<span class="mut small">{{ tr('keine Guardrails aktiv', 'no guardrails active') }}</span>{% endif %}
 {% endmacro %}
 

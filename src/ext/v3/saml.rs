@@ -2,13 +2,13 @@
 //!
 //! Schutz gegen **XML Signature Wrapping (XSW)**:
 //! - **Genau eine** `<Assertion>` im gesamten Dokument
-//! - `<Signature>` muss **direktes Kind** von `<Assertion>` sein (und genau eine!)
+//! - `<Signature>` muss **direktes Kind** der `<Assertion>` oder, falls diese unsigniert ist, der `<Response>` sein (genau eine)
 //! - `<Object>`-Elemente innerhalb `<Signature>` werden **strikt abgelehnt**
-//! - `<Reference URI="#<assertion_id>">` wird **exakt** gegen `Assertion/@ID` geprüft
+//! - `<Reference URI="#<assertion_id>">` wird **exakt** gegen die `ID` des signierten Elements geprüft
 //! - `<CanonicalizationMethod>` und `<Transforms>` werden strikt auf erlaubte W3C-Algorithmen geprüft
 //! - **Exclusive XML Canonicalization (W3C `xml-exc-c14n#`)** inkl. `InclusiveNamespaces PrefixList`
 //!   und `#WithComments` / C14N 1.0 für `<ds:SignedInfo>` und die enveloped `<Assertion>`
-//! - `<SignatureMethod Algorithm="...rsa-sha256">` und `<DigestMethod Algorithm="...sha256">` Pflicht
+//! - RSA (ab 2048 Bit) oder ECDSA mit SHA-256, SHA-384 oder SHA-512; SHA-1 wird abgelehnt
 //! - `Conditions`, `Audience`, `Subject`, `NameID`, `SubjectConfirmationData` werden **ausschließlich**
 //!   über **direkte Kind-Pfade** (`children()`) gelesen — niemals `descendants()`!
 //! - `NotOnOrAfter`, `Audience`, `NameID` **zwingend** (Fail-Closed)
@@ -31,10 +31,13 @@ use chrono::{DateTime, Utc};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use parking_lot::Mutex;
-use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ECDSA_P521_SHA512_FIXED, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
+    RSA_PKCS1_2048_8192_SHA512, UnparsedPublicKey, VerificationAlgorithm,
+};
 use roxmltree::{Document, Node, NodeId};
 use serde_json::json;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::db::{self, RowExt};
 
@@ -57,6 +60,8 @@ pub struct VerifiedAssertion {
     pub assertion_id: String,
     pub name_id: String,
     pub audience: String,
+    /// `<saml:Issuer>` der Assertion, falls vorhanden.
+    pub issuer: Option<String>,
     pub in_response_to: Option<String>,
     pub not_on_or_after: u64,
     pub groups: Vec<String>,
@@ -73,8 +78,7 @@ const NS_SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const NS_SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
 const NS_EC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const NS_DS: &str = "http://www.w3.org/2000/09/xmldsig#";
-const ALG_RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
-const ALG_SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
+const NS_DS_MORE: &str = "http://www.w3.org/2001/04/xmldsig-more#";
 const STATUS_SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
 const SAML_REQ_COOKIE: &str = "lr_saml_req";
 
@@ -120,74 +124,76 @@ fn der_read_tlv(data: &[u8], off: usize) -> Option<(u8, &[u8], usize)> {
     Some((tag, val, end))
 }
 
-/// Extrahiert die RSA-`RSAPublicKey`-DER-Bytes aus einem X.509 `SubjectPublicKeyInfo` (SPKI), falls passend.
-fn der_spki_to_rsa_pkcs1(data: &[u8]) -> Option<&[u8]> {
-    let (t, seq, end) = der_read_tlv(data, 0)?;
-    if t != 0x30 || end != data.len() {
-        return None;
-    }
-    let (at, alg_seq, pos) = der_read_tlv(seq, 0)?;
-    if at != 0x30 {
-        return None;
-    }
-    // rsaEncryption OID: 1.2.840.113549.1.1.1 (06 09 2a 86 48 86 f7 0d 01 01 01)
-    let (ot, oid, _) = der_read_tlv(alg_seq, 0)?;
-    if ot != 0x06 || oid != [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] {
-        return None;
-    }
-    let (bt, bits, b_end) = der_read_tlv(seq, pos)?;
-    if bt != 0x03 || b_end != seq.len() || bits.first() != Some(&0) {
-        return None;
-    }
-    Some(&bits[1..])
+/// Öffentlicher Schlüssel des IdP.
+enum IdpKey<'a> {
+    /// PKCS#1 `RSAPublicKey`
+    Rsa(&'a [u8]),
+    /// Kurve (256, 384, 521) und unkomprimierter Punkt
+    Ec(u16, &'a [u8]),
 }
 
-/// Akzeptiert rohes PKCS#1 `RSAPublicKey` DER, X.509 `SubjectPublicKeyInfo` (SPKI)
-/// **und** komplette X.509-Zertifikate (extrahiert jeweils die PKCS#1-RSA-Key-Bytes).
-fn extract_rsa_pkcs1_key(der: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    // 1) Direktes SPKI
-    if let Some(pk) = der_spki_to_rsa_pkcs1(der) {
-        return std::borrow::Cow::Borrowed(pk);
+/// Schlüssel aus einem X.509 `SubjectPublicKeyInfo` (SPKI).
+fn spki_key(data: &[u8]) -> Option<IdpKey<'_>> {
+    const RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]; // 1.2.840.113549.1.1.1
+    const EC: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]; // 1.2.840.10045.2.1
+    let (0x30, seq, end) = der_read_tlv(data, 0)? else { return None };
+    let (0x30, alg_seq, pos) = der_read_tlv(seq, 0)? else { return None };
+    let (0x06, oid, params) = der_read_tlv(alg_seq, 0)? else { return None };
+    let (0x03, bits, b_end) = der_read_tlv(seq, pos)? else { return None };
+    if end != data.len() || b_end != seq.len() || bits.first() != Some(&0) {
+        return None;
     }
-    // 2) Komplettes X.509-Zertifikat: Certificate -> TBSCertificate (Felder 0..6, optional [0] Version)
-    if let Some((0x30, cert, c_end)) = der_read_tlv(der, 0)
-        && c_end == der.len()
-        && let Some((0x30, tbs, _)) = der_read_tlv(cert, 0)
-    {
-        let mut pos = 0usize;
-        if let Some((0xa0, _, next)) = der_read_tlv(tbs, pos) {
-            pos = next; // optional version [0]
+    let key = &bits[1..];
+    if oid == RSA {
+        return Some(IdpKey::Rsa(key));
+    }
+    if oid != EC {
+        return None;
+    }
+    let (0x06, curve, _) = der_read_tlv(alg_seq, params)? else { return None };
+    let (bits, len) = match curve {
+        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07] => (256, 32),
+        [0x2b, 0x81, 0x04, 0x00, 0x22] => (384, 48),
+        [0x2b, 0x81, 0x04, 0x00, 0x23] => (521, 66),
+        _ => return None,
+    };
+    (key.len() == 1 + 2 * len && key[0] == 4).then_some(IdpKey::Ec(bits, key))
+}
+
+/// Akzeptiert X.509-Zertifikate, X.509 `SubjectPublicKeyInfo` (SPKI) und rohes PKCS#1 `RSAPublicKey` DER.
+fn idp_key(der: &[u8]) -> IdpKey<'_> {
+    fn from_cert(der: &[u8]) -> Option<IdpKey<'_>> {
+        let (0x30, cert, end) = der_read_tlv(der, 0)? else { return None };
+        let (0x30, tbs, _) = der_read_tlv(cert, 0)? else { return None };
+        if end != der.len() {
+            return None;
         }
+        let mut pos = match der_read_tlv(tbs, 0)? {
+            (0xa0, _, next) => next, // optional version [0]
+            _ => 0,
+        };
         // serialNumber, signature, issuer, validity, subject überspringen (5 Felder)
-        let mut ok = true;
         for _ in 0..5 {
-            if let Some((_, _, next)) = der_read_tlv(tbs, pos) {
-                pos = next;
-            } else {
-                ok = false;
-                break;
-            }
+            pos = der_read_tlv(tbs, pos)?.2;
         }
-        if ok && let Some((0x30, _, spki_end)) = der_read_tlv(tbs, pos)
-            && let Some(pk) = der_spki_to_rsa_pkcs1(&tbs[pos..spki_end])
-        {
-            return std::borrow::Cow::Borrowed(pk);
-        }
+        let (_, _, spki_end) = der_read_tlv(tbs, pos)?;
+        spki_key(&tbs[pos..spki_end])
     }
-    // 3) Fallback: bereits rohes PKCS#1 RSAPublicKey DER
-    std::borrow::Cow::Borrowed(der)
+    spki_key(der).or_else(|| from_cert(der)).unwrap_or(IdpKey::Rsa(der))
 }
 
 /// Nimmt PEM oder Base64-DER (X.509-Zertifikat, SPKI, PKCS#1) aus dem Admin-Formular und liefert reines Base64-DER.
 pub fn normalize_idp_key(raw: &str) -> Result<String, &'static str> {
-    const BAD: &str = "SAML IdP-Zertifikat: kein gültiges RSA-Zertifikat bzw. kein RSA-Public-Key (PEM oder Base64-DER, mind. 2048 Bit)";
+    const BAD: &str = "SAML IdP-Zertifikat: kein gültiges Zertifikat bzw. kein Public Key (PEM oder Base64-DER; RSA ab 2048 Bit oder ECDSA P-256/P-384/P-521)";
     let b64: String = raw.lines().filter(|l| !l.trim_start().starts_with("-----")).flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
     let der = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|_| BAD)?;
-    let key = extract_rsa_pkcs1_key(&der);
-    // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
-    let ok = matches!(der_read_tlv(&key, 0), Some((0x30, seq, end)) if end == key.len()
-        && matches!(der_read_tlv(seq, 0), Some((0x02, modulus, next)) if modulus.len() >= 256
-            && matches!(der_read_tlv(seq, next), Some((0x02, _, e)) if e == seq.len())));
+    let ok = match idp_key(&der) {
+        IdpKey::Ec(..) => true,
+        // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
+        IdpKey::Rsa(key) => matches!(der_read_tlv(key, 0), Some((0x30, seq, end)) if end == key.len()
+            && matches!(der_read_tlv(seq, 0), Some((0x02, modulus, next)) if modulus.len() >= 256
+                && matches!(der_read_tlv(seq, next), Some((0x02, _, e)) if e == seq.len()))),
+    };
     if ok { Ok(b64) } else { Err(BAD) }
 }
 
@@ -654,10 +660,111 @@ pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_u
     Ok((req_id, out_url.to_string()))
 }
 
+/// Prüft die Enveloped-Signature eines Elements (`Response`, `Assertion` oder `LogoutRequest`) mit XSW-Abwehr.
+fn verify_enveloped(xml: &str, node: Node<'_, '_>, idp_key_der: &[u8]) -> Result<(), &'static str> {
+    let id = node.attribute("ID").unwrap_or("").trim();
+    if id.is_empty() {
+        return Err("ID des signierten SAML-Elements fehlt");
+    }
+    let sig_node = only_child_ns(node, NS_DS, "Signature").ok_or("SAML Assertion muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten")?;
+
+    // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
+    if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
+        return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
+    }
+
+    let signed_info = direct_child_ns(sig_node, NS_DS, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
+    let sig_val_node = direct_child_ns(sig_node, NS_DS, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
+    let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
+
+    // CanonicalizationMethod für <SignedInfo> (Default: Exclusive C14N ohne Kommentare)
+    let si_c14n = if let Some(cm) = direct_child_ns(signed_info, NS_DS, "CanonicalizationMethod") {
+        c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
+    } else {
+        C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
+    };
+
+    let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
+    let key = idp_key(idp_key_der);
+    let (alg, key): (&dyn VerificationAlgorithm, &[u8]) = match (sig_method.attribute("Algorithm").unwrap_or("").strip_prefix(NS_DS_MORE), key) {
+        (Some("rsa-sha256"), IdpKey::Rsa(k)) => (&RSA_PKCS1_2048_8192_SHA256, k),
+        (Some("rsa-sha384"), IdpKey::Rsa(k)) => (&RSA_PKCS1_2048_8192_SHA384, k),
+        (Some("rsa-sha512"), IdpKey::Rsa(k)) => (&RSA_PKCS1_2048_8192_SHA512, k),
+        (Some("ecdsa-sha256"), IdpKey::Ec(256, k)) => (&ECDSA_P256_SHA256_FIXED, k),
+        (Some("ecdsa-sha384"), IdpKey::Ec(384, k)) => (&ECDSA_P384_SHA384_FIXED, k),
+        (Some("ecdsa-sha512"), IdpKey::Ec(521, k)) => (&ECDSA_P521_SHA512_FIXED, k),
+        _ => return Err("XMLDSig-Signaturverfahren passt nicht: erlaubt sind RSA und ECDSA mit SHA-256, SHA-384 oder SHA-512, passend zum hinterlegten Zertifikat"),
+    };
+
+    let refs = direct_children_ns(signed_info, NS_DS, "Reference");
+    if refs.len() != 1 {
+        return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
+    }
+    let ref_node = refs[0];
+    let ref_uri = ref_node.attribute("URI").unwrap_or("");
+    if ref_uri != format!("#{id}") {
+        return Err("XMLDSig Reference URI stimmt nicht mit der ID des signierten Elements überein");
+    }
+
+    // Transforms prüfen: genau einmal enveloped-signature ist PFLICHT, höchstens eine C14N-Transform!
+    let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
+    let mut saw_enveloped = false;
+    let mut saw_c14n = false;
+    if let Some(transforms) = direct_child_ns(ref_node, NS_DS, "Transforms") {
+        for tr in direct_children_ns(transforms, NS_DS, "Transform") {
+            let alg = tr.attribute("Algorithm").unwrap_or("");
+            if alg == TRANSFORM_ENVELOPED {
+                if saw_enveloped {
+                    return Err("Doppelter enveloped-signature Transform ist verboten");
+                }
+                saw_enveloped = true;
+                continue;
+            }
+            if saw_c14n {
+                return Err("Doppelter C14N-Transform ist verboten");
+            }
+            ref_c14n = c14n_mode_from_alg(alg, tr)?;
+            saw_c14n = true;
+        }
+    }
+    if !saw_enveloped {
+        return Err("XMLDSig enveloped-signature Transform ist Pflicht");
+    }
+
+    let digest_method = direct_child_ns(ref_node, NS_DS, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
+    let digest: fn(&[u8]) -> Vec<u8> = match digest_method.attribute("Algorithm").unwrap_or("") {
+        "http://www.w3.org/2001/04/xmlenc#sha256" => |b| Sha256::digest(b).to_vec(),
+        "http://www.w3.org/2001/04/xmldsig-more#sha384" => |b| Sha384::digest(b).to_vec(),
+        "http://www.w3.org/2001/04/xmlenc#sha512" => |b| Sha512::digest(b).to_vec(),
+        _ => return Err("XMLDSig DigestMethod nicht erlaubt (nur SHA-256, SHA-384 oder SHA-512)"),
+    };
+    let digest_node = direct_child_ns(ref_node, NS_DS, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
+    let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
+
+    // 1) Signatur über das kanonisierte <SignedInfo>
+    let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
+    UnparsedPublicKey::new(alg, key).verify(&si_canon, &sig_bytes).map_err(|_| "XMLDSig-Signatur ungültig")?;
+
+    // 2) Digest über das kanonisierte Element OHNE seine direkte Kind-<Signature>
+    let canon = canonicalize_node(xml, node, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));
+    if !crate::security::compare_digest(&digest(&canon), &expected_digest) {
+        return Err("XMLDSig DigestValue stimmt nicht überein");
+    }
+    Ok(())
+}
+
 /// Verifiziert eine SAML-2.0-Response/-Assertion mit strikter XSW-Abwehr und echtem Exclusive-C14N.
 pub fn verify_assertion(
     xml: &str,
-    idp_rsa_der: &[u8],
+    idp_key_der: &[u8],
     expected_audience: &str,
     expected_acs_url: &str,
     now_ts: f64,
@@ -693,93 +800,19 @@ pub fn verify_assertion(
         return Err("SAML Assertion ID fehlt");
     }
 
-    // XSW-Abwehr 2: Genau EINE <ds:Signature> als DIREKTES Kind der <saml:Assertion>!
-    let sig_node = only_child_ns(assertion, NS_DS, "Signature").ok_or("SAML Assertion muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten")?;
-
-    // XSW-Abwehr 3: Keine <Object>-Elemente innerhalb <Signature> zulassen!
-    if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
-        return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
-    }
-
-    let signed_info = direct_child_ns(sig_node, NS_DS, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
-    let sig_val_node = direct_child_ns(sig_node, NS_DS, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
-    let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
-
-    // CanonicalizationMethod für <SignedInfo> (Default: Exclusive C14N ohne Kommentare)
-    let si_c14n = if let Some(cm) = direct_child_ns(signed_info, NS_DS, "CanonicalizationMethod") {
-        c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
+    // XSW-Abwehr 2: Signiert ist die Assertion selbst oder die ganze Response (so liefern es viele IdPs, z. B. ADFS und
+    // Entra ID je nach Einstellung). Geprüft wird immer das Element, aus dem danach gelesen wird; trägt die Assertion eine
+    // Signatur, muss diese stimmen.
+    if direct_children(assertion, "Signature").is_empty() && !direct_children(root, "Signature").is_empty() {
+        verify_enveloped(xml, root, idp_key_der)?;
     } else {
-        C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
+        verify_enveloped(xml, assertion, idp_key_der)?;
+    }
+
+    let issuer = match direct_children(assertion, "Issuer").len() {
+        0 => None,
+        _ => Some(only_child_ns(assertion, NS_SAML, "Issuer").ok_or("SAML Issuer ungültig").and_then(|n| strict_text(n, "SAML Issuer ungültig"))?),
     };
-
-    let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
-    if sig_method.attribute("Algorithm") != Some(ALG_RSA_SHA256) {
-        return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
-    }
-
-    let refs = direct_children_ns(signed_info, NS_DS, "Reference");
-    if refs.len() != 1 {
-        return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
-    }
-    let ref_node = refs[0];
-    let ref_uri = ref_node.attribute("URI").unwrap_or("");
-    if ref_uri != format!("#{assertion_id}") {
-        return Err("XMLDSig Reference URI stimmt nicht mit Assertion ID überein");
-    }
-
-    // Transforms prüfen: genau einmal enveloped-signature ist PFLICHT, höchstens eine C14N-Transform!
-    let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
-    let mut saw_enveloped = false;
-    let mut saw_c14n = false;
-    if let Some(transforms) = direct_child_ns(ref_node, NS_DS, "Transforms") {
-        for tr in direct_children_ns(transforms, NS_DS, "Transform") {
-            let alg = tr.attribute("Algorithm").unwrap_or("");
-            if alg == TRANSFORM_ENVELOPED {
-                if saw_enveloped {
-                    return Err("Doppelter enveloped-signature Transform ist verboten");
-                }
-                saw_enveloped = true;
-                continue;
-            }
-            if saw_c14n {
-                return Err("Doppelter C14N-Transform ist verboten");
-            }
-            ref_c14n = c14n_mode_from_alg(alg, tr)?;
-            saw_c14n = true;
-        }
-    }
-    if !saw_enveloped {
-        return Err("XMLDSig enveloped-signature Transform ist Pflicht");
-    }
-
-    let digest_method = direct_child_ns(ref_node, NS_DS, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
-    if digest_method.attribute("Algorithm") != Some(ALG_SHA256) {
-        return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
-    }
-    let digest_node = direct_child_ns(ref_node, NS_DS, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
-    let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
-
-    // 1) RSA-SHA256-Signatur über das kanonisierte <SignedInfo>-Element (akzeptiert PKCS#1, SPKI & X.509-Cert!).
-    let rsa_key_bytes = extract_rsa_pkcs1_key(idp_rsa_der);
-    let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, rsa_key_bytes.as_ref())
-        .verify(&si_canon, &sig_bytes)
-        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über kanonisiertes SignedInfo ungültig")?;
-
-    // 2) Enveloped SHA-256 Digest über die kanonisierte Assertion OHNE direkte Kind-<Signature> prüfen.
-    let a_canon = canonicalize_node(xml, assertion, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));
-    let actual_digest = Sha256::digest(&a_canon);
-    if !crate::security::compare_digest(&actual_digest, &expected_digest) {
-        return Err("XMLDSig DigestValue stimmt nicht überein");
-    }
 
     // XSW-Abwehr 4: Eindeutige direkte Kind-Elemente mit SAML-Namespace (genau 1 Subject, 1 Conditions, 1 NameID, 1 SCD)!
     let subjects = direct_children_ns(assertion, NS_SAML, "Subject");
@@ -881,6 +914,7 @@ pub fn verify_assertion(
         assertion_id,
         name_id,
         audience,
+        issuer,
         in_response_to,
         not_on_or_after: noa_dt.timestamp().max(0) as u64,
         groups,
@@ -967,18 +1001,9 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
     };
-    // Optionales <saml:Issuer>-Element gegen saml_idp_entity_id prüfen, wenn konfiguriert.
-    if !expected_idp_iss.trim().is_empty()
-        && let Ok(doc) = Document::parse(&xml)
-    {
-        let iss_ok = direct_child_ns(doc.root_element(), NS_SAML, "Assertion")
-            .and_then(|a| direct_child_ns(a, NS_SAML, "Issuer"))
-            .and_then(|i| strict_text(i, "SAML Issuer ungültig").ok())
-            .is_some_and(|i| i == expected_idp_iss.trim());
-        if !iss_ok {
-            crate::ui::hit(&bucket);
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML Issuer stimmt nicht überein"}))).into_response();
-        }
+    if !expected_idp_iss.trim().is_empty() && assertion.issuer.as_deref() != Some(expected_idp_iss.trim()) {
+        crate::ui::hit(&bucket);
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML Issuer stimmt nicht überein"}))).into_response();
     }
     // InResponseTo + Browser-Bindungs-Cookie gegen Login-CSRF!
     let info_req = crate::ui::ReqInfo::from_parts(&parts);
@@ -1062,7 +1087,7 @@ pub async fn metadata_handler() -> Response {
 /// Verifiziert ein IdP-initiiertes SAML-2.0-`<LogoutRequest>` (XSW- & Comment-Truncation-resistent).
 pub fn verify_logout_request(
     xml: &str,
-    idp_rsa_der: &[u8],
+    idp_key_der: &[u8],
     expected_idp_issuer: &str,
     expected_slo_url: Option<&str>,
     now_ts: f64,
@@ -1084,91 +1109,39 @@ pub fn verify_logout_request(
     if req_id.is_empty() {
         return Err("SAML LogoutRequest ID fehlt");
     }
-    if let Some(exp_dest) = expected_slo_url.filter(|s| !s.is_empty())
-        && let Some(dest) = lr.attribute("Destination")
-        && dest != exp_dest
-    {
-        return Err("SAML LogoutRequest Destination stimmt nicht überein");
-    }
-    let mut exp_ts = (now_ts + 300.0).max(0.0) as u64;
-    if let Some(noa_str) = lr.attribute("NotOnOrAfter") {
-        let noa_dt = DateTime::parse_from_rfc3339(noa_str).map_err(|_| "SAML LogoutRequest NotOnOrAfter ungültig")?;
-        if now_ts - 60.0 >= noa_dt.timestamp() as f64 {
-            return Err("SAML LogoutRequest abgelaufen");
+    // Signierte Nachrichten tragen laut SAML-Bindings immer ein Destination – ohne es ließe sich eine für einen anderen
+    // Dienst bestimmte Abmeldung hier einspielen.
+    if let Some(exp_dest) = expected_slo_url.filter(|s| !s.is_empty()) {
+        match lr.attribute("Destination") {
+            None => return Err("SAML LogoutRequest Destination fehlt"),
+            Some(dest) if dest != exp_dest => return Err("SAML LogoutRequest Destination stimmt nicht überein"),
+            Some(_) => {}
         }
-        exp_ts = noa_dt.timestamp().max(0) as u64;
     }
-    let sig_node = only_child_ns(lr, NS_DS, "Signature").ok_or("SAML LogoutRequest muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten")?;
-    if sig_node.descendants().any(|n| n.is_element() && n.tag_name().name() == "Object") {
-        return Err("XMLDSig Object-Elemente sind verboten (XSW-Schutz)");
-    }
-    let signed_info = direct_child_ns(sig_node, NS_DS, "SignedInfo").ok_or("XMLDSig SignedInfo fehlt")?;
-    let sig_val_node = direct_child_ns(sig_node, NS_DS, "SignatureValue").ok_or("XMLDSig SignatureValue fehlt")?;
-    let sig_clean: String = strict_text(sig_val_node, "XMLDSig SignatureValue ungültig")?
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let sig_bytes = base64::engine::general_purpose::STANDARD.decode(sig_clean.as_bytes()).map_err(|_| "SignatureValue Base64 ungültig")?;
-    let si_c14n = if let Some(cm) = direct_child_ns(signed_info, NS_DS, "CanonicalizationMethod") {
-        c14n_mode_from_alg(cm.attribute("Algorithm").unwrap_or(""), cm)?
-    } else {
-        C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() }
+    let time = |s: &str| DateTime::parse_from_rfc3339(s).map(|d| d.timestamp() as f64);
+    let exp_ts = match (lr.attribute("NotOnOrAfter"), lr.attribute("IssueInstant")) {
+        (Some(noa), _) => {
+            let noa = time(noa).map_err(|_| "SAML LogoutRequest NotOnOrAfter ungültig")?;
+            if now_ts - 60.0 >= noa {
+                return Err("SAML LogoutRequest abgelaufen");
+            }
+            noa
+        }
+        // NotOnOrAfter ist optional (z. B. bei Keycloak): Dann zählt der Ausstellungszeitpunkt, höchstens 5 Minuten alt.
+        (None, Some(issued)) => {
+            let issued = time(issued).map_err(|_| "SAML LogoutRequest IssueInstant ungültig")?;
+            if (now_ts - issued).abs() > 300.0 {
+                return Err("SAML LogoutRequest abgelaufen");
+            }
+            issued + 360.0
+        }
+        (None, None) => return Err("SAML LogoutRequest ohne Zeitangabe (NotOnOrAfter oder IssueInstant)"),
     };
-    let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
-    if sig_method.attribute("Algorithm") != Some(ALG_RSA_SHA256) {
-        return Err("Nur XMLDSig RSA-SHA256 ist erlaubt");
+    let exp_ts = exp_ts.max(0.0) as u64;
+    if only_child_ns(lr, NS_DS, "Signature").is_none() {
+        return Err("SAML LogoutRequest muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten");
     }
-    let refs = direct_children_ns(signed_info, NS_DS, "Reference");
-    if refs.len() != 1 {
-        return Err("XMLDSig SignedInfo muss genau eine Reference enthalten");
-    }
-    let ref_node = refs[0];
-    if ref_node.attribute("URI").unwrap_or("") != format!("#{req_id}") {
-        return Err("XMLDSig Reference URI stimmt nicht mit LogoutRequest ID überein");
-    }
-    let mut ref_c14n = C14nMode { exclusive: true, with_comments: false, inclusive_prefixes: BTreeSet::new() };
-    let mut saw_enveloped = false;
-    let mut saw_c14n = false;
-    if let Some(transforms) = direct_child_ns(ref_node, NS_DS, "Transforms") {
-        for tr in direct_children_ns(transforms, NS_DS, "Transform") {
-            let alg = tr.attribute("Algorithm").unwrap_or("");
-            if alg == TRANSFORM_ENVELOPED {
-                if saw_enveloped {
-                    return Err("Doppelter enveloped-signature Transform ist verboten");
-                }
-                saw_enveloped = true;
-                continue;
-            }
-            if saw_c14n {
-                return Err("Doppelter C14N-Transform ist verboten");
-            }
-            ref_c14n = c14n_mode_from_alg(alg, tr)?;
-            saw_c14n = true;
-        }
-    }
-    if !saw_enveloped {
-        return Err("XMLDSig enveloped-signature Transform ist Pflicht");
-    }
-    let digest_method = direct_child_ns(ref_node, NS_DS, "DigestMethod").ok_or("XMLDSig DigestMethod fehlt")?;
-    if digest_method.attribute("Algorithm") != Some(ALG_SHA256) {
-        return Err("Nur XMLDSig SHA-256 DigestMethod ist erlaubt");
-    }
-    let digest_node = direct_child_ns(ref_node, NS_DS, "DigestValue").ok_or("XMLDSig DigestValue fehlt")?;
-    let digest_clean: String = strict_text(digest_node, "XMLDSig DigestValue ungültig")?
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let expected_digest = base64::engine::general_purpose::STANDARD.decode(digest_clean.as_bytes()).map_err(|_| "DigestValue Base64 ungültig")?;
-    let rsa_key_bytes = extract_rsa_pkcs1_key(idp_rsa_der);
-    let si_canon = canonicalize_node(xml, signed_info, si_c14n.exclusive, si_c14n.with_comments, &si_c14n.inclusive_prefixes, None);
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, rsa_key_bytes.as_ref())
-        .verify(&si_canon, &sig_bytes)
-        .map_err(|_| "XMLDSig RSA-SHA256 Signatur über LogoutRequest ungültig")?;
-    let lr_canon = canonicalize_node(xml, lr, ref_c14n.exclusive, ref_c14n.with_comments, &ref_c14n.inclusive_prefixes, Some(sig_node.id()));
-    let actual_digest = Sha256::digest(&lr_canon);
-    if !crate::security::compare_digest(&actual_digest, &expected_digest) {
-        return Err("XMLDSig DigestValue stimmt nicht überein");
-    }
+    verify_enveloped(xml, lr, idp_key_der)?;
     if !expected_idp_issuer.trim().is_empty() {
         let iss = only_child_ns(lr, NS_SAML, "Issuer")
             .ok_or("SAML LogoutRequest Issuer fehlt")

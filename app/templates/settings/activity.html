@@ -35,9 +35,9 @@
     <div class="fig">{{ agg.hit|pct if agg.hit is not none else '--' }}</div>
     {% set tot = agg.pt or 1 %}
     <div class="stackbar" role="img" aria-label="{{ tr('Input-Aufteilung', 'Input breakdown') }}">
-      <span style="width:{{ (agg.cr / tot * 100)|round(2) }}%" class="tk-read" title="{{ tr('Cache-Read', 'Cache read') }}"></span>
-      <span style="width:{{ (agg.cw / tot * 100)|round(2) }}%" class="tk-write" title="{{ tr('Cache-Write', 'Cache write') }}"></span>
-      <span style="width:{{ (agg.plain / tot * 100)|round(2) }}%" class="tk-plain" title="{{ tr('Normaler Input', 'Regular input') }}"></span>
+      <span class="tk-read p-{{ (agg.cr / tot * 100)|round|int }}" title="{{ tr('Cache-Read', 'Cache read') }}"></span>
+      <span class="tk-write p-{{ (agg.cw / tot * 100)|round|int }}" title="{{ tr('Cache-Write', 'Cache write') }}"></span>
+      <span class="tk-plain p-{{ (agg.plain / tot * 100)|round|int }}" title="{{ tr('Normaler Input', 'Regular input') }}"></span>
     </div>
     <div class="legend-row mt-8">
       {% if is_en %}<span><span class="dot tk-read"></span>Cache read {{ agg.cr|tok }}</span>
@@ -59,12 +59,12 @@
     </table></div>
   </div>
 </div>
-<div class="legend-row mt-10">{% for s in charts.cost %}<span><span class="dot" style="background:{{ s.color }}"></span>{{ s.name }}</span>{% endfor %}</div>
+<div class="legend-row mt-10">{% for s in charts.cost %}<span><span class="dot bg-{{ s.color[1:] }}"></span>{{ s.name }}</span>{% endfor %}</div>
 {% if agg.route_n %}
 {% set rl = {'price': tr('Günstigster', 'Cheapest'), 'cache': tr('Cache-Treue', 'Cache affinity'), 'sort': tr('Tempo/Latenz (Client-Wunsch)', 'Speed/latency (client preference)'), 'order': tr('Eigene Reihenfolge (Client)', 'Custom order (client)'), 'fallback': tr('Fallback nach Fehler', 'Fallback after error'), 'probe': tr('Test eines gestörten, günstigeren Providers', 'Test of a disrupted, cheaper provider')} %}
 <div class="card pad route-card">
   <div class="row between"><div class="k small fg2">{{ tr('Provider-Wahl', 'Provider selection') }}</div><span class="xs mut">{{ tr('warum welcher Provider gewählt wurde', 'why each provider was selected') }}</span></div>
-  <div class="stackbar mt-10" role="img" aria-label="{{ tr('Provider-Wahl', 'Provider selection') }}">{% for r in agg.routing %}<span class="rw-{{ r.why or 'price' }}" style="width:{{ (r.n / agg.route_n * 100)|round(2) }}%" title="{{ rl.get(r.why, r.why) }}: {{ r.n|int }}"></span>{% endfor %}</div>
+  <div class="stackbar mt-10" role="img" aria-label="{{ tr('Provider-Wahl', 'Provider selection') }}">{% for r in agg.routing %}<span class="rw-{{ r.why or 'price' }} p-{{ (r.n / agg.route_n * 100)|round|int }}" title="{{ rl.get(r.why, r.why) }}: {{ r.n|int }}"></span>{% endfor %}</div>
   <div class="legend-row mt-8">{% for r in agg.routing %}<span title="{{ r.note or '' }}"><span class="dot rw-{{ r.why or 'price' }}"></span>{{ rl.get(r.why, r.why) }} <b class="num">{{ (r.n / agg.route_n * 100)|round|int }} %</b> <span class="mut num">({{ r.n|int }})</span></span>{% endfor %}</div>
   {% if agg.route_custom %}
   <div class="route-hint small">

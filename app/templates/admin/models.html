@@ -4,8 +4,8 @@
 <form method="post" action="/admin/models/bulk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row mb-12">
-  <label class="sr" for="mq">{{ tr('Filtern', 'Filter') }}</label><input id="mq" placeholder="{{ tr('filtern …', 'filter …') }}" style="max-width:280px" data-filter-rows="tbody tr[data-id]">
-  <label class="sr" for="ba">{{ tr('Aktion', 'Action') }}</label><select id="ba" name="action" style="width:auto"><option value="enable">{{ tr('aktivieren', 'enable') }}</option><option value="disable">{{ tr('deaktivieren', 'disable') }}</option><option value="delete">{{ tr('löschen', 'delete') }}</option></select>
+  <label class="sr" for="mq">{{ tr('Filtern', 'Filter') }}</label><input class="u-maxw-280" id="mq" placeholder="{{ tr('filtern …', 'filter …') }}" data-filter-rows="tbody tr[data-id]">
+  <label class="sr" for="ba">{{ tr('Aktion', 'Action') }}</label><select class="u-w-auto" id="ba" name="action"><option value="enable">{{ tr('aktivieren', 'enable') }}</option><option value="disable">{{ tr('deaktivieren', 'disable') }}</option><option value="delete">{{ tr('löschen', 'delete') }}</option></select>
   <button class="btn sm" type="submit" data-confirm-if-delete="{{ tr('Ausgewählte Modelle löschen?', 'Delete selected models?') }}">{{ tr('Auf Auswahl anwenden', 'Apply to selection') }}</button>
   <span class="grow"></span><a class="btn pri sm" href="/admin/providers" >{{ tr('+ Von Provider importieren', '+ Import from provider') }}</a>
 </div>

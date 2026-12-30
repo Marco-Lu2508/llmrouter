@@ -8,12 +8,12 @@
   <tbody>{% for x in rows %}{% set b = x.b %}{% set c = x.c %}
   <tr><td class="mono small">{{ b.id }}</td><td class="small">{{ 'Anthropic' if b.api == 'anthropic' else 'OpenAI' }}</td><td class="small fg2">{{ b.created_at|ts }}</td>
     <td>{% if b.status in ('completed',) %}<span class="pill ok">{{ tr('fertig', 'done') }}</span>{% elif b.status in ('failed','expired') %}<span class="pill bad">{{ 'fehlgeschlagen' if b.status == 'failed' else 'abgelaufen' }}</span>{% elif b.status in ('cancelled','cancelling') %}<span class="pill">{{ 'abgebrochen' if b.status == 'cancelled' else tr('wird abgebrochen', 'cancelling') }}</span>{% else %}<span class="pill acc">{% if is_en %}<span class="dot live"></span> running{% else %}<span class="dot live"></span> läuft{% endif %}</span>{% endif %}</td>
-    <td class="num r">{{ c.ok }} / {{ c.total }}{% if c.bad %} <span class="xs" style="color:#dc2626">{% if is_en %}{{ c.bad }} errors{% else %}{{ c.bad }} Fehler{% endif %}</span>{% endif %}
-      <div style="height:5px;background:var(--line);border-radius:99px;margin-top:4px;overflow:hidden;width:110px;margin-left:auto"><div style="height:100%;width:{{ ((c.ok + c.bad) / (c.total or 1) * 100)|round(1) }}%;background:var(--acc)"></div></div></td>
+    <td class="num r">{{ c.ok }} / {{ c.total }}{% if c.bad %} <span class="u-c-bad xs">{% if is_en %}{{ c.bad }} errors{% else %}{{ c.bad }} Fehler{% endif %}</span>{% endif %}
+      <div class="bar sm mt-4 ml-auto"><div class="fill p-{{ ((c.ok + c.bad) / (c.total or 1) * 100)|round|int }}"></div></div></td>
     <td class="num r">{{ b.cost|usd }}</td>
     <td class="r">{% if b.status in ('validating','in_progress') %}<form class="inline" method="post" action="/settings/batches/{{ b.id }}/cancel" data-confirm="{{ tr('Batch abbrechen? Bereits fertige Requests werden berechnet.', 'Cancel batch? Requests already completed will be charged.') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Abbrechen', 'Cancel') }}</button></form>{% endif %}</td></tr>
   {% else %}<tr><td colspan="7" class="empty">{{ tr('Noch keine Batches.', 'No batches yet.') }}</td></tr>{% endfor %}</tbody></table></div>
-<h2 style="margin-top:28px">{{ tr('So geht\'s', 'How it works') }}</h2>
+<h2 class="u-mt-28">{{ tr('So geht\'s', 'How it works') }}</h2>
 <div class="codebox"><pre><code># OpenAI-SDK: JSONL hochladen, Batch starten, Ergebnis holen
 f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
 b = client.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h")

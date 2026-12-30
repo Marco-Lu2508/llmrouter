@@ -21,7 +21,7 @@ type Migrations = &'static [(&'static str, &'static str, &'static str)];
 type Docs = &'static [(&'static str, &'static str, &'static str, &'static str)];
 
 /// (Schema, Migrationen) je Modul in MODULES-Reihenfolge.
-fn schemas() -> [(&'static str, Migrations); 7] {
+fn schemas() -> [(&'static str, Migrations); 9] {
     [
         (api_extra::SCHEMA, api_extra::MIGRATIONS),
         (observe::SCHEMA, observe::MIGRATIONS),
@@ -30,6 +30,8 @@ fn schemas() -> [(&'static str, Migrations); 7] {
         (org::SCHEMA, org::MIGRATIONS),
         (gateway_extra::SCHEMA, gateway_extra::MIGRATIONS),
         (v3::SCHEMA, v3::MIGRATIONS),
+        (v3::once::SCHEMA, &[]),
+        (gw_mcp::sessions::SCHEMA, &[]),
     ]
 }
 

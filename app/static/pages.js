@@ -32,13 +32,20 @@
   });
   D.addEventListener("submit", (e) => {
     const f = e.target;
-    if (f.matches("[data-confirm]") && !confirm(f.dataset.confirm)) e.preventDefault();
-  });
+    // Erst fragen, dann mit demselben Button erneut absenden
+    const b = e.submitter, del = b && b.dataset.confirmIfDelete && f.elements.action && f.elements.action.value === "delete";
+    const ask = (b && b.dataset.confirm) || (del && b.dataset.confirmIfDelete) || f.dataset.confirm;
+    if (!ask || f.lrConfirmed) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    lrConfirm(ask, { danger: !!del || !!(b && b.classList.contains("danger")) }).then((yes) => {
+      if (!yes) return;
+      f.lrConfirmed = true; f.requestSubmit(b && b.form === f ? b : undefined); f.lrConfirmed = false;
+    });
+  }, true);
   D.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-theme-toggle],[data-confirm-if-delete],[data-check-all],[data-href]");
+    const t = e.target.closest("[data-theme-toggle],[data-check-all],[data-href]");
     if (!t) return;
     if (t.matches("[data-theme-toggle]")) { e.preventDefault(); lrTheme(); }
-    if (t.matches("[data-confirm-if-delete]") && t.form && t.form.action && t.form.elements.action && t.form.elements.action.value === "delete" && !confirm(t.dataset.confirmIfDelete)) e.preventDefault();
     if (t.matches("[data-check-all]")) $$(t.dataset.checkAll).forEach((c) => (c.checked = t.checked));
     if (t.matches("[data-href]") && !e.target.closest("a,button,input")) location.href = t.dataset.href;
   });
@@ -124,7 +131,8 @@
       const labels = msData.labels || [];
       const totals = labels.map((_, i) => series.reduce((a, s) => a + (+s.values[i] || 0), 0));
       const has = totals.some((v) => v > 0);
-      legend.innerHTML = series.map((s) => `<span class="leg-item"><span class="leg-sq" style="background:${css(s.color)}"></span>${esc(shortName(s.name))}</span>`).join("");
+      legend.innerHTML = series.map((s) => `<span class="leg-item"><span class="leg-sq" data-bg="${css(s.color)}"></span>${esc(shortName(s.name))}</span>`).join("");
+      lrPaint(legend);
       if (!has) { svg.innerHTML = ""; empty.hidden = false; empty.style.display = "block"; svg.hidden = true; return; }
       empty.hidden = true; empty.style.display = "none"; svg.hidden = false;
       const W = Math.max(320, Math.round(svg.clientWidth || 720)), H = 260, PL = 54, PR = 18, PB = 28, PT = 14;
@@ -194,7 +202,7 @@
           ? Math.max(0, Math.min(labels.length - 1, Math.round(((px - PL) / plotW) * (labels.length - 1))))
           : Math.max(0, Math.min(labels.length - 1, Math.floor((px - PL) / slot)));
         const hov = svg.querySelector(".hov"); if (hov) { hov.setAttribute("x1", X(i)); hov.setAttribute("x2", X(i)); hov.setAttribute("opacity", ".45"); }
-        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span>${esc(shortName(s.name))}</span><span>${esc(fmtUSD(+s.values[i] || 0))}</span></div>`).join("");
+        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" data-bg="${css(s.color)}"></span><span>${esc(shortName(s.name))}</span><span>${esc(fmtUSD(+s.values[i] || 0))}</span></div>`).join("");
         return `<div class="h">${esc(labels[i])} · ${esc(fmtUSD(totals[i]))}</div>${rows}`;
       });
     };
@@ -213,7 +221,8 @@
       const series = (msData.requests || []).map((s, i) => ({ ...s, color: C6[i % C6.length] }));
       const labels = msData.labels || [];
       const has = series.some((s) => s.values.some((v) => +v > 0));
-      if (legend) legend.innerHTML = mode === "trend" ? series.map((s) => `<span class="leg-item"><span class="leg-sq" style="background:${css(s.color)}"></span>${esc(shortName(s.name))}</span>`).join("") : "";
+      if (legend) legend.innerHTML = mode === "trend" ? series.map((s) => `<span class="leg-item"><span class="leg-sq" data-bg="${css(s.color)}"></span>${esc(shortName(s.name))}</span>`).join("") : "";
+      if (legend) lrPaint(legend);
       if (dist) { dist.hidden = true; dist.style.display = "none"; }
       rank.hidden = true; rank.style.display = "none";
       if (mode === "dist" && dist) {
@@ -230,8 +239,9 @@
           off += frac * C;
           return el;
         }).join("");
-        const list = rows.map((r) => `<div class="na-drow"><span class="leg-sq" style="background:${css(r.color)}"></span><span class="ell">${esc(r.name)}</span><span class="num mut">${(r.n / tot * 100).toFixed(1)}%</span><b class="num">${esc(fmtInt(r.n))}</b></div>`).join("");
+        const list = rows.map((r) => `<div class="na-drow"><span class="leg-sq" data-bg="${css(r.color)}"></span><span class="ell">${esc(r.name)}</span><span class="num mut">${(r.n / tot * 100).toFixed(1)}%</span><b class="num">${esc(fmtInt(r.n))}</b></div>`).join("");
         dist.innerHTML = `<svg class="na-donut-svg" viewBox="0 0 192 192" width="192" height="192">${arcs}<text x="96" y="92" text-anchor="middle" font-size="22" font-weight="700" fill="var(--fg)">${esc(fmtInt(tot))}</text><text x="96" y="110" text-anchor="middle" font-size="11" fill="var(--mut)">Requests</text></svg><div class="na-dlist">${list}</div>`;
+        lrPaint(dist);
         return;
       }
       if (mode === "rank") {
@@ -240,7 +250,8 @@
         const rows = (msData.ranking || []).map((r, i) => ({ ...r, color: C6[i % C6.length] })).sort((a, b) => (b.cost || 0) - (a.cost || 0));
         const mxr = Math.max(0.0001, ...rows.map((r) => r.cost || 0));
         const tot = rows.reduce((a, r) => a + (r.cost || 0), 0) || 1;
-        rank.innerHTML = rows.length ? rows.map((r) => `<div class="rank-row"><span class="leg-sq" style="background:${css(r.color)}"></span><span class="rank-name ell" title="${esc(r.name)}">${esc(shortName(r.name))}</span><span class="rank-bar"><i style="width:${Math.max(2, ((r.cost || 0) / mxr) * 100).toFixed(1)}%;background:${css(r.color)}"></i></span><span class="num xs mut">${((r.cost || 0) / tot * 100).toFixed(1)}%</span><span class="num">${esc(fmtUSD(r.cost || 0))}</span></div>`).join("") : `<div class="chart-empty">${esc(empty.textContent)}</div>`;
+        rank.innerHTML = rows.length ? rows.map((r) => `<div class="rank-row"><span class="leg-sq" data-bg="${css(r.color)}"></span><span class="rank-name ell" title="${esc(r.name)}">${esc(shortName(r.name))}</span><span class="rank-bar"><i data-w="${Math.max(2, ((r.cost || 0) / mxr) * 100).toFixed(1)}" data-bg="${css(r.color)}"></i></span><span class="num xs mut">${((r.cost || 0) / tot * 100).toFixed(1)}%</span><span class="num">${esc(fmtUSD(r.cost || 0))}</span></div>`).join("") : `<div class="chart-empty">${esc(empty.textContent)}</div>`;
+        lrPaint(rank);
         return;
       }
       if (!has) { svg.innerHTML = ""; svg.hidden = true; svg.style.display = "none"; empty.hidden = false; empty.style.display = "block"; return; }
@@ -271,7 +282,7 @@
         const r = svg.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W;
         const i = Math.max(0, Math.min(labels.length - 1, Math.round(((px - PL) / Math.max(1, plotW)) * (labels.length - 1))));
         const hov = svg.querySelector(".hov"); if (hov) { hov.setAttribute("x1", X(i)); hov.setAttribute("x2", X(i)); hov.setAttribute("opacity", ".45"); }
-        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span>${esc(shortName(s.name))}</span><span>${esc(fmtInt(+s.values[i] || 0))}</span></div>`).join("");
+        const rows = series.filter((s) => +s.values[i] > 0).sort((a, b) => (+b.values[i] || 0) - (+a.values[i] || 0)).map((s) => `<div><span class="dot" data-bg="${css(s.color)}"></span><span>${esc(shortName(s.name))}</span><span>${esc(fmtInt(+s.values[i] || 0))}</span></div>`).join("");
         return `<div class="h">${esc(labels[i])}</div>${rows || '<span class="mut">–</span>'}`;
       });
     };
@@ -366,7 +377,8 @@
         const ser = perf[k].filter((s) => s.points.some((v) => v != null)).map((s) => ({ ...s, color: css(s.color) }));
         lrLines($("#pc-" + k), perf.labels, ser, { fmt: fmts[k], h: 160, zero: k === "throughput" });
         const ord = ser.slice().sort((a, b) => (k === "throughput" ? (b.avg || 0) - (a.avg || 0) : (a.avg || 1e12) - (b.avg || 1e12)));
-        $("#pl-" + k).innerHTML = ord.slice(0, 4).map((s) => `<div><span class="dot" style="background:${css(s.color)}"></span><span class="ell grow">${esc(s.name)}</span><span class="mut xs">Ø</span><span class="num">${fmts[k](s.avg)}</span></div>`).join("");
+        $("#pl-" + k).innerHTML = ord.slice(0, 4).map((s) => `<div><span class="dot" data-bg="${css(s.color)}"></span><span class="ell grow">${esc(s.name)}</span><span class="mut xs">Ø</span><span class="num">${fmts[k](s.avg)}</span></div>`).join("");
+        lrPaint($("#pl-" + k));
       }
     };
     let tickTimer = null, tickSeq = 0;

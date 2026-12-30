@@ -1,7 +1,7 @@
     <section class="msec" id="keys-api"><h2>{{ tr('Keys-API & OAuth', 'Keys API & OAuth') }}</h2>
       <p class="fg2">{{ tr('Alles, was du sonst in den Einstellungen klickst, geht auch per API: Provider-Endpunkte eines Modells abfragen, Keys automatisch anlegen und sperren, den Kontostand lesen – und Apps per OAuth einen eigenen Key holen lassen.', 'Everything you otherwise click in the settings also works via API: query a model\'s provider endpoints, automatically create and block keys, read the account balance – and let apps get their own key via OAuth.') }}</p>
 
-      <h3 style="margin-top:18px">{{ tr('Endpunkte eines Modells', 'Endpoints of a model') }}</h3>
+      <h3 class="u-mt-18">{{ tr('Endpunkte eines Modells', 'Endpoints of a model') }}</h3>
       <p class="fg2 small">{% if is_en %}Every provider of a chat model with price ($/token, as a string), context, max output, quantization,
         supported parameters, status (<code>0</code> = ok, <code>&lt; 0</code> = disrupted) and uptime over the last 30&nbsp;min.
         The prices are the same ones that are billed (incl. time-based pricing and promotions). Without a key you see the public
@@ -18,14 +18,14 @@
                              "input_cache_read": "0.0000003", "input_cache_write": "0.00000375"},
                  "status": 0, "uptime_last_30m": 100, "supports_implicit_caching": false, …}]}}</code></pre></div>
 
-      <h3 style="margin-top:18px">{{ tr('Management-Keys', 'Management keys') }}</h3>
+      <h3 class="u-mt-18">{{ tr('Management-Keys', 'Management keys') }}</h3>
       <p class="fg2 small">{% if is_en %}Under <a class="link" href="/settings/keys">API keys</a>, check <b>Management key</b> when creating.
         Such a key can <b>only</b> manage keys (your account's own, normal keys) – it rejects model requests, and
         cannot create additional management keys. Ideal for scripts that, e.g., create a key with a limit per customer or per CI run.{% else %}Unter <a class="link" href="/settings/keys">API-Keys</a> beim Erstellen <b>Management-Key</b> anhaken.
         So ein Key kann <b>nur</b> Keys verwalten (eigene, normale Keys deines Accounts) – Modell-Requests lehnt er ab, und
         weitere Management-Keys kann er nicht anlegen. Ideal für Skripte, die z. B. pro Kunde oder pro CI-Lauf einen Key mit Limit erzeugen.{% endif %}</p>
       <div class="tbl-card"><table><tbody>
-        <tr><td style="width:300px"><code>GET /api/v1/keys</code></td><td class="small fg2">{% if is_en %}List, 100 per page; <code>?offset=100</code>, <code>?include_disabled=true</code>{% else %}Liste, 100 pro Seite; <code>?offset=100</code>, <code>?include_disabled=true</code>{% endif %}</td></tr>
+        <tr><td class="u-w-300"><code>GET /api/v1/keys</code></td><td class="small fg2">{% if is_en %}List, 100 per page; <code>?offset=100</code>, <code>?include_disabled=true</code>{% else %}Liste, 100 pro Seite; <code>?offset=100</code>, <code>?include_disabled=true</code>{% endif %}</td></tr>
         <tr><td><code>POST /api/v1/keys</code></td><td class="small fg2">{% if is_en %}<code>name</code> (required), <code>limit</code> ($ or <code>null</code>), <code>limit_reset</code> (<code>daily</code> | <code>weekly</code> | <code>monthly</code> | <code>null</code>), <code>expires_at</code> (ISO 8601, optional){% else %}<code>name</code> (Pflicht), <code>limit</code> ($ oder <code>null</code>), <code>limit_reset</code> (<code>daily</code> | <code>weekly</code> | <code>monthly</code> | <code>null</code>), <code>expires_at</code> (ISO 8601, optional){% endif %}</td></tr>
         <tr><td><code>GET /api/v1/keys/{hash}</code></td><td class="small fg2">{{ tr('ein Key', 'a key') }}</td></tr>
         <tr><td><code>PATCH /api/v1/keys/{hash}</code></td><td class="small fg2"><code>name</code>, <code>disabled</code>, <code>limit</code>, <code>limit_reset</code>, <code>expires_at</code></td></tr>
@@ -47,10 +47,10 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
   -H "Authorization: Bearer ${{ brand_env() }}_MGMT_KEY" -H "Content-Type: application/json" \
   -d '{"disabled": true}'</code></pre></div>
 
-      <h3 style="margin-top:18px">Credits</h3>
+      <h3 class="u-mt-18">Credits</h3>
       <p class="fg2 small">{% if is_en %}With every key (normal or management). {{ site }} bills <b>in arrears</b>, so the numbers mean:{% else %}Mit jedem Key (normal oder Management). {{ site }} rechnet <b>nachträglich</b> ab, deshalb bedeuten die Zahlen:{% endif %}</p>
       <div class="tbl-card"><table><tbody>
-        <tr><td style="width:200px"><code>total_usage</code></td><td class="small fg2">{{ tr('gesamter abgerechneter Verbrauch aller Zeit in $ (wie in der Aktivität, inkl. manueller Buchungen)', 'total billed usage of all time in $ (as in activity, incl. manual bookings)') }}</td></tr>
+        <tr><td class="u-w-200"><code>total_usage</code></td><td class="small fg2">{{ tr('gesamter abgerechneter Verbrauch aller Zeit in $ (wie in der Aktivität, inkl. manueller Buchungen)', 'total billed usage of all time in $ (as in activity, incl. manual bookings)') }}</td></tr>
         <tr><td><code>total_credits</code></td><td class="small fg2">{{ tr('davon schon bezahlt: Verbrauch in $ aller Monate, die als bezahlt markiert sind', 'of which already paid: usage in $ for all months marked as paid') }}</td></tr>
         <tr><td><code>open_usage</code></td><td class="small fg2">{% if is_en %}<code>total_usage − total_credits</code>: current month + open invoices in ${% else %}<code>total_usage − total_credits</code>: laufender Monat + offene Rechnungen in ${% endif %}</td></tr>
         <tr><td><code>paid_eur</code></td><td class="small fg2">{{ tr('Summe deiner Zahlungen in € (inkl. MwSt und Monatsbeitrag)', 'Total of your payments in € (incl. VAT and monthly fee)') }}</td></tr>
@@ -61,9 +61,9 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
         but the usage not yet paid for.{% else %}„Guthaben“ (<code>total_credits − total_usage</code>) ist also nie positiv – ein negativer Wert ist kein Fehler,
         sondern der noch nicht bezahlte Verbrauch.{% endif %}</p>
 
-      <h3 style="margin-top:18px">{{ tr('OAuth mit PKCE', 'OAuth with PKCE') }}</h3>
+      <h3 class="u-mt-18">{{ tr('OAuth mit PKCE', 'OAuth with PKCE') }}</h3>
       <p class="fg2 small">{{ tr('So holt sich eine App einen eigenen Key, ohne dass jemand ihn kopieren muss:', 'This is how an app gets its own key, without anyone having to copy it:') }}</p>
-      <ol class="fg2 small" style="line-height:1.7">
+      <ol class="u-lh-1_7 fg2 small">
         <li>{% if is_en %}The app generates a random <code>code_verifier</code> (43–128 characters) and from it
           <code>code_challenge = base64url(sha256(code_verifier))</code> without <code>=</code>.{% else %}App erzeugt einen zufälligen <code>code_verifier</code> (43–128 Zeichen) und daraus
           <code>code_challenge = base64url(sha256(code_verifier))</code> ohne <code>=</code>.{% endif %}</li>
@@ -85,7 +85,7 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
         S256 ist sicherer. Fehler kommen als <code>400</code> mit Klartext: falscher Verifier, Code abgelaufen oder schon eingelöst.
         Den Key widerruft der Nutzer jederzeit unter <a class="link" href="/settings/keys">API-Keys</a>.{% endif %}</p>
 
-      <h3 style="margin-top:18px">{{ tr('CSV-Export', 'CSV export') }}</h3>
+      <h3 class="u-mt-18">{{ tr('CSV-Export', 'CSV export') }}</h3>
       <p class="fg2 small">{% if is_en %}In <a class="link" href="/settings/activity">Activity</a>, <b>CSV</b> downloads all requests with the current
         filters (model, key, time range) – UTF-8 with BOM, comma-separated, times in Europe/Berlin, up to 200,000 rows.
         Directly: <code>{{ base_url }}/settings/activity.csv?days=30</code> (signed in in the browser).{% else %}In der <a class="link" href="/settings/activity">Aktivität</a> lädt <b>CSV</b> alle Requests mit den aktuellen

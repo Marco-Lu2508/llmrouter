@@ -58,7 +58,15 @@ fn tls_settings(cfg: &Cfg) -> Result<LdapConnSettings, String> {
     if cfg.starttls && scheme == "ldap" {
         s = s.set_starttls(true);
     }
-    if cfg.tls_insecure {
+    if cfg.tls_insecure && (scheme == "ldaps" || cfg.starttls) {
+        // Gesperrt per LR_LDAP_REQUIRE_VERIFY=1, sonst höchstens einmal je Stunde und Server ins Log
+        if std::env::var("LR_LDAP_REQUIRE_VERIFY").as_deref() == Ok("1") {
+            return Err("Zertifikat nicht prüfen ist auf diesem Server gesperrt (LR_LDAP_REQUIRE_VERIFY)".into());
+        }
+        static WARNED: std::sync::LazyLock<crate::bounded::Bounded<String, ()>> = std::sync::LazyLock::new(|| crate::bounded::Bounded::new(64));
+        if WARNED.once_per(cfg.url.clone(), 3600.0, crate::db::now()) {
+            tracing::warn!("LDAP {}: Zertifikat wird nicht geprüft, Passwörter sind im Netz abgreifbar. Besser die eigene CA eintragen.", cfg.url);
+        }
         s = s.set_no_tls_verify(true);
     } else if (scheme == "ldaps" || (cfg.starttls && scheme == "ldap")) && !cfg.tls_ca_pem.trim().is_empty() {
         // System-Wurzeln + eigene CA.

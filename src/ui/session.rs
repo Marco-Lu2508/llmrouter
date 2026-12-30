@@ -18,8 +18,7 @@ pub fn secure_cookies() -> bool {
 }
 
 static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // Python `$` erlaubt ein abschließendes "\n" – hier bewusst identisch
-    Regex::new(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\n?\z").expect("regex")
+    Regex::new(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\z").expect("regex")
 });
 
 pub fn email_ok(s: &str) -> bool {

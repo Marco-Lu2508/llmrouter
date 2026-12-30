@@ -40,11 +40,27 @@ pub fn is_shutting_down() -> bool {
     SHUTDOWN.load(Ordering::Acquire)
 }
 
-/// Sendet ein Invalidierungs-Event non-blocking an den PG-Cluster-Bus (No-Op ohne `LR_PG_URL`).
-/// Ist die Warteschlange voll, stehen bereits Invalidierungen an – die gelten für alles davor mit.
+/// Events, für die im Kanal kein Platz war (Schreibwelle oder getrennte Datenbank); der nächste Abgleich holt sie nach.
+static OVERFLOW: LazyLock<Mutex<VecDeque<(String, String)>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+const MAX_OVERFLOW: usize = 100_000;
+
+/// Darf dieses Event fehlen, wenn schon eines wartet? Nur Cache-Invalidierungen: Sie gelten für alles davor mit.
+fn is_repeatable(event_type: &str) -> bool {
+    matches!(event_type, "settings_changed" | "cache_clear" | "provider_changed")
+}
+
+/// Sendet ein Event non-blocking an den PG-Cluster-Bus (No-Op ohne `LR_PG_URL`).
 pub fn broadcast_event(event_type: &str, payload: &str) {
-    if let Some(tx) = EVENT_TX.get() {
-        let _ = tx.try_send((event_type.to_string(), payload.to_string()));
+    if let Some(tx) = EVENT_TX.get()
+        && tx.try_send((event_type.to_string(), payload.to_string())).is_err()
+        && !is_repeatable(event_type)
+    {
+        let mut q = OVERFLOW.lock();
+        if q.len() < MAX_OVERFLOW {
+            q.push_back((event_type.to_string(), payload.to_string()));
+        } else {
+            tracing::error!("PG-Cluster: Warteschlange voll, Event {event_type} erreicht die anderen Knoten nicht");
+        }
     }
 }
 
@@ -117,7 +133,15 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
     let client = timed(connect(url)).await?;
     timed(ensure_schema(&client)).await?;
     match st.last_id {
-        None => st.last_id = Some(timed(max_event_id(&client)).await?),
+        None => {
+            st.last_id = Some(timed(max_event_id(&client)).await?);
+            // Abmeldungen und verbrauchte Kennungen aus der Zeit, in der dieser Knoten aus war
+            for ev in timed(fetch_security_events(&client)).await? {
+                if ev.origin != node_id {
+                    apply_security(&ev);
+                }
+            }
+        }
         // Während der Trennung können Events verpasst oder schon gelöscht worden sein.
         Some(last) => {
             // Datenbank neu aufgesetzt: IDs beginnen wieder von vorn.
@@ -142,6 +166,7 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
             }
             _ = poll.tick() => {
                 queue_hits(&mut st.pending);
+                st.pending.extend(std::mem::take(&mut *OVERFLOW.lock()));
                 flush(&client, node_id, &mut st.pending).await?;
                 receive(&client, node_id, st).await?;
                 if is_shutting_down() {
@@ -161,7 +186,7 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
 }
 
 fn push_unique(q: &mut VecDeque<(String, String)>, ev: (String, String)) {
-    if !q.contains(&ev) {
+    if !is_repeatable(&ev.0) || !q.contains(&ev) {
         q.push_back(ev);
     }
 }
@@ -205,8 +230,7 @@ async fn receive(client: &Client, node_id: &str, st: &mut Session) -> Result<(),
                     super::channel_health::disable_until(rid, ev.ts + 60.0, crate::db::now());
                 }
             }
-            "session_revoked" => crate::ui::session::revoke_remote(&ev.payload),
-            _ => {}
+            _ => apply_security(&ev),
         }
     }
     let keep_from = st.last_id.unwrap_or(0) - ID_OVERLAP;
@@ -215,6 +239,16 @@ async fn receive(client: &Client, node_id: &str, st: &mut Session) -> Result<(),
         apply_invalidation();
     }
     Ok(())
+}
+
+/// Sicherheitsrelevante Events, die nie verloren gehen dürfen.
+fn apply_security(ev: &Event) {
+    match ev.kind.as_str() {
+        "session_revoked" => crate::ui::session::revoke_remote(&ev.payload),
+        "token_used" => super::once::consumed_remote(&ev.payload),
+        "mcp_session" => crate::ext::gw_mcp::sessions::apply_remote(&ev.payload),
+        _ => {}
+    }
 }
 
 /// Alle lokalen Caches verwerfen, die an Einstellungen oder Katalog hängen (ohne erneuten Broadcast).
@@ -445,6 +479,18 @@ pub async fn fetch_events_since(client: &Client, last_id: i64) -> Result<Vec<Eve
     Ok(rows.into_iter().map(|r| Event { id: r.get(0), ts: r.get(1), origin: r.get(2), kind: r.get(3), payload: r.get(4) }).collect())
 }
 
+async fn fetch_security_events(client: &Client) -> Result<Vec<Event>, String> {
+    let rows = client
+        .query(
+            "SELECT id, ts, origin_node, event_type, payload FROM lr_cluster_events \
+             WHERE event_type IN ('session_revoked', 'token_used', 'mcp_session') ORDER BY id ASC",
+            &[],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().map(|r| Event { id: r.get(0), ts: r.get(1), origin: r.get(2), kind: r.get(3), payload: r.get(4) }).collect())
+}
+
 async fn max_event_id(client: &Client) -> Result<i64, String> {
     let row = client.query_one("SELECT COALESCE(MAX(id), 0) FROM lr_cluster_events", &[]).await.map_err(|e| e.to_string())?;
     Ok(row.get(0))
@@ -499,5 +545,18 @@ mod tests {
             push_unique(&mut q, ("settings_changed".into(), "{}".into()));
         }
         assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn full_channel_keeps_security_events() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        assert!(EVENT_TX.set(tx).is_ok(), "nur dieser Test startet den Kanal");
+        for i in 0..5 {
+            broadcast_event("session_revoked", &i.to_string());
+            broadcast_event("settings_changed", "{}");
+        }
+        let kept: Vec<_> = OVERFLOW.lock().iter().filter(|e| e.0 == "session_revoked").map(|e| e.1.clone()).collect();
+        assert_eq!(kept, ["1", "2", "3", "4"]);
+        assert!(!OVERFLOW.lock().iter().any(|e| e.0 == "settings_changed"));
     }
 }

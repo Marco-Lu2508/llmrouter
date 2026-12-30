@@ -97,14 +97,14 @@
 {%- endmacro %}
 
 {%- macro codetabs(slug, base_url, id='api') -%}
-<div class="card" data-codegroup style="overflow:hidden">
-  <div class="row" style="padding:10px 12px;border-bottom:1px solid var(--line)">
+<div class="u-of-hidden card" data-codegroup>
+  <div class="u-p-10-12 u-bb-1-solid-line row">
     <div class="seg">
       <button class="on" data-codetab="oa">OpenAI SDK</button><button data-codetab="an">Anthropic SDK</button>
       <button data-codetab="py">Python</button><button data-codetab="ts">TypeScript</button><button data-codetab="curl">cURL</button>
     </div>
   </div>
-  <div style="padding:12px">
+  <div class="u-p-12">
   <div class="codebox" data-codepane="oa"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
 
 client = OpenAI(

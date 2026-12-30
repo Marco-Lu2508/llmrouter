@@ -184,17 +184,15 @@ function safeLogo(raw) {
     const n = doc.body.firstElementChild;
     if (!n || n.tagName !== 'SPAN') return '';
     const cls = (n.getAttribute('class') || '').replace(/[^\w\s-]/g, '');
-    const st = (n.getAttribute('style') || '').replace(/[^a-zA-Z0-9\s:#%.,()\-;]/g, '');
-    if (/url\s*\(|expression\s*\(|@import/i.test(st)) return '';
     const img = n.firstElementChild;
     if (img && img.tagName === 'IMG') {
       const src = img.getAttribute('src') || '';
       if (!src.startsWith('/static/logos/') || src.includes('..')) return '';
       const w = Math.max(8, Math.min(128, parseInt(img.getAttribute('width') || '18', 10) || 18));
       const h = Math.max(8, Math.min(128, parseInt(img.getAttribute('height') || String(w), 10) || w));
-      return `<span class="${esc(cls)}" style="${esc(st)}" aria-hidden="true"><img src="${esc(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
+      return `<span class="${esc(cls)}" aria-hidden="true"><img src="${esc(src)}" alt="" width="${w}" height="${h}" loading="lazy" decoding="async"></span>`;
     }
-    return `<span class="${esc(cls)}" style="${esc(st)}" aria-hidden="true">${esc((n.textContent || '').slice(0, 4))}</span>`;
+    return `<span class="${esc(cls)}" aria-hidden="true">${esc((n.textContent || '').slice(0, 4))}</span>`;
   } catch { return ''; }
 }
 function codeBlock(lang, code) {
@@ -385,7 +383,7 @@ function toast(text) { const el = $('undo'); el.hidden = false; el.innerHTML = `
 // ---- Kopfzeile: Modelle und Einstellungen ----
 function drawBar() {
   const r = cur();
-  $('chips').innerHTML = r.models.map((m) => `<span class="mchip">${safeLogo(INFO[m].logo)}<a href="/${esc(m)}" class="small" target="_blank" rel="noopener" title="${esc(m)}">${esc(INFO[m].name)}</a><button type="button" aria-label="${T('Entfernen', 'Remove')}: ${esc(INFO[m].name)}" title="${T('Entfernen', 'Remove')}" data-rm="${esc(m)}">${IC.x || '✕'}</button></span>`).join('');
+  $('chips').innerHTML = r.models.map((m) => `<span class="mchip">${safeLogo(INFO[m].logo)}<a href="/${esc(m.replace(/^[\/\\]+/, ''))}" class="small" target="_blank" rel="noopener" title="${esc(m)}">${esc(INFO[m].name)}</a><button type="button" aria-label="${T('Entfernen', 'Remove')}: ${esc(INFO[m].name)}" title="${T('Entfernen', 'Remove')}" data-rm="${esc(m)}">${IC.x || '✕'}</button></span>`).join('');
   $('sys').value = r.system || ''; $('temp').value = r.temperature || ''; $('maxt').value = r.max_tokens || '';
   const ro = reasoningOpts(r), sel = $('reff');
   sel.innerHTML = (ro.length ? ro : [['', T('kein Reasoning', 'no reasoning')]]).map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
@@ -630,7 +628,7 @@ function drawPicker() {
     if (I.rl) tags.push('Reasoning');
     if ((I.tiers || []).length) tags.push((I.tiers || []).map((t) => t[0].toUpperCase() + t.slice(1)).join('/'));
     const cx = ctxTxt(+I.ctx || 0); if (cx) tags.push(cx);
-    return `<div class="it ${i === pidx ? 'on' : ''} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" id="pit${i}" data-m="${esc(m)}">${safeLogo(I.logo)}<div class="grow" style="min-width:0"><div class="ell" style="font-weight:500">${esc(I.name)}</div><div class="xs mut mono ell">${esc(m)}${tags.length ? ' · ' + esc(tags.join(' · ')) : ''}</div></div><span class="xs mut num" title="${T('Preis je 1 Mio. Tokens (Ein/Aus)', 'Price per 1M tokens (in/out)')}">${price(I.pin)}/${price(I.pout)}</span>${sel ? `<span class="pill acc">${IC.check || '✓'}</span>` : ''}</div>`;
+    return `<div class="it ${i === pidx ? 'on' : ''} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" id="pit${i}" data-m="${esc(m)}">${safeLogo(I.logo)}<div class="u-minw-0 grow"><div class="u-fw-500 ell">${esc(I.name)}</div><div class="xs mut mono ell">${esc(m)}${tags.length ? ' · ' + esc(tags.join(' · ')) : ''}</div></div><span class="xs mut num" title="${T('Preis je 1 Mio. Tokens (Ein/Aus)', 'Price per 1M tokens (in/out)')}">${price(I.pin)}/${price(I.pout)}</span>${sel ? `<span class="pill acc">${IC.check || '✓'}</span>` : ''}</div>`;
   }).join('') || `<div class="empty">${T('Nichts gefunden', 'Nothing found')}</div>`;
   if (all.length > list.length) $('plist').insertAdjacentHTML('beforeend', `<div class="empty xs">${all.length - list.length} ${T('weitere – Suche eingrenzen', 'more – refine your search')}</div>`);
   $('psearch').setAttribute('aria-activedescendant', list.length ? 'pit' + pidx : '');
@@ -963,9 +961,9 @@ $('openside').addEventListener('click', () => { if (innerWidth < 900) setSide(!c
 cw.addEventListener('click', (e) => { if (cw.classList.contains('side-open') && !e.target.closest('.chatside') && !e.target.closest('#openside')) setSide(false); });
 $('newroom').addEventListener('click', () => { const r = cur(); if (r && roomEmpty(r) && !r.title) { inp.focus(); if (innerWidth < 900) setSide(false); return; } newRoom(); inp.focus(); if (innerWidth < 900) setSide(false); });
 $('rsearch').addEventListener('input', drawRooms);
-$('clearrooms').addEventListener('click', () => {
+$('clearrooms').addEventListener('click', async () => {
   if (!rooms.some((r) => !roomEmpty(r))) return;
-  if (!confirm(T('Alle Chats in diesem Browser löschen?', 'Delete all chats in this browser?'))) return;
+  if (!await lrConfirm(T('Alle Chats in diesem Browser löschen?', 'Delete all chats in this browser?'), { danger: true })) return;
   rooms.forEach(stopRoom); rooms.forEach((r) => gone.add(r.id)); rooms = []; dirty.clear(); curId = null; save(); newRoom();
 });
 document.addEventListener('keydown', (e) => {
@@ -979,7 +977,7 @@ document.addEventListener('keydown', (e) => {
   const r = cur(); if (isBusy(r)) { e.preventDefault(); stopRoom(r); }
 });
 document.querySelectorAll('.chatwrap kbd[data-mod]').forEach((k) => { k.textContent = MOD; });
-const mq = matchMedia('(max-width: 600px)');
+const mq = matchMedia('(max-width: 640px)');
 inp.dataset.phLong = inp.placeholder;
 const ph = () => { inp.placeholder = mq.matches ? inp.dataset.phShort : inp.dataset.phLong; };
 ph(); if (mq.addEventListener) mq.addEventListener('change', ph);

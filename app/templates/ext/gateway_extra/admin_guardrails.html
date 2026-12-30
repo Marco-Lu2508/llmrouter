@@ -8,7 +8,7 @@
 <form method="post" action="/admin/guardrails/save" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="global">
   {{ gm.grfields(glob.cfg, inherit=False, uid='glob') }}
-  <div class="row between wrap" style="margin-top:14px;gap:8px"><div>Wirksam: {{ gm.effpills(eff) }}</div>
+  <div class="u-mt-14 u-gap-8 row between wrap"><div>Wirksam: {{ gm.effpills(eff) }}</div>
     <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </form>
 
@@ -22,7 +22,7 @@
   <td class="r nowrap">
     <button class="btn sm" type="button" data-open-dialog="gr-{{ loop.index }}">{{ tr('Bearbeiten', 'Edit') }}</button>
     <form class="inline" method="post" action="/admin/guardrails/delete" data-confirm="{% if is_en %}Remove override for {{ r.label }}?{% else %}Override für {{ r.label }} entfernen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}"><button class="btn sm danger" type="submit">{{ tr('Entfernen', 'Remove') }}</button></form>
-    <dialog id="gr-{{ loop.index }}" class="dlg" style="width:min(680px,94vw);text-align:left">
+    <dialog id="gr-{{ loop.index }}" class="u-w-min-680-94vw u-ta-left dlg">
       <form method="post" action="/admin/guardrails/save">
         <div class="dlg-h"><b>{{ r.label }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="{{ r.scope }}">
@@ -34,7 +34,7 @@
 {% else %}<tr><td colspan="5" class="mut">{{ tr('Keine Overrides – für alle gilt die globale Vorgabe.', 'No overrides – the global default applies to everyone.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="row mt-12"><button class="btn" type="button" data-open-dialog="gr-new">{% if is_en %}{{ icon('plus','s14') }} Create override{% else %}{{ icon('plus','s14') }} Override anlegen{% endif %}</button></div>
-<dialog id="gr-new" class="dlg" style="width:min(680px,94vw)">
+<dialog id="gr-new" class="u-w-min-680-94vw dlg">
   <form method="post" action="/admin/guardrails/save">
     <div class="dlg-h"><b>{{ tr('Override anlegen', 'Create override') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="new">
@@ -52,7 +52,7 @@
 <form method="post" action="/admin/guardrails/moderation" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="small mut mt-0">{% if is_en %}For <code>/v1/moderations</code> and the guardrail option "Moderation". OpenAI's Moderation API is free; you need an enabled OpenAI provider with a key. Without a provider, <code>/v1/moderations</code> responds with <code>503</code>, and guardrails with Moderation let no requests through.{% else %}Für <code>/v1/moderations</code> und die Guardrail-Option „Moderation“. Die Moderations-API von OpenAI ist kostenlos; gebraucht wird ein aktivierter OpenAI-Provider mit Key. Ohne Provider antwortet <code>/v1/moderations</code> mit <code>503</code>, und Guardrails mit Moderation lassen keine Requests durch.{% endif %}</p>
-  <div class="row" style="gap:8px;align-items:flex-end">
+  <div class="u-gap-8 u-ai-flex-end row">
     <div class="grow"><label for="modp">Provider</label><select id="modp" name="provider">
       <option value="">{{ tr('automatisch (Base-URL api.openai.com)', 'automatic (base URL api.openai.com)') }}{% if mod_auto %} {{ tr('– jetzt:', '– currently:') }} {{ mod_auto }}{% else %} {{ tr('– keiner gefunden', '– none found') }}{% endif %}</option>
       {% for p in provs %}<option value="{{ p.name }}" {{ 'selected' if mod_setting == p.name }}>{{ p.label or p.name }} · {{ p.base_url }}</option>{% endfor %}

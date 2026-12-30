@@ -1,6 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% block stitle %}Team {{ t.name }}{% endblock %}
-{% macro bar(v, lim) %}{% set pv = (v / lim) if lim else 0 %}<div style="height:8px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:{{ [100, pv * 100]|min }}%;background:{{ '#dc2626' if pv >= 1 else ('#f59e0b' if pv > 0.8 else 'var(--acc)') }}"></div></div>{% endmacro %}
+{% macro bar(v, lim) %}{% set pv = (v / lim) if lim else 0 %}<div class="bar mt-8"><div class="fill p-{{ [100, pv * 100]|min|round|int }}{{ ' bad' if pv >= 1 else (' warn' if pv > 0.8 else '') }}"></div></div>{% endmacro %}
 {% block settings %}
 <p class="small m-0 mb-6"><a class="link" href="/settings/teams">{{ tr('← Alle Teams', '← All teams') }}</a></p>
 <div class="row between wrap"><div><h1>{{ t.name }}</h1>
@@ -12,13 +12,13 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="kn">Name</label><input id="kn" name="name" maxlength="60" placeholder="{{ tr('z. B. CI, Laptop', 'e.g. CI, laptop') }}" autofocus>
       <div class="fields set-grid g2 mt-10">
-        <div><label>Limit ($)</label><input name="limit_cost" inputmode="decimal" placeholder="{{ tr('kein Limit', 'no limit') }}"></div>
-        <div><label>Limit (Tokens)</label><input name="limit_tokens" inputmode="numeric" placeholder="{{ tr('kein Limit', 'no limit') }}"></div>
-        <div><label>{{ tr('Limit zurücksetzen', 'Reset limit') }}</label><select name="limit_reset">{% for v, l in resets.items() %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
-        <div><label>{{ tr('Requests / Minute', 'Requests / minute') }}</label><input name="rpm" inputmode="numeric" placeholder="unbegrenzt"></div>
+        <div><label for="team-limit_cost">Limit ($)</label><input id="team-limit_cost" name="limit_cost" inputmode="decimal" placeholder="{{ tr('kein Limit', 'no limit') }}"></div>
+        <div><label for="team-limit_tokens">Limit (Tokens)</label><input id="team-limit_tokens" name="limit_tokens" inputmode="numeric" placeholder="{{ tr('kein Limit', 'no limit') }}"></div>
+        <div><label for="team-limit_reset">{{ tr('Limit zurücksetzen', 'Reset limit') }}</label><select id="team-limit_reset" name="limit_reset">{% for v, l in resets.items() %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+        <div><label for="team-rpm">{{ tr('Requests / Minute', 'Requests / minute') }}</label><input id="team-rpm" name="rpm" inputmode="numeric" placeholder="unbegrenzt"></div>
       </div>
-      <label class="mt-10">{{ tr('Läuft ab', 'Expires') }}</label>
-      <div class="row gap-8"><select name="expires" data-exp-select class="grow">
+      <label for="exp-new" class="mt-10">{{ tr('Läuft ab', 'Expires') }}</label>
+      <div class="row gap-8"><select id="exp-new" name="expires" data-exp-select class="grow">
         <option value="">{{ tr('nie', 'never') }}</option><option value="1d">{{ tr('in 1 Tag', 'in 1 day') }}</option><option value="7d">{{ tr('in 7 Tagen', 'in 7 days') }}</option><option value="30d">{{ tr('in 30 Tagen', 'in 30 days') }}</option>
         <option value="90d">{{ tr('in 90 Tagen', 'in 90 days') }}</option><option value="365d">{{ tr('in 1 Jahr', 'in 1 year') }}</option><option value="date">{{ tr('Datum wählen…', 'Choose date…') }}</option></select>
         <input type="date" data-exp-date hidden aria-label="{{ tr('Ablaufdatum', 'Expiry date') }}"></div>
@@ -37,7 +37,7 @@
 </div>
 {% endif %}
 
-<div class="grid g3" style="margin-top:18px">
+<div class="u-mt-18 grid g3">
   <div class="card stat big"><div class="k">{% if is_en %}Cost {{ cur|month }}{% else %}Kosten {{ cur|month }}{% endif %}</div><div class="v">{{ usage_cur.cost|usd }}</div>
     <div class="xs mut">{% if t.monthly_cost_limit %}Budget {{ t.monthly_cost_limit|usd }}{% else %}{{ tr('kein Kosten-Budget', 'no cost budget') }}{% endif %} {{ tr('· Vormonat', '· Previous month') }} {{ usage_prev.cost|usd }}</div>
     {% if t.monthly_cost_limit %}{{ bar(usage_cur.cost, t.monthly_cost_limit) }}{% endif %}</div>
@@ -57,7 +57,7 @@
     <a class="btn sm{{ ' pri' if sel == prev }}" href="/settings/teams/{{ t.id }}?m=prev" role="tab" aria-selected="{{ 'true' if sel == prev else 'false' }}">Vormonat ({{ prev|month }})</a>{% endif %}
   </div></div>
 <p class="small mut mt-6 mb-0">{{ sel|month }}: {{ usage_sel.cost|usd }} · {{ usage_sel.tokens|tok }} Tokens · {{ usage_sel.requests }} Requests</p>
-<div class="grid g2" style="margin-top:10px;gap:16px">
+<div class="u-mt-10 u-gap-16 grid g2">
   <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Je Mitglied', 'Per member') }}</th><th class="r">Requests</th><th class="r">Tokens</th><th class="r">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
     {% for r in by_member %}<tr><td><b>{{ r.name or r.email or ('#' ~ r.user_id) }}</b>{% if r.email and r.name != r.email %}<div class="xs mut">{{ r.email }}</div>{% endif %}</td>
       <td class="num r">{{ r.n }}</td><td class="num r">{{ r.t|tok }}</td><td class="num r">{{ r.c|usd }}{% if usage_sel.cost %}<div class="xs mut">{{ '%.0f'|format(r.c / usage_sel.cost * 100) }} %</div>{% endif %}</td></tr>
@@ -74,7 +74,7 @@
   <thead><tr><th>Name</th><th>{{ tr('Besitzer', 'Owner') }}</th><th>Key</th><th>{{ tr('Zuletzt benutzt', 'Last used') }}</th><th class="r">{% if is_en %}Usage {{ cur|month }}{% else %}Verbrauch {{ cur|month }}{% endif %}</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for k in keys %}{% set ku = kus.get(k.id) %}
-  <tr{% if not k.active or k.team_disabled %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b>{% if k.limit_cost or k.limit_tokens %}<div class="xs mut">{{ tr('Key-Limit', 'Key limit') }} {% if k.limit_cost %}{{ k.limit_cost|usd }}{% else %}{{ k.limit_tokens|tok }} Tokens{% endif %}</div>{% endif %}</td>
+  <tr class="u-o-_62"{% if not k.active or k.team_disabled %}{% endif %}><td><b>{{ k.name }}</b>{% if k.limit_cost or k.limit_tokens %}<div class="xs mut">{{ tr('Key-Limit', 'Key limit') }} {% if k.limit_cost %}{{ k.limit_cost|usd }}{% else %}{{ k.limit_tokens|tok }} Tokens{% endif %}</div>{% endif %}</td>
     <td class="small">{{ k.owner_name or k.owner_email }}<div class="xs mut">{{ k.owner_email }}</div></td>
     <td class="mono small nowrap">{{ k.prefix }}</td>
     <td class="small fg2">{{ k.last_used_at|ago }}</td>
@@ -93,7 +93,7 @@
   <tr><td><b>{{ m.name or m.email }}</b>{% if m.user_id == me.id %} <span class="pill">{{ tr('du', 'you') }}</span>{% endif %}<div class="xs mut">{{ m.email }}</div></td>
     <td>{% if manage and (owner or m.role != 'owner') %}
       <form class="inline" method="post" action="/settings/teams/{{ t.id }}/members/{{ m.user_id }}/role"><input type="hidden" name="csrf" value="{{ csrf }}">
-        <select name="role" data-autosubmit aria-label="{% if is_en %}Role of {{ m.email }}{% else %}Rolle von {{ m.email }}{% endif %}" style="width:auto">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if m.role == v }}>{{ l }}</option>{% endif %}{% endfor %}</select>
+        <select class="u-w-auto" name="role" data-autosubmit aria-label="{% if is_en %}Role of {{ m.email }}{% else %}Rolle von {{ m.email }}{% endif %}">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if m.role == v }}>{{ l }}</option>{% endif %}{% endfor %}</select>
         <noscript><button class="btn sm" type="submit">OK</button></noscript></form>
       {% else %}<span class="pill{{ ' acc' if m.role == 'owner' else (' ok' if m.role == 'admin' else '') }}">{{ roles[m.role] }}</span>{% endif %}</td>
     <td class="small fg2">{{ m.added_at|date }}</td>
@@ -102,10 +102,10 @@
   {% endfor %}
   </tbody></table></div>
 {% if manage %}
-<form method="post" action="/settings/teams/{{ t.id }}/members" class="card pad" style="margin-top:16px;padding:14px 16px"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="/settings/teams/{{ t.id }}/members" class="u-mt-16 u-p-14-16 card pad"><input type="hidden" name="csrf" value="{{ csrf }}">
   <b>{{ tr('Mitglied hinzufügen', 'Add member') }}</b>
-  <div class="row wrap" style="margin-top:10px;gap:8px;align-items:flex-end">
-    <div class="grow" style="min-width:220px"><label for="me1">{{ tr('E-Mail eines bestehenden Accounts', 'Email of an existing account') }}</label><input id="me1" type="email" name="email" required placeholder="name@example.org"></div>
+  <div class="u-mt-10 u-gap-8 u-ai-flex-end row wrap">
+    <div class="u-minw-220 grow"><label for="me1">{{ tr('E-Mail eines bestehenden Accounts', 'Email of an existing account') }}</label><input id="me1" type="email" name="email" required placeholder="name@example.org"></div>
     <div><label for="mr1">{{ tr('Rolle', 'Role') }}</label><select id="mr1" name="role">{% for v, l in roles.items() %}{% if owner or v != 'owner' %}<option value="{{ v }}" {{ 'selected' if v == 'member' }}>{{ l }}</option>{% endif %}{% endfor %}</select></div>
     <button class="btn pri" type="submit">{{ tr('Hinzufügen', 'Add') }}</button>
   </div>
@@ -113,7 +113,7 @@
 </form>
 
 <h2 class="mt-32">{{ tr('Budget & Einstellungen', 'Budget & settings') }}</h2>
-<form method="post" action="/settings/teams/{{ t.id }}/settings" class="card pad" style="margin-top:10px;padding:14px 16px"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="/settings/teams/{{ t.id }}/settings" class="u-mt-10 u-p-14-16 card pad"><input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="fields">
     <div><label for="tn">{{ tr('Team-Name', 'Team name') }}</label><input id="tn" name="name" maxlength="60" value="{{ t.name }}"></div>
     <div><label for="tlc">{{ tr('Monatsbudget ($)', 'Monthly budget ($)') }}</label><input id="tlc" name="monthly_cost_limit" inputmode="decimal" placeholder="{{ tr('kein Limit', 'no limit') }}" value="{{ '%g'|format(t.monthly_cost_limit) if t.monthly_cost_limit else '' }}"></div>

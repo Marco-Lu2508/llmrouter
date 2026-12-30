@@ -149,7 +149,7 @@ fn init_db_schema_identical_to_python() {
         "shadow_rules", "shadow_results", "external_guardrails", "team_provider_keys", "access_groups",
         "live_sessions", "user_subscriptions", "user_passkeys", "project_spend",
         "key_carry", "usage_archive_monthly", "saml_seen_assertions", "saml_pending_requests",
-        "model_budget_carry", "passkey_challenges", "oidc_used_states",
+        "model_budget_carry", "once_tokens", "mcp_sessions",
     ];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden
@@ -428,7 +428,7 @@ fn logos_and_alogo() {
         assert!(!logos::is_mono(logos::logo_file(Some("anthropic"), true).as_deref()));
         assert_ne!(logos::logo_file(Some("google-vertex"), true), logos::logo_file(Some("google"), true));
         let h = ui::alogo_html(Some("anthropic"), 20, false);
-        assert!(h.contains("orimg") && h.contains("padding:0px") && h.contains("/static/logos/or/"), "{h}");
+        assert!(h.contains("orimg") && h.contains("al-20") && h.contains("/static/logos/or/"), "{h}");
     } else {
         let f = logos::logo_file(Some("anthropic"), true).expect("LobeHub-Icon");
         assert!(!f.starts_with("or/") && f.ends_with(".svg"), "{f}");
@@ -441,7 +441,7 @@ fn logos_and_alogo() {
     assert_eq!(logos::logo_file(Some("claude code"), true).as_deref(), Some("claudecode-color.svg"));
     assert_eq!(logos::logo_file(Some("unbekannt-xyz"), true), None);
     let a = ui::alogo_html(Some("zzz-neu"), 20, true);
-    assert!(a.contains("alogo round") && a.contains("hsl(") && a.contains(">Z<"), "{a}");
+    assert!(a.contains("alogo round") && a.contains(" lh-") && a.contains(">Z<"), "{a}");
     // jede Datei des Index liegt im eingebetteten Static
     for f in logos::or_index_paths() {
         assert!(llmrouter::assets::Static::get(&format!("logos/{f}")).is_some(), "{f}");

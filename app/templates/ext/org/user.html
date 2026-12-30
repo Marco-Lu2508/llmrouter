@@ -6,7 +6,7 @@
     <h1 class="m-0">{{ x.name or x.email }}</h1>
     <div class="mut">{{ x.email }}{% if dept %} {{ tr('· Abteilung', '· Department') }} <a class="link" href="/org/d/{{ dept.id }}?m={{ month }}">{{ dept.name }}</a>{% endif %}{% if x.role == 'finance' %} · <span class="pill acc">{{ tr('Finanzen', 'Finance') }}</span>{% elif x.role == 'admin' %} · <span class="pill acc">Admin</span>{% endif %}</div>
   </div>
-  <form method="get" action="/org/u/{{ x.id }}" class="row" style="gap:8px;align-items:flex-end">
+  <form method="get" action="/org/u/{{ x.id }}" class="u-gap-8 u-ai-flex-end row">
     <div><label for="om">{{ tr('Monat', 'Month') }}</label><input id="om" name="m" type="month" value="{{ month }}" data-autosubmit></div>
     <a class="btn" href="/org/u/{{ x.id }}?m={{ prev_m }}">{{ tr('← Vormonat', '← Previous month') }}</a>
     <a class="btn" href="/org/u/{{ x.id }}?m={{ next_m }}">{{ tr('Folgemonat →', 'Next month →') }}</a>
@@ -35,7 +35,7 @@
 
 <h2 class="mt-32">{{ tr('Monatsverlauf', 'Monthly history') }}</h2>
 <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
-{% for s in series|reverse %}<tr{% if s.m == month %} style="font-weight:600"{% endif %}><td>{{ s.m|month }}</td><td class="num">{{ s.requests|int }}</td><td class="num">{{ s.tokens|short }}</td><td class="num">{{ s.cost|usd }}</td></tr>{% endfor %}
+{% for s in series|reverse %}<tr class="u-fw-600"{% if s.m == month %}{% endif %}><td>{{ s.m|month }}</td><td class="num">{{ s.requests|int }}</td><td class="num">{{ s.tokens|short }}</td><td class="num">{{ s.cost|usd }}</td></tr>{% endfor %}
 </tbody></table></div>
 
 <h2 class="mt-32">{% if is_en %}Models {{ month|month }}{% else %}Modelle {{ month|month }}{% endif %}</h2>

@@ -78,7 +78,7 @@ fn clean_name(n: Option<&str>) -> Option<String> {
 
 fn norm_email(e: Option<&str>) -> Option<String> {
     let e = e?.trim().to_lowercase();
-    crate::ui::email_ok(&e).then(|| e.trim_end_matches('\n').to_string())
+    crate::ui::email_ok(&e).then_some(e)
 }
 
 /// E-Mail vertrauenswürdig? Verzeichnisse (LDAP) gelten als maßgeblich; sonst `email_verified` bzw. die IdP-Einstellung.

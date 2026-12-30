@@ -39,11 +39,11 @@
 
 <p class="small mut mt-16">{% if is_en %}You manage group mappings (group → department/role) under <a class="link" href="/admin/org#maps">Organization → Group mappings</a>.{% else %}Gruppen-Zuordnungen (Gruppe → Abteilung/Rolle) pflegst du unter <a class="link" href="/admin/org#maps">Organisation → Gruppen-Zuordnungen</a>.{% endif %}</p>
 
-<dialog id="idp-new" class="dlg" style="width:min(520px,94vw)">
+<dialog id="idp-new" class="u-w-min-520-94vw dlg">
   <form method="post" action="/admin/idp">
     <div class="dlg-h"><b>{{ tr('Neuer Anbieter', 'New provider') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="fields" style="grid-template-columns:1fr 1fr">
+    <div class="u-cols-1fr-1fr fields">
       <div><label for="nk">{{ tr('Typ + Vorlage', 'Type + template') }}</label><select id="nk" name="preset_key" data-presets>
         {% for p in presets %}<option value="{{ p.kind }}|{{ p.preset }}" data-kind="{{ p.kind }}">{{ p.label }} ({{ 'LDAP' if p.kind == 'ldap' else 'OIDC' }})</option>{% endfor %}
       </select>
@@ -59,7 +59,7 @@
 <details class="mt-32">
   <summary class="small">{{ tr('Vorlagen-Hinweise', 'Template notes') }}</summary>
   <div class="tbl-card tbl mt-10"><table><tbody>
-  {% for p in presets %}<tr><td style="width:200px"><b>{{ p.label }}</b> <span class="mut small">({{ 'LDAP' if p.kind == 'ldap' else 'OIDC' }})</span></td><td class="small">{{ p.hint }}</td></tr>{% endfor %}
+  {% for p in presets %}<tr><td class="u-w-200"><b>{{ p.label }}</b> <span class="mut small">({{ 'LDAP' if p.kind == 'ldap' else 'OIDC' }})</span></td><td class="small">{{ p.hint }}</td></tr>{% endfor %}
   </tbody></table></div>
 </details>
 {% endblock %}

@@ -26,12 +26,14 @@ pub fn verify_sync(secret: &str, ts_hdr: &str, sig_hdr: &str, body: &[u8], now: 
     mac.update(b".");
     mac.update(body);
     let expected = hex::encode(mac.finalize().into_bytes());
-    let provided = sig_hdr.trim().strip_prefix("sha256=").unwrap_or(sig_hdr.trim());
-    security::compare_digest(expected.as_bytes(), provided.as_bytes())
+    security::compare_digest(expected.as_bytes(), norm_sig(sig_hdr).as_bytes())
 }
 
-static SEEN_NONCES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, f64>>> =
-    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+/// Signatur ohne Präfix und in Kleinbuchstaben – dieselbe Form für Prüfung und Replay-Schutz.
+fn norm_sig(sig_hdr: &str) -> String {
+    let s = sig_hdr.trim();
+    s.strip_prefix("sha256=").unwrap_or(s).to_ascii_lowercase()
+}
 
 /// POST /internal/cluster/sync
 pub async fn sync_handler(req: Request) -> Response {
@@ -57,21 +59,9 @@ pub async fn sync_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid sync signature"}))).into_response();
     }
-    // Replay-Schutz innerhalb des ±60-s-Fensters über **normalisierten** HMAC-Hex + Timestamp!
-    let norm_sig = sig_hdr.trim().strip_prefix("sha256=").unwrap_or(sig_hdr.trim()).to_ascii_lowercase();
-    let nonce_key = format!("{}:{norm_sig}", ts_hdr.trim());
-    {
-        let mut seen = SEEN_NONCES.lock();
-        seen.retain(|_, exp| *exp > now);
-        if seen.contains_key(&nonce_key) {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "replay detected"}))).into_response();
-        }
-        if seen.len() >= 10_000
-            && let Some(oldest) = seen.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
-        {
-            seen.remove(&oldest);
-        }
-        seen.insert(nonce_key, now + 120.0);
+    // Replay-Schutz innerhalb des ±60-s-Fensters, auch nach einem Neustart
+    if !super::once::consume("cluster", &format!("{}:{}", ts_hdr.trim(), norm_sig(&sig_hdr)), now + 180.0) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "replay detected"}))).into_response();
     }
     let v: Value = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) => v,

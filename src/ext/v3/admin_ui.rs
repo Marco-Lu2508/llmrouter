@@ -85,6 +85,7 @@ fn ctx_for() -> Map<String, Value> {
             "deliveries": super::alerts::recent_deliveries().into_iter().take(20).collect::<Vec<_>>(),
         }),
     );
+    insert_names(&mut ctx);
     ctx.insert(
         "secrets_set".into(),
         Value::Object(SECRET_FIELDS.iter().map(|(f, k)| (f.to_string(), json!(!db::get_setting(k).trim().is_empty()))).collect()),
@@ -96,6 +97,10 @@ fn ctx_for() -> Map<String, Value> {
             "output_guardrails_on": db::get_setting("output_guardrails_on") == "1",
             "canary_firewall_on": db::get_setting("canary_firewall_on") == "1",
             "pii_vault_on": db::get_setting("pii_vault_on") == "1",
+            "pii_vault_kinds": super::pii_vault::kinds(),
+            "pii_vault_terms": db::get_setting("pii_vault_terms"),
+            "wasm_sandbox_on": db::get_setting("wasm_sandbox_on") != "0",
+            "wasm_max_fuel": db::get_setting("wasm_max_fuel"),
             "admin_private_only": db::get_setting("admin_private_only") == "1",
             "idp_jwt_api_on": db::get_setting("idp_jwt_api_on") == "1",
             "idp_jwt_jwks_url": db::get_setting("idp_jwt_jwks_url"),
@@ -177,6 +182,33 @@ fn refuse(info: &ReqInfo, u: &Row, s: &Session, why: &str) -> Response {
     ui::render(info, "ext/v3/admin.html", Some(u), Some(s), 400, ctx)
 }
 
+/// Auswahllisten der Formulare (`pick`) und Klartext-Namen für die Tabellen (`names["user:3"]`).
+fn insert_names(ctx: &mut Map<String, Value>) {
+    let mut names = Map::new();
+    let mut list = |kind: &str, sql: &str| -> Vec<Value> {
+        db::q(sql, &[])
+            .iter()
+            .map(|r| {
+                let (id, name) = (r.i64("id"), r.str("name"));
+                names.insert(format!("{kind}:{id}"), json!(name));
+                json!({"id": id, "name": name})
+            })
+            .collect()
+    };
+    let teams = list("team", "SELECT id, name FROM teams ORDER BY name COLLATE NOCASE");
+    let users = list("user", "SELECT id, email || CASE WHEN active=1 THEN '' ELSE ' (–)' END AS name FROM users ORDER BY email COLLATE NOCASE");
+    let agents = list("agent", "SELECT id, name || ' (' || slug || ')' AS name FROM a2a_agents ORDER BY name COLLATE NOCASE");
+    let keys = list(
+        "key",
+        "SELECT k.id AS id, COALESCE(NULLIF(k.name, ''), k.prefix) || ' · ' || COALESCE(u.email, '–') || ' (#' || k.id || ')' AS name \
+         FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.active = 1 ORDER BY u.email COLLATE NOCASE, k.name COLLATE NOCASE",
+    );
+    let col = |sql: &str| db::q(sql, &[]).iter().map(|r| r.str("v").to_string()).collect::<Vec<_>>();
+    let (models, providers) = (col("SELECT slug AS v FROM models ORDER BY slug"), col("SELECT name AS v FROM providers ORDER BY name"));
+    ctx.insert("pick".into(), json!({"teams": teams, "users": users, "agents": agents, "keys": keys, "models": models, "providers": providers}));
+    ctx.insert("names".into(), Value::Object(names));
+}
+
 /// POST /admin/enterprise
 pub async fn save(req: Request) -> Response {
     let (parts, body) = req.into_parts();
@@ -225,6 +257,11 @@ pub async fn save(req: Request) -> Response {
         Ok(l) => l.join(", "),
         Err(m) => return refuse(&info, &u, &s, &m),
     };
+    let fuel = pairs.get("wasm_max_fuel").map(|x| x.trim()).unwrap_or("");
+    if !fuel.is_empty() && !fuel.parse::<u64>().is_ok_and(|f| (1_000..=super::wasm_sandbox::FUEL_CEILING).contains(&f)) {
+        return refuse(&info, &u, &s, "WASM-Rechenlimit: ganze Zahl von 1.000 bis 100.000.000");
+    }
+    db::set_setting("wasm_max_fuel", fuel);
     if pairs.contains_key("cascade_models") {
         db::set_setting("cascade_models", &cascade);
     }
@@ -251,6 +288,15 @@ pub async fn save(req: Request) -> Response {
     db::set_setting("output_guardrails_on", flag("output_guardrails_on"));
     db::set_setting("canary_firewall_on", flag("canary_firewall_on"));
     db::set_setting("pii_vault_on", flag("pii_vault_on"));
+    if pairs.contains_key("pii_vault_kinds_set") {
+        let on: Vec<&str> = crate::ext::gw_guard::pii::KINDS.iter().copied().filter(|k| flag(&format!("pii_vault_kind_{k}")) == "1").collect();
+        // Nichts angekreuzt heißt nichts, leer hieße Standard
+        db::set_setting("pii_vault_kinds", if on.is_empty() { "none".to_string() } else { on.join(",") }.as_str());
+    }
+    if let Some(t) = pairs.get("pii_vault_terms") {
+        db::set_setting("pii_vault_terms", t.trim());
+    }
+    db::set_setting("wasm_sandbox_on", flag("wasm_sandbox_on"));
     db::set_setting("admin_private_only", flag("admin_private_only"));
     db::set_setting("idp_jwt_api_on", flag("idp_jwt_api_on"));
     db::set_setting("webhook_require_timestamp", flag("webhook_require_timestamp"));

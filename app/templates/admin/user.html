@@ -3,7 +3,7 @@
 {% block atitle %}{{ tr('Nutzer', 'User') }}{% endblock %}
 {% block admincontent %}
 <p><a class="link" href="/admin/users">{{ tr('← alle Nutzer', '← all users') }}</a></p>
-<div class="row between">
+<div class="row wrap between">
   <div><h2 class="m-0">{{ x.name or x.email }}</h2><div class="mut">{% if is_en %}{{ x.email }} · since {{ x.created_at|ts }} · last sign-in {{ x.last_login_at|ago }}{% else %}{{ x.email }} · seit {{ x.created_at|ts }} · letzter Login {{ x.last_login_at|ago }}{% endif %}</div></div>
   {% if ok %}<span class="pill ok">{% if is_en %}Access active · {{ why }}{% else %}Zugang aktiv · {{ why }}{% endif %}</span>{% else %}<span class="pill bad">{% if is_en %}blocked · {{ why }}{% else %}gesperrt · {{ why }}{% endif %}</span>{% endif %}
 </div>
@@ -32,10 +32,10 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="small mut mt-0">{% if is_en %}For costs outside {{ site }} (e.g. starting balance / legacy costs). Booked as usage in the current month and counts toward limits. Negative = credit.{% else %}Für Kosten außerhalb von {{ site }} (z. B. Startwert / Altkosten). Wird im aktuellen Monat als Verbrauch gebucht und zählt bei Limits mit. Negativ = Gutschrift.{% endif %}</p>
   <div class="row-end">
-    <div><label>{{ tr('Betrag', 'Amount') }}</label><input name="amount" inputmode="decimal" placeholder="9,65" class="w-num" required></div>
-    <div><label>{{ tr('Währung', 'Currency') }}</label><select name="currency"><option value="eur">€</option><option value="usd">$</option></select></div>
-    <div><label>{{ tr('Kurs EUR→USD', 'Rate EUR→USD') }}</label><input name="rate" value="{{ eur_usd }}" class="w-num" inputmode="decimal"></div>
-    <div class="grow-200"><label>{{ tr('Notiz', 'Note') }}</label><input name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
+    <div><label for="user-amount">{{ tr('Betrag', 'Amount') }}</label><input id="user-amount" name="amount" inputmode="decimal" placeholder="9,65" class="w-num" required></div>
+    <div><label for="user-currency">{{ tr('Währung', 'Currency') }}</label><select id="user-currency" name="currency"><option value="eur">€</option><option value="usd">$</option></select></div>
+    <div><label for="user-rate">{{ tr('Kurs EUR→USD', 'Rate EUR→USD') }}</label><input id="user-rate" name="rate" value="{{ eur_usd }}" class="w-num" inputmode="decimal"></div>
+    <div class="grow-200"><label for="user-note">{{ tr('Notiz', 'Note') }}</label><input id="user-note" name="note" maxlength="200" placeholder="{{ tr('z. B. Startwert', 'e.g. starting balance') }}"></div>
     <button class="btn pri" type="submit" data-confirm="{{ tr('Buchung anlegen?', 'Create entry?') }}">{{ tr('Buchen', 'Post') }}</button>
   </div>
   {% if manual %}<div class="tbl mt-12"><table><thead><tr><th>{{ tr('Datum', 'Date') }}</th><th>{{ tr('Notiz', 'Note') }}</th><th class="r">{{ tr('Betrag', 'Amount') }}</th></tr></thead><tbody>
@@ -66,7 +66,7 @@
     <div class="set-f"><label for="n">Name</label><input id="n" name="name" value="{{ x.name or '' }}"></div>
     <div class="set-f"><label for="r">{{ tr('Rolle', 'Role') }}</label><select id="r" name="role"><option value="user" {{ 'selected' if x.role == 'user' }}>{{ tr('Nutzer', 'User') }}</option><option value="finance" {{ 'selected' if x.role == 'finance' }}>{{ tr('Finanzen (alle Kosten lesen, Budgets setzen)', 'Finance (read all costs, set budgets)') }}</option><option value="admin" {{ 'selected' if x.role == 'admin' }}>Admin</option></select></div>
     {% if x.dept_src and x.dept_src.startswith('idp:') %}
-    <div class="set-f"><label>{{ tr('Abteilung', 'Department') }}</label><input value="{{ user_dept.name if user_dept else '–' }}" disabled><p class="set-hint">{{ tr('Vom IdP verwaltet', 'Managed by IdP') }}{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· cost center') }} {{ user_dept.cost_center }}{% endif %} {{ tr('– darunter manuell festlegen.', '– set manually below.') }}</p></div>
+    <div class="set-f"><label for="user-field">{{ tr('Abteilung', 'Department') }}</label><input id="user-field" value="{{ user_dept.name if user_dept else '–' }}" disabled><p class="set-hint">{{ tr('Vom IdP verwaltet', 'Managed by IdP') }}{% if user_dept and user_dept.cost_center %} {{ tr('· Kostenstelle', '· cost center') }} {{ user_dept.cost_center }}{% endif %} {{ tr('– darunter manuell festlegen.', '– set manually below.') }}</p></div>
     {% else %}
     <div class="set-f"><label for="dept">{{ tr('Abteilung', 'Department') }}</label><select id="dept" name="department_id"><option value="" {{ 'selected' if not x.department_id }}>{{ tr('– keine Abteilung –', '– no department –') }}</option>{% for p in depts %}<option value="{{ p.id }}" {{ 'selected' if x.department_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
     {% endif %}

@@ -6,12 +6,12 @@
 
 <div class="set-form mt-16">
 <section class="set-sec card" id="metrics">
-  <header class="set-head"><h2>Prometheus <span class="pill {{ 'ok' if metrics_on else '' }}" style="margin-left:6px">{{ tr('aktiv', 'active') if metrics_on else tr('aus', 'off') }}</span></h2></header>
+  <header class="set-head"><h2>Prometheus <span class="u-ml-6 pill {{ 'ok' if metrics_on else '' }}">{{ tr('aktiv', 'active') if metrics_on else tr('aus', 'off') }}</span></h2></header>
   {% if new_token %}
   <div class="flash ok" role="status">{{ tr('Neuer Token – wird nur jetzt angezeigt. Der alte Token ist ab sofort ungültig.', 'New token – shown only now. The old token is invalid immediately.') }}</div>
-  <div class="codebox" style="margin-bottom:14px"><button class="cp" type="button" data-copy="#obs-token">{{ tr('Kopieren', 'Copy') }}</button><pre><code id="obs-token">{{ new_token }}</code></pre></div>
+  <div class="u-mb-14 codebox"><button class="cp" type="button" data-copy="#obs-token">{{ tr('Kopieren', 'Copy') }}</button><pre><code id="obs-token">{{ new_token }}</code></pre></div>
   {% endif %}
-  <div class="kvgrid" style="margin-bottom:14px">
+  <div class="u-mb-14 kvgrid">
     <div class="k">Endpoint</div><div><code>GET {{ base }}/metrics</code></div>
     <div class="k">Token</div><div>{% if metrics_on %}<code>{{ token_hint }}</code> <span class="xs mut">{{ tr('(gespeichert nur als Hash)', '(stored only as a hash)') }}</span>{% else %}<span class="mut">{{ tr('keiner – /metrics antwortet mit 404', 'none – /metrics responds with 404') }}</span>{% endif %}</div>
     <div class="k">Format</div><div class="small">{% if is_en %}Prometheus text 0.0.4, result cached for 12 s, header <code>Authorization: Bearer &lt;Token&gt;</code>{% else %}Prometheus-Text 0.0.4, Ergebnis 12 s gecacht, Header <code>Authorization: Bearer &lt;Token&gt;</code>{% endif %}</div>
@@ -28,18 +28,18 @@
     </form>
     {% endif %}
   </div>
-  <form method="post" action="/admin/observability/token" class="row wrap" style="gap:8px;margin-top:16px">
+  <form method="post" action="/admin/observability/token" class="u-gap-8 u-mt-16 row wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="topn">
     <label for="obs-topn" class="small m-0">{{ tr('Modelle mit eigenem Label (Top-N)', 'Models with their own label (Top N)') }}</label>
-    <input id="obs-topn" name="top_n" type="number" min="1" max="200" value="{{ top_n }}" style="width:90px">
+    <input class="u-w-90" id="obs-topn" name="top_n" type="number" min="1" max="200" value="{{ top_n }}">
     <button class="btn" type="submit">{{ tr('Speichern', 'Save') }}</button>
     <span class="xs mut">{% if is_en %}The {{ top_n }} most-used models get their own label, the rest is <code>model="other"</code> (providers from rank 30 likewise).{% else %}Die {{ top_n }} meistgenutzten Modelle bekommen ein eigenes Label, der Rest heißt <code>model="other"</code> (Provider ab Platz 30 ebenso).{% endif %}</span>
   </form>
 
-  <div class="row between" style="margin-top:18px"><b class="small">Prometheus <code>scrape_config</code></b></div>
+  <div class="u-mt-18 row between"><b class="small">Prometheus <code>scrape_config</code></b></div>
   <div class="codebox mt-6"><button class="cp" type="button" data-copy="#obs-scrape">{{ tr('Kopieren', 'Copy') }}</button><pre><code id="obs-scrape">{{ scrape }}</code></pre></div>
   {% if not new_token %}<p class="xs mut mt-6 mb-0">{% if is_en %}The token is not stored in plaintext on the server – write it into the <code>credentials_file</code> file or, after generating/rotating it, copy the displayed configuration directly.{% else %}Der Token steht nicht im Klartext auf dem Server – in die Datei <code>credentials_file</code> schreiben oder nach dem Erzeugen/Rotieren direkt die angezeigte Konfiguration kopieren.{% endif %}</p>{% endif %}
-  <div class="row wrap" style="gap:8px;margin-top:14px">
+  <div class="u-gap-8 u-mt-14 row wrap">
     {% if is_en %}<a class="btn" href="/admin/observability/grafana.json" download>{{ icon('pie') }} Download Grafana dashboard</a>
     <span class="xs mut">Grafana → Dashboards → Import; data source is selected as a variable.</span>{% else %}<a class="btn" href="/admin/observability/grafana.json" download>{{ icon('pie') }} Grafana-Dashboard herunterladen</a>
     <span class="xs mut">Grafana → Dashboards → Import; Datenquelle wird als Variable gewählt.</span>{% endif %}
@@ -60,7 +60,7 @@
     <td class="num" data-f="dropped">{{ t.dropped }}</td>
     <td class="num" data-f="queue">{{ t.queue }}</td>
     <td class="small" data-f="last_ok_ts">{% if t.last_ok_ts %}<time data-localtime="{{ '%d'|format(t.last_ok_ts) }}" data-fmt="short">{{ t.last_ok_ts|date }}</time>{% else %}–{% endif %}</td>
-    <td class="small" data-f="last_error" style="max-width:320px;overflow-wrap:anywhere">{% if t.last_error %}<span style="color:var(--bad)">{{ t.last_error }}</span>{% if t.last_error_ts %} <span class="xs mut">(<time data-localtime="{{ '%d'|format(t.last_error_ts) }}" data-fmt="short">{{ t.last_error_ts|date }}</time>)</span>{% endif %}{% else %}–{% endif %}</td>
+    <td class="u-maxw-320 u-ow-anywhere small" data-f="last_error">{% if t.last_error %}<span class="u-c-bad">{{ t.last_error }}</span>{% if t.last_error_ts %} <span class="xs mut">(<time data-localtime="{{ '%d'|format(t.last_error_ts) }}" data-fmt="short">{{ t.last_error_ts|date }}</time>)</span>{% endif %}{% else %}–{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

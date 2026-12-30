@@ -8,16 +8,16 @@
   Kopiere es nun in den Identitätsanbieter (Tenant-URL + Token). Wer es verliert, erzeugt einfach ein neues Token –
   das ersetzt dieses sofort.{% endif %}</div>
   <p class="mt-24">{% if is_en %}<b>Tenant URL</b> <span class="small mut">– enter as the base URL at the identity provider</span>{% else %}<b>Tenant-URL</b> <span class="small mut">– beim Identitätsanbieter als Base-URL eintragen</span>{% endif %}</p>
-  <div class="row" style="gap:8px;margin-top:8px">
-    <code id="scimtenant" style="flex:1;word-break:break-all">{{ tenant_url }}</code>
+  <div class="u-gap-8 u-mt-8 row">
+    <code class="u-flex-1 u-wb-break-all" id="scimtenant">{{ tenant_url }}</code>
     <button class="btn sm" type="button" data-copy="#scimtenant">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button>
   </div>
   <p class="mt-24">{% if is_en %}<b>Token</b> <span class="small mut">– Bearer token for {{ label }} ({{ slug }})</span>{% else %}<b>Token</b> <span class="small mut">– Bearer-Token für {{ label }} ({{ slug }})</span>{% endif %}</p>
-  <div class="row" style="gap:8px;margin-top:8px">
-    <code id="scimtoken" style="flex:1;word-break:break-all">{{ token }}</code>
+  <div class="u-gap-8 u-mt-8 row">
+    <code class="u-flex-1 u-wb-break-all" id="scimtoken">{{ token }}</code>
     <button class="btn sm" type="button" data-copy="#scimtoken">{% if is_en %}{{ icon('copy', 's14') }} Copy{% else %}{{ icon('copy', 's14') }} Kopieren{% endif %}</button>
   </div>
-  <div class="row" style="gap:8px;margin-top:32px">
+  <div class="u-gap-8 u-mt-32 row">
     {% if is_en %}<a class="btn pri" href="/admin/idp/{{ idp_id }}">Continue to provider</a>{% else %}<a class="btn pri" href="/admin/idp/{{ idp_id }}">Weiter zum Anbieter</a>{% endif %}
   </div>
 </div>

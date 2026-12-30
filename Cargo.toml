@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 argon2 = "0.6.0"
 async-stream = "0.3.6"
-axum = { version = "0.8.9", features = ["ws", "multipart", "macros"] }
+axum = { version = "0.8.9", features = ["ws", "multipart", "macros", "http2"] }
 base64 = "0.23.1"
 bytes = "1.12.2"
 chrono = "0.4.46"

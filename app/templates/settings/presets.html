@@ -20,34 +20,34 @@
       <form class="inline" method="post" action="/settings/presets/{{ r.slug }}/delete" data-confirm="{% if is_en %}Delete preset @preset/{{ r.slug }}?{% else %}Preset @preset/{{ r.slug }} löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Löschen', 'Delete') }}</button></form></td></tr>
   {% else %}<tr><td colspan="6" class="empty">{{ tr('Noch keine Presets.', 'No presets yet.') }}</td></tr>{% endfor %}</tbody></table></div>
 
-<h2 id="form" style="margin-top:28px">{{ tr('Preset bearbeiten', 'Edit preset') if cur else tr('Neues Preset', 'New preset') }}</h2>
+<h2 class="u-mt-28" id="form">{{ tr('Preset bearbeiten', 'Edit preset') if cur else tr('Neues Preset', 'New preset') }}</h2>
 <form method="post" action="/settings/presets" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="fields" style="grid-template-columns:1fr 1fr">
-    <div><label>{{ tr('Name (für @preset/…)', 'Name (for @preset/…)') }}</label><input name="slug" required pattern="[a-z0-9][a-z0-9._\-]{0,62}" placeholder="{{ tr('z. B. coding', 'e.g. coding') }}" value="{{ cur.r.slug if cur else '' }}" {{ 'readonly' if cur }}></div>
-    <div><label>{{ tr('Beschreibung', 'Description') }}</label><input name="name" maxlength="80" value="{{ cur.r.name if cur else '' }}"></div>
-    <div><label>{{ tr('Modell', 'Model') }}</label><input name="model" list="pmodels" placeholder="{{ tr('leer = aus dem Request', 'empty = from the request') }}" value="{{ c.model or '' }}"></div>
-    <div><label>{{ tr('Fallback-Modelle (Komma)', 'Fallback models (comma-separated)') }}</label><input name="models" list="pmodels" placeholder="{{ tr('z. B. anthropic/claude-sonnet-5.5', 'e.g. anthropic/claude-sonnet-5.5') }}" value="{{ (c.models or [])|join(', ') }}"></div>
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="presets-slug">{{ tr('Name (für @preset/…)', 'Name (for @preset/…)') }}</label><input id="presets-slug" name="slug" required pattern="[a-z0-9][a-z0-9._\-]{0,62}" placeholder="{{ tr('z. B. coding', 'e.g. coding') }}" value="{{ cur.r.slug if cur else '' }}" {{ 'readonly' if cur }}></div>
+    <div><label for="presets-name">{{ tr('Beschreibung', 'Description') }}</label><input id="presets-name" name="name" maxlength="80" value="{{ cur.r.name if cur else '' }}"></div>
+    <div><label for="presets-model">{{ tr('Modell', 'Model') }}</label><input id="presets-model" name="model" list="pmodels" placeholder="{{ tr('leer = aus dem Request', 'empty = from the request') }}" value="{{ c.model or '' }}"></div>
+    <div><label for="presets-models">{{ tr('Fallback-Modelle (Komma)', 'Fallback models (comma-separated)') }}</label><input id="presets-models" name="models" list="pmodels" data-multi placeholder="{{ tr('z. B. anthropic/claude-sonnet-5.5', 'e.g. anthropic/claude-sonnet-5.5') }}" value="{{ (c.models or [])|join(', ') }}"></div>
   </div>
   <datalist id="pmodels">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
-  <h3 style="margin:18px 0 10px">Provider</h3>
-  <div class="fields" style="grid-template-columns:1fr 1fr 1fr">
-    <div><label>{{ tr('Sortierung', 'Sorting') }}</label><select name="sort"><option value="">{{ tr('Standard (Preis + Cache)', 'Default (price + cache)') }}</option>{% for v, l in [('price',tr('Preis', 'Price')),('throughput',tr('Tempo (tok/s)', 'Speed (tok/s)')),('latency',tr('Latenz', 'Latency'))] %}<option value="{{ v }}" {{ 'selected' if pv.sort == v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div><label>{{ tr('Max. Prompt-Preis ($/1M)', 'Max. prompt price ($/1M)') }}</label><input name="max_prompt" inputmode="decimal" value="{{ (pv.max_price or {}).prompt or '' }}"></div>
-    <div><label>{{ tr('Max. Output-Preis ($/1M)', 'Max. output price ($/1M)') }}</label><input name="max_completion" inputmode="decimal" value="{{ (pv.max_price or {}).completion or '' }}"></div>
-    <div><label>{{ tr('Reihenfolge', 'Order') }}</label><input name="order" placeholder="{{ tr('z. B. anthropic, bedrock', 'e.g. anthropic, bedrock') }}" value="{{ (pv.order or [])|join(', ') }}"></div>
-    <div><label>{{ tr('Nur diese', 'Only these') }}</label><input name="only" value="{{ (pv.only or [])|join(', ') }}"></div>
-    <div><label>{{ tr('Ohne diese', 'Exclude these') }}</label><input name="ignore" value="{{ (pv.ignore or [])|join(', ') }}"></div>
+  <h3 class="u-m-18-0-10">Provider</h3>
+  <div class="u-cols-1fr-1fr-1fr fields">
+    <div><label for="presets-sort">{{ tr('Sortierung', 'Sorting') }}</label><select id="presets-sort" name="sort"><option value="">{{ tr('Standard (Preis + Cache)', 'Default (price + cache)') }}</option>{% for v, l in [('price',tr('Preis', 'Price')),('throughput',tr('Tempo (tok/s)', 'Speed (tok/s)')),('latency',tr('Latenz', 'Latency'))] %}<option value="{{ v }}" {{ 'selected' if pv.sort == v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="presets-max_prompt">{{ tr('Max. Prompt-Preis ($/1M)', 'Max. prompt price ($/1M)') }}</label><input id="presets-max_prompt" name="max_prompt" inputmode="decimal" value="{{ (pv.max_price or {}).prompt or '' }}"></div>
+    <div><label for="presets-max_completion">{{ tr('Max. Output-Preis ($/1M)', 'Max. output price ($/1M)') }}</label><input id="presets-max_completion" name="max_completion" inputmode="decimal" value="{{ (pv.max_price or {}).completion or '' }}"></div>
+    <div><label for="presets-order">{{ tr('Reihenfolge', 'Order') }}</label><input id="presets-order" name="order" placeholder="{{ tr('z. B. anthropic, bedrock', 'e.g. anthropic, bedrock') }}" value="{{ (pv.order or [])|join(', ') }}"></div>
+    <div><label for="presets-only">{{ tr('Nur diese', 'Only these') }}</label><input id="presets-only" name="only" value="{{ (pv.only or [])|join(', ') }}"></div>
+    <div><label for="presets-ignore">{{ tr('Ohne diese', 'Exclude these') }}</label><input id="presets-ignore" name="ignore" value="{{ (pv.ignore or [])|join(', ') }}"></div>
   </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin-top:12px">
+  <div class="u-d-grid u-cols-1fr-1fr u-gap-8-18 u-mt-12">
     <label class="chk small"><input type="checkbox" name="allow_fallbacks" value="0" {{ 'checked' if pv.allow_fallbacks is sameas false }}> {{ tr('kein Fallback auf andere Provider', 'no fallback to other providers') }}</label>
     <label class="chk small"><input type="checkbox" name="require_parameters" value="1" {{ 'checked' if pv.require_parameters }}> {{ tr('nur Provider, die alle Parameter können', 'only providers that support all parameters') }}</label>
     <label class="chk small"><input type="checkbox" name="data_collection" value="deny" {{ 'checked' if pv.data_collection == 'deny' }}> {{ tr('kein Training mit meinen Daten', 'no training on my data') }}</label>
     <label class="chk small"><input type="checkbox" name="zdr" value="1" {{ 'checked' if pv.zdr }}> {{ tr('nur Zero Data Retention', 'only Zero Data Retention') }}</label>
   </div>
-  <h3 style="margin:18px 0 10px">{{ tr('Parameter & System-Prompt', 'Parameters & System prompt') }}</h3>
-  <label>{{ tr('Parameter (JSON)', 'Parameters (JSON)') }}</label><textarea name="params" rows="3" class="mono" style="min-height:76px" placeholder='{"temperature": 0.2, "reasoning": {"effort": "high"}}'>{{ cur.json if cur else '' }}</textarea>
-  <label class="mt-10">{{ tr('System-Prompt (kommt vor einen vorhandenen)', 'System prompt (prepended to an existing one)') }}</label><textarea name="system" rows="4" style="min-height:110px">{{ c.system or '' }}</textarea>
-  <div class="row" style="gap:8px;margin-top:14px"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>{% if cur %}<a class="btn" href="/settings/presets">{{ tr('Abbrechen', 'Cancel') }}</a>{% endif %}</div>
+  <h3 class="u-m-18-0-10">{{ tr('Parameter & System-Prompt', 'Parameters & System prompt') }}</h3>
+  <label for="presets-params">{{ tr('Parameter (JSON)', 'Parameters (JSON)') }}</label><textarea id="presets-params" name="params" rows="3" class="u-minh-76 mono" placeholder='{"temperature": 0.2, "reasoning": {"effort": "high"}}'>{{ cur.json if cur else '' }}</textarea>
+  <label for="presets-system" class="mt-10">{{ tr('System-Prompt (kommt vor einen vorhandenen)', 'System prompt (prepended to an existing one)') }}</label><textarea id="presets-system" class="u-minh-110" name="system" rows="4">{{ c.system or '' }}</textarea>
+  <div class="u-gap-8 u-mt-14 row"><button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>{% if cur %}<a class="btn" href="/settings/presets">{{ tr('Abbrechen', 'Cancel') }}</a>{% endif %}</div>
 </form>
 {% endblock %}

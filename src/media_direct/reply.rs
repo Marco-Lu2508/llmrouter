@@ -18,7 +18,7 @@ pub fn cost_of(d: &Value) -> Option<f64> {
 /// Client wird bewusst ignoriert (URL stammt aus der Upstream-Antwort, nicht vom Admin).
 pub async fn fetch_bytes(_client: &reqwest::Client, url: &str, limit: usize) -> Option<(Vec<u8>, String)> {
     let u = url::Url::parse(url).ok()?;
-    crate::net::public::fetch_limited(&u, &[], limit).await
+    crate::net::public::fetch_limited(crate::net::public::Source::Foreign, &u, &[], limit).await
 }
 
 /// Bild-Medientyp aus der Allowlist (sonst None → Aufrufer entscheidet den Ersatz).

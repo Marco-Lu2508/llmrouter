@@ -140,8 +140,9 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
 - **Data residency for add-on services:** external guardrails, search, MCP servers, and A2A agents run
   outside the router, so the admin states where each of them runs and whether it stores data
   (*Admin → Enterprise*). Requests with a residency or ZDR requirement never reach a service that does
-  not match. With the PII vault on, e-mail addresses and IBANs are masked before a prompt goes to an
-  external guardrail or to moderation.
+  not match. With the PII vault on, the data types you selected there (e-mail, phone, IBAN, card numbers,
+  API keys, optionally IPs) and your own terms are masked before a prompt goes to an external guardrail or
+  to moderation.
 - **IdP sign-in for the API (off by default):** text endpoints (chat, messages, responses, completions,
   embeddings, Gemini) accept a JWT from your identity provider instead of an API key. Files, batches,
   WebSockets, and background jobs still need a key.
@@ -311,6 +312,7 @@ a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.
 | `LR_PLAIN_UPSTREAMS` | empty | Comma-separated parts of base URLs that only tolerate text without reasoning parameters (e.g. `shim.example.org:8765,other.example.org`). |
 | `LR_FETCH_ALLOW_HOSTS` | empty | Hosts on your own network from which the router may load result URLs (images/videos), e.g. `media.example.org,files.example.org`. Otherwise it only loads public `https` destinations. |
 | `LR_PAGE_CACHE` | `1` | `0` disables the page cache for expensive GET pages. |
+| `LR_LDAP_REQUIRE_VERIFY` | off | `1` refuses LDAP connections with "skip certificate check" enabled, so nobody can turn off verification in the web interface |
 | `LR_ALLOW_PRIVATE_FETCH` | off | **Debug/test builds only:** `1`/`true`/`yes` allows `http` and private destinations as fetch targets (`LR_FETCH_ALLOW_HOSTS` still applies; ineffective in release builds). |
 | `LR_FETCH_CA` | empty | **Debug/test builds only:** Path to a PEM CA additionally trusted by the fetch client (fake upstreams in tests). |
 | `LR_AZURE_TOKEN_BASE` | empty | **Tests only:** Base URL (only `http://127.0.0.1...`/`http://localhost...` is accepted) to which the fixed Entra token URL is rewritten. Production: empty (real Entra URL). |

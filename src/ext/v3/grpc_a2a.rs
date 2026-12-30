@@ -5,13 +5,17 @@
 //! Fail-Closed: `compressed == 1` wird abgelehnt (Zip-Bomb-Schutz), Max-Frame 4 MB.
 
 use axum::extract::{Path, Request};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Version, header};
 use axum::response::Response;
+use http_body::Frame;
+use http_body_util::StreamBody;
 use serde_json::{Value, json};
 
 use crate::core::gate::Use;
 use crate::proxy::handle::authenticate_use;
 use crate::proxy::util::Rq;
+
+use super::a2a::{AgentBody, CallErr, call_agent};
 
 const MAX_GRPC_FRAME: usize = 4 * 1024 * 1024;
 
@@ -43,19 +47,38 @@ pub fn encode_frame(payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn grpc_response(grpc_status: &str, payload: &[u8]) -> Response {
-    let mut r = Response::new(axum::body::Body::from(encode_frame(payload)));
-    *r.status_mut() = StatusCode::OK;
-    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
-    if let Ok(hv) = HeaderValue::from_str(grpc_status) {
-        r.headers_mut().insert("grpc-status", hv);
+/// Antwort mit Status im HTTP/2-Trailer, wie gRPC ihn verlangt. HTTP/1.1 kennt hier keine Trailer – dort steht er im Header.
+fn grpc_response(version: Version, grpc_status: &str, payload: &[u8]) -> Response {
+    let mut status = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str(grpc_status) {
+        status.insert("grpc-status", v);
     }
+    if grpc_status != "0"
+        && let Some(m) = serde_json::from_slice::<Value>(payload).ok().and_then(|v| v["error"].as_str().map(str::to_string))
+        && let Ok(v) = HeaderValue::from_str(&percent_encoding::utf8_percent_encode(&m, GRPC_MESSAGE).to_string())
+    {
+        status.insert("grpc-message", v);
+    }
+    let data = encode_frame(payload);
+    let mut r = if version == Version::HTTP_2 {
+        let frames = [Ok::<_, std::convert::Infallible>(Frame::data(bytes::Bytes::from(data))), Ok(Frame::trailers(status))];
+        Response::new(axum::body::Body::new(StreamBody::new(futures::stream::iter(frames))))
+    } else {
+        let mut r = Response::new(axum::body::Body::from(data));
+        r.headers_mut().extend(status);
+        r
+    };
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
     r
 }
+
+/// Zeichen, die `grpc-message` nicht roh enthalten darf.
+const GRPC_MESSAGE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS.add(b'%');
 
 /// POST /a2a.v1.AgentService/{method}
 pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crate::AppState>, Path(method): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let grpc_response = |status: &str, payload: &[u8]| grpc_response(parts.version, status, payload);
     let rq = Rq::from_parts(&parts);
     let (key, user) = match authenticate_use(&rq, "openai", Use::Infer, true) {
         Ok(a) => a,
@@ -99,30 +122,27 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
                 return grpc_response("3", serde_json::json!({"error": ge.message}).to_string().as_bytes());
             }
             let body_out = checked.pointer("/input/_wrap").cloned().unwrap_or_else(|| json!({}));
-            let Ok(u) = url::Url::parse(crate::db::RowExt::str(&agent, "endpoint_url")) else {
-                return grpc_response("13", b"{\"error\":\"invalid_agent_url\"}");
+            let reply = match call_agent(&agent, &user, &key, serde_json::to_vec(&body_out).unwrap_or_default()).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let (code, error) = match e {
+                        CallErr::Url => ("13", "invalid_agent_url"),
+                        CallErr::Auth(_) => ("13", "invalid_agent_auth"),
+                        CallErr::NotJson(_) => ("13", "agent_response_not_json"),
+                        CallErr::Blocked => ("7", "ssrf_blocked"),
+                        CallErr::Guard(_) => ("7", "output_blocked"),
+                        CallErr::Unreachable => ("14", "agent_unreachable"),
+                        CallErr::TooLarge => ("8", "agent_response_too_large"),
+                    };
+                    return grpc_response(code, json!({"error": error, "message": e.http().1}).to_string().as_bytes());
+                }
             };
-            if crate::net::public::check_url(&u).is_err() {
-                return grpc_response("7", b"{\"error\":\"ssrf_blocked\"}");
-            }
-            let mut rb = crate::net::public::client().post(u).timeout(std::time::Duration::from_secs(30)).json(&body_out);
-            let auth_hdr = crate::security::decrypt(crate::db::RowExt::opt_str(&agent, "auth_header_enc"));
-            if let Some((hn, hv)) = auth_hdr.split_once(':') {
-                rb = rb.header(hn.trim(), hv.trim());
-            }
-            let Ok(resp) = rb.send().await else {
-                return grpc_response("14", b"{\"error\":\"agent_unreachable\"}");
+            let result = match reply.body {
+                AgentBody::Json(v) => v,
+                AgentBody::Events(t) => json!({"raw": t}),
+                AgentBody::Empty => Value::Null,
             };
-            let st = resp.status().as_u16();
-            let Ok(rb) = crate::proxy::util::read_limited(resp, MAX_GRPC_FRAME).await else {
-                return grpc_response("8", b"{\"error\":\"agent_response_too_large\"}");
-            };
-            crate::db::ex(
-                "INSERT INTO a2a_logs(ts, agent_id, user_id, key_id, status, ms) VALUES(?,?,?,?,?,0)",
-                &[&crate::db::now(), &crate::db::RowExt::i64(&agent, "id"), &crate::db::RowExt::i64(&user, "id"), &crate::db::RowExt::i64(&key, "id"), &(st as i64)],
-            );
-            let parsed: Value = serde_json::from_slice(&rb).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&rb)}));
-            json!({"status": st, "result": parsed})
+            json!({"status": reply.status, "result": result})
         }
         _ => return grpc_response("12", b"{\"error\":\"unimplemented\"}"),
     };

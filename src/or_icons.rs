@@ -10,7 +10,7 @@ use std::time::Duration;
 use base64::Engine;
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use sha1::{Digest, Sha1};
+use sha2::{Digest, Sha256};
 
 use crate::db::{self, RowExt};
 use crate::logos;
@@ -189,13 +189,13 @@ async fn icon_bytes(_client: &reqwest::Client, base: &str, src: &str) -> Result<
     let base_url = url::Url::parse(base).map_err(|_| ())?;
     let url = base_url.join(src).map_err(|_| ())?;
     // Icon-Downloads sind fremdgesteuerte URLs → öffentlicher Client mit DNS-Guard + Streaming-Limit.
-    match crate::net::public::fetch_limited(&url, &[("User-Agent".to_string(), UA.to_string())], MAX_ICON_BYTES).await {
+    match crate::net::public::fetch_limited(crate::net::public::Source::Foreign, &url, &[("User-Agent".to_string(), UA.to_string())], MAX_ICON_BYTES).await {
         Some((b, ct)) => Ok((Some(b), ct.split(';').next().unwrap_or("").trim().to_string())),
         None => Ok((None, String::new())),
     }
 }
 
-/// Icon speichern (Dateiname = erste 10 Hex-Zeichen des SHA-1) → Dateiname oder None
+/// Icon speichern (Dateiname = erste 20 Hex-Zeichen des SHA-256) → Dateiname oder None
 /// (unbekannter Typ, leer, > 400 kB, bösartiges SVG).
 fn store(b: &[u8], ct: &str) -> Option<String> {
     let ext = ext_of(ct).or_else(|| {
@@ -208,8 +208,8 @@ fn store(b: &[u8], ct: &str) -> Option<String> {
     if ext == "svg" && !svg_ok(b) {
         return None;
     }
-    let digest = Sha1::digest(b);
-    let fname = format!("{}.{ext}", hex::encode(&digest[..5]));
+    let digest = Sha256::digest(b);
+    let fname = format!("{}.{ext}", hex::encode(&digest[..10]));
     let d = dir();
     std::fs::create_dir_all(&d).ok()?;
     std::fs::write(d.join(&fname), b).ok()?;

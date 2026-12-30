@@ -10,11 +10,12 @@ pub fn icon(name: &str, cls: &str) -> String {
     format!("<svg class=\"i {cls}\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">{path}</svg>")
 }
 
-/// Autoren-Logo: echtes Marken-Logo (OpenRouter/LobeHub) oder Buchstaben-Avatar.
+/// Autoren-Logo: echtes Marken-Logo (OpenRouter/LobeHub) oder Buchstaben-Avatar. Größe und Farbe kommen aus util.css.
 pub fn alogo_html(author: Option<&str>, size: i64, round: bool) -> String {
+    let size = size.clamp(12, 64);
     let author = author.filter(|a| !a.is_empty());
     let f = logos::logo_file(author, true);
-    let cls = format!("alogo{}", if round { " round" } else { "" });
+    let cls = format!("alogo{} al-{size}", if round { " round" } else { "" });
     if let Some(f) = f {
         // echtes Marken-Logo; OpenRouter-Icons wie dort randlos (ohne Kachel), sonst LobeHub-SVG auf Kachel.
         let orl = f.starts_with("or/") || f.starts_with("orx/");
@@ -22,30 +23,19 @@ pub fn alogo_html(author: Option<&str>, size: i64, round: bool) -> String {
         let extra = if orl { " orimg" } else if f.ends_with(".png") { " png" } else { "" };
         let mono = if logos::is_mono(Some(&f)) { " mono" } else { "" };
         return format!(
-            "<span class=\"{cls} img{mono}{extra}\" style=\"width:{size}px;height:{size}px;padding:{pad}px\" \
-             aria-hidden=\"true\"><img src=\"/static/logos/{f}\" alt=\"\" width=\"{w}\" height=\"{w}\" \
-             loading=\"lazy\" decoding=\"async\"></span>",
+            "<span class=\"{cls} img{mono}{extra}\" aria-hidden=\"true\"><img src=\"/static/logos/{f}\" alt=\"\" \
+             width=\"{w}\" height=\"{w}\" loading=\"lazy\" decoding=\"async\"></span>",
             w = size - 2 * pad
         );
     }
     let a = author.unwrap_or("?").to_lowercase();
     let first: String = author.unwrap_or("?").chars().take(1).collect::<String>().to_uppercase();
-    let (bg, fg, g) = match LOGO.iter().find(|(k, ..)| *k == a) {
-        Some((_, bg, fg, g)) => (bg.to_string(), fg.to_string(), g.to_string()),
-        None => {
-            let h = a.chars().map(|c| c as u32 as u64).sum::<u64>() % 360;
-            (format!("hsl({h} 55% 46%)"), "#fff".to_string(), first)
-        }
+    let (color, g) = match LOGO.iter().find(|(k, ..)| *k == a) {
+        Some((k, _, _, g)) => (format!("lg-{k}"), g.to_string()),
+        None => (format!("lh-{}", a.chars().map(|c| c as u32 as u64).sum::<u64>() % 360 / 5 * 5), first),
     };
-    let k = if g.chars().count() > 1 { 0.42 } else { 0.55 };
-    let fs = 9.max((size as f64 * k) as i64);
-    let border = if bg == "#fff" { "box-shadow:inset 0 0 0 1px rgba(3,8,10,.12);" } else { "" };
-    format!(
-        "<span class=\"alogo{}\" style=\"width:{size}px;height:{size}px;background:{bg};color:{fg};\
-         font-size:{fs}px;{border}\" aria-hidden=\"true\">{}</span>",
-        if round { " round" } else { "" },
-        escape(&g)
-    )
+    let long = if g.chars().count() > 1 { " g2" } else { "" };
+    format!("<span class=\"{cls} {color}{long}\" aria-hidden=\"true\">{}</span>", escape(&g))
 }
 
 /// Modalitäts-Chip (Text, Bild, Datei, Audio, Video).
