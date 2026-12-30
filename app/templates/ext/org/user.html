@@ -35,7 +35,7 @@
 
 <h2 class="mt-32">{{ tr('Monatsverlauf', 'Monthly history') }}</h2>
 <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
-{% for s in series|reverse %}<tr class="u-fw-600"{% if s.m == month %}{% endif %}><td>{{ s.m|month }}</td><td class="num">{{ s.requests|int }}</td><td class="num">{{ s.tokens|short }}</td><td class="num">{{ s.cost|usd }}</td></tr>{% endfor %}
+{% for s in series|reverse %}<tr{% if s.m == month %} class="u-fw-600"{% endif %}><td>{{ s.m|month }}</td><td class="num">{{ s.requests|int }}</td><td class="num">{{ s.tokens|short }}</td><td class="num">{{ s.cost|usd }}</td></tr>{% endfor %}
 </tbody></table></div>
 
 <h2 class="mt-32">{% if is_en %}Models {{ month|month }}{% else %}Modelle {{ month|month }}{% endif %}</h2>

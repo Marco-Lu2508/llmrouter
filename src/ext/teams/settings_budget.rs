@@ -86,9 +86,7 @@ async fn key_create(req: ReqInfo, Path(tid): Path<i64>, body: Bytes) -> Response
     if role.is_none() {
         return go(&back, None, Some("Team-Keys können nur Mitglieder erstellen"));
     }
-    let _ = (&f, &u, &t, manage);
-    // Key-Anlage (Optionen, Roh-Key, no-store-Antwort) folgt in settings_keys.rs.
-    super::settings_keys::create_team_key(req, tid, f, u, t, role, manage, back).await
+    super::settings_keys::create_team_key(req, tid, f, u, t, role, manage)
 }
 
 async fn key_toggle(req: ReqInfo, Path((tid, kid)): Path<(i64, i64)>, body: Bytes) -> Response {

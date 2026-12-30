@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::keys::parse_limit;
-use super::{CODE_TTL, MAX_KEYS};
+use super::CODE_TTL;
 use crate::db::{self, Row, RowExt};
 use crate::security::{decrypt, encrypt, hash_key, new_api_key};
 use crate::state::AppState;
@@ -202,24 +202,12 @@ async fn oauth_approve(req: ReqInfo, body: Bytes) -> Response {
     let prefix = format!("{}…{}", raw.chars().take(13).collect::<String>(), &raw[raw.len().saturating_sub(4)..]);
     let name: String = format!("App: {host}").chars().take(60).collect();
     let (_, _, dyn_max) = crate::core::geo::key_create_allowed(&u);
-    let max_k = dyn_max.map(|m| m.min(MAX_KEYS)).unwrap_or(MAX_KEYS);
     let kid = match (|| -> Result<i64, (u16, String)> {
         let mut conn = db::conn().map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
-        let n = db::q1_on(
-            &tx,
-            "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
-            &[&uid],
-        )
-        .ok()
-        .flatten()
-        .map(|r| r.i64("n"))
-        .unwrap_or(0);
-        if n >= max_k {
-            return Err((400u16, format!("Du hast schon {max_k} Keys – lösch zuerst einen unter Einstellungen → API-Keys.")));
-        }
+        crate::core::geo::check_key_quota(&tx, uid, dyn_max).map_err(|e| (400u16, e))?;
         let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| (500u16, "Key konnte nicht angelegt werden.".to_string()))?;
         let id = db::ex_on(
             &tx,
@@ -359,7 +347,7 @@ async fn oauth_exchange(req: Request) -> Response {
 
 /// JSON-Body (Objekt) aus dem rohen Body lesen; 400 bei kaputtem JSON oder Nicht-Objekt.
 async fn json_body_of(body: axum::body::Body) -> Result<serde_json::Map<String, Value>, Response> {
-    let bytes = axum::body::to_bytes(body, 1_000_000).await.map_err(|_| bad("Body ist kein gültiges JSON"))?;
+    let bytes = axum::body::to_bytes(body, 1_000_000).await.map_err(|_| super::keys::err_typed(413, "Request zu groß", None))?;
     match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(m)) => Ok(m),
         Ok(_) => Err(bad("Body muss ein JSON-Objekt sein")),

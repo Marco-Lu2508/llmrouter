@@ -614,7 +614,7 @@ pub fn valid_hostname(h: &str) -> bool {
 }
 
 /// Key darf für `user` angelegt werden? (Admin immer; sonst Setting + Abteilungserbe + globale/Abteilungs-Maxima.)
-/// Gibt (erlaubt, Meldung, max_keys) zurück. `max_keys` = None → unbegrenzt (bzw. 25er-Altgrenze je Aufrufer).
+/// Gibt (erlaubt, Meldung, max_keys) zurück. `max_keys` = None → unbegrenzt.
 pub fn key_create_allowed(user: &crate::db::Row) -> (bool, String, Option<i64>) {
     use crate::db::RowExt;
     if user.str("role") == "admin" {
@@ -661,6 +661,17 @@ fn parse_max(s: &str) -> Option<i64> {
 
 fn parse_max_opt(s: Option<&str>) -> Option<i64> {
     s.and_then(|x| x.trim().parse::<i64>().ok()).filter(|n| *n > 0)
+}
+
+/// Ist noch Platz für einen weiteren Key? In derselben Transaktion wie das INSERT aufrufen, sonst kommen parallele Anfragen
+/// darüber hinaus. Der interne Playground-Key zählt nicht.
+pub fn check_key_quota(tx: &rusqlite::Connection, uid: i64, max_keys: Option<i64>) -> Result<(), String> {
+    use crate::db::RowExt;
+    let Some(m) = max_keys else { return Ok(()) };
+    let n = crate::db::q1_on(tx, "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')", &[&uid])
+        .map_err(|_| "Datenbankfehler".to_string())?
+        .map_or(0, |r| r.i64("n"));
+    if n >= m { Err(format!("Maximal {m} Keys pro Account erreicht – bitte zuerst einen löschen")) } else { Ok(()) }
 }
 
 /// Vollstaendige Key-Anlege-Pruefung inkl. Zaehlen: (ok, Meldung). Gezählt werden alle Keys des Nutzers außer dem

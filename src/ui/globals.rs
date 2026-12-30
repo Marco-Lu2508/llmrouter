@@ -188,6 +188,8 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter("ms", |v: Value| fmt::ms(&v));
     env.add_filter("tps", |v: Value| fmt::tps(&v));
     env.add_filter("pct", |v: Value| fmt::pct(&v));
+    // Dezimalzeichen der Sprache: 1.5 bzw. 1,5
+    env.add_filter("dec", |state: &minijinja::State, v: String| if is_en_state(state) { v } else { v.replace('.', ",") });
     env.add_filter("usd", |v: Value| fmt::usd(num(&v), 2));
     env.add_filter("price", |v: Value| fmt::price(&v));
     env.add_filter("pm", |v: Value| fmt::pm(&v));

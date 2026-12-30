@@ -8,6 +8,8 @@ use serde_json::{Map, Value, json};
 use crate::core;
 use crate::db::{Row, RowExt};
 use crate::ext::gw_guard::check::{DEFAULT_MOD_MODEL, MOD_MODELS, moderation_provider_geo_wish};
+use crate::ext::v3;
+use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::{pystr, redact, truthy};
 use crate::proxy::{self, Rq};
 use crate::state::AppState;
@@ -53,16 +55,17 @@ fn log_row(user_id: i64, key_id: i64, model: &str, provider: &str) -> Row {
     m
 }
 
+/// POST /v1/moderations. Erst alles prüfen, dann zählt der Request (`admit`): Abgelehntes kostet kein Kontingent.
 pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match proxy::authenticate(&rq, "openai") {
+    let (key, user) = match authenticate_check(&rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
     let raw = match axum::body::to_bytes(body, proxy::MAX_BODY).await {
         Ok(b) => b,
-        Err(_) => return err(400, "Body ist kein gültiges JSON"),
+        Err(_) => return err(413, &format!("Request zu groß (max. {} MB)", proxy::MAX_BODY / 1_000_000)),
     };
     let Ok(body) = serde_json::from_slice::<Value>(&raw) else {
         return err(400, "Body ist kein gültiges JSON");
@@ -87,10 +90,13 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
             &format!("Unbekanntes Moderationsmodell '{model}' – erlaubt: omni-moderation-latest, omni-moderation-*, text-moderation-*"),
         );
     }
-    // R4-8: Moderation zählt gegen Key-Limit/RPM wie Inferenz (der Aufrufer trägt das Limit)
-    let (kok, kst, kwhy) = core::key_state(&key, None, true);
-    if !kok {
-        return err(kst, &crate::brand::msg(&kwhy));
+    // Rechte und Regeln unter dem Namen, der auch in den Logs steht
+    let slug = format!("openai/{model}");
+    if !v3::access_groups::key_allows_model(&key, &slug) {
+        return err(403, &format!("Die Access Group erlaubt {slug} nicht"));
+    }
+    if let Err((status, why)) = v3::enforce_media_policies(&user, &key, &parts.headers, &body, &slug, 0.0) {
+        return err(status, &crate::brand::msg(&why));
     }
     let host = crate::proxy::prepare::request_host_of(&rq.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&rq.headers);
@@ -100,6 +106,10 @@ pub async fn moderations(State(st): State<AppState>, req: Request) -> Response {
             "Moderation nicht verfügbar: Es ist kein passender aktivierter OpenAI-Provider (api.openai.com) eingerichtet. Bitte den Admin fragen.",
         );
     };
+    // R4-8: Moderation zählt gegen Key-Limit/RPM wie Inferenz (der Aufrufer trägt das Limit)
+    if let Err(e) = admit(&key, &user, "openai") {
+        return e.into_response();
+    }
     let provider = p.str("name").to_string();
     let mut log = log_row(user.i64("id"), key.i64("id"), &model, &provider);
     let t0 = Instant::now();

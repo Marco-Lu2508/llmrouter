@@ -99,20 +99,21 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
     if new_key.is_some() { no_store(r) } else { r }
 }
 
-struct Opts {
-    required_geo: Option<String>,
-    ip_allowlist: Option<String>,
-    expires_at: Option<f64>,
-    limit_cost: Option<f64>,
-    limit_tokens: Option<i64>,
-    limit_reset: String,
-    rpm: Option<i64>,
-    tpm: Option<i64>,
-    allowed_models: Option<String>,
+/// Key-Einstellungen aus dem Formular (eigene Keys und Team-Keys).
+pub struct Opts {
+    pub required_geo: Option<String>,
+    pub ip_allowlist: Option<String>,
+    pub expires_at: Option<f64>,
+    pub limit_cost: Option<f64>,
+    pub limit_tokens: Option<i64>,
+    pub limit_reset: String,
+    pub rpm: Option<i64>,
+    pub tpm: Option<i64>,
+    pub allowed_models: Option<String>,
     /// Gewählte Endpoints in Reihenfolge; None = Formular ohne diese Auswahl
-    endpoints: Option<Vec<i64>>,
+    pub endpoints: Option<Vec<i64>>,
     // Strikter No-Failover-Modus: Request bleibt beim gewählten lokalen Anbieter (kein Cloud-Fallback).
-    no_fallback: bool,
+    pub no_fallback: bool,
 }
 
 const BAD: &str = "Ungültige Eingabe bei Limit/Ablauf (Zahlen > 0)";
@@ -131,7 +132,7 @@ fn num(f: &Form, k: &str) -> Result<Option<f64>, ()> {
 }
 
 /// Formularfelder → Key-Einstellungen (validiert). Leere Felder = kein Limit.
-fn key_opts(f: &Form) -> Result<Opts, String> {
+pub fn key_opts(f: &Form) -> Result<Opts, String> {
     let bad = || BAD.to_string();
     let now = db::now();
     let ev = f.s("expires").trim();
@@ -147,7 +148,9 @@ fn key_opts(f: &Form) -> Result<Opts, String> {
         let tz: chrono_tz::Tz = tzs.parse().unwrap_or_else(|_| crate::config::tz());
         let d = NaiveDate::parse_from_str(ev, "%Y-%m-%d").map_err(|_| bad())?;
         let next = d.checked_add_days(Days::new(1)).ok_or_else(bad)?;
-        let t = tz.from_local_datetime(&next.and_hms_opt(0, 0, 0).ok_or_else(bad)?).earliest().ok_or_else(bad)?;
+        let midnight = next.and_hms_opt(0, 0, 0).ok_or_else(bad)?;
+        // Manche Zonen stellen um Mitternacht um: 00:00 gibt es dann zweimal (die erste gilt) oder gar nicht (dann 01:00)
+        let t = [midnight, midnight + chrono::Duration::hours(1)].iter().find_map(|m| tz.from_local_datetime(m).earliest()).ok_or_else(bad)?;
         let e = t.timestamp() as f64;
         if e <= now {
             return Err("Ablaufdatum liegt in der Vergangenheit".into());
@@ -193,6 +196,47 @@ fn key_opts(f: &Form) -> Result<Opts, String> {
     Ok(o)
 }
 
+/// Frisch angelegter Key; `raw` darf nur in dieser einen Antwort stehen.
+pub struct NewKey {
+    pub id: i64,
+    pub name: String,
+    pub raw: String,
+}
+
+/// Legt einen Key für `u` an, auf Wunsch als Team-Key. Err = Meldung für das Formular.
+pub fn insert_key(u: &Row, name: &str, default_name: &str, o: &Opts, mgmt: bool, team: Option<i64>) -> Result<NewKey, String> {
+    let mut kname: String = name.trim().chars().take(60).collect();
+    if kname.is_empty() {
+        kname = default_name.into();
+    }
+    if kname.to_lowercase() == "playground" {
+        kname = if team.is_some() { "Playground (Team)" } else { "Playground (eigener)" }.into();
+    }
+    // Pflicht-Geo des neuen Keys: Nutzer darf nur verschärfen (Admin alles).
+    let key_geo = core::geo::check_key_geo_set(u, o.required_geo.as_deref().unwrap_or(""))?.map(str::to_string);
+    let eps = core::endpoints::check_key_choice(u, None, o.endpoints.as_deref().unwrap_or_default())?;
+    let (_, _, max_keys) = core::geo::key_create_allowed(u);
+    let (uid, now, raw) = (u.i64("id"), db::now(), new_api_key());
+    let chars: Vec<char> = raw.chars().collect();
+    let prefix = format!("{}…{}", chars[..13.min(chars.len())].iter().collect::<String>(), chars[chars.len().saturating_sub(4)..].iter().collect::<String>());
+    let failed = || "Key konnte nicht angelegt werden".to_string();
+    let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
+    core::geo::check_key_quota(&tx, uid, max_keys)?;
+    let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| failed())?;
+    let id = db::ex_on(
+        &tx,
+        "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
+         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist, endpoints, no_fallback, team_id) \
+         VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        &[&new_id, &uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm,
+          &o.allowed_models, &i64::from(mgmt), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &team],
+    )
+    .map_err(|_| failed())?;
+    tx.commit().map_err(|_| failed())?;
+    Ok(NewKey { id, name: kname, raw })
+}
+
 /// POST /keys, /settings/keys
 pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
@@ -212,69 +256,14 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
         Ok(o) => o,
         Err(bad) => return go("/settings/keys", None, Some(&bad)),
     };
-    let mut kname: String = f.s("name").trim().chars().take(60).collect();
-    if kname.is_empty() {
-        kname = "Key".into();
-    }
-    if kname.to_lowercase() == "playground" {
-        kname = "Playground (eigener)".into();
-    }
-    // Pflicht-Geo des neuen Keys: Nutzer darf nur verschärfen (Admin alles).
-    let key_geo: Option<String> = match crate::core::geo::check_key_geo_set(&u, o.required_geo.as_deref().unwrap_or("")) {
-        Ok(g) => g.map(str::to_string),
-        Err(e) => return go("/settings/keys", None, Some(&e)),
-    };
-    let eps = match core::endpoints::check_key_choice(&u, None, o.endpoints.as_deref().unwrap_or_default()) {
-        Ok(v) => v,
-        Err(e) => return go("/settings/keys", None, Some(&e)),
-    };
-    let raw = new_api_key();
-    let mgmt: i64 = if f.get("is_mgmt").is_some_and(|v| !v.is_empty()) { 1 } else { 0 };
-    let now = db::now();
-    let chars: Vec<char> = raw.chars().collect();
-    let prefix = format!("{}…{}", chars[..13.min(chars.len())].iter().collect::<String>(), chars[chars.len().saturating_sub(4)..].iter().collect::<String>());
-    let (_, _, max_keys) = crate::core::geo::key_create_allowed(&u);
-    let kid_res: Result<i64, String> = (|| {
-        let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
-        if let Some(m) = max_keys {
-            let n = db::q1_on(
-                &tx,
-                "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
-                &[&uid],
-            )
-            .ok()
-            .flatten()
-            .map(|r| r.i64("n"))
-            .unwrap_or(0);
-            if n >= m {
-                return Err(format!("Maximal {m} Keys pro Account erreicht – bitte zuerst einen löschen"));
-            }
-        }
-        let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
-        let kid = db::ex_on(
-            &tx,
-            "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
-             limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist, endpoints) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            &[&new_id, &uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist, &eps],
-        )
-        .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
-        tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
-        Ok(kid)
-    })();
-    let kid = match kid_res {
+    let mgmt = f.get("is_mgmt").is_some_and(|v| !v.is_empty());
+    let new = match insert_key(&u, f.s("name"), "Key", &o, mgmt, None) {
         Ok(k) => k,
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
-    // No-Failover-Feld nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
-    {
-        if kid > 0 && db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {
-            db::ex("UPDATE api_keys SET no_fallback=? WHERE id=?", &[&(if o.no_fallback { 1 } else { 0 }), &kid]);
-        }
-    }
-    let detail = if mgmt == 1 { json!({"name": kname, "mgmt": true}) } else { json!({"name": kname}) };
+    let detail = if mgmt { json!({"name": new.name, "mgmt": true}) } else { json!({"name": new.name}) };
     db::audit("key_create", detail, Some(uid));
-    render_keys(&req, &u, &s, Some(&raw))
+    render_keys(&req, &u, &s, Some(&new.raw))
 }
 
 /// POST /settings/keys/{kid}/edit
@@ -353,13 +342,9 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
     db::ex(
-        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=?, endpoints=? WHERE id=?",
-        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &eps, &kid],
+        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=?, endpoints=?, no_fallback=? WHERE id=?",
+        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &kid],
     );
-    // No-Failover nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
-    if db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {
-        db::ex("UPDATE api_keys SET no_fallback=? WHERE id=?", &[&(if o.no_fallback { 1 } else { 0 }), &kid]);
-    }
     db::audit("key_edit", json!({"id": kid}), Some(uid));
     go("/settings/keys", Some("Key gespeichert"), None)
 }

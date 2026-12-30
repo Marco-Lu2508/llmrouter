@@ -66,7 +66,7 @@
 {% if not masked %}
 <h2 class="mt-32">{{ tr('12 Monate', '12 months') }}</h2>
 <div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Monat', 'Month') }}</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Cost') }}</th></tr></thead><tbody>
-{% for r in months12|reverse %}<tr class="u-fw-600"{% if r.m == month %}{% endif %}><td>{{ r.m|month }}</td><td class="num">{{ r.requests|int }}</td><td class="num">{{ r.tokens|short }}</td><td class="num">{{ r.cost|usd }}</td></tr>{% endfor %}
+{% for r in months12|reverse %}<tr{% if r.m == month %} class="u-fw-600"{% endif %}><td>{{ r.m|month }}</td><td class="num">{{ r.requests|int }}</td><td class="num">{{ r.tokens|short }}</td><td class="num">{{ r.cost|usd }}</td></tr>{% endfor %}
 </tbody></table></div>
 
 <h2 class="mt-32">{% if is_en %}Top models {{ month|month }}{% else %}Top-Modelle {{ month|month }}{% endif %}</h2>

@@ -45,7 +45,6 @@ pub const DOCS: &[(&str, &str, &str, &str)] = &[("ext/api_extra/_docs.html", "ke
 /// Konstanten wie in api_extra.py.
 pub const CODE_TTL: f64 = 600.0; // OAuth-Code: 10 Minuten gültig, einmalig
 pub const CSV_MAX: i64 = 200_000;
-pub const MAX_KEYS: i64 = 25; // wie in der UI (pages.key_create)
 pub const PAGE: i64 = 100; // Keys-API: Einträge pro Seite (wie OpenRouter)
 
 /// Fehlertext, wenn ein Management-Key für Modell-Requests benutzt wird.

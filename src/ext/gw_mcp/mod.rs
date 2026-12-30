@@ -209,8 +209,17 @@ fn group_allows(key: &Row, user: &Row, server: &str) -> bool {
     (user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(key)) || crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), server)
 }
 
-/// Gilt alles noch, was beim Öffnen des Streams galt?
-fn still_allowed(raw: &str, server: &str) -> bool {
+/// Gilt alles noch, was beim Öffnen des Streams galt? `ip` stammt vom Öffnen: Der Request-Kontext endet mit dem Handler,
+/// ohne ihn bliebe die IP-Allowlist des Keys ungeprüft.
+fn still_allowed(raw: &str, server: &str, ip: Option<&str>) -> bool {
+    use crate::ext::security_ext::CLIENT_IP;
+    match ip {
+        Some(ip) => CLIENT_IP.sync_scope(ip.to_string(), || access_ok(raw, server)),
+        None => access_ok(raw, server),
+    }
+}
+
+fn access_ok(raw: &str, server: &str) -> bool {
     let Some((key, user)) = lookup_key(raw) else { return false };
     gate::check(&key, &user, gate::Use::Infer, None, false).is_ok()
         && db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&server]).is_some_and(|s| may_use(&s, &user))
@@ -387,6 +396,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     let mut checker = output_guard::enabled().then(|| guard::McpGuard::new(output_guard::terms(&user, &key)));
     let body = if is_sse {
         let server = name.clone();
+        let ip = crate::ext::security_ext::current_ip();
         Body::from_stream(async_stream::stream! {
             use futures::StreamExt;
             let _guard = _conn_guard;
@@ -415,7 +425,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                         }
                     },
                     // Früher endete jeder Stream nach 60 s. Ohne diese Grenze muss eine Sperre von selbst greifen.
-                    _ = recheck.tick() => if !still_allowed(&raw_key, &server) {
+                    _ = recheck.tick() => if !still_allowed(&raw_key, &server, ip.as_deref()) {
                         break;
                     },
                 }

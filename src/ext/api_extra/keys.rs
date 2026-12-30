@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Map, Value, json};
 
-use super::{MAX_KEYS, PAGE};
+use super::PAGE;
 use crate::core;
 use crate::db::{self, Row, RowExt};
 use crate::proxy::util::raw_key;
@@ -130,7 +130,7 @@ pub fn own_key(user: &Row, h: &str) -> Option<Row> {
 pub async fn json_body(body: axum::body::Body) -> Result<Map<String, Value>, Response> {
     let bytes = axum::body::to_bytes(body, 1_000_000)
         .await
-        .map_err(|_| err_typed(400, "Body ist kein gültiges JSON", None))?;
+        .map_err(|_| err_typed(413, "Request zu groß", None))?;
     match serde_json::from_slice::<Value>(&bytes) {
         Err(_) => Err(err_typed(400, "Body ist kein gültiges JSON", None)),
         Ok(Value::Object(m)) => Ok(m),
@@ -236,7 +236,6 @@ pub fn no_store(resp: Response) -> Response {
     resp
 }
 
-pub const MAX_KEYS_PER_USER: i64 = MAX_KEYS;
 pub fn status_created() -> StatusCode {
     StatusCode::CREATED
 }

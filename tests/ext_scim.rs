@@ -21,7 +21,7 @@ fn mk_idp(slug: &str, sets: &str) -> (i64, String) {
     if !sets.is_empty() {
         db::ex(&format!("UPDATE idps SET {sets} WHERE id=?"), &[&id]);
     }
-    let tok = scim::rotate_token(id);
+    let tok = scim::rotate_token(id, None);
     assert!(tok.starts_with("scim_"), "token format: {tok}");
     (id, tok)
 }

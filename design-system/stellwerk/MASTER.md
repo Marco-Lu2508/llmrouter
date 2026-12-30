@@ -15,10 +15,11 @@ Der Router ist das Stellwerk, das jeden Request auf das richtige Gleis (Anbieter
 |---|---|---|---|
 | `--bg` | `#f8fafc` | `#0b0e14` | Seite |
 | `--card` | `#ffffff` | `#111622` | Flächen |
-| `--fg` / `--fg2` / `--mut` | `#0f172a` / `#334155` / `#64748b` | `#f1f5f9` / `#cbd5e1` / `#8b98ad` | Text 1/2/3 |
+| `--fg` / `--fg2` / `--mut` | `#0f172a` / `#334155` / `#5b6b82` | `#f1f5f9` / `#cbd5e1` / `#8b98ad` | Text 1/2/3 |
 | `--line` / `--line2` | `#e5e7eb` / `#f1f5f9` | `rgba(255,255,255,.09)` / `rgba(255,255,255,.05)` | Linien (feine Haarlinien, Card-Rahmen etwas stärker) |
-| `--acc` | `#2563eb` (Blau) | `#2563eb` | Aktionen, aktive Zustände, Links |
-| `--acc-fg` | `#ffffff` | `#ffffff` | Text auf Akzent |
+| `--acc` | `#2563eb` (Blau) | `#60a5fa` | Links, aktive Zustände, Symbole, Rahmen |
+| `--acc-fill` | `#2563eb` | `#2563eb` | Flächen mit weißer Schrift: Hauptknopf, Schalter, Logo |
+| `--acc-fg` | `#ffffff` | `#ffffff` | Text auf `--acc-fill` |
 | `--sig` | `#f59e0b` | `#f59e0b` | **nur** „läuft gerade“ (Live-Punkte, Live-Leiste) |
 | `--ok` / `--warn` / `--bad` (+`-bg`) | | | Status |
 

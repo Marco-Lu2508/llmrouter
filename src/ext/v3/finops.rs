@@ -290,7 +290,7 @@ pub async fn create_project(req: Request) -> Response {
     }
     let bytes = match axum::body::to_bytes(body, 32 * 1024).await {
         Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
     let v: Value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(v) if v.is_object() => v,

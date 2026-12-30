@@ -78,14 +78,14 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Neues SCIM-Token für einen IdP erzeugen (nur der HMAC wird gespeichert). → Klartext genau einmal.
-pub fn rotate_token(idp_id: i64) -> String {
+pub fn rotate_token(idp_id: i64, admin: Option<i64>) -> String {
     if idp::by_id(idp_id).is_none() {
         return String::new();
     }
     let raw = format!("scim_{}", security::token_urlsafe(32));
     let now = db::now();
     db::ex("UPDATE idps SET scim_token_hash=?, updated_at=? WHERE id=?", &[&security::hash_key(&raw), &now, &idp_id]);
-    db::audit("scim_token_rotate", json!({"idp": idp_id}), None);
+    db::audit("scim_token_rotate", json!({"idp": idp_id}), admin);
     raw
 }
 

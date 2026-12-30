@@ -238,6 +238,20 @@ async fn mcp_answers_are_checked_and_streams_stay_live() {
     let r = call(&key, "outsse", "").send().await.unwrap();
     db::ex("UPDATE mcp_servers SET allow_all=0 WHERE name='outsse'", &[]);
     assert!(!r.text().await.unwrap().contains("tick 199") && t0.elapsed() < Duration::from_secs(5));
+    // … auch eine geänderte IP-Allowlist
+    db::ex("UPDATE mcp_servers SET allow_all=1 WHERE name='outsse'", &[]);
+    for (list, open) in [("127.0.0.0/8", true), ("10.9.9.9", false)] {
+        let t0 = Instant::now();
+        let mut r = call(&key, "outsse", "").send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        db::ex("UPDATE api_keys SET ip_allowlist=? WHERE user_id=?", &[&list, &uid]);
+        let mut ended = false;
+        while !ended && t0.elapsed() < Duration::from_millis(1500) {
+            ended = r.chunk().await.unwrap().is_none();
+        }
+        assert_eq!(ended, !open, "{list}");
+        db::ex("UPDATE api_keys SET ip_allowlist=NULL WHERE user_id=?", &[&uid]);
+    }
     db::set_setting("output_guardrails_on", "0");
 
     // Abgelehntes zählt weder auf den Sub-Key noch auf Requests/Minute
@@ -262,4 +276,89 @@ fn loopback_hosts() {
     let local = llmrouter::net::public::is_loopback_host;
     assert!(["localhost", "Localhost", "127.0.0.1", "127.8.0.1", "::1", "[::1]"].iter().all(|h| local(h)));
     assert!(!["", "localhost.evil.example", "[::2]", "10.0.0.1", "[127.0.0.1", "0.0.0.0"].iter().any(|h| local(h)));
+}
+
+/// Das eingestellte Key-Limit gilt überall gleich: Team-Keys, Keys-API, Rotation. Leer = unbegrenzt.
+#[tokio::test]
+async fn key_limit_is_the_same_everywhere() {
+    use llmrouter::ext::v3::key_rotation::rotate_key;
+    init_env();
+    let app = TestApp::spawn().await;
+    let (uid, _) = mkuser("keymax@example.org");
+    let cookie = login(&app, "keymax@example.org").await;
+    let (mgmt_raw, now) = (security::new_api_key(), db::now());
+    db::ex("INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, is_mgmt) VALUES(?,'m','test',?,1,?,1)", &[&uid, &security::hash_key(&mgmt_raw), &now]);
+    db::ex("INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at) VALUES(?,'Playground','(Web-Chat)','pg-keymax',0,?)", &[&uid, &now]);
+    let old = db::ex("INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at) VALUES(?,'alt','test','alt-keymax',1,?)", &[&uid, &now]);
+    let count = || db::q1("SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND name!='Playground'", &[&uid]).unwrap().i64("n");
+    for i in count()..26 {
+        db::ex("INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at) VALUES(?,'f','test',?,1,?)", &[&uid, &format!("fill-{i}"), &now]);
+    }
+    let c = app.new_client(false);
+    let page = c.get(app.url("/settings/teams")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+    let csrf = TestApp::csrf_of(&page).unwrap();
+    let post = async |path: &str, form: &[(&str, &str)]| {
+        let mut f = vec![("csrf", csrf.as_str())];
+        f.extend(form);
+        let r = c.post(app.url(path)).header("cookie", &cookie).header("origin", app.url("")).form(&f).send().await.unwrap();
+        (r.status().as_u16(), r.headers().get("location").map(|l| l.to_str().unwrap().to_string()).unwrap_or_default())
+    };
+    post("/settings/teams", &[("name", "Keymax")]).await;
+    let team = db::q1("SELECT id FROM teams WHERE name='Keymax'", &[]).unwrap().i64("id");
+    let path = format!("/settings/teams/{team}/keys");
+    let api = async || reqwest::Client::new().post(app.url("/api/v1/keys")).bearer_auth(&mgmt_raw).json(&json!({"name": "a"})).send().await.unwrap().status().as_u16();
+
+    // 26 Keys: früher war überall bei 25 Schluss
+    for max in ["", "100"] {
+        db::set_setting("max_keys_per_user", max);
+        assert_eq!(post(&path, &[("name", "CI")]).await.0, 200, "max={max:?}");
+        assert_eq!(api().await, 201);
+    }
+    assert!(rotate_key(old, uid, 60.0).is_ok());
+    let n = count();
+    db::set_setting("max_keys_per_user", &n.to_string());
+    let (st, to) = post(&path, &[("name", "CI")]).await;
+    assert!(st == 303 && to.contains("err="), "{st} {to}");
+    assert_eq!((api().await, count()), (403, n));
+    // Genau ein Platz frei: Der interne Playground-Key belegt ihn nicht
+    db::set_setting("max_keys_per_user", &(n + 1).to_string());
+    assert_eq!(post(&path, &[("name", "Letzter")]).await.0, 200);
+    let k = db::q1("SELECT * FROM api_keys WHERE user_id=? AND name='Letzter'", &[&uid]).unwrap();
+    assert!(k.i64("team_id") == team && k.f64("updated_at") >= now && k.i64("is_mgmt") == 0);
+    db::set_setting("max_keys_per_user", "");
+
+    // Ablauf am Ende des Tages, auch wenn die Uhr um Mitternacht umgestellt wird (Kuba: März vor, November zurück)
+    for (day, end) in [("2027-03-13", 1_805_000_400.0), ("2027-11-06", 1_825_560_000.0), ("2027-06-01", 1_811_908_800.0)] {
+        let (st, to) = post(&path, &[("name", day), ("expires", day), ("tz", "America/Havana")]).await;
+        assert_eq!(st, 200, "{day} {to}");
+        assert_eq!(db::q1("SELECT expires_at e FROM api_keys WHERE user_id=? AND name=?", &[&uid, &day]).unwrap().f64("e"), end, "{day}");
+    }
+}
+
+/// Moderation: erst prüfen, dann zählen; Access Groups und CEL gelten auch hier.
+#[tokio::test]
+async fn moderation_follows_policies_before_counting() {
+    use llmrouter::ext::v3::access_groups;
+    init_env();
+    let app = TestApp::spawn().await;
+    let (_, key) = mkuser("modpol@example.org");
+    let kid = db::q1("SELECT id FROM api_keys WHERE key_hash=?", &[&security::hash_key(&key)]).unwrap().i64("id");
+    let cl = reqwest::Client::builder().no_proxy().build().unwrap();
+    let sub: Value = cl.post(app.url("/v1/keys/ephemeral")).bearer_auth(&key).json(&json!({"max_requests": 5})).send().await.unwrap().json().await.unwrap();
+    let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&sub["id"].as_i64()]).unwrap().i64("n");
+    let send = async |key: &str, body: Vec<u8>| cl.post(app.url("/v1/moderations")).bearer_auth(key).body(body).send().await.unwrap().status().as_u16();
+    let ok = || json!({"input": "hallo"}).to_string().into_bytes();
+    let sub_key = sub["key"].as_str().unwrap();
+    for (body, want) in [(b"{".to_vec(), 400), (b"{}".to_vec(), 400), (json!({"input": "x", "model": "gpt-4o"}).to_string().into_bytes(), 400), (vec![b' '; llmrouter::proxy::MAX_BODY + 1], 413), (ok(), 503)] {
+        assert_eq!(send(sub_key, body).await, want);
+    }
+    let rule = db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('modpol', 'model == \"openai/omni-moderation-latest\"', 'deny', 1, 1, ?)", &[&db::now()]);
+    assert_eq!(send(sub_key, ok()).await, 403);
+    db::ex("DELETE FROM cel_rules WHERE id=?", &[&rule]);
+    assert_eq!(used(), 0);
+    access_groups::upsert("modpol", &["acme/*".into()], &[], &[]);
+    access_groups::assign(access_groups::Target::Key(kid), "modpol");
+    assert_eq!(send(&key, ok()).await, 403);
+    access_groups::upsert("modpol", &["openai/omni-moderation-*".into()], &[], &[]);
+    assert_eq!(send(&key, ok()).await, 503); // erlaubt, nur kein Anbieter eingerichtet
 }

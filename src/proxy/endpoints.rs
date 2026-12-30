@@ -149,7 +149,7 @@ async fn count_tokens(State(st): State<AppState>, req: Request) -> Response {
     };
     let raw = match axum::body::to_bytes(req.into_body(), MAX_BODY).await {
         Ok(b) => b,
-        Err(_) => return err("anthropic", 400, "Body ist kein gültiges JSON", None).into_response(),
+        Err(_) => return err("anthropic", 413, &format!("Request zu groß (max. {} MB)", MAX_BODY / 1_000_000), None).into_response(),
     };
     let body: Value = match serde_json::from_slice(&raw) {
         Ok(b) => b,

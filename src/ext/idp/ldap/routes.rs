@@ -135,9 +135,10 @@ pub async fn link(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respon
 /// POST /admin/idp/{id}/ldap-sync – Admin + CSRF: Abgleich sofort ausführen.
 pub async fn sync_now(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Response {
     let f = Form::parse(&body);
-    if let Err(r) = need_user(&req, true, f.get("csrf")) {
-        return r;
-    }
+    let (admin, _) = match need_user(&req, true, f.get("csrf")) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
     let Some(idp) = idp::by_id(id).filter(|i| i.kind == "ldap") else {
         return (StatusCode::NOT_FOUND, "Anbieter nicht gefunden.").into_response();
     };
@@ -146,7 +147,7 @@ pub async fn sync_now(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Respons
         return go(&back, None, Some("Abgleich braucht einen Bind-Benutzer (bind_dn)"));
     }
     let st = sync::sync_one(&idp).await;
-    db::audit("ldap_sync_now", json!({"idp": idp.id, "n": st.n, "deact": st.deact, "err": st.err}), None);
+    db::audit("ldap_sync_now", json!({"idp": idp.id, "n": st.n, "deact": st.deact, "err": st.err}), Some(admin.i64("id")));
     if st.err.is_empty() {
         go(&back, Some(&format!("Abgleich fertig: {} geprüft, {} gesperrt", st.n, st.deact)), None)
     } else {

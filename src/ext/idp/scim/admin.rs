@@ -31,7 +31,7 @@ pub async fn token_new(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Respon
     let Some(idp) = idp::by_id(id) else {
         return not_found();
     };
-    let token = scim::rotate_token(id);
+    let token = scim::rotate_token(id, Some(user.i64("id")));
     if token.is_empty() {
         return not_found();
     }

@@ -25,6 +25,18 @@ fn range_conf(range: &str) -> (f64, i64, &'static str) {
     }
 }
 
+/// Ausgang der Anfragen seit `since`: `n` gesamt, `e` Fehler, `aborted` vom Client abgebrochen (kein Fehler, wie in den Logs).
+/// Zählt je Client-Request (gen_id), nicht je Versuch: Ein Fallback, der am Ende klappt, ist kein Fehler.
+fn outcomes(since: f64) -> db::Row {
+    db::q1(
+        "SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status>=400 AND status!=499 THEN 1 ELSE 0 END),0) e, \
+         COALESCE(SUM(CASE WHEN status=499 THEN 1 ELSE 0 END),0) aborted FROM usage \
+         WHERE id IN (SELECT MAX(id) FROM usage WHERE ts>=? AND model!='manual' GROUP BY COALESCE(gen_id, 'id' || id))",
+        &[&since],
+    )
+    .unwrap_or_default()
+}
+
 /// GET /admin?range=24h|7d|30d
 pub async fn page(req: ReqInfo) -> Response {
     let (u, s) = match admin(&req, None) {
@@ -37,16 +49,10 @@ pub async fn page(req: ReqInfo) -> Response {
         &[&m],
     )
     .unwrap_or_default();
-    // pro Client-Request zählen (gen_id), nicht pro Versuch: ein Fallback, der am Ende klappt, ist kein Fehler
     let t24 = db::now() - 86400.0;
-    let d = db::q1(
-        "SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END),0) e FROM usage \
-         WHERE id IN (SELECT MAX(id) FROM usage WHERE ts>=? AND model!='manual' GROUP BY COALESCE(gen_id, 'id' || id))",
-        &[&t24],
-    )
-    .unwrap_or_default();
+    let d = outcomes(t24);
     let d_try_all = db::q1(
-        "SELECT COUNT(*) n FROM usage WHERE ts>=? AND model!='manual' AND status>=400",
+        "SELECT COUNT(*) n FROM usage WHERE ts>=? AND model!='manual' AND status>=400 AND status!=499",
         &[&t24],
     )
     .map(|x| x.i64("n"))
@@ -126,11 +132,10 @@ pub async fn page(req: ReqInfo) -> Response {
         &[&since],
     )
     .unwrap_or_default();
-    let success = if req_n + d.i64("e") > 0 {
-        Some(req_n as f64 / (req_n + d.i64("e")) as f64)
-    } else {
-        None
-    };
+    // Erfolge und Fehler aus demselben Zeitraum
+    let o = outcomes(since);
+    let done = o.i64("n") - o.i64("aborted");
+    let success = (done > 0).then(|| (done - o.i64("e")) as f64 / done as f64);
     let model_series = build_model_series(since, span_s, n_buckets, now);
     let model_health = model_health_pills();
 
@@ -346,7 +351,7 @@ fn model_health_pills() -> Vec<Value> {
     let mut out = Vec::new();
     for r in db::q(
         "SELECT model, COUNT(*) n, COALESCE(SUM(CASE WHEN status<400 THEN 1 ELSE 0 END),0) ok \
-         FROM usage WHERE ts>=? AND model!='manual' GROUP BY model ORDER BY n DESC LIMIT 8",
+         FROM usage WHERE ts>=? AND model!='manual' AND status!=499 GROUP BY model ORDER BY n DESC LIMIT 8",
         &[&since],
     ) {
         let n = r.i64("n");

@@ -249,15 +249,9 @@ pub async fn update(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
          active=?, role=?, role_src=?, note=?, required_geo=? WHERE id=?",
         &[&name, &fee, &tok, &cost, &allowed_v, &blocked_v, &(fbool(&f, "exempt") as i64), &(active as i64), &role_v, &role_src_v, &note_v, &geo_v, &uid],
     );
-    // no_fallback (strikter Kein-Failover-Modus je Nutzer): Feld nur schreiben, wenn Formular es
-    // mitschickt (Checkbox); Spalte wird geschrieben, sobald das Schema sie kennt (der Guard
-    // vermeidet SQL-Fehler-Log-Spam auf DBs ohne die Spalte und aktiviert sich automatisch).
+    // no_fallback (strikter Kein-Failover-Modus je Nutzer): nur schreiben, wenn das Formular die Checkbox mitschickt
     if super::helpers::fget(&f, "no_fallback").is_some() {
-        let nf = fbool(&f, "no_fallback") as i64;
-        let has_col = db::q1("SELECT 1 FROM pragma_table_info('users') WHERE name='no_fallback'", &[]).is_some();
-        if has_col {
-            db::ex("UPDATE users SET no_fallback=? WHERE id=?", &[&nf, &uid]);
-        }
+        db::ex("UPDATE users SET no_fallback=? WHERE id=?", &[&i64::from(fbool(&f, "no_fallback")), &uid]);
     }
     crate::core::models::invalidate_rule_cache();
     crate::proxy::models::invalidate();

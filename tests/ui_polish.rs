@@ -74,6 +74,20 @@ async fn admin_overview_range_kpi_health_and_series() {
         assert!(h.contains("&range=24h") || h.contains("range=24h"), "{range}: Umschalter fehlt");
         assert!(h.contains("\"labels\""), "{range}: buckets-JSON fehlt");
     }
+    // Erfolgsrate: Fehler aus demselben Zeitraum, Abbrüche des Clients zählen nicht
+    for (ts, status, gen_id) in [(now - 9.0 * 86400.0, 502, "ui-e1"), (now - 60.0, 499, "ui-e2")] {
+        use_row(ts, admin, "openai/gpt-x", "openai", 0.0, gen_id);
+        db::ex("UPDATE usage SET status=? WHERE gen_id=?", &[&status, &gen_id]);
+    }
+    // Andere Tests dieser Datei können schon erfolgreiche Anfragen angelegt haben
+    let ok = db::q1("SELECT COUNT(*) n FROM usage WHERE ts>=? AND status<400 AND model!='manual'", &[&(now - 30.0 * 86400.0)]).unwrap().i64("n") as f64;
+    let month = format!("{}%", (ok / (ok + 1.0) * 10_000.0).round() / 100.0);
+    for (range, rate) in [("24h", "100.0%"), ("30d", month.as_str())] {
+        let h = text(&c, &app, &format!("/admin?range={range}")).await;
+        let got = h.split("na-hm\"").nth(1).unwrap().split("</b>").next().unwrap();
+        let got = got.rsplit('>').next().unwrap();
+        assert_eq!(got.trim_end_matches('%').parse::<f64>().unwrap(), rate.trim_end_matches('%').parse::<f64>().unwrap(), "{range}");
+    }
     // Default = 30d; die Serie trägt echte Modellnamen aus usage
     let h = text(&c, &app, "/admin").await;
     assert!(h.contains("openai/gpt-x"), "Modellname in der Serie fehlt");
@@ -194,6 +208,37 @@ fn css_layout_and_template_hardening_v2928() {
     assert!(!css.contains("calc(100vh - 56px)") && !css.contains("calc(100vh - 60px)") && !css.contains("inset:54px 0 0 0"));
     for w in css.split("(max-width:").skip(1).map(|r| r.split(')').next().unwrap()) {
         assert!(["640px", "760px", "980px", "1180px"].contains(&w), "Breakpoint {w}");
+    }
+    // Leere Bedingung: Ihr Inhalt ist beim Umbauen herausgerutscht und gilt jetzt immer (so waren alle Keys ausgegraut)
+    let empty = regex::Regex::new(r"\{% (?:if|for) [^%]*%\}\s*(?:\{% (?:else|elif)[^%]*%\}\s*)*\{% end(?:if|for) %\}").unwrap();
+    let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/app/templates"))];
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if let Some(m) = empty.find(&std::fs::read_to_string(&p).unwrap()) {
+                panic!("{}: leere Bedingung {}", p.display(), m.as_str());
+            }
+        }
+    }
+    // Text und Symbole müssen auf Karten und getönten Flächen lesbar sein (WCAG AA), hell wie dunkel
+    let token = |root: &str, name: &str| {
+        let r = css.lines().find(|l| l.starts_with(&format!("{root}{{"))).unwrap();
+        r.split(&format!("--{name}:#")).nth(1).unwrap()[..6].to_string()
+    };
+    let lum = |hex: &str| {
+        let c = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+        let f = |v: f64| if v <= 0.039_28 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * f(c(0)) + 0.7152 * f(c(2)) + 0.0722 * f(c(4))
+    };
+    for root in [":root", ":root.dark"] {
+        for (fg, bgs) in [("fg", ["card", "muted"]), ("fg2", ["card", "muted"]), ("mut", ["card", "muted"]), ("acc", ["card", "muted"]), ("ok", ["card", "muted"]), ("bad", ["card", "muted"]), ("warn", ["card", "muted"]), ("acc-fg", ["acc-fill", "acc-h"])] {
+            for bg in bgs {
+                let (a, b) = (lum(&token(root, fg)), lum(&token(root, bg)));
+                let k = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(k >= 4.5, "{root}: --{fg} auf --{bg} hat nur {k:.2}:1");
+            }
+        }
     }
     // Jeder Selektor steht je Breite nur einmal: Änderungen am oberen Block hätte sonst der untere überschrieben
     let (mut media, mut seen) = ("", std::collections::HashSet::new());

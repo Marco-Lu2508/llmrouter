@@ -55,11 +55,6 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
     if !allowed && user_row.get("role").and_then(serde_json::Value::as_str) != Some("admin") {
         return Err(why);
     }
-    let effective_max = match dept_max {
-        Some(m) => m.min(crate::ext::api_extra::MAX_KEYS),
-        None => crate::ext::api_extra::MAX_KEYS,
-    };
-
     let mut conn = db::conn().map_err(|e| e.to_string())?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     let old = tx
@@ -174,8 +169,8 @@ pub fn rotate_key(key_id: i64, user_id: i64, grace_seconds: f64) -> Result<Rotat
         .query_row("SELECT COUNT(*) FROM api_keys WHERE user_id=? AND active=1 AND (expires_at IS NULL OR expires_at > ?)", rusqlite::params![user_id, now], |r| r.get(0))
         .unwrap_or(0);
     let projected_keys = if has_finite_limit { active_keys } else { active_keys + 1 };
-    if projected_keys > effective_max {
-        return Err(format!("Maximal {effective_max} aktive Keys pro Nutzer erlaubt"));
+    if let Some(max) = dept_max.filter(|m| projected_keys > *m) {
+        return Err(format!("Maximal {max} aktive Keys pro Nutzer erlaubt"));
     }
 
     let new_key_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|e| e.to_string())?;

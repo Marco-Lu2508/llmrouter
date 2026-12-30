@@ -4,7 +4,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use super::MAX_KEYS;
 use super::keys::{err_typed, json_body, key_json, mgmt_auth, new_key_raw, no_store, own_key, parse_exp, parse_limit, parse_reset};
 use crate::core;
 use crate::db::{self, Row, RowExt};
@@ -116,22 +115,10 @@ pub async fn keys_create(req: Request) -> Response {
     let (lim, exp) = (lim.ok().flatten(), exp.ok().flatten());
     let uid = user.i64("id");
     let (_, _, dyn_max) = crate::core::geo::key_create_allowed(&user);
-    let max_k = dyn_max.map(|m| m.min(MAX_KEYS)).unwrap_or(MAX_KEYS);
     let kid = match (|| -> Result<i64, String> {
         let mut conn = db::conn().map_err(|_| "Datenbankfehler".to_string())?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
-        let n = db::q1_on(
-            &tx,
-            "SELECT COUNT(*) n FROM api_keys WHERE user_id=? AND NOT (name='Playground' AND prefix='(Web-Chat)')",
-            &[&uid],
-        )
-        .ok()
-        .flatten()
-        .map(|r| r.i64("n"))
-        .unwrap_or(0);
-        if n >= max_k {
-            return Err(format!("Maximal {max_k} Keys pro Account"));
-        }
+        crate::core::geo::check_key_quota(&tx, uid, dyn_max)?;
         let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         let kid = db::ex_on(
             &tx,

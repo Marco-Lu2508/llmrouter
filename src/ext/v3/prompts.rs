@@ -242,7 +242,7 @@ pub async fn rollback_handler(Path(slug): Path<String>, req: Request) -> Respons
     }
     let bytes = match axum::body::to_bytes(body, 16 * 1024).await {
         Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
+        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
     let v: Value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
     let target_ver = match v.get("version").and_then(Value::as_i64) {

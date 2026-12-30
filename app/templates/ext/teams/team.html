@@ -74,7 +74,7 @@
   <thead><tr><th>Name</th><th>{{ tr('Besitzer', 'Owner') }}</th><th>Key</th><th>{{ tr('Zuletzt benutzt', 'Last used') }}</th><th class="r">{% if is_en %}Usage {{ cur|month }}{% else %}Verbrauch {{ cur|month }}{% endif %}</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for k in keys %}{% set ku = kus.get(k.id) %}
-  <tr class="u-o-_62"{% if not k.active or k.team_disabled %}{% endif %}><td><b>{{ k.name }}</b>{% if k.limit_cost or k.limit_tokens %}<div class="xs mut">{{ tr('Key-Limit', 'Key limit') }} {% if k.limit_cost %}{{ k.limit_cost|usd }}{% else %}{{ k.limit_tokens|tok }} Tokens{% endif %}</div>{% endif %}</td>
+  <tr{% if not k.active or k.team_disabled %} class="u-o-_62"{% endif %}><td><b>{{ k.name }}</b>{% if k.limit_cost or k.limit_tokens %}<div class="xs mut">{{ tr('Key-Limit', 'Key limit') }} {% if k.limit_cost %}{{ k.limit_cost|usd }}{% else %}{{ k.limit_tokens|tok }} Tokens{% endif %}</div>{% endif %}</td>
     <td class="small">{{ k.owner_name or k.owner_email }}<div class="xs mut">{{ k.owner_email }}</div></td>
     <td class="mono small nowrap">{{ k.prefix }}</td>
     <td class="small fg2">{{ k.last_used_at|ago }}</td>

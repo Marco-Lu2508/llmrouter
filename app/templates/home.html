@@ -84,7 +84,7 @@
         {% for v in (b.pin, b.pout) %}<td class="num r">{% if v is none %}<span class="mut">–</span>{% elif v == 0 %}{{ tr('gratis', 'free') }}{% else %}${{ '%.2f'|format(v) if v >= 0.01 else '%.4f'|format(v) }}{% endif %}</td>{% endfor %}
         <td class="num r">{% if b.ctx %}{{ b.ctx|tok }}{% else %}<span class="mut">–</span>{% endif %}</td>
         <td class="num r">{% if b.tps %}{{ '%d'|format(b.tps|round) }} <span class="mut">tok/s</span>{% else %}<span class="mut">–</span>{% endif %}</td>
-        <td class="num r">{% if b.uptime is not none %}<span class="bd-up {{ 'ok' if b.uptime >= 0.98 else ('warn' if b.uptime >= 0.9 else 'bad') }}">{{ '100' if b.uptime >= 0.9995 else '%.1f'|format(b.uptime * 100)|replace('.', ',') }} %</span>{% else %}<span class="mut">–</span>{% endif %}</td>
+        <td class="num r">{% if b.uptime is not none %}<span class="bd-up {{ 'ok' if b.uptime >= 0.98 else ('warn' if b.uptime >= 0.9 else 'bad') }}">{{ '100' if b.uptime >= 0.9995 else '%.1f'|format(b.uptime * 100)|dec }} %</span>{% else %}<span class="mut">–</span>{% endif %}</td>
       </tr>
       {% else %}
       <tr><td colspan="7" class="empty">{{ tr('Noch keine Modelle eingerichtet.', 'No models configured yet.') }}{% if me and me.role == 'admin' %} <a class="link" href="/admin/providers">{{ tr('Ersten Anbieter eintragen', 'Add your first provider') }}</a>{% endif %}</td></tr>
