@@ -243,7 +243,7 @@ pub fn responses_to_chat_request(b: &Value) -> Result<Value, BadRequest> {
         out.insert("max_tokens".into(), json!(pyint0(b.get("max_output_tokens"))));
     }
     // `_lr_ck` und `prompt_cache_key`: gleicher Anbieter und gleicher Server für das ganze Gespräch (Prompt-Cache).
-    for k in ["temperature", "top_p", "parallel_tool_calls", "stream", "service_tier", "user", "prompt_cache_key", "_lr_tier", "_lr_uid", "_lr_ck"] {
+    for k in ["temperature", "top_p", "parallel_tool_calls", "stream", "service_tier", "user", "prompt_cache_key", "session_id", "_lr_tier", "_lr_uid", "_lr_ck"] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             out.insert(k.into(), v.clone());
         }

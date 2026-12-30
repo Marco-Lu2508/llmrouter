@@ -478,7 +478,7 @@ pub fn build_call(in_fmt: &str, body: &Value, route: &Route, endpoint: &str, tie
     if !via_resp {
         let (url, mut payload) = build_upstream(in_fmt, body, route, endpoint, tier)?;
         if endpoint != "embeddings" {
-            set_cache_key(&mut payload, body, route);
+            with_cache_key(&mut payload, body, route);
         }
         return Ok((url, payload, false));
     }
@@ -486,24 +486,13 @@ pub fn build_call(in_fmt: &str, body: &Value, route: &Route, endpoint: &str, tie
     rr.upstream_api = Some("responses".into()); // Reasoning mit den Responses-Stufen (inkl. max)
     let (_, p2) = build_upstream(in_fmt, body, &rr, endpoint, tier)?;
     let mut payload = crate::responses::chat_to_responses(&p2);
-    set_cache_key(&mut payload, body, route);
+    with_cache_key(&mut payload, body, route);
     Ok((format!("{}/responses", route.base_url.trim_end_matches('/')), payload, true))
 }
 
-/// `prompt_cache_key` hält Requests mit gleichem Anfang auf demselben Server des Anbieters. Meta verteilt sonst zufällig,
-/// und der Prompt-Cache des Gesprächs liegt dann oft auf einem anderen – ohne Key des Clients gilt dort unser
-/// Gesprächs-Fingerabdruck (ein Hash, keine Inhalte).
-fn set_cache_key(payload: &mut Value, body: &Value, route: &Route) {
-    let host = url::Url::parse(&route.base_url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).unwrap_or_default();
-    let meta = host == "api.meta.ai" || route.base_url.contains("/publishers/meta/");
-    if !meta && host != "api.openai.com" {
-        return;
-    }
-    let text = |k: &str| body.get(k).and_then(Value::as_str).filter(|s| (1..=64).contains(&s.len()));
-    if let Some(k) = text("prompt_cache_key").or_else(|| text("_lr_ck").filter(|_| meta))
-        && let Some(p) = payload.as_object_mut()
-    {
-        p.insert("prompt_cache_key".into(), json!(k));
+fn with_cache_key(payload: &mut Value, body: &Value, route: &Route) {
+    if let Some(p) = payload.as_object_mut() {
+        super::cache_key::apply(p, body, route);
     }
 }
 
@@ -598,16 +587,12 @@ mod cache_key_tests {
     use super::*;
 
     #[test]
-    fn meta_gets_a_key_per_conversation() {
-        let key = |base: &str, body: Value| {
-            let r = Route { ptype: "openai".into(), base_url: base.into(), upstream_model: "m".into(), upstream_api: Some("responses".into()), ..Default::default() };
-            build_call("openai", &body, &r, "chat", None).unwrap().1.get("prompt_cache_key").cloned()
-        };
-        let msg = json!([{"role": "user", "content": "hi"}]);
-        let vertex = "https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/meta/v1";
-        assert_eq!(key(vertex, json!({"messages": msg, "_lr_ck": "abc"})), Some(json!("abc")));
-        assert_eq!(key(vertex, json!({"messages": msg, "_lr_ck": "abc", "prompt_cache_key": "eigen"})), Some(json!("eigen")));
-        assert_eq!(key("https://api.openai.com/v1", json!({"messages": msg, "_lr_ck": "abc"})), None);
-        assert_eq!(key("https://other.example.org/v1", json!({"messages": msg, "prompt_cache_key": "eigen"})), None);
+    fn both_dialects_carry_the_key() {
+        let body = json!({"messages": [{"role": "user", "content": "hi"}], "prompt_cache_key": "eigen"});
+        for api in [None, Some("responses".to_string())] {
+            let r = Route { ptype: "openai".into(), base_url: "https://api.x.ai/v1".into(), upstream_model: "m".into(), upstream_api: api, ..Default::default() };
+            let (url, payload, _) = build_call("openai", &body, &r, "chat", None).unwrap();
+            assert_eq!(payload["prompt_cache_key"], "eigen", "{url}");
+        }
     }
 }

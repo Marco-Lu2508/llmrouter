@@ -174,6 +174,30 @@ pub fn pick_key(provider_id: i64, primary_plain: Option<&str>) -> Option<PickedK
     pick_from_candidates(provider_id, &candidates, next_counter(&PICK_COUNTER, provider_id))
 }
 
+/// Wie `pick_key`, aber für ein Gespräch immer derselbe Key, solange er gesund ist: Der Prompt-Cache gehört zum Konto des
+/// Keys, eine Rotation würde ihn bei jedem Request verlieren. Gewichtetes Rendezvous-Hashing verteilt die Gespräche nach
+/// Gewicht; fällt ein Key aus, wechseln nur dessen Gespräche.
+pub fn pick_key_for(provider_id: i64, primary_plain: Option<&str>, conv: &str) -> Option<PickedKey> {
+    use sha2::{Digest, Sha256};
+    if !has_pool(provider_id) {
+        return pick_key(provider_id, primary_plain);
+    }
+    let score = |id: i64, weight: i64| {
+        let h = Sha256::digest(format!("{conv}|{id}").as_bytes());
+        let n = u64::from_be_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
+        -((n as f64 + 1.0) / (u64::MAX as f64 + 2.0)).ln() / weight.max(1) as f64
+    };
+    let pool = healthy_pool(provider_id);
+    let best = pool.iter().map(|r| (score(r.id, r.weight), Some(r)));
+    let primary = primary_plain.filter(|p| !p.is_empty());
+    let (_, row) = best.chain(primary.map(|_| (score(0, 1), None))).min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let picked = match row {
+        Some(r) => PickedKey { id: r.id, plain: security::decrypt(Some(&r.enc)) },
+        None => PickedKey { id: 0, plain: primary.unwrap_or_default().to_string() },
+    };
+    Some(picked).filter(|p| !p.plain.is_empty())
+}
+
 fn pick_from_candidates(_provider_id: i64, candidates: &[(i64, String, i64)], cnt: i64) -> Option<PickedKey> {
     if candidates.is_empty() {
         return None;

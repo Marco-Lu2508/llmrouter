@@ -324,6 +324,12 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         None
     };
     let k = azure_entra.unwrap_or(k);
+    // Gesprächs-Kennung für den Prompt-Cache; ohne Feld (API-Posts) bleibt der Bestand.
+    let cache_key = match fget(&f, "cache_key").map(|m| crate::proxy::cache_key::setting(m, &fstr(&f, "cache_key_header"))) {
+        Some(Err(why)) => return err_go("/admin/providers", why),
+        Some(Ok(v)) => Some(v),
+        None => None,
+    };
     // Region/Geo/geo_also vor jedem UPDATE/INSERT validieren (kein halb-gespeicherter Provider bei Geo-Fehler).
     let region_in = fstr(&f, "region").trim().to_string();
     let geo_in = fstr(&f, "geo").trim().to_string();
@@ -410,6 +416,10 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         );
         let ba_new = ba_v.clone().unwrap_or_else(|| "local".into());
         db::ex("UPDATE providers SET batch_api=?, batch_factor=? WHERE id=?", &[&ba_new, &bf.unwrap_or(1.0), &id]);
+    }
+    if let Some(v) = &cache_key {
+        db::ex("UPDATE providers SET cache_key=? WHERE id=?", &[v, &id]);
+        crate::proxy::cache_key::forget_rejections();
     }
     let bk = fstr(&f, "billing_key").trim().to_string();
     if bk == "-" {

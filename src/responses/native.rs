@@ -604,6 +604,7 @@ pub fn native_payload(b: &Value, route: &Route, tier: Option<&str>) -> Value {
     })) {
         // (Alias-Umschreibung oben; bool dient nur der Kollabierung)
     }
+    crate::proxy::cache_key::apply(&mut p, b, route);
     // Auf Azure nicht belegte Felder gar nicht erst senden (Gate → 400, falls Client sie schickte;
     // hier nur Defense-in-depth, damit ein Durchrutschen nie unbemerkt an Azure geht).
     if azure {

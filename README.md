@@ -130,6 +130,13 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   `X-LR-Cascade: 1`, optionally with `X-LR-Cascade-Model: <slug>` as the only escalation target.
   "No fallback" (key, user, or request) also switches the cascade off, and every step counts against
   the request limit of an ephemeral key.
+- **Prompt cache affinity:** a conversation stays with the same provider, the same pool key, and the
+  same server at the provider. The router sends a key per conversation where the provider documents
+  one: `prompt_cache_key` for OpenAI, Azure, xAI, Mistral, Fireworks, Together, DeepInfra, Cerebras,
+  Moonshot, Meta, and OpenRouter, or the header `x-session-affinity` for Cloudflare and Baseten. For
+  your own servers behind a load balancer, choose the field or a header in the provider settings. A
+  client's own `prompt_cache_key` or `session_id` takes precedence. If a provider rejects the field,
+  the request is repeated without it.
 - **Data residency for add-on services:** external guardrails, search, MCP servers, and A2A agents run
   outside the router, so the admin states where each of them runs and whether it stores data
   (*Admin → Enterprise*). Requests with a residency or ZDR requirement never reach a service that does

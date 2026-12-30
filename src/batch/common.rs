@@ -326,7 +326,7 @@ pub fn route_of(rid: i64) -> Option<Route> {
     let sql = format!(
         "SELECT r.*, r.id route_id, p.name pname, p.label plabel, {} ptype, {} base_url, \
          COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, \
-         p.token_field, p.stream_usage, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
+         p.token_field, p.stream_usage, p.cache_key, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
          p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.region pregion, COALESCE(r.geo, p.geo) pgeo \
          , CASE WHEN r.geo IS NOT NULL AND r.geo<>'' THEN NULL ELSE p.geo_also END pgeo_also, COALESCE(p.no_fallback,0) pno_fb \
          FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id \

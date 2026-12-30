@@ -8,6 +8,7 @@
 //! `shim*`/`hooks` (lokale Nachbauten für Module, die in diesem Worktree noch Stubs sind).
 pub mod attempt;
 pub mod billing;
+pub mod cache_key;
 pub mod credentials;
 pub mod decision;
 pub mod endpoints;

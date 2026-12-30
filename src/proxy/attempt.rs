@@ -214,13 +214,16 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
         log.extend(conv_log(ck, cctx, route));
         // Multi-Key-Pooling: Beim Key-Failover (Retry derselben Route) steht der nächste gesunde Key schon in used_key.
         let retry_key = used_key.get(&route.route_id).filter(|_| key_retries.get(&route.route_id).copied().unwrap_or(0) > 0);
-        let cred = credentials::resolve(route, credentials::team_key(key, user, route), retry_key).await;
+        let cred = credentials::resolve(route, credentials::team_key(key, user, route), retry_key, credentials::cached_conv(body)).await;
         let t0 = now();
         if let Some(pk) = &cred.picked {
             used_key.insert(route.route_id, pk.clone());
         }
         let mut hdrs = route_headers_key(route, client_beta, cred.key());
         take_extra_betas(&mut payload, &mut hdrs);
+        if endpoint != "embeddings" {
+            hdrs.extend(super::cache_key::header(body, route));
+        }
         let bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let mut rb = c.state.client.post(&url).body(bytes);
         for (k, v) in &hdrs {
@@ -291,6 +294,10 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
                 RESP_ONLY.lock().insert(route.route_id);
                 db::ex("UPDATE routes SET upstream_api='responses' WHERE id=?", &[&route.route_id]);
                 routes.insert(iu + 1, (route.clone(), maxtok_retry)); // gleiche Route sofort über /responses
+                continue;
+            }
+            if super::cache_key::rejected(status, &lossy(&raw, 4000), &payload, route) {
+                routes.insert(iu + 1, (route.clone(), maxtok_retry)); // gleiche Route sofort ohne Kennung
                 continue;
             }
             let mut kw = log;

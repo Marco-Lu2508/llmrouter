@@ -85,6 +85,8 @@ pub struct Route {
     pub extra_headers: Option<String>,
     pub token_field: Option<String>,
     pub stream_usage: Option<i64>,
+    /// Gesprächs-Kennung für den Prompt-Cache (`providers.cache_key`): None = automatisch, `off`, `body`, `header:<name>`
+    pub cache_key: Option<String>,
     pub kiro_profile_arn: Option<String>,
     pub reasoning_caps: Option<String>,
     pub upstream_api: Option<String>,
@@ -169,6 +171,7 @@ impl Route {
             extra_headers: r.opt_str("extra_headers").map(str::to_string),
             token_field: r.opt_str("token_field").map(str::to_string),
             stream_usage: r.opt_i64("stream_usage"),
+            cache_key: r.opt_str("cache_key").filter(|s| !s.is_empty()).map(str::to_string),
             kiro_profile_arn: r.opt_str("kiro_profile_arn").map(str::to_string),
             reasoning_caps: r.opt_str("reasoning_caps").map(str::to_string),
             upstream_api: r.opt_str("upstream_api").map(str::to_string),

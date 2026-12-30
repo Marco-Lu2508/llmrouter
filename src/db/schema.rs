@@ -391,6 +391,8 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     // Geo-Stufe „local“ + striktes No-Failover (X-LR-No-Fallback): Anbieter dürfen zusätzlich
     // weitere Geos erfüllen (geo_also, z. B. lokal+EU), striktes kein Fallback je Anbieter/Key/Nutzer.
     ("providers", "geo_also", "TEXT"),
+    // Gesprächs-Kennung für den Prompt-Cache: NULL = automatisch, off, body, header:<name>
+    ("providers", "cache_key", "TEXT"),
     ("providers", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("api_keys", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),

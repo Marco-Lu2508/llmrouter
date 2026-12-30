@@ -95,7 +95,7 @@ pub fn route_by_id(route_id: i64) -> Option<Route> {
     let sql = format!(
         "SELECT r.*, r.id route_id, p.name pname, p.label plabel, {PTYPE_SQL} ptype, \
          {BASE_SQL} base_url, COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, \
-         p.token_field, p.stream_usage, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, \
+         p.token_field, p.stream_usage, p.cache_key, COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, \
          p.batch_api, p.batch_factor, m.reasoning_info, p.owner_user_id powner, p.kiro_profile_arn, \
          p.tie_prefer ptie, p.pin_first ppin, p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, \
          m.slug mslug, p.data_collection pdc, p.zdr pzdr, m.supported_params msp, \

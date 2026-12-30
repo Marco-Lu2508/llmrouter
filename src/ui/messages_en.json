@@ -1775,6 +1775,8 @@
 ["Ephemeral Keys dürfen keine Container oder Vector Stores nutzen", "Ephemeral keys cannot use containers or vector stores"],
 ["Dieser Monat ist schon vollständig bezahlt – der Code bleibt gültig", "This month is already fully paid – the code remains valid"],
 ["Batch würde das Budget der Abteilung „{name}“ überschreiten (geschätzt bis {est_cost:.2} $)", "Batch would exceed the budget of department “{name}” (estimated up to {est_cost:.2} $)", 1],
-["Batch würde das Token-Budget der Abteilung „{name}“ überschreiten", "Batch would exceed the token budget of department “{name}”", 1]
+["Batch würde das Token-Budget der Abteilung „{name}“ überschreiten", "Batch would exceed the token budget of department “{name}”", 1],
+["Ungültiger Header-Name für die Gesprächs-Kennung", "Invalid header name for the conversation key"],
+["Unbekannte Einstellung für die Gesprächs-Kennung", "Unknown setting for the conversation key"]
 ]
 }

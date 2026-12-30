@@ -100,8 +100,17 @@
       <div class="set-f"><label>{{ tr('Batch-API', 'Batch API') }}</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI batch (/v1/batches)')),('anthropic',tr('Anthropic Message-Batches', 'Anthropic Message Batches')),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if p.batch_api == v }}>{{ l }}</option>{% endfor %}</select></div>
       <div class="set-f"><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(p.batch_factor) if p.batch_factor else '1' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>
     </div>
-    <details class="mt-10"><summary class="small">{{ tr('Erweitert (Extra-Header, Zeittarif)', 'Advanced (extra headers, time-based pricing)') }}</summary>
+    <details class="mt-10"><summary class="small">{{ tr('Erweitert (Extra-Header, Prompt-Cache, Zeittarif)', 'Advanced (extra headers, prompt cache, time-based pricing)') }}</summary>
       <label class="mt-10">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input name="extra_headers" class="mono" value="{{ p.extra_headers if p.extra_headers != '{}' else '' }}">
+      {% set ck = p.cache_key or '' %}<div class="set-grid g2 mt-10">
+        <div class="set-f"><label>{{ tr('Gesprächs-Kennung (Prompt-Cache)', 'Conversation key (prompt cache)') }}</label><select name="cache_key">
+          <option value="">{{ tr('automatisch', 'automatic') }}</option>
+          <option value="body" {{ 'selected' if ck == 'body' }}>{{ tr('Feld prompt_cache_key', 'prompt_cache_key field') }}</option>
+          <option value="header" {{ 'selected' if ck.startswith('header:') }}>{{ tr('Header', 'Header') }}</option>
+          <option value="off" {{ 'selected' if ck == 'off' }}>{{ tr('nicht senden', 'do not send') }}</option></select></div>
+        <div class="set-f"><label>{{ tr('Header-Name', 'Header name') }}</label><input name="cache_key_header" class="mono" value="{{ ck[7:] if ck.startswith('header:') else '' }}" placeholder="x-session-affinity"></div>
+      </div>
+      <p class="set-hint">{{ tr('Hält ein Gespräch beim Anbieter auf demselben Server, damit sein Prompt-Cache trifft. Automatisch = nur bei Anbietern, die das dokumentieren. Für eigene Server hinter einem Load-Balancer Feld oder Header wählen.', 'Keeps a conversation on the same server at the provider so that its prompt cache hits. Automatic = only for providers that document it. For your own servers behind a load balancer, choose the field or a header.') }}</p>
       <label class="mt-10">{{ tr('Zeittarif / Peak–Off-Peak (JSON)', 'Time-based pricing / Peak–Off-Peak (JSON)') }}</label><textarea name="time_pricing" class="mono" rows="4">{{ p.time_pricing or '' }}</textarea>
       <p class="set-hint">{% if is_en %}Empty = no time-based pricing. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – prices × factor apply within the windows. days: 0=Mon … 6=Sun. Holidays: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% else %}Leer = keine Zeittarife. <code>{"tz":"UTC","factor":2,"label":"Peak","windows":[{"days":[0,1,2,3,4],"from":"01:00","to":"04:00"}]}</code> – in den Fenstern gelten Preise × factor. days: 0=Mo … 6=So. Feiertage: <code>"holidays":["2027-02-05",…], "holiday_mode":"off"</code>.{% endif %}</p>
     </details>
@@ -218,6 +227,15 @@
   </div>
   <details class="mb-12"><summary>{{ tr('Erweitert', 'Advanced') }}</summary>
     <div class="mt-10"><label for="ph">{{ tr('Extra-Header (JSON)', 'Extra headers (JSON)') }}</label><input id="ph" name="extra_headers" class="mono" placeholder='{"HTTP-Referer": "https://…"}'></div>
+    <div class="set-grid g2 mt-10">
+        <div class="set-f"><label for="pck">{{ tr('Gesprächs-Kennung (Prompt-Cache)', 'Conversation key (prompt cache)') }}</label><select id="pck" name="cache_key">
+          <option value="">{{ tr('automatisch', 'automatic') }}</option>
+          <option value="body">{{ tr('Feld prompt_cache_key', 'prompt_cache_key field') }}</option>
+          <option value="header">{{ tr('Header', 'Header') }}</option>
+          <option value="off">{{ tr('nicht senden', 'do not send') }}</option></select></div>
+        <div class="set-f"><label for="pckh">{{ tr('Header-Name', 'Header name') }}</label><input id="pckh" name="cache_key_header" class="mono" placeholder="x-session-affinity"></div>
+      </div>
+      <p class="set-hint">{{ tr('Hält ein Gespräch beim Anbieter auf demselben Server, damit sein Prompt-Cache trifft. Automatisch = nur bei Anbietern, die das dokumentieren. Für eigene Server hinter einem Load-Balancer Feld oder Header wählen.', 'Keeps a conversation on the same server at the provider so that its prompt cache hits. Automatic = only for providers that document it. For your own servers behind a load balancer, choose the field or a header.') }}</p>
     {% set P = none %}<div class="set-grid g2">
           <div class="set-f"><label>Batch-API</label><select name="batch_api">{% for v, l in [('openai',tr('OpenAI-Batch (/v1/batches)', 'OpenAI Batch (/v1/batches)')),('anthropic','Anthropic Message-Batches'),('local',tr('Batch lokal (kein Rabatt)','On-prem batch (no discount)')),('off',tr('Batch aus', 'Batch off'))] %}<option value="{{ v }}" {{ 'selected' if v == 'local' }}>{{ l }}</option>{% endfor %}</select></div>
           <div class="set-f"><label>{{ tr('Batch-Preisfaktor', 'Batch price factor') }}</label><input name="batch_factor" inputmode="decimal" value="{{ '%g'|format(P.batch_factor) if P and P.batch_factor else '0.5' }}" title="{{ tr('0.5 = 50 % Rabatt', '0.5 = 50% discount') }}"></div>

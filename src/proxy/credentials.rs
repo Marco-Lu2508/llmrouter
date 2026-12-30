@@ -4,9 +4,10 @@
 use serde_json::Value;
 
 use crate::core::Route;
+use crate::core::stats::CACHE_MIN_TOKENS;
 use crate::db::{Row, RowExt};
 use crate::ext::v3::{byok_teams, oauth_mint};
-use crate::provider_keys::{PickedKey, pick_key};
+use crate::provider_keys::{PickedKey, pick_key, pick_key_for};
 
 pub struct Credentials {
     /// Gewählter Pool-Key (für Fehlerzähler und Key-Failover); None bei BYOK und OAuth
@@ -28,8 +29,9 @@ pub fn team_key(key: &Row, user: &Row, route: &Route) -> Option<String> {
     byok_teams::get_team_key(tid, &route.ptype, uid).or_else(|| byok_teams::get_team_key(tid, &route.pname, uid))
 }
 
-/// `retry` = beim Key-Failover schon feststehender nächster Pool-Key.
-pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedKey>) -> Credentials {
+/// `retry` = beim Key-Failover schon feststehender nächster Pool-Key. `conv` = Gespräch, das bei seinem Pool-Key bleiben
+/// soll (`cached_conv`), ohne es rotiert der Pool.
+pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedKey>, conv: Option<&str>) -> Credentials {
     if team.is_some() {
         return Credentials { picked: None, over: team };
     }
@@ -37,8 +39,17 @@ pub async fn resolve(route: &Route, team: Option<String>, retry: Option<&PickedK
     if minted.is_some() {
         return Credentials { picked: None, over: minted };
     }
-    let picked = retry.cloned().or_else(|| pick_key(route.provider_id, Some(&primary)));
+    let picked = retry.cloned().or_else(|| match conv {
+        Some(c) => pick_key_for(route.provider_id, Some(&primary), c),
+        None => pick_key(route.provider_id, Some(&primary)),
+    });
     Credentials { picked, over: None }
+}
+
+/// Gespräch eines vorbereiteten Requests, wenn sein Prompt lang genug für einen Prompt-Cache ist.
+pub fn cached_conv(body: &Value) -> Option<&str> {
+    let long = body.get("_lr_pt").and_then(Value::as_f64).is_some_and(|n| n >= CACHE_MIN_TOKENS as f64);
+    body.get("_lr_ck").and_then(Value::as_str).filter(|_| long)
 }
 
 /// Wie `resolve`, aber immer dasselbe Konto: primärer Key, ohne ihn der erste Pool-Key. Für alles, was beim Anbieter liegen
@@ -88,7 +99,7 @@ pub async fn provider_headers(p: &Row, dialect: Option<&str>) -> super::upstream
         extra_headers: text("extra_headers"),
         ..Default::default()
     };
-    let creds = resolve(&route, None, None).await;
+    let creds = resolve(&route, None, None, None).await;
     super::upstream::route_headers_key(&route, None, creds.key())
 }
 
