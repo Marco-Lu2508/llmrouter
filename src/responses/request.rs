@@ -242,7 +242,8 @@ pub fn responses_to_chat_request(b: &Value) -> Result<Value, BadRequest> {
     if truthy(b.get("max_output_tokens")) {
         out.insert("max_tokens".into(), json!(pyint0(b.get("max_output_tokens"))));
     }
-    for k in ["temperature", "top_p", "parallel_tool_calls", "stream", "service_tier", "user", "_lr_tier", "_lr_uid"] {
+    // `_lr_ck` und `prompt_cache_key`: gleicher Anbieter und gleicher Server für das ganze Gespräch (Prompt-Cache).
+    for k in ["temperature", "top_p", "parallel_tool_calls", "stream", "service_tier", "user", "prompt_cache_key", "_lr_tier", "_lr_uid", "_lr_ck"] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             out.insert(k.into(), v.clone());
         }
@@ -286,4 +287,16 @@ pub fn responses_to_chat_request(b: &Value) -> Result<Value, BadRequest> {
         out.insert("reasoning_effort".into(), r["effort"].clone());
     }
     Ok(Value::Object(out))
+}
+
+#[cfg(test)]
+mod cache_key_tests {
+    use super::*;
+
+    #[test]
+    fn cache_keys_survive_the_translation() {
+        let b = serde_json::json!({"model": "m", "input": "hi", "_lr_ck": "abc", "prompt_cache_key": "eigen"});
+        let Ok(chat) = responses_to_chat_request(&b) else { panic!("nicht übersetzbar") };
+        assert_eq!((&chat["_lr_ck"], &chat["prompt_cache_key"]), (&serde_json::json!("abc"), &serde_json::json!("eigen")));
+    }
 }
