@@ -96,10 +96,11 @@ async fn sepa_uses_the_first_real_reference() {
 #[test]
 fn agent_streams_are_checked_across_events() {
     init_env();
+    let guard = |t: &str| a2a::guard_events(t, &Default::default());
     // Ausgeschaltet: unverändert
     db::set_setting("output_guardrails_on", "0");
     let raw = ": hi\r\ndata: \"hello\"\r\n\r\n";
-    assert_eq!(a2a::guard_events(raw).unwrap(), raw);
+    assert_eq!(guard(raw).unwrap(), raw);
     db::set_setting("output_guardrails_on", "1");
     let ev = |t: &str| format!("data: {}\n\n", json!({"kind": "text", "text": t}));
     let texts = |s: &str| -> Vec<String> {
@@ -108,36 +109,36 @@ fn agent_streams_are_checked_across_events() {
 
     // JSON bleibt gültig und unverändert, auch Zeichenketten und Zahlenformat
     let same = "event: message\nid: 7\ndata: \"hello\"\n\ndata: {\"b\":1.0,  \"a\":\"x\"}\n\ndata: [DONE]\n\n";
-    assert_eq!(a2a::guard_events(same).unwrap(), same);
-    assert_eq!(a2a::guard_events("data: \"a@example.org\"\n\n").unwrap(), "data: \"[EMAIL]\"\n\n");
+    assert_eq!(guard(same).unwrap(), same);
+    assert_eq!(guard("data: \"a@example.org\"\n\n").unwrap(), "data: \"[EMAIL]\"\n\n");
 
     // Verteilt auf zwei und auf viele Events
-    let out = a2a::guard_events(&(ev("Konto DE89 3704 ") + &ev("0044 0532 0130 00 danke"))).unwrap();
+    let out = guard(&(ev("Konto DE89 3704 ") + &ev("0044 0532 0130 00 danke"))).unwrap();
     assert_eq!(texts(&out), ["Konto [IBAN]", " danke"]);
     let chars: String = "x a.b@example.org y".chars().map(|c| ev(&c.to_string())).collect();
-    let out = texts(&a2a::guard_events(&chars).unwrap()).concat();
+    let out = texts(&guard(&chars).unwrap()).concat();
     assert!(out.starts_with("x [EMAIL]") && out.ends_with(" y") && !out.contains("a.b@"), "{out}");
     // Vollständige Adresse am Ende eines Events: Das nächste Wort bleibt stehen
-    assert_eq!(texts(&a2a::guard_events(&(ev("an a@example.org") + &ev("Danke"))).unwrap()), ["an [EMAIL]", "Danke"]);
+    assert_eq!(texts(&guard(&(ev("an a@example.org") + &ev("Danke"))).unwrap()), ["an [EMAIL]", "Danke"]);
     // Reiner Text, mehrere data-Zeilen und \r als Zeilenende
-    let out = a2a::guard_events("data: DE89 3704 \r\rdata: 0044 0532 0130 00\r\r").unwrap();
+    let out = guard("data: DE89 3704 \r\rdata: 0044 0532 0130 00\r\r").unwrap();
     assert!(out.contains("[IBAN]") && !out.contains("0532"), "{out}");
 
     // Kommentare, unbekannte Felder und auffällige Kennungen kommen nicht durch
-    let out = a2a::guard_events(": a@example.org\nfoo: a@example.org\nid: a@example.org\nevent: a b\nretry: 500\ndata: 1\n\n").unwrap();
+    let out = guard(": a@example.org\nfoo: a@example.org\nid: a@example.org\nevent: a b\nretry: 500\ndata: 1\n\n").unwrap();
     assert_eq!(out, "retry: 500\ndata: 1\n\n");
 
     // Auch in einer einzelnen JSON-Antwort, und hinter der ersten Million Zeichen
     let mut v = json!({"parts": [{"text": "DE89 3704 "}, {"text": "0044 0532 0130 00"}], "id": "a@example.org"});
-    output_guard::check_json(&mut v).unwrap();
+    output_guard::check_json(&mut v, &Default::default()).unwrap();
     assert_eq!(v, json!({"parts": [{"text": "[IBAN]"}, {"text": ""}], "id": "a@example.org"}));
     let mut v = json!({"text": format!("{} a@example.org", "ä ".repeat(600_000))});
-    output_guard::check_json(&mut v).unwrap();
+    output_guard::check_json(&mut v, &Default::default()).unwrap();
     assert!(v["text"].as_str().unwrap().ends_with("ä  [EMAIL]"));
 
     // Modus „sperren“
     db::set_setting("output_guardrails_pii_mode", "block");
-    let blocked = a2a::guard_events(&(ev("DE89 3704 ") + &ev("0044 0532 0130 00")));
+    let blocked = guard(&(ev("DE89 3704 ") + &ev("0044 0532 0130 00")));
     db::set_setting("output_guardrails_pii_mode", "");
     db::set_setting("output_guardrails_on", "0");
     assert_eq!(blocked, Err("pii_output".to_string()));
@@ -295,6 +296,54 @@ fn saml_logout_needs_destination_and_a_recent_timestamp() {
     assert!(check(&format!(r#"Destination="https://other.example.org/slo" ID="lr1" IssueInstant="{now}""#)).is_err());
     assert!(check(&format!(r#"Destination="{SLO}" ID="lr1" IssueInstant="{old}""#)).is_err(), "alte Abmeldung");
     assert!(check(&format!(r#"Destination="{SLO}" ID="lr1""#)).is_err(), "ohne Zeitangabe");
+}
+
+// ---- IdP-JWT ----
+
+#[test]
+fn idp_jwt_accepts_common_algorithms_and_a_trailing_slash() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64U;
+    use llmrouter::ext::v3::idp_jwt;
+    init_env();
+    let ec = signature::EcdsaKeyPair::generate(&signature::ECDSA_P256_SHA256_FIXED_SIGNING).unwrap();
+    let point = ec.public_key().as_ref();
+    let claims = json!({"iss": "https://idp.example.org", "aud": "router", "exp": db::now() + 60.0, "email": "a@example.org", "email_verified": true});
+    let token = |alg: &str, kid: &str, sign: Sign| {
+        let msg = format!("{}.{}", B64U.encode(json!({"alg": alg, "kid": kid}).to_string()), B64U.encode(claims.to_string()));
+        format!("{msg}.{}", B64U.encode(sign(msg.as_bytes())))
+    };
+    // RSA-Schlüssel aus PKCS#1 zerlegen: SEQUENCE { INTEGER n (257 Bytes mit führender 0), INTEGER e }
+    let der = rsa().public_key().as_ref();
+    let jwks = json!({"keys": [
+        {"kty": "EC", "crv": "P-256", "kid": "ec", "x": B64U.encode(&point[1..33]), "y": B64U.encode(&point[33..])},
+        {"kty": "RSA", "kid": "rsa", "n": B64U.encode(&der[9..265]), "e": B64U.encode(&der[267..])},
+        {"kty": "RSA", "kid": "nur256", "alg": "RS256", "n": B64U.encode(&der[9..265]), "e": B64U.encode(&der[267..])},
+    ]});
+    let es: Sign = &|m| ec.sign(&SystemRandom::new(), m).unwrap().as_ref().to_vec();
+    let s256: Sign = &|m| rsa_sign(&signature::RSA_PKCS1_SHA256, m);
+    let s384: Sign = &|m| rsa_sign(&signature::RSA_PKCS1_SHA384, m);
+    let s512: Sign = &|m| rsa_sign(&signature::RSA_PKCS1_SHA512, m);
+    for (alg, kid, s) in [("ES256", "ec", es), ("RS256", "rsa", s256), ("RS384", "rsa", s384), ("RS512", "rsa", s512), ("RS256", "nur256", s256)] {
+        assert_eq!(idp_jwt::verify_with_jwks(&token(alg, kid, s), &jwks).as_ref(), Ok(&claims), "{alg}/{kid}");
+    }
+    for (alg, kid, s) in [("RS384", "nur256", s384), ("ES256", "rsa", es), ("RS256", "ec", s256), ("HS256", "rsa", s256), ("none", "rsa", s256)] {
+        assert!(idp_jwt::verify_with_jwks(&token(alg, kid, s), &jwks).is_err(), "{alg}/{kid}");
+    }
+    let now = db::now();
+    for iss in ["https://idp.example.org", "https://idp.example.org/", " https://idp.example.org/ "] {
+        assert!(idp_jwt::validate_claims(&claims, iss, "router", now).is_ok(), "{iss}");
+    }
+    for iss in ["https://idp.example.org/x", "https://idp.example.or", "/"] {
+        assert!(idp_jwt::validate_claims(&claims, iss, "router", now).is_err(), "{iss}");
+    }
+}
+
+#[test]
+fn cache_threshold_ignores_nan() {
+    for (raw, want) in [(json!("NaN"), 0.95), (json!("inf"), 0.95), (json!(0.9), 0.9), (json!(5), 0.9999)] {
+        let o = llmrouter::rcache::wanted_with("optin", &Default::default(), &json!({"cache": {"semantic": true, "threshold": raw}}), "chat").unwrap();
+        assert_eq!(o.threshold, want, "{raw}");
+    }
 }
 
 // ---- Einmal-Kennungen, Passkeys, MCP, WASM ----

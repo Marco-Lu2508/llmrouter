@@ -136,17 +136,9 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         kw.insert("api_format".into(), json!("search"));
         core::record_usage(kw);
     }
-    if super::output_guard::enabled() {
-        let s = parsed_body.to_string();
-        match super::output_guard::check_text(&s, None, &[], true, super::output_guard::block_pii()) {
-            super::output_guard::OutAction::Block(reason) => {
-                return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": format!("Suchergebnis durch Output-Guardrail blockiert ({reason})")}}))).into_response();
-            }
-            super::output_guard::OutAction::Mask(masked) => {
-                parsed_body = serde_json::from_str(&masked).unwrap_or(parsed_body);
-            }
-            super::output_guard::OutAction::Allow(_) => {}
-        }
+    // Feld für Feld statt im JSON-Text: Eine Maske in einer Zahl machte das JSON kaputt, und das Ergebnis ging ungeprüft raus.
+    if let Err(reason) = super::output_guard::check_json(&mut parsed_body, &super::output_guard::terms(&user, &key)) {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": {"message": format!("Suchergebnis durch Output-Guardrail blockiert ({reason})")}}))).into_response();
     }
     (StatusCode::from_u16(st_code).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"provider": provider, "results": parsed_body}))).into_response()
 }

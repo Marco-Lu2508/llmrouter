@@ -240,7 +240,7 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
             last_err = Some((format!("Realtime-Preise für '{slug}' sind unvollständig – Modell gesperrt."), "model_not_priced"));
             continue;
         };
-        if let Err(d) = core::gate::gate(&key, &user, core::gate::Use::Infer, Some(&slug), false) {
+        if let Err(d) = core::gate::check(&key, &user, core::gate::Use::Infer, Some(&slug), false) {
             let code = match d.kind {
                 "key_expired" => "key_expired",
                 "model_not_allowed" => "model_not_allowed",
@@ -313,6 +313,10 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
             Variant::Conversation
         }
     };
+    // Erst die angenommene Verbindung zählt auf den Sub-Key – einmal, egal wie viele Kandidaten geprüft wurden.
+    if let Err(d) = core::gate::consume(&key) {
+        return Err((d.why, "limit_exceeded"));
+    }
     Ok(Checked { key, user, rt, prices, variant, conn_guard })
 }
 

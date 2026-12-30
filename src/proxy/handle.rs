@@ -500,7 +500,7 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             }
             return e;
         }
-        let shield = stages::Shield::apply(rq, in_fmt, endpoint, user, &mut pr);
+        let shield = stages::Shield::apply(rq, in_fmt, endpoint, user, key, &mut pr);
         let mut eph_guard = None;
         if v3::ephemeral::is_ephemeral_key_row(key) {
             let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;

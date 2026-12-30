@@ -97,6 +97,8 @@ struct Plan {
     eph_guard: Option<std::sync::Arc<crate::ext::v3::ephemeral::EphGuard>>,
     budget: std::sync::Arc<crate::ext::v3::BudgetHolds>,
     canary_tok: Option<String>,
+    /// Gesperrte Begriffe für die Antwort
+    terms: crate::ext::gw_guard::Terms,
     want_stream: bool,
     t0: f64,
 }
@@ -153,19 +155,16 @@ async fn prepare_turn(
     // Die Budget-Reservierung gehört diesem Turn, nicht der Verbindung: Ein zweiter kann schon warten, während der erste läuft.
     let budget = std::sync::Arc::new(crate::ext::v3::take_budgets());
     // Frisches Key-Gate je Turn (inkl. Ephemeral allowed_models + Limit/Ablauf/Widerruf!).
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
-        if let Some(am) = key.opt_str("allowed_models").filter(|s| !s.is_empty()) {
-            let lst: Vec<String> = serde_json::from_str::<Vec<Value>>(am)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect();
-            if !lst.is_empty() && !lst.iter().any(|m| crate::autorouter::glob_match(m, &slug)) {
-                return Err(TurnErr::new(format!("Modell '{slug}' ist für diesen Ephemeral Key nicht freigegeben"), "model_not_allowed"));
-            }
-        }
-        if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {
-            return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
+        && let Some(am) = key.opt_str("allowed_models").filter(|s| !s.is_empty())
+    {
+        let lst: Vec<String> = serde_json::from_str::<Vec<Value>>(am)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !lst.is_empty() && !lst.iter().any(|m| crate::autorouter::glob_match(m, &slug)) {
+            return Err(TurnErr::new(format!("Modell '{slug}' ist für diesen Ephemeral Key nicht freigegeben"), "model_not_allowed"));
         }
     }
     let fresh = match core::gate::gate_fresh(key.i64("id"), user.i64("id"), core::gate::Use::Infer, Some(&slug), false) {
@@ -240,6 +239,13 @@ async fn prepare_turn(
     if let Some(e) = prepare_native_gate(&route, b) {
         return Err(bad(e));
     }
+    // Erst jetzt zählt der Request auf den Sub-Key: Abgelehnte Turns kosten kein Kontingent. Vor den Guardrails, weil die
+    // Moderation schon Arbeit macht.
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key)
+        && let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash"))
+    {
+        return Err(TurnErr::new(msg, if st == 429 { "rate_limit_exceeded" } else { "insufficient_quota" }));
+    }
     // Guardrails wie im HTTP-Pfad (guard in routes.rs).
     let (checked, ge) = crate::proxy::hooks::check_input(st, user, key, b.clone(), "openai", "responses").await;
     if let Some(ge) = ge {
@@ -276,7 +282,7 @@ async fn prepare_turn(
         return Err(TurnErr::new(why, "rate_limit_exceeded"));
     }
     let _ = betas;
-    Ok(Plan { route, slug, model, payload, tier, ticket, eph_guard, budget, canary_tok, want_stream, t0: crate::proxy::util::now() })
+    Ok(Plan { route, slug, model, payload, tier, ticket, eph_guard, budget, canary_tok, terms: crate::ext::v3::output_guard::terms(user, key), want_stream, t0: crate::proxy::util::now() })
 }
 
 /// WS-URL aus der Route: https→wss, http→ws, `{base}/responses`.
@@ -331,8 +337,10 @@ struct TurnAcc {
     stream_fees: crate::core::fees::StreamFees,
     final_output: Option<Value>,
     billed: bool,
-    guard_win: Option<crate::ext::v3::output_guard::StreamWindow>,
+    guard_win: Option<crate::ext::v3::output_guard::ResponsesGuard>,
     guard_blocked: Option<String>,
+    /// Events, die warten, bis ein möglicher gesperrter Begriff am Textende entschieden ist
+    held: Vec<String>,
 }
 
 struct Sess {
@@ -419,33 +427,28 @@ impl Sess {
     }
 
     /// Ein Upstream-Text-Frame: Zähler führen, Slug einsetzen, ggf. cost/cost_details
-    /// ins Abschluss-Event schreiben. Gibt das zu sendende Event zurück.
-    fn on_upstream(&mut self, plan: &Plan, req: &Value, text: &str) -> Option<String> {
-        let mut ev: Value = serde_json::from_str(text).ok()?;
+    /// ins Abschluss-Event schreiben. Gibt die zu sendenden Events zurück.
+    fn on_upstream(&mut self, plan: &Plan, req: &Value, text: &str) -> Vec<String> {
+        let Ok(mut ev) = serde_json::from_str::<Value>(text) else { return vec![] };
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-        let cur = self.current.as_mut()?;
+        let Some(cur) = self.current.as_mut() else { return vec![] };
         cur.started = true;
         // v3: Output-Guardrail + Canary-Firewall im Responses-WebSocket!
         let guard_on = crate::ext::v3::output_guard::enabled() || plan.canary_tok.is_some();
-        let pii_block = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
         if guard_on && cur.guard_win.is_none() {
-            cur.guard_win = Some(
-                crate::ext::v3::output_guard::StreamWindow::new(512, plan.canary_tok.clone(), Vec::new())
-                    .with_pii_block(pii_block),
-            );
+            cur.guard_win = Some(crate::ext::v3::output_guard::ResponsesGuard::new(plan.canary_tok.clone(), plan.terms.clone()));
         }
         if ["response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta", "response.refusal.delta"].contains(&ty.as_str())
             && let Some(d_txt) = ev.get("delta").and_then(Value::as_str)
         {
             cur.chars += d_txt.chars().count() as i64;
-            if let Some(win) = cur.guard_win.as_mut()
-                && !d_txt.is_empty()
-                && let Err(reason) = win.push(d_txt)
-            {
-                crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses ws blocked: {reason}"));
-                cur.guard_blocked = Some(reason);
-                return Some(err_text("Antwort durch Output-Guardrail blockiert", "content_filter"));
-            }
+        }
+        if let Some(win) = cur.guard_win.as_mut()
+            && let Err(reason) = win.event(&ev)
+        {
+            crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses ws blocked: {reason}"));
+            cur.guard_blocked = Some(reason);
+            return vec![err_text("Antwort durch Output-Guardrail blockiert", "content_filter")];
         }
         if ty == "response.output_item.added"
             && let Some(item) = ev.get("item").cloned()
@@ -478,20 +481,13 @@ impl Sess {
             }
         }
         if terminal {
-            if guard_on
-                && let Some(r_obj) = ev.get_mut("response").filter(|r| r.is_object())
-                && let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
-                    r_obj,
-                    plan.canary_tok.as_deref(),
-                    &[],
-                    false,
-                    pii_block,
-                )
+            if let Some(win) = &cur.guard_win
+                && let Err(reason) = win.end(ev.get_mut("response"))
             {
                 crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses ws blocked: {reason}"));
                 cur.guard_blocked = Some(reason);
                 self.open.remove(&cur.rid);
-                return Some(err_text("Antwort durch Output-Guardrail blockiert", "content_filter"));
+                return vec![err_text("Antwort durch Output-Guardrail blockiert", "content_filter")];
             }
             // cost/cost_details ins Event schreiben (exakt wie finish_json im HTTP-Pfad).
             let usage = cur.usage.clone();
@@ -523,7 +519,8 @@ impl Sess {
             }
             self.open.remove(&cur.rid);
         }
-        Some(ev.to_string())
+        cur.held.push(ev.to_string());
+        if !terminal && cur.guard_win.as_ref().is_some_and(|w| w.pending()) { vec![] } else { std::mem::take(&mut cur.held) }
     }
 }
 
@@ -550,6 +547,7 @@ impl Plan {
             eph_guard: self.eph_guard.clone(),
             budget: self.budget.clone(),
             canary_tok: self.canary_tok.clone(),
+            terms: self.terms.clone(),
             want_stream: self.want_stream,
             t0: self.t0,
         }
@@ -664,12 +662,12 @@ async fn step_up(
                 let (plan, req) = sess.slot.as_ref().expect("slot").clone_plan_req();
                 sess.on_upstream(&plan, &req, t.as_str())
             } else {
-                Some(t.to_string())
+                vec![t.to_string()]
             };
-            if let Some(o) = out
-                && tx.lock().await.send(Message::Text(o.into())).await.is_err()
-            {
-                return "client";
+            for o in out {
+                if tx.lock().await.send(Message::Text(o.into())).await.is_err() {
+                    return "client";
+                }
             }
             if sess.current.as_ref().is_some_and(|c| c.guard_blocked.is_some()) {
                 if let Some((p, r)) = sess.slot.take() {
@@ -765,12 +763,10 @@ async fn session(st: AppState, sock: WebSocket, mut sess: Sess) {
                                 let (plan, req) = sess.slot.as_ref().expect("slot").clone_plan_req();
                                 sess.on_upstream(&plan, &req, t.as_str())
                             } else {
-                                Some(t.to_string())
+                                vec![t.to_string()]
                             };
                             let done = sess.current.as_ref().is_some_and(|c| matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed")));
-                            if reason != "client"
-                                && let Some(o) = out
-                            {
+                            for o in out.into_iter().filter(|_| reason != "client") {
                                 let _ = tx.lock().await.send(Message::Text(o.into())).await;
                             }
                             if done {

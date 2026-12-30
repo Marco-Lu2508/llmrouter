@@ -727,3 +727,35 @@ async fn test_open_response_without_done_estimated_not_zero() {
     assert!(r.f64("cost") > 0.0, "Kosten {}", r.f64("cost"));
     wait_no_conn(uid).await;
 }
+
+/// Nur die angenommene Verbindung zählt auf das Kontingent eines Sub-Keys, auch bei mehreren Anbietern.
+#[tokio::test]
+async fn test_realtime_subkey_quota_counts_accepted_connections_once() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let port = start_ws_server().await;
+    let pid = rtm_provider("rtm-quota", &format!("http://127.0.0.1:{port}/v1"));
+    rtm_model("openai/gpt-live-quota", "gpt-live-1.1", pid, &json!({"per_active_minute":0.05,"per_standby_minute":0.02}));
+    let (uid, _kid, raw) = user_key("rtm-quota@example.org");
+    let r = reqwest::Client::new().post(app.url("/v1/keys/ephemeral")).bearer_auth(&raw).json(&json!({"max_requests": 5, "max_cost": 5.0})).send().await.unwrap();
+    let eph: Value = r.json().await.unwrap();
+    let key = eph["key"].as_str().unwrap();
+    let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&eph["id"].as_i64()]).map(|r| r.i64("n")).unwrap();
+    // Abgelehnt: Policy (Pflichtparameter) und Verbindungslimit
+    let rule = db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('rtm-quota', 'model == \"openai/gpt-live-quota\"', 'deny', 1, 1, ?)", &[&db::now()]);
+    let mut ws = connect_ws(&app, key, "openai/gpt-live-quota").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "error");
+    db::ex("DELETE FROM cel_rules WHERE id=?", &[&rule]);
+    CONN.lock().unwrap().insert(uid, 1000);
+    let mut ws = connect_ws(&app, key, "openai/gpt-live-quota").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "error");
+    CONN.lock().unwrap().remove(&uid);
+    assert_eq!(used(), 0, "abgelehnte Verbindungen zählen nicht");
+    let mut ws = connect_ws(&app, key, "openai/gpt-live-quota").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "session.started");
+    assert_eq!(used(), 1);
+    let _ = ws.close(None).await;
+    drop(ws);
+    wait_no_conn(uid).await;
+}

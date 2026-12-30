@@ -213,7 +213,8 @@ pub async fn create_handler(req: Request) -> Response {
     let pid = parent_key.i64("id");
     let ip_allow = parent_key.opt_str("ip_allowlist").unwrap_or("").to_string();
 
-    let id = match (|| -> Result<i64, String> {
+    // Ok(None) = zu viele aktive Sub-Keys
+    let id = match (|| -> Result<Option<i64>, String> {
         let mut conn = db::conn().map_err(|e| e.to_string())?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
         let active_children: i64 = tx
@@ -222,9 +223,9 @@ pub async fn create_handler(req: Request) -> Response {
                 rusqlite::params![pid, now],
                 |r| r.get(0),
             )
-            .unwrap_or(0);
+            .map_err(|e| e.to_string())?;
         if active_children >= 50 {
-            return Err("Maximal 50 aktive Ephemeral Sub-Keys pro Parent-Key".into());
+            return Ok(None);
         }
         tx.execute(
             "INSERT INTO ephemeral_keys(parent_key_id, user_id, key_hash, prefix, max_requests, used_requests, \
@@ -235,10 +236,14 @@ pub async fn create_handler(req: Request) -> Response {
         .map_err(|e| e.to_string())?;
         let eid = tx.last_insert_rowid();
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(eid)
+        Ok(Some(eid))
     })() {
-        Ok(eid) => eid,
-        Err(msg) => return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": msg}}))).into_response(),
+        Ok(Some(eid)) => eid,
+        Ok(None) => return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "Maximal 50 aktive Ephemeral Sub-Keys pro Parent-Key"}}))).into_response(),
+        Err(e) => {
+            tracing::error!("Ephemeral Sub-Key nicht angelegt: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "DB-Fehler"}}))).into_response();
+        }
     };
 
     db::audit("ephemeral_key_create", format!("eph={id} parent={pid} ttl={ttl} max_req={max_requests} max_cost={effective_cost}"), Some(uid));
@@ -334,8 +339,10 @@ pub fn consume_request(key_hash: &str) -> Result<(), (u16, String)> {
             ))
         },
     );
-    let Ok((id, max_r, used_r, max_c, used_c, exp, rev, p_active)) = row else {
-        return Err((401, "Ephemeral Sub-Key ungültig".into()));
+    let (id, max_r, used_r, max_c, used_c, exp, rev, p_active) = match row {
+        Ok(r) => r,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Err((401, "Ephemeral Sub-Key ungültig".into())),
+        Err(_) => return Err((500, "DB-Fehler".into())),
     };
     if rev.is_some() || p_active != 1 {
         return Err((401, "Ephemeral Sub-Key oder Parent-Key widerrufen".into()));

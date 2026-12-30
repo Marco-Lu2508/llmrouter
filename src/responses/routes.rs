@@ -451,12 +451,13 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
     };
     // v3: Output-Guardrails + Canary-Firewall für alle HTTP-Responses-Pfade (nativ, conversation & Chat-Fallback).
     let guard_on = crate::ext::v3::output_guard::enabled() || canary_tok.is_some();
+    let terms = crate::ext::v3::output_guard::terms(user, key);
     match resp {
         Rsp::Json(ref mut rep) if rep.status < 400 && guard_on => {
             if let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
                 &mut rep.body,
                 canary_tok.as_deref(),
-                &[],
+                &terms,
                 crate::ext::v3::output_guard::enabled(),
                 crate::ext::v3::output_guard::block_pii(),
             ) {
@@ -472,9 +473,7 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
         Rsp::Stream(sresp) if sresp.status().is_success() && (guard_on || eph_guard.is_some()) => {
             let (sparts, sbody) = sresp.into_parts();
             let eph_stream_guard = eph_guard.take();
-            let pii_block_stream = crate::ext::v3::output_guard::enabled() || crate::ext::v3::output_guard::block_pii();
-            let mut win = crate::ext::v3::output_guard::StreamWindow::new(512, canary_tok.clone(), Vec::new())
-                .with_pii_block(pii_block_stream);
+            let mut win = crate::ext::v3::output_guard::ResponsesGuard::new(canary_tok.clone(), terms.clone());
             let wrapped = async_stream::stream! {
                 let _eph_stream_guard = eph_stream_guard;
                 let mut ds = sbody.into_data_stream();
@@ -486,6 +485,8 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                 }
                 let mut parser = crate::translate::SseParser::new();
                 let mut blocked = false;
+                // wartet, bis ein möglicher gesperrter Begriff am Textende entschieden ist
+                let mut held: Vec<u8> = Vec::new();
                 while let Some(item) = ds.next().await {
                     match item {
                         Ok(bytes) => {
@@ -493,34 +494,9 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                             let mut out_bytes: Vec<u8> = Vec::new();
                             for (ev, data) in events {
                                 if let Ok(mut d) = serde_json::from_str::<Value>(&data) {
-                                    let ty = d.get("type").and_then(Value::as_str).unwrap_or("");
-                                    let delta_opt = matches!(
-                                        ty,
-                                        "response.output_text.delta"
-                                            | "response.reasoning_summary_text.delta"
-                                            | "response.reasoning_text.delta"
-                                            | "response.function_call_arguments.delta"
-                                            | "response.refusal.delta"
-                                    )
-                                    .then(|| d.get("delta").and_then(Value::as_str))
-                                    .flatten();
-                                    if let Some(txt) = delta_opt && !txt.is_empty()
-                                        && let Err(reason) = win.push(txt)
-                                    {
-                                        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses stream blocked: {reason}"));
-                                        blocked = true;
-                                        break;
-                                    }
-                                    if matches!(ty, "response.completed" | "response.incomplete")
-                                        && let Some(r_obj) = d.get_mut("response")
-                                        && let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
-                                            r_obj,
-                                            canary_tok.as_deref(),
-                                            &[],
-                                            false,
-                                            pii_block_stream,
-                                        )
-                                    {
+                                    let last = matches!(d["type"].as_str(), Some("response.completed" | "response.incomplete"));
+                                    let verdict = if last { win.end(d.get_mut("response")) } else { win.event(&d) };
+                                    if let Err(reason) = verdict {
                                         crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses stream blocked: {reason}"));
                                         blocked = true;
                                         break;
@@ -539,41 +515,37 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                                 ));
                                 break;
                             }
-                            if !out_bytes.is_empty() {
-                                yield Ok::<_, axum::Error>(axum::body::Bytes::from(out_bytes));
+                            held.append(&mut out_bytes);
+                            if !held.is_empty() && !win.pending() {
+                                yield Ok::<_, axum::Error>(axum::body::Bytes::from(std::mem::take(&mut held)));
                             }
                         }
                         Err(e) => {
                             yield Err(e);
-                            break;
+                            return;
                         }
                     }
                 }
-                if !blocked && let Some((ev, data)) = parser.finish() {
-                    if let Ok(mut d) = serde_json::from_str::<Value>(&data)
-                        && let Some(r_obj) = d.get_mut("response")
-                        && crate::ext::v3::output_guard::check_responses_body(
-                            r_obj,
-                            canary_tok.as_deref(),
-                            &[],
-                            false,
-                            pii_block_stream,
-                        )
-                        .is_err()
-                    {
-                        yield Ok::<_, axum::Error>(axum::body::Bytes::from_static(
-                            b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"content_filter\",\"message\":\"stream blocked by output guardrail\"}}\n\n",
-                        ));
-                    } else {
-                        let mut out_bytes: Vec<u8> = Vec::new();
-                        if let Some(ev_name) = ev.filter(|e| !e.is_empty()) {
-                            out_bytes.extend_from_slice(format!("event: {ev_name}\n").as_bytes());
-                        }
-                        out_bytes.extend_from_slice(b"data: ");
-                        out_bytes.extend_from_slice(data.as_bytes());
-                        out_bytes.extend_from_slice(b"\n\n");
-                        yield Ok::<_, axum::Error>(axum::body::Bytes::from(out_bytes));
+                if blocked {
+                    return;
+                }
+                let mut verdict = win.end(None);
+                if let Some((ev, data)) = parser.finish() {
+                    if let Ok(mut d) = serde_json::from_str::<Value>(&data) {
+                        verdict = verdict.and_then(|()| win.event(&d)).and_then(|()| win.end(d.get_mut("response")));
                     }
+                    if let Some(ev_name) = ev.filter(|e| !e.is_empty()) {
+                        held.extend_from_slice(format!("event: {ev_name}\n").as_bytes());
+                    }
+                    held.extend_from_slice(format!("data: {data}\n\n").as_bytes());
+                }
+                if let Err(reason) = verdict {
+                    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses stream blocked: {reason}"));
+                    yield Ok::<_, axum::Error>(axum::body::Bytes::from_static(
+                        b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"content_filter\",\"message\":\"stream blocked by output guardrail\"}}\n\n",
+                    ));
+                } else if !held.is_empty() {
+                    yield Ok::<_, axum::Error>(axum::body::Bytes::from(held));
                 }
             };
             resp = Rsp::Stream(axum::response::Response::from_parts(sparts, Body::from_stream(wrapped)));
@@ -988,11 +960,46 @@ async fn run(st: &AppState, rq: &Rq, key: &Row, user: &Row, model: &Row, b: &Val
     }
 }
 
+/// Output-Guardrails auf eine später abgerufene Antwort (Hintergrund oder gespeichert). `Some` = gesperrt.
+fn check_later(user: &Row, key: &Row, check: impl FnOnce(crate::ext::gw_guard::Terms) -> Result<(), String>) -> Option<Response> {
+    if !crate::ext::v3::output_guard::enabled() {
+        return None;
+    }
+    let reason = check(crate::ext::v3::output_guard::terms(user, key)).err()?;
+    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stored response blocked: {reason}"));
+    Some(err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter")).into_response())
+}
+
+/// `json_response` mit Output-Guardrails.
+fn later_json(user: &Row, key: &Row, status: u16, mut v: Value) -> Response {
+    use crate::ext::v3::output_guard;
+    let blocked = check_later(user, key, |t| output_guard::check_responses_body(&mut v, None, &t, true, output_guard::block_pii()));
+    blocked.unwrap_or_else(|| json_response(status, &v, &[]))
+}
+
+/// Gesammelter Stream einer gespeicherten Antwort; `Some` = gesperrt.
+fn check_later_sse(user: &Row, key: &Row, sse: &[u8]) -> Option<Response> {
+    check_later(user, key, |t| {
+        let mut guard = crate::ext::v3::output_guard::ResponsesGuard::new(None, t);
+        let mut parser = crate::translate::SseParser::new();
+        let mut events = parser.push(sse);
+        events.extend(parser.finish());
+        for (_, data) in events {
+            let Ok(mut d) = serde_json::from_str::<Value>(&data) else { continue };
+            guard.event(&d)?;
+            if let Some(r) = d.get_mut("response") {
+                guard.end(Some(r))?;
+            }
+        }
+        guard.end(None)
+    })
+}
+
 /// `_stored`: gespeicherte OpenAI-Antwort abrufen/löschen (nur eigene, nur native IDs).
 /// GET mit `stream=true` (Resume) wird als SSE durchgereicht statt JSON zu parsen.
 /// Background-GET bucht terminal genau einmal (Job) – Doppelt über atomaren Claim ausgeschlossen.
 async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suffix: &str) -> Response {
-    let (_key, user) = match authenticate(rq, "openai") {
+    let (key, user) = match authenticate(rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -1022,7 +1029,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             if let Some(m) = out.get_mut("model") {
                 *m = json!(j.str("slug").to_string());
             }
-            return json_response(200, &out, &[]);
+            return later_json(&user, &key, 200, out);
         }
         // Route weg / Upstream nicht erreichbar: 404 (Job bleibt fuer Poller offen, nie still 0).
         return bad(404, "Response nicht gefunden").into_response();
@@ -1037,7 +1044,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
         let job = background::job_of(rid);
         let want_stream = rq.query.iter().any(|(k, v)| k == "stream" && v == "true");
         if want_stream {
-            return resume_sse(st, &user, rid, rq).await;
+            return resume_sse(st, &user, &key, rid, rq).await;
         }
         // Upstream frisch holen (Job-Route), terminal buchen, dann JSON zurückgeben.
         if let Some(j) = &job
@@ -1049,7 +1056,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             if let Some(m) = out.get_mut("model") {
                 *m = json!(j.str("slug").to_string());
             }
-            return json_response(200, &out, &[]);
+            return later_json(&user, &key, 200, out);
         }
         return bad(404, "Response nicht gefunden").into_response();
     }
@@ -1080,6 +1087,9 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             Ok(b) => b,
             Err(_) => return err("openai", 502, "Upstream-SSE zu groß oder abgebrochen", None).into_response(),
         };
+        if let Some(blocked) = check_later_sse(&user, &key, &bytes) {
+            return blocked;
+        }
         let mut b = axum::response::Response::builder()
             .status(status)
             .header("content-type", "text/event-stream; charset=utf-8")
@@ -1089,7 +1099,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     }
     match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(j) => json_response(status, &j, &[]),
+            Ok(j) => later_json(&user, &key, status, j),
             Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
         },
         Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
@@ -1097,7 +1107,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
 }
 
 /// Stream-Resume für Background-Jobs: GET …?stream=true&starting_after=N als SSE durchreichen.
-async fn resume_sse(st: &AppState, user: &Row, rid: &str, rq: &Rq) -> Response {
+async fn resume_sse(st: &AppState, user: &Row, key: &Row, rid: &str, rq: &Rq) -> Response {
     let Some(job) = background::job_of(rid) else {
         return bad(404, "Response nicht gefunden").into_response();
     };
@@ -1137,6 +1147,9 @@ async fn resume_sse(st: &AppState, user: &Row, rid: &str, rq: &Rq) -> Response {
                     let _ = background::book_terminal(&job, &f);
                 }
             }
+            if let Some(blocked) = check_later_sse(user, key, &bytes) {
+                return blocked;
+            }
             axum::response::Response::builder()
                 .status(status)
                 .header("content-type", "text/event-stream; charset=utf-8")
@@ -1152,7 +1165,7 @@ async fn resume_sse(st: &AppState, user: &Row, rid: &str, rq: &Rq) -> Response {
 async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, req: Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate(&rq, "openai") {
+    let (key, user) = match authenticate(&rq, "openai") {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -1176,7 +1189,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
                 Ok(j) => {
                     // Terminal (cancelled) buchen – einmalig über Job-Claim.
                     let _ = background::book_terminal(&job, &j);
-                    json_response(status, &j, &[])
+                    later_json(&user, &key, status, j)
                 }
                 Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
             },
@@ -1201,7 +1214,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
     let status = r.status().as_u16();
     match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(j) => json_response(status, &j, &[]),
+            Ok(j) => later_json(&user, &key, status, j),
             Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
         },
         Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),

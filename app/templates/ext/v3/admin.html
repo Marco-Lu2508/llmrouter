@@ -58,7 +58,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Output-Guardrails (inkl. Streaming-Puffer)', 'Output guardrails (incl. streaming buffer)') }}</b>
-          <span>{{ tr('Prüft Modell-Antworten laufend auf PII, gesperrte Begriffe und Leaks.', 'Continuously inspects model responses for PII, blocked terms, and leaks.') }}</span>
+          <span>{{ tr('Prüft Antworten von Modellen, Agents und der Suche laufend auf PII, gesperrte Begriffe (aus den Guardrails: global, Account, Key) und Leaks.', 'Continuously inspects responses from models, agents, and search for PII, blocked terms (from the guardrails: global, account, key), and leaks.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="output_guardrails_on" value="1"{% if cfg.output_guardrails_on %} checked{% endif %}>
       </label>
@@ -90,7 +90,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Optionale direkte IdP-JWT-API-Authentifizierung', 'Optional direct IdP JWT API authentication') }}</b>
-          <span>{{ tr('Erlaubt RS256-/EdDSA-JWTs eines IdP zusätzlich zu sk-lr-Keys (Text-Endpunkte). JWKS-URL, Issuer und Audience weiter unten eintragen.', 'Allows RS256/EdDSA JWTs from an IdP in addition to sk-lr keys (text endpoints). Enter JWKS URL, issuer, and audience further down.') }}</span>
+          <span>{{ tr('Erlaubt JWTs eines IdP (RS256/384/512, ES256/384, EdDSA) zusätzlich zu sk-lr-Keys (Text-Endpunkte). JWKS-URL, Issuer und Audience weiter unten eintragen.', 'Allows JWTs from an IdP (RS256/384/512, ES256/384, EdDSA) in addition to sk-lr keys (text endpoints). Enter JWKS URL, issuer, and audience further down.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}>
       </label>

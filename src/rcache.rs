@@ -119,6 +119,7 @@ pub fn wanted_with(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str
         .get("threshold")
         .filter(|v| truthy(v))
         .and_then(float_of)
+        .filter(|t| t.is_finite()) // "NaN" ließe sich nicht begrenzen und schaltete den semantischen Cache still ab
         .unwrap_or(0.95);
     let semantic = opt.get("semantic").is_some_and(truthy) || truthy_str(&Value::String(header(headers, "x-llmrouter-cache-semantic")));
     Some(Opts {

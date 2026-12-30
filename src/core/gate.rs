@@ -43,6 +43,25 @@ pub fn is_expired(key: &Row) -> bool {
 /// Die eine Prüfung: aktiv, Ablauf, Key-Limit/-Modell/RPM (`key_state`), Monatsfreigabe und -limit
 /// des Nutzers, Management-Key-Verbot, Team-Sperre/-Budget und Abteilungs-Sperre/-Budget.
 pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool) -> Result<(), Deny> {
+    check(key, user, u, model, track_rpm)?;
+    // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
+    if matches!(u, Use::Infer | Use::Files | Use::Pass | Use::Playground) { consume(key) } else { Ok(()) }
+}
+
+/// Zählt den Request auf das Kontingent eines Ephemeral-Sub-Keys (bei normalen Keys ohne Wirkung).
+pub fn consume(key: &Row) -> Result<(), Deny> {
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {
+            return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
+        }
+        // Key-Hash zentral im v3-Request-Kontext hinterlegen → greift für ALLE Endpunkte (auch Nicht-Chat!).
+        crate::ext::v3::set_ephemeral_key(key.str("key_hash"));
+    }
+    Ok(())
+}
+
+/// Wie `gate`, verbraucht aber kein Kontingent. Für Eingänge, die mehrere Kandidaten prüfen; danach einmal `consume`.
+pub fn check(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool) -> Result<(), Deny> {
     if u != Use::Playground && !key.bool("active") {
         return Err(deny(401, "API-Key deaktiviert".into(), "key_disabled"));
     }
@@ -133,14 +152,6 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
             && sub.exhausted()
         {
             return Err(deny(402, format!("Abo-Kontingent erschöpft ({})", sub.plan), "subscription_quota_exceeded"));
-        }
-        // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
-        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
-            if let Err((st, msg)) = crate::ext::v3::ephemeral::consume_request(key.str("key_hash")) {
-                return Err(Deny { status: st, why: msg, kind: "ephemeral_limit" });
-            }
-            // Key-Hash zentral im v3-Request-Kontext hinterlegen → greift für ALLE Endpunkte (auch Nicht-Chat!).
-            crate::ext::v3::set_ephemeral_key(key.str("key_hash"));
         }
     }
     Ok(())

@@ -3,11 +3,11 @@
 //! Prüft Modell-Antworten auf:
 //! - Canary-Leak & Markdown-Image-Exfiltration (`canary::inspect_text`)
 //! - PII / API-Key-Leaks (über bestehende `gw_guard::pii::scan`)
-//! - Konfigurierbare `blocked_terms`
+//! - Gesperrte Begriffe aus den Guardrails (global, Nutzer, Key), mit derselben Suche wie bei Eingaben
 //! - Fail-Closed Default (`on_error = "block"`), optional `"allow"`
 
-use crate::ext::gw_guard::pii;
-use crate::db;
+use crate::db::{self, Row};
+use crate::ext::gw_guard::{self, TermHit, Terms, pii};
 
 use super::canary;
 
@@ -23,12 +23,17 @@ pub fn enabled() -> bool {
     db::get_setting("output_guardrails_on") == "1"
 }
 
+/// Gesperrte Begriffe für Antworten an diesen Nutzer und Key; leer, solange die Output-Guardrails aus sind.
+pub fn terms(user: &Row, key: &Row) -> Terms {
+    if enabled() { Terms::new(&gw_guard::effective(Some(user), Some(key)).blocked_terms) } else { Terms::default() }
+}
+
 pub fn block_pii() -> bool {
     db::get_setting("output_guardrails_pii_mode") == "block"
 }
 
 /// Prüft einen vollständigen Antworttext oder ein Sliding-Window-Stück.
-pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &[String], mask_pii: bool, pii_block: bool) -> OutAction {
+pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &Terms, mask_pii: bool, pii_block: bool) -> OutAction {
     if let Some(f) = canary::inspect_text(text, canary_tok) {
         let reason = match f {
             canary::Finding::CanaryLeak => "canary_leak",
@@ -36,12 +41,8 @@ pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &[String]
         };
         return OutAction::Block(reason.to_string());
     }
-    let low = text.to_lowercase();
-    for term in blocked_terms {
-        let t = term.trim().to_lowercase();
-        if !t.is_empty() && low.contains(&t) {
-            return OutAction::Block("blocked_term".to_string());
-        }
+    if blocked_terms.hit(text) {
+        return OutAction::Block("blocked_term".to_string());
     }
     if pii_block || mask_pii {
         // `replace` statt `scan`: ohne Längengrenze, sonst bliebe das Ende sehr langer Antworten ungeprüft
@@ -57,11 +58,30 @@ pub fn check_text(text: &str, canary_tok: Option<&str>, blocked_terms: &[String]
     OutAction::Allow(text.to_string())
 }
 
+/// Textfelder einer Chat-Antwort (`message` bzw. `delta`).
+pub const CHAT_TEXT: [&str; 4] = ["content", "reasoning", "reasoning_content", "refusal"];
+
+/// Wendet `apply` auf jeden Text in `v` an und übernimmt eine Maske.
+fn in_place(v: Option<&mut serde_json::Value>, apply: &dyn Fn(&str) -> Result<Option<String>, String>) -> Result<(), String> {
+    use serde_json::Value;
+    match v {
+        Some(Value::String(s)) => {
+            if let Some(m) = apply(s)? {
+                *s = m;
+            }
+            Ok(())
+        }
+        Some(Value::Array(a)) => a.iter_mut().try_for_each(|x| in_place(Some(x), apply)),
+        Some(Value::Object(o)) => o.iter_mut().try_for_each(|(_, x)| in_place(Some(x), apply)),
+        _ => Ok(()),
+    }
+}
+
 /// Prüft alle Textfelder einer OpenAI- oder Anthropic-Antwort (`choices[].message.{content,reasoning_content,tool_calls}`, `content[].text`).
 pub fn check_response_body(
     body: &mut serde_json::Value,
     canary_tok: Option<&str>,
-    blocked_terms: &[String],
+    blocked_terms: &Terms,
     mask_pii: bool,
     pii_block: bool,
 ) -> Result<(), String> {
@@ -73,75 +93,114 @@ pub fn check_response_body(
         }
     };
     if let Some(choices) = body.get_mut("choices").and_then(serde_json::Value::as_array_mut) {
-        for ch in choices.iter_mut() {
-            if let Some(msg) = ch.get_mut("message") {
-                for f in ["content", "reasoning_content"] {
-                    if let Some(s) = msg.get(f).and_then(serde_json::Value::as_str).map(str::to_string)
-                        && let Some(m) = apply(&s)?
-                    {
-                        msg[f] = serde_json::json!(m);
-                    }
-                }
-                if let Some(tcs) = msg.get_mut("tool_calls").and_then(serde_json::Value::as_array_mut) {
-                    for tc in tcs.iter_mut() {
-                        if let Some(args) = tc.pointer("/function/arguments").and_then(serde_json::Value::as_str).map(str::to_string)
-                            && let Some(m) = apply(&args)?
-                        {
-                            tc["function"]["arguments"] = serde_json::json!(m);
-                        }
-                    }
-                }
+        for msg in choices.iter_mut().filter_map(|c| c.get_mut("message")) {
+            CHAT_TEXT.iter().try_for_each(|f| in_place(msg.get_mut(f), &apply))?;
+            for d in msg.get_mut("reasoning_details").and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+                in_place(d.get_mut("text"), &apply)?;
+                in_place(d.get_mut("summary"), &apply)?;
+            }
+            for tc in msg.get_mut("tool_calls").and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+                in_place(tc.pointer_mut("/function/arguments"), &apply)?;
             }
         }
     }
-    if let Some(parts) = body.get_mut("content").and_then(serde_json::Value::as_array_mut) {
-        for p in parts.iter_mut() {
-            if let Some(t) = p.get("text").and_then(serde_json::Value::as_str).map(str::to_string)
-                && let Some(m) = apply(&t)?
-            {
-                p["text"] = serde_json::json!(m);
-            }
-        }
+    // Anthropic: Text, Denkblöcke und Tool-Argumente
+    for p in body.get_mut("content").and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+        ["text", "thinking", "input"].iter().try_for_each(|f| in_place(p.get_mut(f), &apply))?;
     }
     Ok(())
 }
 
-/// Felder ohne Inhalt für Menschen (Kennungen, Typen, Dateidaten) – dort würde eine Maske das Protokoll zerstören.
-fn is_technical(key: &str) -> bool {
+/// Kennungen und Typen: Eine Maske würde das Protokoll zerstören. Das gilt nur für kurze Werte ohne Leerraum, wie sie dort
+/// üblich sind – alles andere wird auch in diesen Feldern geprüft.
+fn is_technical(key: &str, value: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    k == "id" || key.ends_with("Id") || k.ends_with("_id") || matches!(k.as_str(), "jsonrpc" | "method" | "kind" | "role" | "type" | "state" | "timestamp" | "mimetype" | "bytes")
+    value.len() <= 64
+        && !value.contains(char::is_whitespace)
+        && (k == "id" || key.ends_with("Id") || k.ends_with("_id") || matches!(k.as_str(), "jsonrpc" | "method" | "kind" | "role" | "type" | "state" | "timestamp" | "mimetype"))
+}
+
+/// Inhalt eines `bytes`-Felds (Datei als Base64, z. B. A2A `FileWithBytes`).
+enum FileData {
+    Text(String),
+    Binary,
+    /// Kein Base64, also gewöhnlicher Text
+    Plain,
+}
+
+fn file_data(key: &str, value: &str) -> FileData {
+    use base64::Engine;
+    if key != "bytes" {
+        return FileData::Plain;
+    }
+    let raw = base64::engine::general_purpose::STANDARD.decode(value.split_whitespace().collect::<String>());
+    match raw.map(String::from_utf8) {
+        Ok(Ok(t)) if !t.contains('\0') => FileData::Text(t),
+        Ok(_) if value.len() > 64 => FileData::Binary,
+        _ => FileData::Plain,
+    }
+}
+
+/// Alle Texte eines Dokuments in Reihenfolge, mit dem Namen ihres Felds. Dateien prüft `check_files`.
+fn collect<'a>(v: &'a mut serde_json::Value, key: &'a str, out: &mut Vec<(&'a str, &'a mut String)>) {
+    use serde_json::Value;
+    match v {
+        Value::String(s) if !is_technical(key, s) && matches!(file_data(key, s), FileData::Plain) => out.push((key, s)),
+        Value::Array(a) => a.iter_mut().for_each(|x| collect(x, key, out)),
+        Value::Object(o) => o.iter_mut().for_each(|(k, x)| collect(x, k, out)),
+        _ => {}
+    }
+}
+
+/// Textdateien in `bytes`-Feldern dekodiert prüfen. Andere Dateien (Bilder, PDF) bleiben unverändert.
+fn check_files(v: &mut serde_json::Value, key: &str, terms: &Terms, block: bool) -> Result<(), String> {
+    use base64::Engine;
+    use serde_json::Value;
+    match v {
+        Value::String(s) => {
+            if let FileData::Text(t) = file_data(key, s) {
+                match check_text(&t, None, terms, true, block) {
+                    OutAction::Block(r) => return Err(r),
+                    OutAction::Mask(m) => *s = base64::engine::general_purpose::STANDARD.encode(m),
+                    OutAction::Allow(_) => {}
+                }
+            }
+            Ok(())
+        }
+        Value::Array(a) => a.iter_mut().try_for_each(|x| check_files(x, key, terms, block)),
+        Value::Object(o) => o.iter_mut().try_for_each(|(k, x)| check_files(x, k, terms, block)),
+        _ => Ok(()),
+    }
 }
 
 /// Prüft alle Texte einer beliebigen JSON-Antwort (z. B. von A2A-Agents) mit den eingestellten Output-Guardrails.
-pub fn check_json(v: &mut serde_json::Value) -> Result<(), String> {
-    check_docs(std::slice::from_mut(v))
+pub fn check_json(v: &mut serde_json::Value, terms: &Terms) -> Result<(), String> {
+    check_docs(std::slice::from_mut(v), terms)
 }
 
-/// Wie `check_json` für mehrere zusammengehörige Dokumente (Events eines Streams). Texte desselben Feldes werden auch
-/// aneinandergehängt geprüft: Ein Secret, das auf mehrere Events oder `parts` verteilt ist, fällt sonst nicht auf.
-pub fn check_docs(docs: &mut [serde_json::Value]) -> Result<(), String> {
-    use serde_json::Value;
-    use std::collections::BTreeMap;
-    fn collect<'a>(v: &'a mut Value, key: &str, out: &mut BTreeMap<String, Vec<&'a mut String>>) {
-        match v {
-            Value::String(s) if !is_technical(key) => out.entry(key.to_string()).or_default().push(s),
-            Value::Array(a) => a.iter_mut().for_each(|x| collect(x, key, out)),
-            Value::Object(o) => o.iter_mut().for_each(|(k, x)| collect(x, k, out)),
-            _ => {}
-        }
-    }
+/// Wie `check_json` für mehrere zusammengehörige Dokumente (Events eines Streams). Texte werden über alle Felder
+/// hinweg, je Feld aneinandergehängt und einzeln geprüft: Ein Secret, das auf mehrere Events, `parts` oder Felder verteilt
+/// ist, fällt sonst nicht auf.
+pub fn check_docs(docs: &mut [serde_json::Value], terms: &Terms) -> Result<(), String> {
     if !enabled() {
         return Ok(());
     }
     let block = block_pii();
-    let mut fields = BTreeMap::new();
-    docs.iter_mut().for_each(|d| collect(d, "", &mut fields));
+    let how = if docs.len() > 1 { Join::Stream } else { Join::Fields };
+    docs.iter_mut().try_for_each(|d| check_files(d, "", terms, block))?;
+    let mut texts = Vec::new();
+    docs.iter_mut().for_each(|d| collect(d, "", &mut texts));
+    // Zuerst über alles hinweg: Einzeln gesehen sähe das Ende einer IBAN wie eine Telefonnummer aus, und der Anfang bliebe stehen.
+    let mut all: Vec<&mut String> = texts.iter_mut().map(|(_, s)| &mut **s).collect();
+    check_joined(&mut all, terms, block, Join::Mixed)?;
+    let mut fields: std::collections::BTreeMap<&str, Vec<&mut String>> = Default::default();
+    for (k, s) in &mut texts {
+        fields.entry(k).or_default().push(s);
+    }
     for parts in fields.values_mut() {
-        if parts.len() > 1 {
-            check_joined(parts, block)?;
-        }
+        check_joined(parts, terms, block, how)?;
         for s in parts.iter_mut() {
-            match check_text(s, None, &[], true, block) {
+            match check_text(s, None, terms, true, block) {
                 OutAction::Block(r) => return Err(r),
                 OutAction::Mask(m) => **s = m,
                 OutAction::Allow(_) => {}
@@ -151,8 +210,23 @@ pub fn check_docs(docs: &mut [serde_json::Value]) -> Result<(), String> {
     Ok(())
 }
 
+/// Wie Stücke zusammengehören – davon hängt ab, was über ihre Grenzen hinweg als Fund zählt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Join {
+    /// Fortlaufender Text aus vielen Events: im Zweifel mehr maskieren
+    Stream,
+    /// Dasselbe Feld mehrmals in einem Dokument: Vollständige Adressen am Rand gehören nur zu ihrem Stück
+    Fields,
+    /// Verschiedene Felder: nur Funde mit Prüfziffer oder festem Aufbau. Zwei Zahlenfelder ergeben sonst schnell eine
+    /// „Telefonnummer“, Name und Handle eine „E-Mail-Adresse“.
+    Mixed,
+}
+
 /// Prüft die Stücke als einen Text. Eine Fundstelle über mehrere Stücke wird im ersten ersetzt und aus den übrigen entfernt.
-fn check_joined(parts: &mut [&mut String], block: bool) -> Result<(), String> {
+fn check_joined(parts: &mut [&mut String], terms: &Terms, block: bool, how: Join) -> Result<(), String> {
+    if parts.len() < 2 {
+        return Ok(());
+    }
     let mut ends = Vec::with_capacity(parts.len());
     let mut all = String::new();
     for p in parts.iter() {
@@ -162,7 +236,13 @@ fn check_joined(parts: &mut [&mut String], block: bool) -> Result<(), String> {
     if canary::inspect_text(&all, None).is_some() {
         return Err("markdown_exfiltration".into());
     }
-    let mut spans = pii::spans(&all, &pii::KINDS);
+    if terms.hit(&all) {
+        return Err("blocked_term".into());
+    }
+    let mut spans = if how == Join::Mixed { pii::spans(&all, &["iban", "card", "secret"]) } else { pii::spans(&all, &pii::KINDS) };
+    if how == Join::Mixed {
+        spans.retain(|(k, s, e)| *k != "card" || all[*s..*e].contains([' ', '-']));
+    }
     if spans.is_empty() {
         return Ok(());
     }
@@ -174,6 +254,11 @@ fn check_joined(parts: &mut [&mut String], block: bool) -> Result<(), String> {
         let from = ends.partition_point(|b| *b <= *s);
         if let Some(b) = ends[from..].iter().take_while(|b| **b < *e).find(|b| pii::spans(&all[*s..**b], &[*kind]) == [(*kind, 0, **b - *s)]) {
             *e = *b;
+        }
+        if how == Join::Fields
+            && let Some(b) = ends[from..].iter().take_while(|b| **b < *e).find(|b| pii::spans(&all[**b..*e], &[*kind]) == [(*kind, 0, *e - **b)])
+        {
+            *s = *b;
         }
     }
     let (mut start, mut i) = (0, 0);
@@ -203,7 +288,7 @@ fn check_joined(parts: &mut [&mut String], block: bool) -> Result<(), String> {
 pub fn check_responses_body(
     body: &mut serde_json::Value,
     canary_tok: Option<&str>,
-    blocked_terms: &[String],
+    blocked_terms: &Terms,
     mask_pii: bool,
     pii_block: bool,
 ) -> Result<(), String> {
@@ -246,17 +331,20 @@ pub fn check_responses_body(
 
 /// Sliding-Window-Puffer für Streaming-Outputs, damit Secrets/Canarys über Chunk-Grenzen
 /// hinweg sicher erkannt werden.
+#[derive(Clone)]
 pub struct StreamWindow {
     buf: String,
     window: usize,
     canary: Option<String>,
-    terms: Vec<String>,
+    terms: Terms,
     pii_block: bool,
+    pending: bool,
 }
 
 impl StreamWindow {
-    pub fn new(window: usize, canary: Option<String>, terms: Vec<String>) -> Self {
-        Self { buf: String::new(), window: window.clamp(32, 4096), canary, terms, pii_block: false }
+    pub fn new(window: usize, canary: Option<String>, terms: Terms) -> Self {
+        let window = window.clamp(32, 4096).max(terms.max_len() + 32);
+        Self { buf: String::new(), window, canary, terms, pii_block: false, pending: false }
     }
 
     pub fn with_pii_block(mut self, block: bool) -> Self {
@@ -267,19 +355,78 @@ impl StreamWindow {
     /// Nimmt einen neuen Chunk auf und gibt `Err(reason)` zurück, sobald ein Leak/PII erkannt wird.
     pub fn push(&mut self, chunk: &str) -> Result<(), String> {
         self.buf.push_str(chunk);
-        match check_text(&self.buf, self.canary.as_deref(), &self.terms, false, self.pii_block) {
-            OutAction::Block(r) => Err(r),
-            _ => {
-                if self.buf.len() > self.window {
-                    let keep_from = self.buf.len() - self.window;
-                    let mut cut = keep_from;
-                    while cut < self.buf.len() && !self.buf.is_char_boundary(cut) {
-                        cut += 1;
-                    }
-                    self.buf.drain(..cut);
-                }
-                Ok(())
-            }
+        if let OutAction::Block(r) = check_text(&self.buf, self.canary.as_deref(), &Terms::default(), false, self.pii_block) {
+            return Err(r);
         }
+        self.pending = match self.terms.find(&self.buf, true) {
+            TermHit::Yes => return Err("blocked_term".into()),
+            hit => hit == TermHit::Open,
+        };
+        if self.buf.len() > self.window {
+            let mut cut = self.buf.len() - self.window;
+            while !self.buf.is_char_boundary(cut) {
+                cut += 1;
+            }
+            // An einer Wortgrenze schneiden, sonst wird aus dem Rest von „scat“ das Wort „cat“
+            cut += self.buf[cut..].find(char::is_whitespace).unwrap_or(0);
+            self.buf.drain(..cut);
+        }
+        Ok(())
+    }
+
+    /// Endet der Text gerade mit einem gesperrten Begriff, der noch weitergehen könnte? Dann hält der Aufrufer die Ausgabe
+    /// bis zum nächsten Stück (`push`) oder bis zum Ende (`end`) zurück.
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// Es kommt kein Text mehr.
+    pub fn end(&self) -> Result<(), String> {
+        if self.pending { Err("blocked_term".into()) } else { Ok(()) }
+    }
+}
+
+/// Prüft einen Responses-Stream (HTTP, WebSocket, Wiederaufnahme) Event für Event, je Textfeld in einem eigenen Fenster.
+pub struct ResponsesGuard {
+    fresh: StreamWindow,
+    open: std::collections::BTreeMap<String, StreamWindow>,
+}
+
+impl ResponsesGuard {
+    pub fn new(canary: Option<String>, terms: Terms) -> Self {
+        Self { fresh: StreamWindow::new(512, canary, terms).with_pii_block(enabled() || block_pii()), open: Default::default() }
+    }
+
+    pub fn event(&mut self, ev: &serde_json::Value) -> Result<(), String> {
+        const KINDS: [&str; 5] =
+            ["response.output_text", "response.reasoning_summary_text", "response.reasoning_text", "response.function_call_arguments", "response.refusal"];
+        let Some((kind, step)) = ev["type"].as_str().and_then(|t| t.rsplit_once('.')).filter(|(k, _)| KINDS.contains(k)) else { return Ok(()) };
+        let key = format!("{kind} {} {} {} {}", ev["item_id"], ev["output_index"], ev["content_index"], ev["summary_index"]);
+        match step {
+            "delta" => match ev["delta"].as_str().filter(|t| !t.is_empty()) {
+                Some(t) => self.open.entry(key).or_insert_with(|| self.fresh.clone()).push(t),
+                None => Ok(()),
+            },
+            "done" => {
+                for t in ["text", "arguments", "refusal"].iter().filter_map(|f| ev[*f].as_str()) {
+                    if let OutAction::Block(r) = check_text(t, self.fresh.canary.as_deref(), &self.fresh.terms, false, self.fresh.pii_block) {
+                        return Err(r);
+                    }
+                }
+                self.open.remove(&key).map_or(Ok(()), |w| w.end())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Siehe `StreamWindow::pending`.
+    pub fn pending(&self) -> bool {
+        self.open.values().any(StreamWindow::pending)
+    }
+
+    /// Ende der Antwort; `response` ist ihr vollständiger Stand, falls das Event ihn enthält.
+    pub fn end(&self, response: Option<&mut serde_json::Value>) -> Result<(), String> {
+        self.open.values().try_for_each(StreamWindow::end)?;
+        response.map_or(Ok(()), |r| check_responses_body(r, self.fresh.canary.as_deref(), &self.fresh.terms, false, self.fresh.pii_block))
     }
 }

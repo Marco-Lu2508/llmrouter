@@ -387,3 +387,50 @@ async fn test_responses_ws_non_native_rejected() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(connects(), 0, "Nicht-nativ wird nicht nachgebaut");
 }
+
+/// Gesperrte Begriffe greifen auch im WebSocket, und abgelehnte Turns verbrauchen kein Kontingent eines Sub-Keys.
+#[tokio::test]
+async fn test_responses_ws_blocked_terms_and_subkey_quota() {
+    use llmrouter::ext::gw_guard::store;
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let port = start_ws_server().await;
+    fake_reset();
+    ws_openai(&format!("http://127.0.0.1:{port}/oa/v1"));
+    let (_uid, kid, raw) = user_key("ws-terms@example.org");
+    let turn = json!({"type":"response.create","model":"openai/gpt-x","input":"x"}).to_string();
+    db::set_setting("output_guardrails_on", "1");
+    // Der Fake antwortet „Hallo“ + „ Welt“: Begriff im ersten Stück, am Ende, und nur als Wortteil
+    for (term, blocked) in [("hallo", true), ("Welt", true), ("Hallo Welt", true), ("Hal", false)] {
+        store::save(&format!("key:{kid}"), &json!({"blocked_terms": [term]}), false, None);
+        let mut ws = connect_ws(&app, &raw, None).await;
+        ws.send(Message::Text(turn.clone().into())).await.expect("send");
+        let evs = recv_until(&mut ws, "response.completed").await;
+        let text: String = evs.iter().filter_map(|e| e["delta"].as_str()).collect();
+        assert_eq!(evs.last().unwrap()["type"] == "error", blocked, "{term}: {evs:?}");
+        assert_eq!(text.to_lowercase().contains(&term.to_lowercase()), !blocked, "{term}: {text}");
+        if !blocked {
+            assert_eq!(text, "Hallo Welt");
+        }
+        let _ = ws.close(None).await;
+    }
+    db::set_setting("output_guardrails_on", "0");
+    store::save(&format!("key:{kid}"), &json!({}), false, None);
+
+    let r = reqwest::Client::new().post(app.url("/v1/keys/ephemeral")).bearer_auth(&raw).json(&json!({"max_requests": 5, "max_cost": 5.0})).send().await.unwrap();
+    let eph: Value = r.json().await.unwrap();
+    let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&eph["id"].as_i64()]).map(|r| r.i64("n")).unwrap();
+    let mut ws = connect_ws(&app, eph["key"].as_str().unwrap(), None).await;
+    let start = used();
+    for bad in [json!({"previous_response_id": "resp_fremd123"}), json!({"tools": [{"type":"file_search","vector_store_ids":["vs_fremd"]}]})] {
+        let mut b = json!({"type":"response.create","model":"openai/gpt-x","input":"x"});
+        b.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        ws.send(Message::Text(b.to_string().into())).await.expect("send");
+        assert_eq!(recv_json(&mut ws).await["type"], "error");
+    }
+    assert_eq!(used(), start, "abgelehnte Turns zählen nicht");
+    ws.send(Message::Text(turn.into())).await.expect("send");
+    assert_eq!(recv_until(&mut ws, "response.completed").await.last().unwrap()["type"], "response.completed");
+    assert_eq!(used(), start + 1);
+}

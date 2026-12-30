@@ -11,6 +11,7 @@ use super::prepare::Prepared;
 use super::util::{Rq, Rsp, err, now, pystr};
 use crate::core::{self, Route};
 use crate::db::{self, Row, RowExt};
+use crate::ext::gw_guard;
 use crate::ext::v3::{self, canary, channel_health, channel_tools, ephemeral, finops, output_guard, pii_vault, sla};
 
 /// Zeilen länger als das sind kein sinnvolles SSE mehr – begrenzt den Speicher bei Upstreams ohne Zeilenumbruch.
@@ -90,12 +91,14 @@ pub struct Shield {
     /// Konversation, deren Platzhalter im PII-Tresor liegen
     vault: Option<String>,
     user_id: i64,
+    /// Gesperrte Begriffe für die Antwort
+    terms: gw_guard::Terms,
 }
 
 impl Shield {
     /// Verändert `pr.body` – Kopien für Kaskade und Shadow müssen vorher gezogen sein.
-    pub fn apply(rq: &Rq, in_fmt: &str, endpoint: &str, user: &Row, pr: &mut Prepared) -> Shield {
-        let mut s = Shield { user_id: user.i64("id"), ..Default::default() };
+    pub fn apply(rq: &Rq, in_fmt: &str, endpoint: &str, user: &Row, key: &Row, pr: &mut Prepared) -> Shield {
+        let mut s = Shield { user_id: user.i64("id"), terms: output_guard::terms(user, key), ..Default::default() };
         if endpoint != "chat" {
             return s;
         }
@@ -136,7 +139,7 @@ impl Shield {
     /// Fertige Antwort prüfen, danach Platzhalter zurückübersetzen. Err = Grund der Sperre.
     pub fn check_json(&self, body: &mut Value) -> Result<(), String> {
         if self.guards_output() {
-            output_guard::check_response_body(body, self.canary.as_deref(), &[], output_guard::enabled(), output_guard::block_pii())?;
+            output_guard::check_response_body(body, self.canary.as_deref(), &self.terms, output_guard::enabled(), output_guard::block_pii())?;
         }
         if let Some(cid) = &self.vault {
             pii_vault::detokenize_response_body(self.user_id, cid, body, now());
@@ -227,9 +230,20 @@ impl SseLines {
     }
 }
 
+/// Sperre melden; Rückgabe ist der Text für den Client.
+fn stream_blocked(reason: String) -> &'static str {
+    v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
+    "stream blocked by output guardrail"
+}
+
 /// Zeilenweiser SSE-Filter: Es verlässt nur, was vollständig gelesen und geprüft ist.
 struct StreamFilter {
+    /// Vorlage für die Prüfung; None = aus
     guard: Option<output_guard::StreamWindow>,
+    /// Je Textfeld ein eigenes Fenster: Bei n > 1 wechseln sich die Antworten Stück für Stück ab.
+    windows: BTreeMap<Field, output_guard::StreamWindow>,
+    /// Geprüfte Zeilen, die warten, bis ein möglicher gesperrter Begriff entschieden ist
+    held: String,
     /// (Nutzer, Konversation, Startzeit) für neue Detokenizer; None = Tresor aus oder leer
     vault: Option<(i64, String, f64)>,
     /// Je Textfeld ein eigener Puffer, sonst vermischen sich angeschnittene Platzhalter paralleler Felder.
@@ -241,8 +255,10 @@ struct StreamFilter {
 /// Textfeld eines Stream-Events.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
-    /// `choices[index].delta.content` / `.reasoning_content`
+    /// `choices[index].delta.content` / `.reasoning` / `.reasoning_content` / `.refusal`
     Choice(i64, &'static str),
+    /// `choices[index].delta.reasoning_details[detail].text` / `.summary`
+    Detail(i64, i64, &'static str),
     /// `choices[index].delta.tool_calls[tool].function.arguments`
     Tool(i64, i64),
     /// Anthropic: Block-Index und Feld (`text`, `thinking`, `partial_json`)
@@ -254,6 +270,9 @@ impl Field {
     fn event(&self, rest: String) -> String {
         match self {
             Field::Choice(i, f) => format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {*f: rest}}]})),
+            Field::Detail(i, d, f) => {
+                format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {"reasoning_details": [{"index": d, "type": format!("reasoning.{f}"), *f: rest}]}}]}))
+            }
             Field::Tool(i, t) => format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {"tool_calls": [{"index": t, "function": {"arguments": rest}}]}}]})),
             Field::Block(i, f) => {
                 let ty = match *f {
@@ -281,8 +300,21 @@ fn text_fields(v: &mut Value) -> Vec<(Field, &mut String)> {
                     let Some(delta) = ch.get_mut("delta").and_then(Value::as_object_mut) else { continue };
                     for (k, val) in delta.iter_mut() {
                         match (k.as_str(), val) {
-                            ("content", Value::String(s)) => out.push((Field::Choice(i, "content"), s)),
-                            ("reasoning_content", Value::String(s)) => out.push((Field::Choice(i, "reasoning_content"), s)),
+                            (k, Value::String(s)) => {
+                                if let Some(f) = output_guard::CHAT_TEXT.into_iter().find(|f| *f == k) {
+                                    out.push((Field::Choice(i, f), s));
+                                }
+                            }
+                            ("reasoning_details", Value::Array(ds)) => {
+                                for (di, d) in ds.iter_mut().enumerate() {
+                                    let n = idx(d, di);
+                                    let Some(d) = d.as_object_mut() else { continue };
+                                    for (k, val) in d.iter_mut() {
+                                        let (Some(f), Value::String(s)) = (["text", "summary"].into_iter().find(|f| f == k), val) else { continue };
+                                        out.push((Field::Detail(i, n, f), s));
+                                    }
+                                }
+                            }
                             ("tool_calls", Value::Array(tcs)) => {
                                 for (ti, tc) in tcs.iter_mut().enumerate() {
                                     let t = idx(tc, ti);
@@ -313,11 +345,11 @@ impl StreamFilter {
     fn new(s: &Shield, anthropic: bool) -> Option<StreamFilter> {
         let guard = s.guards_output().then(|| {
             // Im Stream lässt sich Gesendetes nicht mehr maskieren → PII sperrt, sobald die Prüfung an ist.
-            output_guard::StreamWindow::new(512, s.canary.clone(), Vec::new()).with_pii_block(output_guard::enabled() || output_guard::block_pii())
+            output_guard::StreamWindow::new(512, s.canary.clone(), s.terms.clone()).with_pii_block(output_guard::enabled() || output_guard::block_pii())
         });
         let t = now();
         let vault = s.vault.clone().filter(|cid| pii_vault::StreamDetokenizer::new(s.user_id, cid, t).is_active()).map(|cid| (s.user_id, cid, t));
-        (guard.is_some() || vault.is_some()).then(|| StreamFilter { guard, vault, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic })
+        (guard.is_some() || vault.is_some()).then(|| StreamFilter { guard, windows: BTreeMap::new(), held: String::new(), vault, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic })
     }
 
     /// Err = Meldung für den Client; danach endet der Stream.
@@ -326,34 +358,43 @@ impl StreamFilter {
         for l in self.lines.push(bytes)? {
             self.line(l, &mut out)?;
         }
-        Ok(out)
+        if self.windows.values().any(output_guard::StreamWindow::pending) {
+            self.held.push_str(&out);
+            return Ok(String::new());
+        }
+        Ok(std::mem::take(&mut self.held) + &out)
     }
 
     /// Ende des Upstreams: letzte Zeile ohne Umbruch und zurückgehaltene Reste.
     fn finish(&mut self) -> Result<String, &'static str> {
-        let mut out = String::new();
+        let mut out = std::mem::take(&mut self.held);
         if let Some(rest) = self.lines.rest() {
             self.line(rest, &mut out)?;
         }
+        self.end_text()?;
         self.flush(&mut out);
         Ok(out)
+    }
+
+    /// Kein weiterer Text: Ein Begriff ganz am Ende zählt jetzt.
+    fn end_text(&mut self) -> Result<(), &'static str> {
+        let open = std::mem::take(&mut self.windows);
+        open.values().try_for_each(output_guard::StreamWindow::end).map_err(stream_blocked)
     }
 
     fn line(&mut self, line: String, out: &mut String) -> Result<(), &'static str> {
         let data = line.strip_prefix("data:").map(str::trim);
         if line.trim() == "event: message_stop" || data == Some("[DONE]") {
+            self.end_text()?;
             self.flush(out); // Reste gehören vor das Ende-Event
         }
         if let Some(mut v) = data.filter(|d| *d != "[DONE]").and_then(|d| serde_json::from_str::<Value>(d).ok()) {
             if v.get("type").and_then(Value::as_str) == Some("message_stop") {
                 self.flush(out);
             }
-            if let Some(win) = &mut self.guard {
-                for (_, txt) in text_fields(&mut v) {
-                    if let Err(reason) = win.push(txt) {
-                        v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stream blocked: {reason}"));
-                        return Err("stream blocked by output guardrail");
-                    }
+            if let Some(win) = &self.guard {
+                for (field, txt) in text_fields(&mut v) {
+                    self.windows.entry(field).or_insert_with(|| win.clone()).push(txt).map_err(stream_blocked)?;
                 }
             }
             if let Some((uid, cid, t)) = &self.vault {
@@ -393,7 +434,47 @@ mod tests {
     use super::*;
 
     fn filter() -> StreamFilter {
-        StreamFilter { guard: Some(output_guard::StreamWindow::new(512, Some("lr-cnr-abc".into()), Vec::new())), vault: None, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic: false }
+        let s = Shield { canary: Some("lr-cnr-abc".into()), terms: gw_guard::Terms::new(&["cat", "Projekt Phönix"]), ..Default::default() };
+        let guard = output_guard::StreamWindow::new(512, s.canary.clone(), s.terms.clone());
+        StreamFilter { guard: Some(guard), windows: BTreeMap::new(), held: String::new(), vault: None, detoks: BTreeMap::new(), lines: SseLines::default(), anthropic: false }
+    }
+
+    /// Schickt die Texte einzeln durch den Filter; Err = gesperrt, samt dem, was bis dahin beim Client war.
+    fn send(parts: &[(i64, &str)], end: &str) -> Result<String, String> {
+        let (mut f, mut out) = (filter(), String::new());
+        for (i, t) in parts {
+            let ev = format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {"content": t}}]}));
+            match f.push(ev.as_bytes()) {
+                Ok(s) => out.push_str(&s),
+                Err(_) => return Err(out),
+            }
+        }
+        match f.push(end.as_bytes()).and_then(|a| Ok(a + &f.finish()?)) {
+            Ok(s) => Ok(out + &s),
+            Err(_) => Err(out),
+        }
+    }
+
+    #[test]
+    fn blocked_terms_are_whole_words_and_never_reach_the_client() {
+        // „cat“ wird erst zurückgehalten und geht dann mit „egory“ vollständig raus
+        let ok = send(&[(0, "a "), (0, "cat"), (0, "egory")], "data: [DONE]\n\n").unwrap();
+        assert!(ok.contains("\"cat\"") && ok.contains("\"egory\"") && ok.ends_with("data: [DONE]\n\n"), "{ok}");
+        for (parts, end) in [
+            (vec![(0, "a "), (0, "cat"), (0, " sat")], "data: [DONE]\n\n"),
+            (vec![(0, "a "), (0, "c"), (0, "at")], "data: [DONE]\n\n"),
+            (vec![(0, "a "), (0, "CAT")], ""),
+            (vec![(0, "a "), (0, "projekt "), (0, "PHÖNIX.")], ""),
+        ] {
+            let sent = send(&parts, end).unwrap_err();
+            assert!(!sent.to_lowercase().contains("cat") && !sent.to_lowercase().contains("phönix"), "{parts:?}: {sent}");
+        }
+        // Zwei Antworten im Wechsel (n = 2) werden getrennt gelesen
+        assert!(send(&[(0, "lr-c"), (1, "x"), (0, "nr-abc")], "").is_err());
+        assert!(send(&[(0, "c"), (1, "at ")], "").is_ok());
+        // Nach langem Text darf ein angeschnittenes Wort nicht zum Begriff werden
+        let long = format!("{}s", "wort ".repeat(120));
+        assert!(send(&[(0, &long), (0, "cat "), (0, &"x ".repeat(254)), (0, "ende")], "").is_ok());
     }
 
     #[test]

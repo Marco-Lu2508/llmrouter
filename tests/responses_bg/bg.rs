@@ -241,6 +241,32 @@ async fn bg_stream_resume_sse() {
     assert!(fake::calls().iter().any(|c| c.path == "get" && c.query.get("starting_after").map(|s| s == "0").unwrap_or(false)));
 }
 
+/// Hintergrund-Antworten entstehen erst nach dem Anlegen: Die Output-Guardrails greifen beim Abruf.
+#[tokio::test]
+async fn bg_answers_are_checked_when_fetched() {
+    use llmrouter::ext::gw_guard::store;
+    let e = env().await;
+    fake::set_bg_status("queued");
+    let r = e.post("/v1/responses", &json!({"model": "openai/gpt-6.3-astra", "input": "x", "background": true, "store": true})).await;
+    let rid = r.json::<Value>().await.unwrap()["id"].as_str().expect("id").to_string();
+    fake::set_bg_status("completed");
+    let get = async |q: &str| {
+        let r = e.get_k(&format!("/v1/responses/{rid}{q}"), &e.key).await;
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let stream = "?stream=true&starting_after=0";
+    db::set_setting("output_guardrails_on", "1");
+    // Der Fake liefert „bg-ok“ bzw. im Stream „resume“
+    for (term, q, blocked) in [("bg-ok", "", true), ("resume", stream, true), ("bg", "", true), ("resum", stream, false), ("anderes", "", false)] {
+        store::save(&format!("user:{}", e.uid), &json!({"blocked_terms": [term]}), false, None);
+        let (st, t) = get(q).await;
+        assert_eq!(st, if blocked { 400 } else { 200 }, "{term}: {t}");
+        assert_eq!(t.contains("bg-ok") || t.contains("\"resume\""), !blocked, "{term}: {t}");
+    }
+    db::set_setting("output_guardrails_on", "0");
+    store::save(&format!("user:{}", e.uid), &json!({}), false, None);
+}
+
 #[tokio::test]
 async fn persistent_only_63_with_background() {
     let e = env().await;

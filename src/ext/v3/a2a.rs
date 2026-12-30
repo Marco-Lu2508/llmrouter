@@ -263,13 +263,14 @@ pub async fn call_agent(agent: &db::Row, user: &db::Row, key: &db::Row, body: Ve
     let raw = read_limited(resp, MAX_AGENT_RESP_BYTES).await;
     log(status);
     let raw = raw.map_err(|_| CallErr::TooLarge)?;
+    let terms = super::output_guard::terms(user, key);
     let body = if raw.iter().all(u8::is_ascii_whitespace) {
         AgentBody::Empty
     } else if ctype.starts_with("text/event-stream") {
-        AgentBody::Events(guard_events(&String::from_utf8_lossy(&raw)).map_err(CallErr::Guard)?)
+        AgentBody::Events(guard_events(&String::from_utf8_lossy(&raw), &terms).map_err(CallErr::Guard)?)
     } else {
         let mut v: Value = serde_json::from_slice(&raw).map_err(|_| CallErr::NotJson(status))?;
-        super::output_guard::check_json(&mut v).map_err(CallErr::Guard)?;
+        super::output_guard::check_json(&mut v, &terms).map_err(CallErr::Guard)?;
         AgentBody::Json(v)
     };
     Ok(Reply { status, body })
@@ -277,7 +278,7 @@ pub async fn call_agent(agent: &db::Row, user: &db::Row, key: &db::Row, body: Ve
 
 /// Output-Guardrails auf eine gesammelte SSE-Antwort. Geprüft wird über alle Events hinweg; Kommentare und unbekannte
 /// Felder entfallen, `event`/`id`/`retry` nur in der üblichen Form. Unveränderte Daten bleiben Zeichen für Zeichen gleich.
-pub fn guard_events(text: &str) -> Result<String, String> {
+pub fn guard_events(text: &str, terms: &crate::ext::gw_guard::Terms) -> Result<String, String> {
     use super::output_guard;
     if !output_guard::enabled() {
         return Ok(text.to_string());
@@ -300,7 +301,7 @@ pub fn guard_events(text: &str) -> Result<String, String> {
                     }
                     None => data = Some(value.to_string()),
                 },
-                "event" | "id" if plain(128) && matches!(output_guard::check_text(value, None, &[], true, false), output_guard::OutAction::Allow(_)) => {
+                "event" | "id" if plain(128) && matches!(output_guard::check_text(value, None, terms, true, false), output_guard::OutAction::Allow(_)) => {
                     head.push_str(&format!("{field}: {value}\n"));
                 }
                 "retry" if value.len() <= 9 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => head.push_str(&format!("retry: {value}\n")),
@@ -322,7 +323,7 @@ pub fn guard_events(text: &str) -> Result<String, String> {
         .collect();
     let (is_json, before): (Vec<bool>, Vec<Value>) = parsed.into_iter().unzip();
     let mut docs = before.clone();
-    output_guard::check_docs(&mut docs)?;
+    output_guard::check_docs(&mut docs, terms)?;
     let mut out = String::with_capacity(text.len());
     for (i, head) in heads.iter().enumerate() {
         out.push_str(head);

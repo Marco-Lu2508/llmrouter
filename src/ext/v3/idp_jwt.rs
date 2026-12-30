@@ -1,6 +1,6 @@
 //! Optionale direkte IdP-JWT-API-Authentifizierung (additiv zu `sk-lr-...`-Keys!).
 //!
-//! Prüft `RS256`- und `EdDSA`-Signatur gegen ein gecachtes JWKS via `aws-lc-rs` (SSRF-sicher
+//! Prüft die Signatur (RS256/384/512, ES256/384, EdDSA) gegen ein gecachtes JWKS via `aws-lc-rs` (SSRF-sicher
 //! über `net::public::fetch_limited`), validiert `exp`/`nbf`/`iss`/`aud` **Fail-Closed**,
 //! und mappt `email`/`sub` auf einen aktiven lokalen User.
 
@@ -8,11 +8,12 @@ use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use aws_lc_rs::signature::{ED25519, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use serde_json::Value;
 
 use crate::bounded::Bounded;
 use crate::db::{self, Row, RowExt};
+use crate::ext::idp::oidc::jwt;
 use crate::net;
 
 static JWKS_CACHE: LazyLock<Bounded<String, Value>> = LazyLock::new(|| Bounded::new(128));
@@ -21,6 +22,12 @@ const JWKS_TTL_S: f64 = 300.0;
 /// Prüft, ob IdP-JWT-API-Auth explizit aktiviert wurde.
 pub fn enabled() -> bool {
     db::get_setting("idp_jwt_api_on") == "1"
+}
+
+/// Gleicher Aussteller? Ein abschließender Schrägstrich zählt nicht (wie beim OIDC-Login).
+fn same_iss(claims: &Value, expected: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches('/').to_string();
+    claims.get("iss").and_then(Value::as_str).map(norm).is_some_and(|c| !c.is_empty() && c == norm(expected))
 }
 
 /// Validiert einen JWT-Claim-Satz strikt (Fail-Closed).
@@ -37,7 +44,7 @@ pub fn validate_claims(claims: &Value, expected_iss: &str, expected_aud: &str, n
             return Err("JWT noch nicht gültig (nbf)".into());
         }
     }
-    if !expected_iss.is_empty() && claims.get("iss").and_then(Value::as_str) != Some(expected_iss) {
+    if !expected_iss.is_empty() && !same_iss(claims, expected_iss) {
         return Err("JWT iss stimmt nicht überein".into());
     }
     if !expected_aud.is_empty() {
@@ -60,7 +67,7 @@ pub fn validate_claims(claims: &Value, expected_iss: &str, expected_aud: &str, n
     Err("JWT verifizierter email-Claim fehlt".into())
 }
 
-/// Verifiziert einen JWT (EdDSA oder RS256) gegen ein JWK-Set und gibt die Claims zurück.
+/// Verifiziert einen JWT gegen ein JWK-Set und gibt die Claims zurück.
 pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
     let mut parts = token.split('.');
     let h_b64 = parts.next().ok_or("JWT Header fehlt")?;
@@ -73,7 +80,7 @@ pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
         .map_err(|_| "Header-JSON ungültig")?;
     let alg = hdr.get("alg").and_then(Value::as_str).ok_or("JWT alg fehlt")?;
     let kid = hdr.get("kid").and_then(Value::as_str);
-    if !matches!(alg, "EdDSA" | "RS256") {
+    if alg != "EdDSA" && jwt::alg_kind(alg).is_none() {
         return Err(format!("Nicht unterstützter JWT-Algorithmus: {alg}"));
     }
     let sig = URL_SAFE_NO_PAD.decode(s_b64.as_bytes()).map_err(|_| "Signatur-Base64 ungültig")?;
@@ -90,68 +97,23 @@ pub fn verify_with_jwks(token: &str, jwks: &Value) -> Result<Value, String> {
         {
             continue;
         }
-        match alg {
-            "EdDSA" if k.get("kty").and_then(Value::as_str) == Some("OKP") && k.get("crv").and_then(Value::as_str) == Some("Ed25519") => {
-                if let Some(x) = k.get("x").and_then(Value::as_str)
-                    && let Ok(xb) = URL_SAFE_NO_PAD.decode(x.as_bytes())
-                    && UnparsedPublicKey::new(&ED25519, xb).verify(msg.as_bytes(), &sig).is_ok()
-                {
-                    let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?)
-                        .map_err(|_| "Payload-JSON ungültig")?;
-                    return Ok(payload);
-                }
+        let field = |f: &str| k.get(f).and_then(Value::as_str);
+        let valid = match jwt::alg_kind(alg) {
+            Some((kty, _)) => {
+                field("kty") == Some(kty) && field("alg").is_none_or(|a| a == alg) && k.as_object().is_some_and(|o| jwt::verify_sig(alg, o, msg.as_bytes(), &sig))
             }
-            "RS256" if k.get("kty").and_then(Value::as_str) == Some("RSA") => {
-                if let (Some(n), Some(e)) = (k.get("n").and_then(Value::as_str), k.get("e").and_then(Value::as_str))
-                    && let (Ok(nb), Ok(eb)) = (URL_SAFE_NO_PAD.decode(n.as_bytes()), URL_SAFE_NO_PAD.decode(e.as_bytes()))
-                {
-                    // DER-codiertes RSAPublicKey (SEQUENCE { INTEGER n, INTEGER e }).
-                    let der = encode_rsa_der(&nb, &eb);
-                    if UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, der).verify(msg.as_bytes(), &sig).is_ok() {
-                        let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?)
-                            .map_err(|_| "Payload-JSON ungültig")?;
-                        return Ok(payload);
-                    }
-                }
+            None => {
+                field("kty") == Some("OKP")
+                    && field("crv") == Some("Ed25519")
+                    && field("x").and_then(jwt::b64d).is_some_and(|x| UnparsedPublicKey::new(&ED25519, x).verify(msg.as_bytes(), &sig).is_ok())
             }
-            _ => {}
+        };
+        if valid {
+            let payload = URL_SAFE_NO_PAD.decode(p_b64.as_bytes()).map_err(|_| "Payload-Base64 ungültig")?;
+            return serde_json::from_slice(&payload).map_err(|_| "Payload-JSON ungültig".into());
         }
     }
     Err("Keine passende JWKS-Signatur gefunden".into())
-}
-
-fn der_len(n: usize) -> Vec<u8> {
-    if n < 0x80 {
-        vec![n as u8]
-    } else if n <= 0xff {
-        vec![0x81, n as u8]
-    } else {
-        vec![0x82, (n >> 8) as u8, (n & 0xff) as u8]
-    }
-}
-
-fn der_int(bytes: &[u8]) -> Vec<u8> {
-    let mut trimmed = bytes;
-    while trimmed.len() > 1 && trimmed[0] == 0 {
-        trimmed = &trimmed[1..];
-    }
-    let need_pad = trimmed.first().is_some_and(|b| b & 0x80 != 0);
-    let mut out = vec![0x02];
-    out.extend(der_len(trimmed.len() + usize::from(need_pad)));
-    if need_pad {
-        out.push(0);
-    }
-    out.extend_from_slice(trimmed);
-    out
-}
-
-fn encode_rsa_der(n: &[u8], e: &[u8]) -> Vec<u8> {
-    let mut inner = der_int(n);
-    inner.extend(der_int(e));
-    let mut seq = vec![0x30];
-    seq.extend(der_len(inner.len()));
-    seq.extend(inner);
-    seq
 }
 
 /// Löst einen validierten JWT-Claim-Satz bevorzugt über `user_identities` (an `idps.config.issuer` bzw.
@@ -171,7 +133,7 @@ pub fn resolve_user_from_claims(claims: &Value, expected_iss: &str, expected_aud
     if expected_iss.trim().is_empty() || expected_aud.trim().is_empty() {
         return None;
     }
-    if claims.get("iss").and_then(Value::as_str) != Some(expected_iss) {
+    if !same_iss(claims, expected_iss) {
         return None;
     }
     let aud_ok = match claims.get("aud") {

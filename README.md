@@ -143,8 +143,12 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   not match. With the PII vault on, the data types you selected there (e-mail, phone, IBAN, card numbers,
   API keys, optionally IPs) and your own terms are masked before a prompt goes to an external guardrail or
   to moderation.
+- **Output guardrails (off by default):** answers from chat, messages, responses (including WebSocket and
+  background), A2A agents, and search are checked for PII, leaks, and the blocked terms from your guardrails
+  (global, account, key). Streams are stopped before a match reaches the client. Realtime, passthrough, MCP
+  tool results, and batch results are not checked.
 - **IdP sign-in for the API (off by default):** text endpoints (chat, messages, responses, completions,
-  embeddings, Gemini) accept a JWT from your identity provider instead of an API key. Files, batches,
+  embeddings, Gemini) accept a JWT (RS256/384/512, ES256/384, EdDSA) from your identity provider instead of an API key. Files, batches,
   WebSockets, and background jobs still need a key.
 - **Fallbacks, multi-key pooling, and weighted routing:** if a provider fails (429/5xx/timeout,
   including rejection with 400), the request automatically moves on to the next one; **multi-key

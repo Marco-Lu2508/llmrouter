@@ -63,7 +63,7 @@ fn log(user: Option<&Row>, key: Option<&Row>, kind: &str, action: &str, detail: 
 /// Läuft über `regex` (lineare Zeit, R5-7); die Lookarounds werden als Code-Check auf den Nachbarn abgebildet.
 /// Kompilierte Muster werden pro Begriff zwischengespeichert (OnceLock-Map, kein Re-Kompilieren pro Request).
 fn term_re_cached(t: &str) -> Option<regex::Regex> {
-    static CACHE: LazyLock<Bounded<String, Option<regex::Regex>>> = LazyLock::new(|| Bounded::new(500));
+    static CACHE: LazyLock<Bounded<String, Option<regex::Regex>>> = LazyLock::new(|| Bounded::new(2000));
     if let Some((_, r)) = CACHE.get(t) {
         return r;
     }
@@ -80,21 +80,82 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Begriff mit Wortgrenzen prüfen (Code statt Lookaround, R5-7).
-fn term_matches(text: &str, term: &str) -> bool {
-    let Some(r) = term_re_cached(term) else { return false };
-    let pre_word = term.chars().next().is_some_and(is_word_char);
-    let post_word = term.chars().last().is_some_and(is_word_char);
-    for m in r.find_iter(text) {
-        if pre_word && m.start() > 0 && text[..m.start()].chars().next_back().is_some_and(is_word_char) {
-            continue;
+/// Ergebnis der Begriffssuche.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum TermHit {
+    No,
+    /// Der Begriff steht ganz am Ende eines noch laufenden Textes: „cat“ kann noch „category“ werden.
+    Open,
+    Yes,
+}
+
+/// Gesperrte Begriffe, fertig zum Suchen: ganze Wörter, Groß-/Kleinschreibung egal. Gilt für Eingaben und Antworten.
+#[derive(Clone, Default)]
+pub struct Terms {
+    list: Vec<(regex::Regex, bool, bool)>,
+    max_len: usize,
+}
+
+impl Terms {
+    pub fn new<S: AsRef<str>>(terms: &[S]) -> Self {
+        let terms: Vec<&str> = terms.iter().map(|t| t.as_ref().trim()).filter(|t| !t.is_empty()).collect();
+        let edge = |c: Option<char>| c.is_some_and(is_word_char);
+        Self {
+            list: terms.iter().filter_map(|t| Some((term_re_cached(t)?, edge(t.chars().next()), edge(t.chars().last())))).collect(),
+            max_len: terms.iter().map(|t| t.len()).max().unwrap_or(0),
         }
-        if post_word && m.end() < text.len() && text[m.end()..].chars().next().is_some_and(is_word_char) {
-            continue;
-        }
-        return true;
     }
-    false
+
+    /// Länge des längsten Begriffs in Bytes.
+    pub fn max_len(&self) -> usize {
+        self.max_len
+    }
+
+    /// Zahl der Begriffe, die in `text` vorkommen.
+    fn count(&self, text: &str) -> usize {
+        let norm = normalized(text);
+        self.list.iter().filter(|t| find_term(t, text, false) == TermHit::Yes || norm.as_deref().is_some_and(|n| find_term(t, n, false) == TermHit::Yes)).count()
+    }
+
+    pub fn hit(&self, text: &str) -> bool {
+        self.find(text, false) == TermHit::Yes
+    }
+
+    /// `open`: Der Text geht noch weiter (Stream).
+    pub fn find(&self, text: &str, open: bool) -> TermHit {
+        if self.list.is_empty() {
+            return TermHit::No;
+        }
+        let norm = normalized(text);
+        self.list.iter().flat_map(|t| [Some(text), norm.as_deref()].into_iter().flatten().map(move |x| find_term(t, x, open))).max().unwrap_or(TermHit::No)
+    }
+}
+
+/// Text ohne unsichtbare Zeichen und Fullwidth-Tricks; `None`, wenn es nichts zu ändern gibt.
+fn normalized(text: &str) -> Option<String> {
+    if text.is_ascii() { None } else { Some(super::pii::normalize_for_scan(text)) }
+}
+
+/// Begriff mit Wortgrenzen prüfen (Code statt Lookaround, R5-7).
+fn find_term((r, pre_word, post_word): &(regex::Regex, bool, bool), text: &str, open: bool) -> TermHit {
+    let mut best = TermHit::No;
+    for m in r.find_iter(text) {
+        if *pre_word && text[..m.start()].chars().next_back().is_some_and(is_word_char) {
+            continue;
+        }
+        if *post_word {
+            match text[m.end()..].chars().next() {
+                Some(c) if is_word_char(c) => continue,
+                None if open => {
+                    best = TermHit::Open;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        return TermHit::Yes;
+    }
+    best
 }
 
 /// Guardrails auf einen Request anwenden → (Body, None) unverändert/maskiert, oder (Body, Fehler).
@@ -126,9 +187,7 @@ pub async fn check_input(
     }
 
     if !cfg.blocked_terms.is_empty() {
-        let joined = tx.join("\n");
-        let norm = super::pii::normalize_for_scan(&joined);
-        let hits = cfg.blocked_terms.iter().filter(|t| term_matches(&joined, t) || term_matches(&norm, t)).count();
+        let hits = Terms::new(&cfg.blocked_terms).count(&tx.join("\n"));
         if hits > 0 {
             log(user, key, "terms", "block", &format!("{hits} Begriff(e)"));
             return (body, Some(block("Guardrail: Eingabe enthält einen gesperrten Begriff – Request blockiert.".into())));
