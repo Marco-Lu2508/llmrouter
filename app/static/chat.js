@@ -317,7 +317,7 @@ function autoTitle(text, nimg) {
 function selectRoom(id) {
   if (editing) editing = null;
   curId = id; try { localStorage.setItem(KEY_CUR, id); } catch { /* egal */ }
-  drawAll(); if (innerWidth < 900) setSide(false);
+  drawAll(); if (innerWidth <= 980) setSide(false);
 }
 function deleteRoom(id) {
   const r = rooms.find((x) => x.id === id); if (!r) return;
@@ -357,7 +357,7 @@ $('rooms').addEventListener('click', (e) => {
   if (ren) { e.stopPropagation(); renaming = ren.dataset.ren; drawRooms(); return; }
   if (e.target.closest('.rname')) return;
   const el = e.target.closest('.room'); if (el && el.dataset.id !== curId) selectRoom(el.dataset.id);
-  else if (el && innerWidth < 900) setSide(false);
+  else if (el && innerWidth <= 980) setSide(false);
 });
 $('rooms').addEventListener('dblclick', (e) => { const el = e.target.closest('.room'); if (el && !e.target.closest('button,.rname')) { renaming = el.dataset.id; drawRooms(); } });
 $('rooms').addEventListener('keydown', (e) => {
@@ -956,10 +956,10 @@ $('export').addEventListener('click', () => {
 // ---- Seitenleiste, Tastatur, Start ----
 const cw = $('cw');
 function setSide(open) { cw.classList.toggle('side-open', open); $('openside').setAttribute('aria-expanded', String(open)); }
-$('hideside').addEventListener('click', () => { if (innerWidth < 900) setSide(false); else { cw.classList.add('collapsed'); $('openside').setAttribute('aria-expanded', 'false'); } });
-$('openside').addEventListener('click', () => { if (innerWidth < 900) setSide(!cw.classList.contains('side-open')); else { cw.classList.remove('collapsed'); $('openside').setAttribute('aria-expanded', 'true'); } });
+$('hideside').addEventListener('click', () => { if (innerWidth <= 980) setSide(false); else { cw.classList.add('collapsed'); $('openside').setAttribute('aria-expanded', 'false'); } });
+$('openside').addEventListener('click', () => { if (innerWidth <= 980) setSide(!cw.classList.contains('side-open')); else { cw.classList.remove('collapsed'); $('openside').setAttribute('aria-expanded', 'true'); } });
 cw.addEventListener('click', (e) => { if (cw.classList.contains('side-open') && !e.target.closest('.chatside') && !e.target.closest('#openside')) setSide(false); });
-$('newroom').addEventListener('click', () => { const r = cur(); if (r && roomEmpty(r) && !r.title) { inp.focus(); if (innerWidth < 900) setSide(false); return; } newRoom(); inp.focus(); if (innerWidth < 900) setSide(false); });
+$('newroom').addEventListener('click', () => { const r = cur(); if (r && roomEmpty(r) && !r.title) { inp.focus(); if (innerWidth <= 980) setSide(false); return; } newRoom(); inp.focus(); if (innerWidth <= 980) setSide(false); });
 $('rsearch').addEventListener('input', drawRooms);
 $('clearrooms').addEventListener('click', async () => {
   if (!rooms.some((r) => !roomEmpty(r))) return;

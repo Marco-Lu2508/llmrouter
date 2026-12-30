@@ -286,7 +286,7 @@ async fn static_assets_are_content_hashed() {
     let r = c.get(app.url(&format!("/static/pages.js?v={v}"))).send().await.expect("GET");
     assert_eq!(r.status(), 200);
     assert!(!html.contains("?v=78\""));
-    for f in ["app.js", "app.css", "refine.css", "theme.js"] {
+    for f in ["app.js", "app.css", "util.css", "theme.js"] {
         assert!(html.contains(&llmrouter::assets::asset_url(f)), "{f}");
     }
 }

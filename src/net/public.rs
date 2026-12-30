@@ -38,6 +38,19 @@ impl Source {
             });
         if local { Source::LocalProvider } else { Source::Foreign }
     }
+
+    /// Darf eine Ergebnis-URL an den Client weitergehen? Cloud-Anbieter: nur https und kein Ziel im eigenen Netz. Anbieter
+    /// im eigenen Netz antworten oft ohne TLS und dürfen auf sich selbst verweisen.
+    pub fn link_ok(self, u: &url::Url) -> bool {
+        match self {
+            Source::LocalProvider => {
+                let ip = u.host_str().and_then(|h| h.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok());
+                u.host_str().is_some() && matches!(u.scheme(), "http" | "https") && !ip.is_some_and(is_metadata_ip)
+            }
+            Source::Config => check_url_lan(u, true).is_ok(),
+            Source::Foreign => check_url_lan(u, false).is_ok(),
+        }
+    }
 }
 
 /// Betreiber-Freigabe über die Umgebung: `LR_FETCH_ALLOW_HOSTS=comfy.lan,192.168.1.20`. Gilt für jeden Abruf, auch für

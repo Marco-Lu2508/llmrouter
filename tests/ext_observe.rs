@@ -116,7 +116,6 @@ pub async fn setup() -> Env {
     // Hinweis: /login ist im Port noch nicht portiert (pages.rs = W6-Stub) → Session direkt signieren.
     let fake = FakeUpstream::spawn(fake_router()).await;
     let up = fake.base.clone();
-    queue::set_client(app.state.client.clone());
     for (email, role) in [(ADMIN, "admin"), (USER, "user")] {
         db::ex(
             "INSERT OR IGNORE INTO users(email, pw_hash, role, active, created_at) VALUES(?,?,?,1,?)",

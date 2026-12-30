@@ -12,7 +12,8 @@ pub fn icon(name: &str, cls: &str) -> String {
 
 /// Autoren-Logo: echtes Marken-Logo (OpenRouter/LobeHub) oder Buchstaben-Avatar. Größe und Farbe kommen aus util.css.
 pub fn alogo_html(author: Option<&str>, size: i64, round: bool) -> String {
-    let size = size.clamp(12, 64);
+    // Feste Stufen, für jede steht eine Klasse in util.css
+    let size = [16, 18, 20, 22, 24, 28].into_iter().rev().find(|s| *s <= size).unwrap_or(16);
     let author = author.filter(|a| !a.is_empty());
     let f = logos::logo_file(author, true);
     let cls = format!("alogo{} al-{size}", if round { " round" } else { "" });
@@ -32,7 +33,7 @@ pub fn alogo_html(author: Option<&str>, size: i64, round: bool) -> String {
     let first: String = author.unwrap_or("?").chars().take(1).collect::<String>().to_uppercase();
     let (color, g) = match LOGO.iter().find(|(k, ..)| *k == a) {
         Some((k, _, _, g)) => (format!("lg-{k}"), g.to_string()),
-        None => (format!("lh-{}", a.chars().map(|c| c as u32 as u64).sum::<u64>() % 360 / 5 * 5), first),
+        None => (format!("lh-{}", a.chars().map(|c| c as u32 as u64).sum::<u64>() % 360 / 15 * 15), first),
     };
     let long = if g.chars().count() > 1 { " g2" } else { "" };
     format!("<span class=\"{cls} {color}{long}\" aria-hidden=\"true\">{}</span>", escape(&g))

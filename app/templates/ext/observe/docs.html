@@ -11,7 +11,7 @@
 
       <h3>Prometheus <code>/metrics</code></h3>
       <p class="fg2">{% if is_en %}Only active after a token has been created (otherwise <code>404</code>). Fetch with <code>Authorization: Bearer &lt;Token&gt;</code>, response in text format 0.0.4, result cached for 12 s.{% else %}Erst nach dem Erzeugen eines Tokens aktiv (sonst <code>404</code>). Abruf mit <code>Authorization: Bearer &lt;Token&gt;</code>, Antwort im Textformat 0.0.4, Ergebnis 12 s gecacht.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl -H "Authorization: Bearer ${{ brand_env() }}_METRICS_TOKEN" {{ base_url }}/metrics</code></pre></div>
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl -H "Authorization: Bearer ${{ brand_env() }}_METRICS_TOKEN" {{ base_url }}/metrics</code></pre></div>
       <div class="tbl-card mt-12"><table><thead><tr><th class="u-w-330">{{ tr('Metrik', 'Metric') }}</th><th>{{ tr('Bedeutung', 'Meaning') }}</th></tr></thead><tbody>
         <tr><td><code>llmrouter_requests_total</code></td><td>{% if is_en %}Counter per <code>model, provider, status, route_why</code> – each attempt (including fallback) counts individually{% else %}Counter je <code>model, provider, status, route_why</code> – jeder Versuch (auch Fallback) zählt einzeln{% endif %}</td></tr>
         <tr><td><code>llmrouter_tokens_total</code></td><td>{% if is_en %}Counter per <code>model, type</code> = prompt | cached | cache_write | completion | reasoning (prompt includes the cache portions, reasoning is part of completion){% else %}Counter je <code>model, type</code> = prompt | cached | cache_write | completion | reasoning (prompt enthält die Cache-Anteile, reasoning ist Teil von completion){% endif %}</td></tr>
@@ -29,7 +29,7 @@
 
       <h3>Webhook</h3>
       <p class="fg2">{% if is_en %}A <code>POST</code> with JSON per request. Headers: <code>X-LLMRouter-Event</code> (<code>usage</code> or <code>test</code>), <code>X-LLMRouter-Delivery</code> (unique ID) and – with a secret – <code>X-LLMRouter-Signature: sha256=&lt;hex&gt;</code> = HMAC-SHA256 of the raw body. A 2xx response = delivered.{% else %}Ein <code>POST</code> mit JSON je Request. Header: <code>X-LLMRouter-Event</code> (<code>usage</code> bzw. <code>test</code>), <code>X-LLMRouter-Delivery</code> (eindeutige ID) und – mit Secret – <code>X-LLMRouter-Signature: sha256=&lt;hex&gt;</code> = HMAC-SHA256 des rohen Bodys. Antwort 2xx = zugestellt.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{"type": "usage", "id": 4711, "sent_at": "2026-11-24T20:15:03.120Z",
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{"type": "usage", "id": 4711, "sent_at": "2026-11-24T20:15:03.120Z",
  "data": {"id": 4711, "gen_id": "gen-…", "ts": 1795547703.1, "user_id": 3, "model": "anthropic/claude-sonnet-4.5",
           "provider": "anthropic", "prompt_tokens": 1200, "cached_tokens": 800, "completion_tokens": 150,
           "cost": 0.00213, "status": 200, "latency_ms": 2300, "ttft_ms": 640, "route_why": "price", …}}

@@ -64,10 +64,10 @@ fn covers(outer: &str, inner: &str) -> bool {
     if outer == inner {
         return true;
     }
-    if !inner.contains(['*', '?']) {
+    if !inner.contains(['*', '?', '[']) {
         return glob_match(outer, inner);
     }
-    outer.strip_suffix('*').is_some_and(|pre| !pre.contains(['*', '?']) && inner.split(['*', '?']).next().unwrap_or("").starts_with(pre))
+    outer.strip_suffix('*').is_some_and(|pre| !pre.contains(['*', '?', '[']) && inner.split(['*', '?', '[']).next().unwrap_or("").starts_with(pre))
 }
 
 /// Passt auf kein Modell: steht für „Schnittmenge leer“ (eine leere Liste hieße sonst „alles erlaubt“).

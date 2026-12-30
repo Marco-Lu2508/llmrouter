@@ -165,36 +165,65 @@ pub fn difficulty(body: &Value, endpoint: &str, prompt_tokens: i64) -> (&'static
     (tier, why)
 }
 
-/// Python `fnmatch.fnmatch` (case-sensitiv auf POSIX): `*`, `?`, `[…]`, `[!…]`.
+/// Muster wie bei Python `fnmatch` (Groß-/Kleinschreibung zählt): `*`, `?`, `[…]` mit Bereichen, `[!…]` bzw. `[^…]`.
+/// Läuft in jeder Rechte-Prüfung, deshalb ohne Regex und ohne Speicher zu belegen.
 pub fn glob_match(pat: &str, s: &str) -> bool {
-    let cs: Vec<char> = pat.chars().collect();
-    let mut re = String::from("(?s)^");
-    let mut i = 0;
-    while i < cs.len() {
-        match cs[i] {
-            '*' => re.push_str(".*"),
-            '?' => re.push('.'),
-            '[' => match cs[i + 1..].iter().position(|&c| c == ']') {
-                Some(p) => {
-                    let j = i + 1 + p;
-                    let mut body: String = cs[i + 1..j].iter().collect();
-                    re.push('[');
-                    if let Some(rest) = body.strip_prefix('!') {
-                        re.push('^');
-                        body = rest.to_string();
-                    }
-                    re.push_str(&body.replace('\\', "\\\\"));
-                    re.push(']');
-                    i = j;
-                }
-                None => re.push_str("\\["),
-            },
-            c => re.push_str(&regex::escape(&c.to_string())),
+    let (mut p, mut t) = (pat, s);
+    // Stand am letzten `*`: Rest des Musters und Text ab dem Zeichen, das er als Nächstes noch schlucken kann
+    let mut star: Option<(&str, &str)> = None;
+    loop {
+        if let Some(rest) = p.strip_prefix('*') {
+            star = Some((rest, t));
+            p = rest;
+            continue;
         }
-        i += 1;
+        let Some(c) = t.chars().next() else { return p.is_empty() };
+        if let Some(rest) = glob_step(p, c) {
+            (p, t) = (rest, &t[c.len_utf8()..]);
+            continue;
+        }
+        let Some((after, from)) = star else { return false };
+        let next = &from[from.chars().next().map_or(0, char::len_utf8)..];
+        star = Some((after, next));
+        (p, t) = (after, next);
     }
-    re.push('$');
-    Regex::new(&re).map(|r| r.is_match(s)).unwrap_or(false)
+}
+
+/// Passt das erste Element des Musters auf `c`? Dann der Rest des Musters.
+fn glob_step(p: &str, c: char) -> Option<&str> {
+    let first = p.chars().next()?;
+    let rest = &p[first.len_utf8()..];
+    if first == '?' {
+        return Some(rest);
+    }
+    if first == '[' {
+        let neg = rest.starts_with(['!', '^']);
+        let set = &rest[usize::from(neg)..];
+        // Eine `]` ganz vorn gehört zur Menge; ohne schließende Klammer ist `[` ein gewöhnliches Zeichen.
+        let skip = usize::from(set.starts_with(']'));
+        if let Some(end) = set[skip..].find(']').map(|e| e + skip) {
+            return (glob_set(&set[..end], c) != neg).then(|| &set[end + 1..]);
+        }
+    }
+    (first == c).then_some(rest)
+}
+
+fn glob_set(set: &str, c: char) -> bool {
+    let mut it = set.chars();
+    while let Some(lo) = it.next() {
+        let mut ahead = it.clone();
+        if ahead.next() == Some('-')
+            && let Some(hi) = ahead.next()
+        {
+            if (lo..=hi).contains(&c) {
+                return true;
+            }
+            it = ahead;
+        } else if lo == c {
+            return true;
+        }
+    }
+    false
 }
 
 /// Kandidaten (Modelle mit AA-Index, die der Nutzer darf und die mindestens eine nicht-Batch-Route haben).

@@ -346,7 +346,7 @@ async fn test_chat_playground_dept_budget_gate() {
 }
 
 /// Layout-Vertrag des Web-Chats: Strukturelemente nutzen eigene Klassen statt generischer Komponenten
-/// (refine.css `.bar` ist ein 8-px-Fortschrittsbalken mit overflow:hidden, `.empty` ein Leerzustand mit Padding),
+/// (`.bar` ist ein 8-px-Fortschrittsbalken mit overflow:hidden, `.empty` ein Leerzustand mit Padding),
 /// und die eingeklappte Seitenleiste legt die Chatfläche über die volle Breite (eine Spalte statt `0 1fr`).
 #[tokio::test]
 async fn test_chat_layout_contract() {
@@ -358,14 +358,13 @@ async fn test_chat_layout_contract() {
     assert!(html.contains("class=\"cbar\""), "Composer-Leiste mit eigener Klasse");
     assert!(!html.contains("class=\"bar\""), "generische .bar (Fortschrittsbalken) darf nicht im Chat landen");
     let app_css = text(&c, &app, "/static/app.css").await;
-    let refine = text(&c, &app, "/static/refine.css").await;
     let js = text(&c, &app, "/static/chat.js").await;
     assert!(js.contains("'chatcols cempty'") && !js.contains("'chatcols empty'"), "Leerzustand mit eigener Klasse");
     let rule = app_css.split(".chatwrap.collapsed{").nth(1).and_then(|s| s.split('}').next()).expect("collapsed-Regel");
     let cols = rule.split("grid-template-columns:").nth(1).map(|s| s.split(';').next().unwrap_or("").trim()).expect("Spalten");
     assert!(!cols.contains(' '), "eingeklappt genau eine Spalte, sonst rutscht der Chat in die 0-px-Spalte: {cols}");
     // Die generischen Regeln existieren weiter – genau deshalb darf der Chat diese Namen nicht für Struktur nutzen
-    assert!(refine.contains("\n.bar{") && app_css.contains("\n.empty{"), "Annahme zu den generischen Komponenten");
+    assert!(app_css.contains("\n.bar{") && app_css.contains("\n.empty{"), "Annahme zu den generischen Komponenten");
     for generic in ["bar", "empty"] {
         for pat in [format!("class=\"{generic}\""), format!("class=\"{generic} "), format!(" {generic}\"")] {
             assert!(!html.contains(&pat), "Chat-Markup nutzt generische Klasse .{generic}: {pat}");
@@ -381,12 +380,11 @@ async fn test_docs_and_model_sticky_layout_contract() {
     let (app, _sc) = world().await;
     mkuser("layout2@example.org", "user");
     let c = client_for(&app, "layout2@example.org").await;
-    let refine = text(&c, &app, "/static/refine.css").await;
     let app_css = text(&c, &app, "/static/app.css").await;
-    let kv = refine.split(".prose .hx-kv code{").nth(1).and_then(|s| s.split('}').next()).expect(".prose .hx-kv code-Regel");
+    let kv = app_css.split(".prose .hx-kv code{").nth(1).and_then(|s| s.split('}').next()).expect(".prose .hx-kv code-Regel");
     assert!(!kv.contains("nowrap"), "Code in Doku-Tabellen muss umbrechen dürfen: {kv}");
     assert!(kv.contains("overflow-wrap:anywhere"), "lange Tokens ohne Leerzeichen umbrechen: {kv}");
-    let mob = app_css.split("@media(max-width:640px){.sticky-sub").nth(1).and_then(|s| s.split("}}").next()).expect("mobile Sticky-Regel");
+    let mob = app_css.split("@media(max-width:640px){\n  .sticky-sub").nth(1).and_then(|s| s.split("\n}").next()).expect("mobile Sticky-Regel");
     assert!(mob.contains(".sticky-sub .btn:not(.pri){display:none}"), "mobil nur der Hauptknopf: {mob}");
     let html = text(&c, &app, "/anthropic/claude-sonnet-4.5").await;
     let bar = html.split("<div class=\"sticky-sub\"").nth(1).and_then(|s| s.split("</div></div>").next()).expect("Sticky-Leiste");

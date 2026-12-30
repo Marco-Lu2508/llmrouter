@@ -43,7 +43,7 @@ fn ua() -> String {
 
 /// POST mit Timeout, SSRF-Guard (ohne Redirects, `LR_FETCH_ALLOW_HOSTS` respektiert) und 64-KB-Body-Limit.
 /// Liefert zusätzlich den gekürzten Antworttext (für Langfuse-207-Auswertung).
-pub async fn post(_client: &reqwest::Client, url: &str, body: Vec<u8>, headers: &[(String, String)]) -> (Outcome, String) {
+pub async fn post(url: &str, body: Vec<u8>, headers: &[(String, String)]) -> (Outcome, String) {
     // IP-Literale laufen am DNS-Guard des Clients vorbei, deshalb zusätzlich die URL selbst prüfen.
     if let Err(why) = url::Url::parse(url).map_err(|e| e.to_string()).and_then(|u| crate::net::public::check_url(&u)) {
         return (Outcome::fail(false, format!("Ziel blockiert: {why}")), String::new());
@@ -114,7 +114,7 @@ pub fn webhook_body(ev: &Row, c: &Cfg, kind: &str) -> Vec<u8> {
 }
 
 /// Webhook: je Ereignis ein Request mit Signatur und Delivery-ID. Erster Fehler bricht ab.
-pub async fn send_webhook(client: &reqwest::Client, evs: &[Row], c: &Cfg, kind: &str) -> Outcome {
+pub async fn send_webhook(evs: &[Row], c: &Cfg, kind: &str) -> Outcome {
     let w = &c.webhook;
     let mut last = Outcome::success();
     for ev in evs {
@@ -128,7 +128,7 @@ pub async fn send_webhook(client: &reqwest::Client, evs: &[Row], c: &Cfg, kind: 
         if !w.secret.is_empty() {
             h.push(("x-llmrouter-signature".to_string(), sign(&w.secret, &body)));
         }
-        let (o, _) = post(client, &w.url, body, &h).await;
+        let (o, _) = post(&w.url, body, &h).await;
         if !o.ok {
             return o;
         }
@@ -138,7 +138,7 @@ pub async fn send_webhook(client: &reqwest::Client, evs: &[Row], c: &Cfg, kind: 
 }
 
 /// Langfuse: Legacy-Ingestion (207 mit Fehlern je Ereignis → Fehler, nicht wiederholen) oder OTel-Endpoint.
-pub async fn send_langfuse(client: &reqwest::Client, evs: &[Row], c: &Cfg) -> Outcome {
+pub async fn send_langfuse(evs: &[Row], c: &Cfg) -> Outcome {
     let lf = &c.langfuse;
     let auth = format!("Basic {}", base64_std(&format!("{}:{}", lf.public_key, lf.secret_key)));
     let mut h = vec![
@@ -148,7 +148,7 @@ pub async fn send_langfuse(client: &reqwest::Client, evs: &[Row], c: &Cfg) -> Ou
     ];
     if lf.legacy {
         let body = legacy::batch(evs, c).to_string().into_bytes();
-        let (o, text) = post(client, &format!("{}/api/public/ingestion", lf.host), body, &h).await;
+        let (o, text) = post(&format!("{}/api/public/ingestion", lf.host), body, &h).await;
         if o.ok {
             // 207 Multi-Status: Fehler je Ereignis im Body → als Fehler zählen, nicht wiederholen
             if let Ok(v) = serde_json::from_str::<Value>(&text)
@@ -165,12 +165,12 @@ pub async fn send_langfuse(client: &reqwest::Client, evs: &[Row], c: &Cfg) -> Ou
     }
     h.push(("x-langfuse-ingestion-version".to_string(), "4".to_string()));
     let body = otlp_body(evs, c, true).to_string().into_bytes();
-    let (o, _) = post(client, &format!("{}/api/public/otel/v1/traces", lf.host), body, &h).await;
+    let (o, _) = post(&format!("{}/api/public/otel/v1/traces", lf.host), body, &h).await;
     o
 }
 
 /// OpenTelemetry-OTLP/HTTP-JSON an `<endpoint>/v1/traces` (eigene Header aus den Einstellungen).
-pub async fn send_otel(client: &reqwest::Client, evs: &[Row], c: &Cfg) -> Outcome {
+pub async fn send_otel(evs: &[Row], c: &Cfg) -> Outcome {
     let o = &c.otel;
     let mut h = vec![
         ("content-type".to_string(), "application/json".to_string()),
@@ -178,7 +178,7 @@ pub async fn send_otel(client: &reqwest::Client, evs: &[Row], c: &Cfg) -> Outcom
     ];
     h.extend(o.headers.iter().cloned());
     let body = otlp_body(evs, c, false).to_string().into_bytes();
-    let (out, _) = post(client, &otel_url(&o.endpoint), body, &h).await;
+    let (out, _) = post(&otel_url(&o.endpoint), body, &h).await;
     out
 }
 

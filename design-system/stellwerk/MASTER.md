@@ -1,7 +1,7 @@
 # Design-System „Stellwerk“
 
-Quelle der Wahrheit für Farben, Schrift, Abstände und Komponenten. Umgesetzt in `app/static/refine.css`
-(liegt als letztes Stylesheet über `app/static/app.css`; app.css bleibt darunter, alles ist umkehrbar).
+Quelle der Wahrheit für Farben, Schrift, Abstände und Komponenten. Umgesetzt in `app/static/app.css`
+(Ebene `base`) und `app/static/util.css` (Ebene `util`: Hilfsklassen, gewinnen immer). Breakpoints: 1180, 980, 760 und 640 px.
 
 ## Idee
 Der Router ist das Stellwerk, das jeden Request auf das richtige Gleis (Anbieter) legt.

@@ -2,19 +2,22 @@
 //!
 //! Leichtgewichtiger lokaler HTTP-Proxy für Coding-Agents (Claude Code, Codex, OpenCode, Cursor).
 //! Liest den API-Key ausschließlich aus `$LLMROUTER_API_KEY` (niemals aus Dateien oder CLI-Args!)
-//! und leitet alle Requests über `read_limited` sicher ans konfigurierte Gateway weiter.
+//! und leitet alle Requests und Antworten gestreamt ans konfigurierte Gateway weiter.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 
-use crate::proxy::util::read_limited;
-
-const MAX_EDGE_BODY: usize = 32 * 1024 * 1024;
+/// So viel wie das Gateway selbst annimmt.
+const MAX_EDGE_BODY: usize = crate::proxy::MAX_BODY;
+/// Ohne Grenze für die Gesamtdauer: Ein Agent darf stundenlang streamen, solange immer wieder Daten kommen.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Clone)]
 struct EdgeState {
@@ -23,12 +26,31 @@ struct EdgeState {
     client: reqwest::Client,
 }
 
+/// Zeigt der Host-Header auf diesen Rechner? Versteht auch `[::1]` mit und ohne Port.
+fn is_local_host(host: &str) -> bool {
+    host.parse::<axum::http::uri::Authority>().is_ok_and(|a| !a.as_str().contains('@') && matches!(a.host(), "127.0.0.1" | "localhost" | "[::1]"))
+}
+
+/// Header, die das Gateway auswertet. Zugangsdaten, Cookies und Proxy-Angaben des Clients bleiben hier.
+fn forward_request_header(k: &str) -> bool {
+    const NEVER: [&str; 1] = ["x-lr-proxy"];
+    const EXACT: [&str; 11] =
+        ["content-type", "accept", "accept-language", "user-agent", "http-referer", "referer", "x-title", "idempotency-key", "last-event-id", "session_id", "x-session-id"];
+    !NEVER.contains(&k) && !k.starts_with("x-lr-sync") && (EXACT.contains(&k) || ["anthropic-", "openai-", "mcp-", "x-lr-"].iter().any(|p| k.starts_with(p)))
+}
+
+/// Antwort-Header für den Client, u. a. MCP-Session, Wartezeit bei 429 und Request-Kennungen.
+fn forward_response_header(k: &str) -> bool {
+    const EXACT: [&str; 9] =
+        ["content-type", "content-disposition", "cache-control", "retry-after", "location", "www-authenticate", "request-id", "x-request-id", "x-generation-id"];
+    EXACT.contains(&k) || ["anthropic-", "openai-", "mcp-", "x-lr-", "x-ratelimit-"].iter().any(|p| k.starts_with(p))
+}
+
 async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     // DNS-Rebinding- & Browser-Cross-Origin-Schutz: sonst kann jede Webseite $LLMROUTER_API_KEY missbrauchen!
     let host = parts.headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let host_only = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(|c| c == '[' || c == ']');
-    if !matches!(host_only, "127.0.0.1" | "localhost" | "::1") {
+    if !is_local_host(host) {
         return (StatusCode::FORBIDDEN, "edge: invalid host header").into_response();
     }
     if parts.headers.contains_key("origin") {
@@ -50,34 +72,31 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     if !st.api_key.is_empty() {
         rb = rb.bearer_auth(&st.api_key);
     }
-    for (k, v) in &parts.headers {
-        if matches!(k.as_str(), "content-type" | "accept" | "anthropic-version" | "x-lr-geo" | "x-lr-max-cost" | "x-lr-tags" | "x-lr-receipt")
-            && let Ok(vs) = v.to_str()
-        {
-            rb = rb.header(k.as_str(), vs);
-        }
+    for (k, v) in parts.headers.iter().filter(|(k, _)| forward_request_header(k.as_str())) {
+        rb = rb.header(k, v);
     }
     if !raw.is_empty() {
-        rb = rb.body(raw.to_vec());
+        rb = rb.body(raw);
     }
     let Ok(resp) = rb.send().await else {
         return (StatusCode::BAD_GATEWAY, "edge upstream unreachable").into_response();
     };
-    let status = resp.status().as_u16();
-    let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
-    // SSE-Streams direkt durchstreamen statt komplett zu puffern!
-    if ct.contains("text/event-stream") {
-        return (
-            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
-            [("content-type", ct)],
-            axum::body::Body::from_stream(resp.bytes_stream()),
-        )
-            .into_response();
+    let headers: HeaderMap = resp.headers().iter().filter(|(k, _)| forward_response_header(k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    (resp.status(), headers, axum::body::Body::from_stream(resp.bytes_stream())).into_response()
+}
+
+/// Fertiger Router des Daemons.
+pub fn router(upstream: String, api_key: String) -> Result<Router, String> {
+    if upstream.parse::<Uri>().ok().is_none_or(|u| u.host().is_none() || !matches!(u.scheme_str(), Some("http" | "https"))) {
+        return Err(format!("ungültige Upstream-Adresse: {upstream}"));
     }
-    let Ok(bytes) = read_limited(resp, MAX_EDGE_BODY).await else {
-        return (StatusCode::BAD_GATEWAY, "edge response too large").into_response();
-    };
-    (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), [("content-type", ct)], bytes).into_response()
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+    Ok(Router::new().fallback(edge_proxy).with_state(Arc::new(EdgeState { upstream, api_key, client })))
 }
 
 /// CLI-Unterbefehl `llmrouter edge [upstream-url] [bind-addr]`.
@@ -104,10 +123,10 @@ pub fn cli(args: &[String]) -> i32 {
         return 2;
     }
     let api_key = std::env::var("LLMROUTER_API_KEY").unwrap_or_default();
-    let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(120)).build() {
-        Ok(c) => c,
+    let app = match router(upstream.clone(), api_key) {
+        Ok(r) => r,
         Err(e) => {
-            eprintln!("edge: HTTP-Client-Fehler: {e}");
+            eprintln!("edge: {e}");
             return 1;
         }
     };
@@ -119,8 +138,6 @@ pub fn cli(args: &[String]) -> i32 {
         }
     };
     rt.block_on(async move {
-        let state = Arc::new(EdgeState { upstream: upstream.clone(), api_key, client });
-        let app = Router::new().fallback(edge_proxy).with_state(state);
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,
             Err(e) => {
@@ -132,4 +149,30 @@ pub fn cli(args: &[String]) -> i32 {
         let _ = axum::serve(listener, app).await;
         0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_hosts_only() {
+        for h in ["127.0.0.1", "127.0.0.1:4141", "localhost", "localhost:4141", "[::1]", "[::1]:4141"] {
+            assert!(is_local_host(h), "{h}");
+        }
+        for h in ["", "evil.example", "localhost.evil.example", "[::2]", "[::1", "::1", "localhost@evil.example", "127.0.0.1.evil.example:80"] {
+            assert!(!is_local_host(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn headers_for_the_gateway_only() {
+        for k in ["anthropic-beta", "anthropic-version", "openai-beta", "x-lr-project", "x-lr-tags", "idempotency-key", "mcp-session-id", "mcp-protocol-version", "last-event-id"] {
+            assert!(forward_request_header(k), "{k}");
+        }
+        for k in ["authorization", "x-api-key", "cookie", "host", "x-forwarded-for", "x-real-ip", "x-lr-proxy", "x-lr-sync-sig", "content-length", "connection"] {
+            assert!(!forward_request_header(k), "{k}");
+        }
+        assert!(forward_response_header("mcp-session-id") && forward_response_header("retry-after") && !forward_response_header("set-cookie") && !forward_response_header("transfer-encoding"));
+    }
 }

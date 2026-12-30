@@ -22,9 +22,9 @@
   <input type="hidden" name="tz" data-tzname value="">
   <details class="mt-10"><summary class="small">{{ tr('Nur bestimmte Modelle erlauben', 'Allow only specific models') }}{% if kmods %} <span class="pill">{{ kmods|length }}</span>{% endif %}</summary>
     <div class="u-m-6-0 small mut">{{ tr('Nichts angehakt = alle Modelle, die dein Account nutzen darf.', 'Nothing checked = all models your account can use.') }}</div>
-    <input type="search" placeholder="{{ tr('Filtern …', 'Filter …') }}" data-filter-rows=".mchk-{{ k.id if k else 'new' }}" class="mb-6">
+    <input type="search" placeholder="{{ tr('Filtern …', 'Filter …') }}" data-filter-rows="[data-models-of='{{ k.id if k else 'new' }}']" class="mb-6">
     <div class="u-maxh-180 u-of-auto u-b-1-solid-line u-br-6 u-p-6">
-      {% for m in mlist %}<label class="u-d-flex chk small mchk-{{ k.id if k else 'new' }}" data-id="{{ m|lower }}"><input type="checkbox" name="models" value="{{ m }}" {{ 'checked' if m in kmods }}> <span class="mono">{{ m }}</span></label>
+      {% for m in mlist %}<label class="u-d-flex chk small" data-models-of="{{ k.id if k else 'new' }}" data-id="{{ m|lower }}"><input type="checkbox" name="models" value="{{ m }}" {{ 'checked' if m in kmods }}> <span class="mono">{{ m }}</span></label>
       {% else %}<div class="mut small">{{ tr('Noch keine Modelle.', 'No models yet.') }}</div>{% endfor %}
     </div>
   </details>
@@ -65,7 +65,7 @@
 <div class="keybox mt-16" role="status">
   <b>{{ tr('Dein neuer Key – wird nur jetzt angezeigt. Sofort sichern!', 'Your new key — shown only once. Save it now!') }}</b>
   <code id="nk">{{ new_key }}</code>
-  <div class="row mt-10"><button class="btn sm" data-copy="#nk">{{ icon('copy','s14') }} {{ tr('Kopieren', 'Copy') }}</button></div>
+  <div class="row mt-10"><button type="button" class="btn sm" data-copy="#nk">{{ icon('copy','s14') }} {{ tr('Kopieren', 'Copy') }}</button></div>
 </div>
 {% endif %}
 <div class="tbl-card tbl mt-16" id="sw-keys" data-swap><table>

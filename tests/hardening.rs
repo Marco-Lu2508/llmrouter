@@ -452,7 +452,7 @@ fn templates_use_existing_classes_instead_of_inline_styles() {
                 let s = std::fs::read_to_string(&p).unwrap();
                 assert!(!s.contains(" style=\"") && !s.contains(" style='"), "style-Attribut in {}", p.display());
                 for c in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).filter(|c| c.starts_with("u-") && c.len() > 4 && c[2..].contains('-')) {
-                    assert!(css.contains(&format!(".{c}:not(")) || c.ends_with('-'), "{c} fehlt in util.css ({})", p.display());
+                    assert!(css.contains(&format!("\n.{c}{{")) || c.ends_with('-'), "{c} fehlt in util.css ({})", p.display());
                 }
             }
         }

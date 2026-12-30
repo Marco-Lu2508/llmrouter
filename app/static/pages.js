@@ -4,8 +4,7 @@
   const $ = (s, r = D) => r.querySelector(s);
   const $$ = (s, r = D) => [...r.querySelectorAll(s)];
   const json = (id) => { const el = D.getElementById(id); return el ? JSON.parse(el.textContent) : null; };
-  const esc = (s) => String(s ?? "").replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
-  window.lrEsc = esc;
+  const esc = window.lrE;   // aus app.js
   const css = (c) => (/^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\)|rgba?\([0-9.,\s%]+\)|hsl\([0-9.,\s%a-z]+\))$/i.test(String(c)) ? c : "#94a3b8");
 
   // ---- generische Formular-Helfer (ersetzen onclick/onchange) --------------------
@@ -47,8 +46,15 @@
     if (!t) return;
     if (t.matches("[data-theme-toggle]")) { e.preventDefault(); lrTheme(); }
     if (t.matches("[data-check-all]")) $$(t.dataset.checkAll).forEach((c) => (c.checked = t.checked));
-    if (t.matches("[data-href]") && !e.target.closest("a,button,input")) location.href = t.dataset.href;
+    if (t.matches("[data-href]")) openRow(t, e);
   });
+  // Tabellenzeile als Link: Strg/⌘/Umschalt und mittlere Maustaste öffnen einen neuen Tab, Text markieren öffnet nichts.
+  const openRow = (row, e) => {
+    if (e.target.closest("a,button,input,select,textarea,label,summary") || String(getSelection())) return;
+    if (e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey) window.open(row.dataset.href, "_blank", "noopener");
+    else location.href = row.dataset.href;
+  };
+  D.addEventListener("auxclick", (e) => { const t = e.button === 1 && e.target.closest("[data-href]"); if (t) openRow(t, e); });
   // Autofokus Suchfeld mit Cursor ans Ende
   const ms = $("#msearch[data-focus-end]"); if (ms) { ms.focus(); ms.setSelectionRange(ms.value.length, ms.value.length); }
 
@@ -528,7 +534,7 @@
   const root = D.querySelector("[data-live-me]");
   if (!root || !window.fetch) return;
   const strip = D.getElementById("live-me");
-  const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const esc = window.lrE;
   const F = window.lrFmt || { int: String, tps: String, ms: String };
   let rev = root.dataset.rev, pending = false, timer = null, busy = false;
 
@@ -549,6 +555,7 @@
       el.replaceWith(fresh);
       fresh.classList.add("lv-upd");
       setTimeout(() => fresh.classList.remove("lv-upd"), 900);
+      window.lrPaint(fresh);
       if (window.lrLocaltime) window.lrLocaltime(fresh);
       if (window.lrInitKeyforms) window.lrInitKeyforms(fresh);
       if (window.lrEnhanceSelects) window.lrEnhanceSelects(fresh);
@@ -607,7 +614,7 @@
   const D = document;
   const box = D.getElementById("board-live");
   if (!box || !window.fetch) return;
-  const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const esc = window.lrE;
   let lab = {}; try { lab = Object.fromEntries(JSON.parse((D.getElementById("home-plabels") || {}).textContent || "[]")); } catch (e) { /* egal */ }
   const name = (slug) => { const r = D.querySelector(`.board-t tr[data-slug="${CSS.escape(slug || "")}"] .bd-m b`); return r ? r.textContent : String(slug || "").split("/").pop(); };
   const ago = (s) => {
@@ -621,7 +628,10 @@
     timer = null;
     if (D.hidden) return;
     try {
-      const d = await (await fetch("/api/live", { cache: "no-store", credentials: "same-origin" })).json();
+      const res = await fetch("/api/live", { cache: "no-store", credentials: "same-origin" });
+      if (res.status === 401) return;          // abgemeldet → nicht weiter fragen
+      if (!res.ok) { timer = setTimeout(poll, 15000); return; }
+      const d = await res.json();
       const act = d.active || [], a = act[0], r = (d.recent || [])[0], s = d.summary;
       const g = a || r;
       if (g) {

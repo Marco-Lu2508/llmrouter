@@ -48,11 +48,12 @@
   // ---- Klicks: Menüs, Kopieren, Tabs, Favoriten, Popovers ---------------------
   D.addEventListener("click", async (e) => {
     const m = e.target.closest("[data-menu]");
-    // Klicks in einer Auswahlliste oder einem Kalender schließen das Fenster darunter nicht (nach der Auswahl ist das
-    // Element schon entfernt).
-    const inList = !e.target.isConnected || e.target.closest(".lr-sel-pop");
+    // Klicks in einer Auswahlliste oder einem Kalender schließen das Fenster darunter nicht. Der Pfad gilt auch, wenn das
+    // Element beim Klick schon entfernt wurde.
+    const path = e.composedPath();
+    const inList = path.some((n) => n instanceof Element && n.classList.contains("lr-sel-pop"));
     if (!inList) D.querySelectorAll(".menu.open,.pop.open").forEach((x) => {
-      if (!x.contains(e.target)) {
+      if (!path.includes(x)) {
         x.classList.remove("open");
         const trig = x.querySelector("[data-menu]");
         if (trig) trig.setAttribute("aria-expanded", "false");
@@ -302,10 +303,11 @@
   // ---- Charts -------------------------------------------------------------
   const tip = () => D.getElementById("charttip") || Object.assign(D.body.appendChild(D.createElement("div")), { id: "charttip", className: "charttip" });
   // Rückfrage bzw. Hinweis im eigenen Dialog. Ergebnis: true = bestätigt.
+  let asks = 0;
   const ask = (msg, opt = {}) => new Promise((done) => {
     const t = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
     const d = D.createElement("dialog"); d.className = "dlg dlg-w-sm"; d.setAttribute("role", "alertdialog");
-    const p = D.createElement("p"); p.className = "dlg-msg"; p.id = "lr-ask"; p.textContent = msg; d.setAttribute("aria-labelledby", p.id);
+    const p = D.createElement("p"); p.className = "dlg-msg"; p.id = "lr-ask-" + ++asks; p.textContent = msg; d.setAttribute("aria-labelledby", p.id);
     const end = (v) => { d.close(); d.remove(); done(v); };
     const row = D.createElement("div"); row.className = "row gap-8 dlg-act";
     const mk = (cls, txt, v) => { const b = D.createElement("button"); b.type = "button"; b.className = cls; b.textContent = txt; b.addEventListener("click", () => end(v)); return b; };

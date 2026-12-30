@@ -89,6 +89,18 @@ fn glob_match_fnmatch_cases() {
     assert!(autorouter::glob_match("[ab]x", "bx"));
     assert!(!autorouter::glob_match("[!ab]x", "bx"));
     assert!(autorouter::glob_match("[!ab]x", "cx"));
+    for (p, s, want) in [
+        ("*", "", true), ("", "", true), ("", "a", false), ("a", "", false), ("a*b*c", "aXbYbZc", true), ("a*b*c", "aXbYbZ", false), ("**/x", "a/b/x", true),
+        ("*-mini", "openai/gpt-mini-mini", true), ("?", "ä", true), ("??", "ä", false), ("*ö?", "xxößy", false), ("*ö?", "xxöß", true),
+        ("gpt-[4-5]", "gpt-5", true), ("gpt-[4-5]", "gpt-6", false), ("[^ab]x", "cx", true), ("[^ab]x", "ax", false), ("[a-]", "-", true), ("[]a]", "]", true),
+        // Früher lief der Inhalt durch die Regex-Engine: Schnittmengen, umgekehrte Bereiche und Klassen hatten Sonderbedeutung
+        ("[a&&b]", "&", true), ("[z-a]", "m", false), ("[[:alpha:]]", "x", false), ("[\\d]", "5", false), ("[\\d]", "d", true),
+        ("a[b", "a[b", true), ("a.c", "abc", false), ("A*", "abc", false), ("x\ny*", "x\nyz", true),
+    ] {
+        assert_eq!(autorouter::glob_match(p, s), want, "{p:?} {s:?}");
+    }
+    // Viele Sterne bleiben schnell
+    assert!(!autorouter::glob_match(&"a*".repeat(40), &format!("{}b", "a".repeat(39))));
 }
 
 #[test]

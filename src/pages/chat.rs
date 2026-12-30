@@ -198,8 +198,14 @@ pub async fn chat_generation(req: ReqInfo) -> Response {
     let uid = u.i64("id");
     let mut row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);
     if row.is_none() {
-        static GEN_POLL_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(8));
-        if let Ok(_permit) = GEN_POLL_SEM.try_acquire() {
+        // Je Nutzer höchstens so viele wie der Chat Modelle gleichzeitig fragt: Erfundene IDs halten nur die eigenen Plätze
+        // besetzt. Wer keinen bekommt, erhält 404 und fragt später noch einmal.
+        static WAITING: std::sync::LazyLock<crate::bounded::PerUser> = std::sync::LazyLock::new(|| crate::bounded::PerUser::new(4));
+        static GEN_POLL_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(64));
+        if id.starts_with("gen")
+            && let Some(_slot) = WAITING.acquire(uid)
+            && let Ok(_permit) = GEN_POLL_SEM.try_acquire()
+        {
             for i in 0..12 {
                 if i > 0 {
                     row = db::q1("SELECT * FROM usage WHERE gen_id=? AND user_id=? ORDER BY id DESC LIMIT 1", &[&id, &uid]);

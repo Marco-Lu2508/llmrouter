@@ -56,17 +56,6 @@ pub static TARGETS: LazyLock<[Target; 3]> = LazyLock::new(|| {
     TARGET_NAMES.map(|name| Target { name, st: Mutex::new(TargetState::default()), notify: Notify::new() })
 });
 
-/// HTTP-Client für Exporte; ersetzbar (Tests laufen je in eigener Runtime).
-pub static CLIENT: Mutex<Option<reqwest::Client>> = Mutex::new(None);
-
-pub fn set_client(c: reqwest::Client) {
-    *CLIENT.lock() = Some(c);
-}
-
-pub fn get_client() -> Option<reqwest::Client> {
-    CLIENT.lock().clone()
-}
-
 /// Test-/Laufzeit-Parameter (Tests verkürzen den Backoff und die Queue).
 pub static BACKOFF_BASE_MS: Mutex<f64> = Mutex::new(1000.0);
 pub static QUEUE_MAX: Mutex<usize> = Mutex::new(QUEUE_MAX_DEFAULT);
@@ -120,14 +109,10 @@ fn backoff(attempt: u32, flushing: bool) -> Duration {
 }
 
 async fn send_once(name: &str, batch: &[Row], c: &Cfg) -> Outcome {
-    let Some(client) = get_client() else {
-        return Outcome::fail(false, "HTTP-Client nicht initialisiert".into());
-    };
-    let client = &client;
     match name {
-        "webhook" => send::send_webhook(client, batch, c, "usage").await,
-        "langfuse" => send::send_langfuse(client, batch, c).await,
-        _ => send::send_otel(client, batch, c).await,
+        "webhook" => send::send_webhook(batch, c, "usage").await,
+        "langfuse" => send::send_langfuse(batch, c).await,
+        _ => send::send_otel(batch, c).await,
     }
 }
 
@@ -203,9 +188,8 @@ pub async fn worker(name: &'static str) {
     }
 }
 
-/// Worker starten (einmal je Prozess); Client merken.
-pub fn start(client: reqwest::Client) {
-    set_client(client);
+/// Worker starten (einmal je Prozess).
+pub fn start() {
     for name in TARGET_NAMES {
         tokio::spawn(worker(name));
     }

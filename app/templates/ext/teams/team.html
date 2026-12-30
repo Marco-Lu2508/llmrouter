@@ -33,7 +33,7 @@
 <div class="keybox mt-16" role="status">
   <b>{{ tr('Dein neuer Team-Key – wird nur jetzt angezeigt. Sofort sichern!', 'Your new team key – shown only now. Save it immediately!') }}</b>
   <code id="nk">{{ new_key }}</code>
-  <div class="row mt-10"><button class="btn sm" data-copy="#nk">{% if is_en %}{{ icon('copy','s14') }} Copy{% else %}{{ icon('copy','s14') }} Kopieren{% endif %}</button></div>
+  <div class="row mt-10"><button type="button" class="btn sm" data-copy="#nk">{% if is_en %}{{ icon('copy','s14') }} Copy{% else %}{{ icon('copy','s14') }} Kopieren{% endif %}</button></div>
 </div>
 {% endif %}
 

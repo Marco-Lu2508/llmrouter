@@ -13,6 +13,7 @@ use super::send::{mk, or_body, run};
 use super::*;
 use crate::media_direct as md;
 use crate::media_direct::py::{int_or, py_str, to_int};
+use crate::net::public::Source;
 
 pub const IMG_FIELDS: &[&str] = &[
     "prompt", "n", "input_references", "aspect_ratio", "resolution", "size", "quality", "output_format", "output_compression", "background",
@@ -24,21 +25,29 @@ pub fn iv(v: &Value) -> i64 {
     int_or(v, 0).unwrap_or(0)
 }
 
-/// Bild-Ergebnisse aus der Upstream-Antwort validieren (R3-6): `url` nur `https:` (sonst Feld weg,
-/// Objekt ohne b64_json und ohne gültige URL wird verworfen), `media_type` nur aus der Allowlist.
-pub fn sanitize_images(imgs: Vec<Value>) -> Vec<Value> {
+/// Link für den Client; None = nicht weitergeben (javascript:, data:, Ziele im eigenen Netz bei Cloud-Anbietern …).
+/// Manche Cloud-Speicher nennen http-Links, obwohl sie https können – die werden umgestellt.
+fn image_link(raw: &str, source: Source) -> Option<String> {
+    let mut u = url::Url::parse(raw).ok()?;
+    if source.link_ok(&u) {
+        return Some(raw.to_string());
+    }
+    (u.scheme() == "http" && u.port().is_none() && u.set_scheme("https").is_ok() && source.link_ok(&u)).then(|| u.to_string())
+}
+
+/// Bild-Ergebnisse aus der Upstream-Antwort validieren (R3-6): `url` nur, wenn `source` dorthin verweisen darf (sonst Feld
+/// weg, Objekt ohne b64_json und ohne gültige URL wird verworfen), `media_type` nur aus der Allowlist.
+pub fn sanitize_images(imgs: Vec<Value>, source: Source) -> Vec<Value> {
     let mut out = Vec::new();
     for mut x in imgs {
         let has_b64 = truthy(bget(&x, "b64_json"));
         let keep = match x.as_object_mut() {
             Some(o) => {
                 if let Some(u) = o.get("url").and_then(Value::as_str).map(str::to_string) {
-                    // nur Web-URLs durchreichen (kein javascript:/data:text/html …); http bleibt erlaubt, weil
-                    // lokale Bild-Server im Heimnetz (z. B. LocalAI) oft ohne TLS antworten
-                    let web = url::Url::parse(&u).is_ok_and(|p| matches!(p.scheme(), "https" | "http") && p.host_str().is_some());
-                    if !web {
-                        o.remove("url");
-                    }
+                    match image_link(&u, source) {
+                        Some(ok) => o.insert("url".into(), json!(ok)),
+                        None => o.remove("url"),
+                    };
                 }
                 if let Some(mt) = o.get("media_type").and_then(Value::as_str).map(str::to_string)
                     && md::reply::image_media_type(&mt).is_none()
@@ -241,12 +250,12 @@ async fn generate_images(st: &AppState, rq: &Rq, key: &Row, user: &Row, body: Va
         }
     };
     // R3-6: url/media_type aus der Upstream-Antwort validieren, bevor abgerechnet/ausgegeben wird.
-    let mut imgs = sanitize_images(imgs);
+    let source = Source::of_provider(route.str("base_url"), route.opt_str("pgeo"));
+    let mut imgs = sanitize_images(imgs, source);
     // Wenn der Client (z. B. Medien-Playground unter strenger img-src CSP) b64_json anfordert,
     // externe URLs SSRF-sicher serverseitig nachladen und inline als b64_json ausliefern.
     if bget(&body, "response_format").as_str() == Some("b64_json") {
         use base64::Engine;
-        let source = crate::net::public::Source::of_provider(route.str("base_url"), route.opt_str("pgeo"));
         for x in &mut imgs {
             if truthy(bget(x, "b64_json")) {
                 continue;
@@ -338,7 +347,8 @@ fn set_default(x: &mut Value, k: &str, v: &str) {
 
 #[cfg(test)]
 mod unit {
-    use super::sanitize_images;
+    use super::{image_link, sanitize_images};
+    use crate::net::public::Source;
     use serde_json::json;
 
     #[test]
@@ -348,12 +358,26 @@ mod unit {
             json!({"url": "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=="}),
             json!({"url": "https://cdn.example.org/bild.png", "media_type": "image/webp"}),
             json!({"b64_json": "aGVsbG8=", "media_type": "image/png"}),
-        ]);
+        ], Source::Foreign);
         assert_eq!(got.len(), 3);
         assert!(got[0].get("url").is_none(), "javascript-url muss weg: {got:?}");
         assert_eq!(got[0]["media_type"], "image/png", "boeser media_type wird normalisiert: {got:?}");
         assert_eq!(got[1]["url"], "https://cdn.example.org/bild.png");
         assert_eq!(got[1]["media_type"], "image/webp");
         assert_eq!(got[2]["media_type"], "image/png");
+    }
+    #[test]
+    fn image_links_depend_on_the_provider() {
+        let link = |u: &str, s| image_link(u, s);
+        assert_eq!(link("http://cdn.example.org/a.png?x=1", Source::Foreign).as_deref(), Some("https://cdn.example.org/a.png?x=1"));
+        assert_eq!(link("http://192.168.1.5:8080/a.png", Source::LocalProvider).as_deref(), Some("http://192.168.1.5:8080/a.png"));
+        for bad in ["ftp://cdn.example.org/a.png", "javascript:alert(1)", "http://169.254.169.254/latest"] {
+            assert!(link(bad, Source::LocalProvider).is_none(), "{bad}");
+        }
+        if !crate::net::public::allow_private() {
+            for bad in ["http://192.168.1.5/a.png", "https://10.0.0.5/a.png", "http://127.0.0.1/a.png", "http://localhost/a.png", "https://[::1]/a.png", "http://cdn.example.org:8080/a.png"] {
+                assert!(link(bad, Source::Foreign).is_none(), "{bad}");
+            }
+        }
     }
 }

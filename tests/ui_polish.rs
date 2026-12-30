@@ -166,7 +166,7 @@ fn no_foreign_branding_in_ui_files() {
         "app/static/pages.js",
         "app/static/chat.js",
         "app/static/i18n.js",
-        "app/static/refine.css",
+        "app/static/app.css",
         "src/admin/overview.rs",
         "src/admin/logs.rs",
         "src/pages/catalog.rs",
@@ -186,16 +186,19 @@ fn css_layout_and_template_hardening_v2928() {
     let read = |rel: &str| std::fs::read_to_string(format!("{root}/{rel}")).unwrap();
 
     // 1) .btn.icon.sm muss padding:0 haben (sonst gewinnt .btn.sm padding:0 10px)
-    let refine = read("app/static/refine.css");
-    assert!(refine.contains(".btn.icon{width:34px;padding:0}.btn.icon.sm{width:28px;padding:0}"));
-    assert!(refine.contains(".ep-url-row .btn.icon.sm{width:26px;height:26px;padding:0;flex-shrink:0}"));
-    assert!(!refine.contains("@media(max-width:600px){\n  .hsearch{display:none}\n}"));
+    let css = read("app/static/app.css");
+    assert!(css.contains("\n.btn.icon{width:34px;padding:0}\n.btn.icon.sm{width:28px;padding:0}\n"));
+    assert!(css.contains("\n.ep-url-row .btn.icon.sm{width:26px;height:26px;padding:0;flex-shrink:0}\n"));
 
-    // 2) var(--hdr-h) statt hardcodierter 54px/56px/60px in Sidebar/Layout
-    let app_css = read("app/static/app.css");
-    assert!(!app_css.contains("calc(100vh - 56px)"));
-    assert!(!refine.contains("calc(100vh - 60px)"));
-    assert!(!refine.contains("inset:54px 0 0 0"));
+    // 2) var(--hdr-h) statt hardcodierter 54px/56px/60px in Sidebar/Layout, nur vier feste Breiten, jede Variable definiert
+    assert!(!css.contains("calc(100vh - 56px)") && !css.contains("calc(100vh - 60px)") && !css.contains("inset:54px 0 0 0"));
+    for w in css.split("(max-width:").skip(1).map(|r| r.split(')').next().unwrap()) {
+        assert!(["640px", "760px", "980px", "1180px"].contains(&w), "Breakpoint {w}");
+    }
+    let sheets = css.clone() + &read("app/static/util.css");
+    for v in sheets.split("var(--").skip(1).map(|r| r.split([')', ',']).next().unwrap()) {
+        assert!(sheets.contains(&format!("--{v}:")), "--{v} ist nirgends definiert");
+    }
 
     // 3) .cmdk muss außerhalb von <header class="top"> liegen + pub-mob-menu vorhanden
     let base = read("app/templates/base.html");

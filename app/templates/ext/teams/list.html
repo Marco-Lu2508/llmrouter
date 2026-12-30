@@ -2,7 +2,7 @@
 {% block stitle %}Teams{% endblock %}
 {% block settings %}
 <div class="row between wrap"><div><h1>Teams</h1><p class="lead">{{ tr('Gemeinsames Budget und gemeinsame Auswertung für mehrere Accounts. Abgerechnet wird weiterhin pro Person: Was ein Team-Key verbraucht, steht auf der Monatsrechnung seines Besitzers.', 'Shared budget and shared analytics for multiple accounts. Billing is still per person: what a team key consumes appears on its owner\'s monthly invoice.') }}</p></div>
-  <div class="pop"><button class="btn pri" data-menu>{% if is_en %}{{ icon('plus','s14') }} Create team{% else %}{{ icon('plus','s14') }} Team erstellen{% endif %}</button>
+  <div class="pop"><button type="button" class="btn pri" data-menu>{% if is_en %}{{ icon('plus','s14') }} Create team{% else %}{{ icon('plus','s14') }} Team erstellen{% endif %}</button>
     <div class="u-w-min-360-calc-100vw-32 popbox"><form method="post" action="/settings/teams"><input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="tn">Name</label><input id="tn" name="name" maxlength="60" placeholder="{{ tr('z. B. Familie, Projekt X', 'e.g. Family, Project X') }}" required autofocus>
       <button class="u-mt-12 u-w-100pc btn pri" type="submit">{{ tr('Erstellen', 'Create') }}</button></form></div></div>

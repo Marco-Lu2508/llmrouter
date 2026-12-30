@@ -10,7 +10,7 @@
       <div class="u-gap-10 row">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
       <div class="slugline">
         <span><a class="u" href="/models?author={{ m.author }}">{{ m.slug.split('/')[0] }}</a>/{{ m.slug.split('/', 1)[1] }}</span>
-        <button class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="{{ tr('Slug kopieren', 'Copy slug') }}" title="{{ tr('Slug kopieren', 'Copy slug') }}">{{ icon('copy','s14') }}</button>
+        <button type="button" class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="{{ tr('Slug kopieren', 'Copy slug') }}" title="{{ tr('Slug kopieren', 'Copy slug') }}">{{ icon('copy','s14') }}</button>
         <span class="pill acc">{{ kl }}</span>
         {% if blocked %}<span class="pill bad">{{ tr('für deinen Account nicht freigegeben', 'not approved for your account') }}</span>{% endif %}
       </div>
@@ -55,7 +55,7 @@
   <section class="msec" id="api">
     <div class="sec-h">{{ icon('code') }}<h2>API</h2></div>
     <p class="sec-p">{% if is_en %}OpenRouter-compatible at <code>{{ base_url }}/api/v1</code> (also <code>/v1</code>) – <a class="link" href="/settings/keys">Create key</a> · <a class="link" href="/docs#media">Docs</a>.{% else %}OpenRouter-kompatibel unter <code>{{ base_url }}/api/v1</code> (auch <code>/v1</code>) – <a class="link" href="/settings/keys">Key erstellen</a> · <a class="link" href="/docs#media">Doku</a>.{% endif %}</p>
-    <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{% if kind == 'image' %}curl {{ base_url }}/api/v1/images \
+    <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{% if kind == 'image' %}curl {{ base_url }}/api/v1/images \
   -H "Authorization: Bearer ${{ key_env() }}" \
   -H "Content-Type: application/json" \
   -d '{"model": "{{ m.slug }}", "prompt": "Ein roter Panda als Astronaut, Studiolicht"}' \

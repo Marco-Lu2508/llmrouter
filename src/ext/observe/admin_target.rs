@@ -173,10 +173,6 @@ pub async fn send_test(name: &str, user_id: Option<i64>) -> (bool, String) {
         m
     };
     let label = queue::label(name);
-    let Some(client) = queue::get_client() else {
-        return (false, format!("{label}: HTTP-Client nicht initialisiert"));
-    };
-    let client = &client;
     let outcome = match name {
         "webhook" => {
             if c.webhook.url.is_empty() {
@@ -184,7 +180,7 @@ pub async fn send_test(name: &str, user_id: Option<i64>) -> (bool, String) {
             }
             let mut c2 = c.clone();
             c2.webhook.on = true;
-            send::send_webhook(client, std::slice::from_ref(&ev), &c2, "test").await
+            send::send_webhook(std::slice::from_ref(&ev), &c2, "test").await
         }
         "langfuse" => {
             if c.langfuse.host.is_empty() || c.langfuse.public_key.is_empty() || c.langfuse.secret_key.is_empty() {
@@ -192,7 +188,7 @@ pub async fn send_test(name: &str, user_id: Option<i64>) -> (bool, String) {
             }
             let mut c2 = c.clone();
             c2.langfuse.on = true;
-            send::send_langfuse(client, std::slice::from_ref(&ev), &c2).await
+            send::send_langfuse(std::slice::from_ref(&ev), &c2).await
         }
         _ => {
             if c.otel.endpoint.is_empty() {
@@ -200,7 +196,7 @@ pub async fn send_test(name: &str, user_id: Option<i64>) -> (bool, String) {
             }
             let mut c2 = c.clone();
             c2.otel.on = true;
-            send::send_otel(client, std::slice::from_ref(&ev), &c2).await
+            send::send_otel(std::slice::from_ref(&ev), &c2).await
         }
     };
     if outcome.ok {

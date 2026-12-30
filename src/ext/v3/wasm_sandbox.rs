@@ -13,6 +13,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 use wasmi::{Config, Engine as WasmEngine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
+use crate::bounded::{PerUser, Slot};
 use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::Rq;
 
@@ -104,33 +105,10 @@ pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_l
 
 static WASM_SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
 
-/// Höchstens so viele Läufe gleichzeitig je Nutzer, damit einer allein nicht alle Plätze belegt.
-const PER_USER: usize = 2;
-static RUNNING: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<i64, usize>>> = std::sync::LazyLock::new(Default::default);
-
-/// Belegter Platz eines Nutzers, frei beim Fallenlassen.
-pub struct Slot(i64);
-
+/// Höchstens zwei Läufe gleichzeitig je Nutzer.
 pub fn user_slot(uid: i64) -> Option<Slot> {
-    let mut m = RUNNING.lock();
-    let n = m.entry(uid).or_insert(0);
-    if *n >= PER_USER {
-        return None;
-    }
-    *n += 1;
-    Some(Slot(uid))
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut m = RUNNING.lock();
-        if let Some(n) = m.get_mut(&self.0) {
-            *n -= 1;
-            if *n == 0 {
-                m.remove(&self.0);
-            }
-        }
-    }
+    static RUNNING: std::sync::LazyLock<PerUser> = std::sync::LazyLock::new(|| PerUser::new(2));
+    RUNNING.acquire(uid)
 }
 
 /// Eingestelltes Rechenlimit je Lauf.

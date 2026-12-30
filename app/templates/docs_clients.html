@@ -17,7 +17,7 @@
       <p class="lead">{% if is_en %}This is how you connect coding agents, editors, chat interfaces and SDKs to {{ site }}. Every tool that allows its own OpenAI or Anthropic endpoint gets all models with one key.{% else %}So bindest du Coding-Agenten, Editoren, Chat-Oberflächen und SDKs an {{ site }} an. Jedes Tool, das einen eigenen OpenAI- oder Anthropic-Endpoint erlaubt, bekommt damit alle Modelle mit einem Key.{% endif %}</p>
       <div class="hx-steps">
         <div class="card pad"><b>1 · Key</b><div class="small fg2">{% if is_en %}Create under <a class="link" href="/settings/keys">API keys</a> and set as a variable:{% else %}Unter <a class="link" href="/settings/keys">API-Keys</a> erstellen und als Variable setzen:{% endif %}</div>
-          <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"</code></pre></div></div>
+          <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"</code></pre></div></div>
         {% if ca_name() %}<div class="card pad"><b>{{ tr('2 · Zertifikat', '2 · Certificate') }}</b><div class="small fg2">{% if is_en %}Trust your <a class="link" href="/docs#cert">own CA</a> once – otherwise “unable to verify certificate”. The right way is listed for each tool.{% else %}Einmal der <a class="link" href="/docs#cert">eigenen CA</a> vertrauen – sonst „unable to verify certificate“. Welcher Weg, steht bei jedem Tool.{% endif %}</div></div>{% endif %}
         <div class="card pad"><b>{{ 3 if ca_name() else 2 }} · Endpoint</b><div class="small fg2">{{ tr('Je nach Tool:', 'Depends on the tool:') }}</div>
           <div class="tbl"><table class="hx-kv"><tr><td>OpenAI</td><td><code>{{ base_url }}/api/v1</code></td></tr><tr><td>Anthropic</td><td><code>{{ base_url }}</code></td></tr><tr><td>{{ tr('Modelle', 'Models') }}</td><td><code>autor/modell</code></td></tr></table></div>{% if endpoints %}<div class="small fg2 mt-8">{{ tr('Weitere Endpoints', 'More endpoints') }}: {% for e in endpoints %}{% if not loop.first %} · {% endif %}<b>{{ e.name }}:</b> <code>{{ e.openai }}</code>{% endfor %} – <a class="link" href="/docs#custom-endpoints">{{ tr('Regeln', 'rules') }}</a></div>{% endif %}</div>
@@ -26,11 +26,11 @@
     </section>
 
     <section class="msec" id="matrix"><h2>{{ tr('Übersicht', 'Overview') }}</h2>
-      <input class="u-maxw-320 u-mb-10" type="search" placeholder="{{ tr('Tool suchen …', 'Search tool …') }}" data-filter-rows=".hx-row" aria-label="{{ tr('Tool suchen', 'Search tool') }}">
+      <input class="u-maxw-320 u-mb-10" type="search" placeholder="{{ tr('Tool suchen …', 'Search tool …') }}" data-filter-rows="[data-tool]" aria-label="{{ tr('Tool suchen', 'Search tool') }}">
       <div class="tbl-card tbl"><table>
         <thead><tr><th>Tool</th><th>{{ tr('Art', 'Type') }}</th><th>API</th>{% if ca_name() %}<th>{{ tr('Zertifikat', 'Certificate') }}</th>{% endif %}<th>{{ tr('Stand', 'Status') }}</th></tr></thead>
         <tbody>{% for h in items %}
-          <tr class="hx-row" data-id="{{ h.name|lower }} {{ h.id }} {{ h.cat }} {{ h.api }}"><td><a class="link" href="#h-{{ h.id }}"><b>{{ h.name }}</b></a></td>
+          <tr data-tool data-id="{{ h.name|lower }} {{ h.id }} {{ h.cat }} {{ h.api }}"><td><a class="link" href="#h-{{ h.id }}"><b>{{ h.name }}</b></a></td>
             <td class="small">{% for cid, clabel, cic in cats %}{% if cid == h.cat %}{{ clabel }}{% endif %}{% endfor %}</td>
             <td class="small">{{ api_label.get(h.api, h.api) }}</td>{% if ca_name() %}<td class="small">{{ h.cert_label }}</td>{% endif %}
             <td><span class="pill {{ 'ok' if h.status == 'ok' else ('bad' if h.status == 'no' else '') }}">{{ status_label[h.status] }}</span></td></tr>
@@ -40,7 +40,7 @@
 
     <section class="msec" id="check"><h2>{{ tr('Verbindung prüfen', 'Check connection') }}</h2>
       <p class="fg2">{{ tr('Kostet nichts – kein Modell wird aufgerufen:', 'Costs nothing – no model is called:') }}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Key + Zertifikat ok?  → JSON mit deinem Key-Namen und Limits
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Key + Zertifikat ok?  → JSON mit deinem Key-Namen und Limits
 curl -fsS {{ base_url }}/api/v1/key -H "Authorization: Bearer ${{ key_env() }}"
 
 # Welche Modelle darf der Key?
@@ -69,7 +69,7 @@ curl -fsS {{ base_url }}/api/v1/models -H "Authorization: Bearer ${{ key_env() }
         {% if h.install %}<tr><td>{{ tr('Installieren', 'Install') }}</td><td><code>{{ h.install }}</code></td></tr>{% endif %}
         {% if h.where %}<tr><td>{{ tr('Einstellen in', 'Set in') }}</td><td>{{ h.where }}</td></tr>{% endif %}
       </table></div>
-      {% if h.snippet %}<div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{{ h.snippet }}</code></pre></div>{% endif %}
+      {% if h.snippet %}<div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{{ h.snippet }}</code></pre></div>{% endif %}
       <div class="tbl"><table class="hx-kv">
         {% if h.model %}<tr><td>{{ tr('Modell wählen', 'Select model') }}</td><td>{{ h.model }}</td></tr>{% endif %}
         {% if h.reasoning %}<tr><td>Reasoning</td><td>{{ h.reasoning }}</td></tr>{% endif %}

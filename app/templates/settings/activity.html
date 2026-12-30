@@ -6,7 +6,7 @@
   <form method="get" class="row">
     <label class="sr" for="fk">Key</label><select id="fk" name="key" data-autosubmit class="w-key"><option value="0">{{ tr('Alle Keys', 'All keys') }}</option>{% for k in keys %}<option value="{{ k.id }}" {{ 'selected' if k.id == f_key }}>{{ k.name }}</option>{% endfor %}</select>
     <label class="sr" for="fm">{{ tr('Modell', 'Model') }}</label><select id="fm" name="model" data-autosubmit class="w-model"><option value="">{{ tr('Alle Modelle', 'All models') }}</option>{% for x in models %}<option {{ 'selected' if x.model == f_model }}>{{ x.model }}</option>{% endfor %}</select>
-    <div class="seg">{% for d, l in [(1,'24 h'),(7,tr('7 Tage', '7 days')),(30,tr('30 Tage', '30 days')),(90,tr('90 Tage', '90 days'))] %}<button name="days" value="{{ d }}" class="{{ 'on' if days == d }}">{{ l }}</button>{% endfor %}</div>
+    <div class="seg">{% for d, l in [(1,'24 h'),(7,tr('7 Tage', '7 days')),(30,tr('30 Tage', '30 days')),(90,tr('90 Tage', '90 days'))] %}<button type="submit" name="days" value="{{ d }}" class="{{ 'on' if days == d }}">{{ l }}</button>{% endfor %}</div>
     <a class="btn" href="/settings/activity.csv?model={{ f_model|urlencode }}&amp;key={{ f_key }}&amp;days={{ days }}" title="{{ tr('Alle Requests mit diesen Filtern als CSV herunterladen', 'Download all requests with these filters as CSV') }}" download>{{ icon('file','s14') }} CSV</a>
   </form>
 </div>

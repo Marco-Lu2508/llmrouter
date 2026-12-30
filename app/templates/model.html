@@ -17,8 +17,8 @@
       <div class="u-gap-10 row">{{ alogo(m.author, 28, True) }}<h1>{{ m.name or m.slug }}</h1></div>
       <div class="slugline">
         <span><a class="u" href="/models?author={{ m.author }}">{{ m.slug.split('/')[0] }}</a>/{{ m.slug.split('/', 1)[1] }}</span>
-        <button class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="{{ tr('Slug kopieren', 'Copy slug') }}" title="{{ tr('Slug kopieren', 'Copy slug') }}">{{ icon('copy','s14') }}</button>
-        {% if me %}<button class="star {{ 'on' if fav }}" data-fav="{{ m.slug }}" aria-label="{{ tr('Anpinnen', 'Pin') }}" title="{{ tr('Anpinnen', 'Pin') }}">{{ icon('star') }}</button>{% endif %}
+        <button type="button" class="btn icon sm" data-copy data-text="{{ m.slug }}" aria-label="{{ tr('Slug kopieren', 'Copy slug') }}" title="{{ tr('Slug kopieren', 'Copy slug') }}">{{ icon('copy','s14') }}</button>
+        {% if me %}<button type="button" class="star {{ 'on' if fav }}" data-fav="{{ m.slug }}" aria-label="{{ tr('Anpinnen', 'Pin') }}" title="{{ tr('Anpinnen', 'Pin') }}">{{ icon('star') }}</button>{% endif %}
         {% if blocked %}<span class="pill bad">{{ tr('für deinen Account nicht freigegeben', 'not enabled for your account') }}</span>{% endif %}
       </div>
     </div>

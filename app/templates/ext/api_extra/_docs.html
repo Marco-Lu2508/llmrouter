@@ -9,9 +9,9 @@
         unterstützten Parametern, Status (<code>0</code> = ok, <code>&lt; 0</code> = gestört) und Uptime der letzten 30&nbsp;min.
         Die Preise sind dieselben, die abgerechnet werden (inkl. Zeittarif und Aktionen). Ohne Key siehst du die öffentlichen
         Anbieter, mit Key genau die, die dein Account nutzen darf. Suffixe wie <code>:nitro</code> werden ignoriert.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/models/anthropic/claude-sonnet-4.5/endpoints \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/models/anthropic/claude-sonnet-4.5/endpoints \
   -H "Authorization: Bearer ${{ key_env() }}"</code></pre></div>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{"data": {"id": "anthropic/claude-sonnet-4.5", "name": "Claude Sonnet 4.5", "architecture": {…},
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{"data": {"id": "anthropic/claude-sonnet-4.5", "name": "Claude Sonnet 4.5", "architecture": {…},
   "endpoints": [{"name": "Anthropic | claude-sonnet-4-5", "provider_name": "Anthropic", "tag": "anthropic",
                  "context_length": 1000000, "max_completion_tokens": 64000, "quantization": "unknown",
                  "pricing": {"prompt": "0.000003", "completion": "0.000015",
@@ -34,7 +34,7 @@
       <p class="fg2 small">{% if is_en %}<code>limit_reset</code> resets the limit daily/weekly/monthly (Europe/Berlin), <code>null</code> = total limit.
         <code>hash</code> identifies the key – the key itself appears only once in the response to <code>POST</code>, never again after that.{% else %}<code>limit_reset</code> setzt das Limit täglich/wöchentlich/monatlich (Europe/Berlin) zurück, <code>null</code> = Gesamtlimit.
         <code>hash</code> identifiziert den Key – der Key selbst steht nur einmal in der Antwort auf <code>POST</code>, danach nie wieder.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Key mit 5 $ Monatslimit anlegen
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Key mit 5 $ Monatslimit anlegen
 curl -X POST {{ base_url }}/api/v1/keys \
   -H "Authorization: Bearer ${{ brand_env() }}_MGMT_KEY" \
   -H "Content-Type: application/json" \
@@ -55,7 +55,7 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
         <tr><td><code>open_usage</code></td><td class="small fg2">{% if is_en %}<code>total_usage − total_credits</code>: current month + open invoices in ${% else %}<code>total_usage − total_credits</code>: laufender Monat + offene Rechnungen in ${% endif %}</td></tr>
         <tr><td><code>paid_eur</code></td><td class="small fg2">{{ tr('Summe deiner Zahlungen in € (inkl. MwSt und Monatsbeitrag)', 'Total of your payments in € (incl. VAT and monthly fee)') }}</td></tr>
       </tbody></table></div>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/credits -H "Authorization: Bearer ${{ key_env() }}"
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/credits -H "Authorization: Bearer ${{ key_env() }}"
 # → {"data": {"total_credits": 41.2, "total_usage": 48.75, "open_usage": 7.55, "paid_eur": 45.1, "billing_mode": "postpaid"}}</code></pre></div>
       <p class="fg2 small">{% if is_en %}“balance” (<code>total_credits − total_usage</code>) is therefore never positive – a negative value is not an error,
         but the usage not yet paid for.{% else %}„Guthaben“ (<code>total_credits − total_usage</code>) ist also nie positiv – ein negativer Wert ist kein Fehler,
@@ -73,7 +73,7 @@ curl -X PATCH {{ base_url }}/api/v1/keys/3f9c… \
         <li>{% if is_en %}{{ site }} creates the key <code>App: &lt;host&gt;</code> and redirects back to <code>callback_url?code=…</code>.{% else %}{{ site }} legt den Key <code>App: &lt;host&gt;</code> an und leitet zurück auf <code>callback_url?code=…</code>.{% endif %}</li>
         <li>{{ tr('App tauscht den Code (10 min gültig, nur einmal) gegen den Key.', 'The app exchanges the code (valid for 10 min, single use) for the key.') }}</li>
       </ol>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl -X POST {{ base_url }}/api/v1/auth/keys \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl -X POST {{ base_url }}/api/v1/auth/keys \
   -H "Content-Type: application/json" \
   -d '{"code": "&lt;code aus der Callback-URL&gt;", "code_verifier": "&lt;dein verifier&gt;", "code_challenge_method": "S256"}'
 # → {"key": "sk-lr-v1-…", "user_id": "7"}</code></pre></div>

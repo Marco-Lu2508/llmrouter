@@ -107,14 +107,14 @@
     </div>
     <div data-codepane="oc">
       {% if me %}<div class="connect-dl"><a class="btn pri" href="/api/v1/clients/opencode.json?download=1">{{ icon('file') }} {{ tr('opencode.json herunterladen', 'Download opencode.json') }}</a><a class="btn" href="/api/v1/clients/opencode.json?version=1&amp;download=1">{{ tr('Für OpenCode 1.x', 'For OpenCode 1.x') }}</a><span class="small mut">{{ tr('Enthält nur die Modelle, die dein Account nutzen darf. Ins Projekt oder nach', 'Contains only the models your account may use. Put it in the project or in') }} <code>~/.config/opencode/</code> {{ tr('legen und den Key als', 'and set the key as') }} <code>{{ key_env() }}</code> {{ tr('setzen.', '.') }}</span></div>{% endif %}
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}=sk-lr-DEIN-KEY
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}=sk-lr-DEIN-KEY
 curl -fsS -H "Authorization: Bearer ${{ key_env() }}" \
   {{ base_url }}/api/v1/clients/opencode.json -o opencode.json
 opencode</code></pre></div>
       <p class="small mut connect-note">{% if is_en %}In OpenCode, then open <code>/models</code>. You select the reasoning level and fast mode with <kbd>Ctrl</kbd>+<kbd>T</kbd>. <a class="link" href="/docs#opencode">All details</a>{% else %}In OpenCode dann <code>/models</code> öffnen. Reasoning-Stufe und Fast-Mode wählst du mit <kbd>Strg</kbd>+<kbd>T</kbd>. <a class="link" href="/docs#opencode">Alle Details</a>{% endif %}</p>
     </div>
     <div data-codepane="cc" hidden>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>// ~/.claude/settings.json
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>// ~/.claude/settings.json
 {
   "env": {
     "ANTHROPIC_BASE_URL": "{{ base_url }}",
@@ -124,7 +124,7 @@ opencode</code></pre></div>
 }</code></pre></div>
     </div>
     <div data-codepane="cx" hidden>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># ~/.codex/config.toml
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># ~/.codex/config.toml
 model_provider = "{{ brand_slug() }}"
 model = "openai/gpt-6.1-sol"
 
@@ -135,7 +135,7 @@ env_key = "{{ key_env() }}"
 wire_api = "responses"</code></pre></div>
     </div>
     <div data-codepane="py" hidden>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
 
 client = OpenAI(base_url="{{ base_url }}/api/v1", api_key="sk-lr-DEIN-KEY")
 r = client.chat.completions.create(
@@ -145,7 +145,7 @@ r = client.chat.completions.create(
 print(r.choices[0].message.content)</code></pre></div>
     </div>
     <div data-codepane="curl" hidden>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
   -H "Authorization: Bearer ${{ key_env() }}" \
   -H "Content-Type: application/json" \
   -d '{"model": "{{ board[0].slug if board else 'anthropic/claude-sonnet-5.5' }}", "messages": [{"role": "user", "content": "Hallo!"}]}'</code></pre></div>

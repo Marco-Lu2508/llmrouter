@@ -33,7 +33,8 @@ fn int_map(items: Vec<(i64, J)>) -> Value {
 }
 
 fn geos() -> Vec<J> {
-    crate::core::geo::GEOS.iter().map(|g| json!({"v": g, "l": g.to_uppercase()})).collect()
+    let pair = json!({"v": "eu+local", "l": "EU + LOCAL"});
+    crate::core::geo::GEOS.iter().map(|g| json!({"v": g, "l": g.to_uppercase()})).chain([pair]).collect()
 }
 
 fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Response {
@@ -335,11 +336,7 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                 || (k.opt_i64("no_fallback").unwrap_or(0) != 0 && !o.no_fallback)
                 || core::endpoints::key_choice_relaxed(cur_eps, eps.as_deref())
                 // required_geo im Lock nicht lockern oder entfernen.
-                || {
-                    let cur_geo = k.opt_str("required_geo").unwrap_or("").trim().to_lowercase();
-                    let want_geo = o.required_geo.as_deref().unwrap_or("").trim().to_lowercase();
-                    !cur_geo.is_empty() && cur_geo != want_geo
-                };
+                || core::geo::key_geo_relaxed(k.opt_str("required_geo").unwrap_or(""), o.required_geo.as_deref().unwrap_or(""));
             if better {
                 return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, Geo-Bindung, Endpoints, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
             }

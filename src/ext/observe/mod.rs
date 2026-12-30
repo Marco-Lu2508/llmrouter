@@ -38,9 +38,9 @@ pub fn router() -> axum::Router<crate::state::AppState> {
     routes::router()
 }
 
-/// observe.startup(client): Export-Worker starten (Hintergrund, blockiert den Start nicht).
-pub async fn startup(state: crate::state::AppState) {
-    queue::start(state.client.clone());
+/// Export-Worker starten (Hintergrund, blockiert den Start nicht).
+pub fn startup() {
+    queue::start();
 }
 
 /// observe.on_usage(kw): Hook nach jedem record_usage – nur einreihen, nie werfen/blockieren.

@@ -710,10 +710,25 @@ pub fn check_key_geo_set(user: &crate::db::Row, want: &str) -> Result<Option<&'s
     check_key_duties_set(user, &wd)
 }
 
+/// Lockert `want` die bisherige Pflicht `cur` eines Keys? Strenger ist nur, was die alte Pflicht weiter enthält, z. B.
+/// `eu` → `eu+local`. `local` allein ist kein Ersatz für `eu`: Ein lokaler Anbieter zählt nur mit EU-Zusage als EU.
+pub fn key_geo_relaxed(cur: &str, want: &str) -> bool {
+    let (cur, want) = (cur.trim(), want.trim());
+    if cur.is_empty() || !duties_of(cur).is_restricted() {
+        return false;
+    }
+    let new = duties_of(want);
+    if new.unknown || new.conflict {
+        return !cur.eq_ignore_ascii_case(want);
+    }
+    want.is_empty() || duties_of(&format!("{cur}+{want}")).canon() != new.canon()
+}
+
 /// Key-Pflicht als Duties-Menge gegen die Art-Pflicht des Nutzers prüfen (darf nur verschärfen):
 /// Gleiches oder Paar-Erweiterung (`eu` → `eu,local`, umgekehrt) ist erlaubt, Lockerung/Wechsel nicht.
 fn check_key_duties_set(user: &crate::db::Row, wd: &Duties) -> Result<Option<&'static str>, String> {
-    let g = duties_single(wd);
+    // Das Paar als Paar speichern: Ginge es hier verloren, stünde der Key ganz ohne Pflicht da.
+    let g = if wd.eu && wd.local { Some("eu+local") } else { duties_single(wd) };
     if user.str("role") == "admin" {
         return Ok(g);
     }
@@ -767,6 +782,16 @@ mod tests {
         assert_eq!(geo_of_region("EU"), "eu");
         assert_eq!(geo_of_region("ap-northeast-1"), "apac");
         assert_eq!(geo_of_region("mars-1"), "global");
+    }
+
+    #[test]
+    fn key_geo_may_only_get_stricter() {
+        for (cur, want) in [("", "eu"), ("", ""), ("global", "us"), ("eu", "EU"), ("eu", "eu+local"), ("local", "eu,local"), ("eu+local", "local+eu"), ("us", "us")] {
+            assert!(!key_geo_relaxed(cur, want), "{cur:?} -> {want:?}");
+        }
+        for (cur, want) in [("eu", ""), ("eu", "global"), ("eu", "us"), ("eu", "local"), ("local", "eu"), ("eu+local", "eu"), ("us", "eu"), ("mond", "eu"), ("eu", "mond")] {
+            assert!(key_geo_relaxed(cur, want), "{cur:?} -> {want:?}");
+        }
     }
 
     #[test]

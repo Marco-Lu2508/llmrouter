@@ -144,6 +144,9 @@ fn parse_attr_path(p: &mut P) -> Result<AttrPath, ()> {
             if ch == ']' && !inq {
                 break;
             }
+            if ch == '[' && !inq {
+                return Err(()); // verschachtelte Filter gibt es in SCIM nicht
+            }
             inner.push(ch);
         }
         sub = Some(Box::new(parse_sub(&inner)?));
@@ -173,10 +176,7 @@ fn parse_attr_path(p: &mut P) -> Result<AttrPath, ()> {
 
 fn parse_sub(s: &str) -> Result<Cond, ()> {
     let mut p = P::new(s);
-    let (attr, leaf, sub) = parse_attr_path(&mut p)?;
-    if sub.is_some() {
-        return Err(());
-    }
+    let (attr, leaf, _) = parse_attr_path(&mut p)?;
     p.ws();
     let op = p.word("");
     if op.is_empty() {

@@ -2,7 +2,7 @@
 //!
 //! Gilt nur, solange (a) der Schreib-Zähler der DB (`db::gen_all` bzw. `gen_catalog`, zählt jede Schreib-Abfrage über die
 //! DB-Helfer) unverändert ist und (b) die TTL nicht abgelaufen ist (zeitabhängige Teile: „vor x min“, Zeittarife).
-//! Schlüssel: Pfad+Query, Host, X-Forwarded-Proto, Cookie, Authorization/X-API-Key, anthropic-version → Nutzer-/Session-
+//! Schlüssel: Pfad+Query, Host, X-Forwarded-Proto, Session-Cookie, Sprache, Authorization/X-API-Key, anthropic-version → Nutzer-/Session-
 //! spezifische Seiten (CSRF-Token, Menü) werden nie vermischt. Nur 200er ohne Set-Cookie. `LR_PAGE_CACHE=0` schaltet ab.
 use std::collections::HashMap;
 use std::io::Write;
@@ -16,7 +16,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use parking_lot::Mutex;
 
-use crate::db;
+use crate::db::{self, RowExt};
 
 /// Fremde Requests können beliebig viele Schlüssel erzeugen (`/models?x=1…`, erfundener Host). Sie bekommen einen eigenen
 /// kleinen Bereich und verdrängen dort nur sich selbst – nie die Startansicht oder Seiten angemeldeter Nutzer.
@@ -37,6 +37,10 @@ impl Zone {
     }
 }
 
+/// Anteil eines einzelnen Nutzers (Session oder API-Key) an `Zone::Main`: Mit immer neuen Queries oder Headern verdrängt
+/// er nur seine eigenen Einträge.
+const PER_USER: (usize, usize) = (24, 24 * 1024 * 1024);
+
 /// Body-Größe beim Cachen begrenzen (R5-11): größere Antworten werden nicht gespeichert.
 const MAX_BODY: usize = 5 * 1024 * 1024;
 
@@ -53,17 +57,18 @@ fn enabled() -> bool {
 }
 
 /// `/v1/models`-Familie: frischer Katalog (Katalog-Zähler + kurze TTL).
-/// `/models`, `/compare`: anonym nur Katalog-Zähler; mit Anmeldung (Menü zeigt Monatsverbrauch)
+/// `/models`, `/compare`, `/rankings`: anonym nur Katalog-Zähler; mit Anmeldung (Menü zeigt Monatsverbrauch)
 /// zählt jeder Schreibzugriff – aber mit TTL, damit ein Dauerstrom an Buchungen die Seiten nicht
 /// bei jedem Request neu rechnet.
 /// `/admin*` und `/settings*` werden bewusst NICHT gecacht: sie enthalten CSRF-Tokens, Flash-Meldungen
 /// und sicherheitskritische Zustände, die nach Logout/Sperrung sofort verworfen sein müssen.
 fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
     let secs = |s: u64, c: bool| Some(Rule { ttl: Duration::from_secs(s), catalog_only: c });
-    let has_cookie = h.contains_key(header::COOKIE);
+    let signed_in = !session_cookies(h).is_empty();
     match path {
         "/v1/models" | "/api/v1/models" | "/v1/embeddings/models" | "/api/v1/embeddings/models" => secs(20, true),
-        "/models" | "/compare" => if has_cookie { secs(10, false) } else { secs(30, true) },
+        "/models" | "/compare" | "/rankings" if signed_in => secs(10, false),
+        "/models" | "/compare" => secs(30, true),
         "/rankings" => secs(10, true),
         _ => None,
     }
@@ -71,6 +76,8 @@ fn rule(path: &str, h: &HeaderMap) -> Option<Rule> {
 
 struct Entry {
     zone: Zone,
+    /// Nutzer-ID, 0 = anonym
+    owner: i64,
     gen_: u64,
     at: Instant,
     ttl: Duration,
@@ -85,19 +92,26 @@ struct Entry {
 type Store = HashMap<String, Arc<Entry>>;
 static CACHE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Eintrag ablegen; ist sein Bereich voll, gehen dort die ältesten.
+/// Eintrag ablegen; ist der Anteil des Nutzers oder der Bereich voll, gehen dort die ältesten.
 fn store(c: &mut Store, key: String, e: Arc<Entry>) {
     c.remove(&key);
-    let (max_n, max_bytes) = e.zone.limits();
+    if e.owner != 0 {
+        make_room(c, &e, PER_USER, |v| v.owner == e.owner);
+    }
+    make_room(c, &e, e.zone.limits(), |v| v.zone == e.zone);
+    c.insert(key, e);
+}
+
+/// Älteste Einträge aus `group` entfernen, bis `e` dazupasst.
+fn make_room(c: &mut Store, e: &Entry, (max_n, max_bytes): (usize, usize), group: impl Fn(&Entry) -> bool) {
     // Größen neu bestimmen: Die komprimierten Varianten entstehen erst beim ersten Abruf.
-    let (mut n, mut bytes) = c.values().filter(|v| v.zone == e.zone).fold((0, 0), |(n, b), v| (n + 1, b + entry_bytes(v)));
-    while n >= max_n || bytes + entry_bytes(&e) > max_bytes {
-        let Some((k, sz)) = c.iter().filter(|(_, v)| v.zone == e.zone).min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), entry_bytes(v))) else { break };
+    let (mut n, mut bytes) = c.values().filter(|v| group(v)).fold((0, 0), |(n, b), v| (n + 1, b + entry_bytes(v)));
+    while n >= max_n || bytes + entry_bytes(e) > max_bytes {
+        let Some((k, sz)) = c.iter().filter(|(_, v)| group(v)).min_by_key(|(_, v)| v.at).map(|(k, v)| (k.clone(), entry_bytes(v))) else { break };
         c.remove(&k);
         n -= 1;
         bytes -= sz;
     }
-    c.insert(key, e);
 }
 
 fn zone_of(req: &Request, is_anon: bool) -> Zone {
@@ -117,8 +131,19 @@ fn hv<'a>(h: &'a HeaderMap, n: &str) -> &'a str {
     h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
-fn all_cookies_joined(h: &HeaderMap) -> String {
-    h.get_all("cookie").iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join("; ")
+/// Werte aller Session-Cookies (normal höchstens einer). Andere Cookies ändern die Antwort nicht – die Sprache steckt
+/// schon in `detect_lang` – und zählen deshalb weder für den Schlüssel noch für „angemeldet“.
+/// Bei `LR_SECURE_COOKIES=1` strikt nur `__Host-lr_s` (Cookie-Tossing-Schutz).
+fn session_cookies(h: &HeaderMap) -> Vec<String> {
+    let name = crate::config::cookie_name(crate::config::COOKIE);
+    h.get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|p| p.trim().split_once('='))
+        .filter(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim().trim_matches('"').to_string())
+        .collect()
 }
 
 /// Schlüssel aus Hash der relevanten Felder (R5-11): keine rohen Cookie-/Auth-Werte als Schlüssel.
@@ -130,7 +155,7 @@ fn key_of(req: &Request, is_anon: bool) -> String {
     let lang = crate::ui::i18n::detect_lang(h);
     // Eigener Endpoint des Requests (Pfad `/<slug>/v1/models` → `/v1/models` oder eigener Host, auch hinter Proxy)
     let ep = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
-    let cookies = all_cookies_joined(h);
+    let cookies = session_cookies(h).join("; ");
     let xfh = if is_anon { "" } else { hv(h, "x-forwarded-host") };
     let geo = if is_anon { "" } else { hv(h, "x-lr-geo") };
     let fwd = hv(h, "x-forwarded-proto").split(',').next().unwrap_or("").trim();
@@ -150,51 +175,29 @@ fn entry_bytes(e: &Entry) -> usize {
         + e.br.get().map(|b| b.len()).unwrap_or(0)
 }
 
-/// Bekannt = gar kein Cookie/Authorization, oder ein gültiger Session-/API-Key-Kontext.
-/// Unbekannte (willkürliche) Cookie-/Auth-Werte machen den Eintrag nicht cachebar (R5-11):
-/// sonst lässt sich der Cache mit beliebig vielen Fake-Einträgen fluten.
-fn known_identity(req: &Request) -> bool {
-    let h = req.headers();
-    let cookie = all_cookies_joined(h);
+/// Zu wem gehört der Request? `Some(0)` = anonym, `Some(id)` = gültige Session bzw. gültiger API-Key dieses Nutzers.
+/// `None` bei unbekannten (willkürlichen) Session- oder Auth-Werten: nicht cachen (R5-11), sonst ließe sich der Cache mit
+/// beliebig vielen Fake-Einträgen fluten.
+fn owner_of(h: &HeaderMap) -> Option<i64> {
     let auth = hv(h, "authorization");
     let xapi = hv(h, "x-api-key");
-    if cookie.is_empty() && auth.is_empty() && xapi.is_empty() {
-        return true;
+    // Session-Cookies vorhanden: nur mit gültiger, nicht widerrufener Session eines aktiven Nutzers bekannt.
+    let sessions = session_cookies(h);
+    if let Some(tok) = sessions.first() {
+        let valid = sessions.iter().all(|t| crate::ui::session::valid_session_token(t));
+        return crate::security::read_session(Some(tok)).filter(|_| valid).map(|s| s.uid);
     }
-    // Session-Cookie vorhanden: nur mit gültiger, nicht widerrufener Session eines aktiven Nutzers bekannt.
-    if let Some(tok) = session_cookie_val(&cookie) {
-        return crate::ui::session::valid_session_token(&tok);
+    if auth.is_empty() && xapi.is_empty() {
+        return Some(0);
     }
-    if !auth.is_empty() || !xapi.is_empty() {
-        // Authorization/X-API-Key ohne Session (Bearer case-insensitiv): nur cachen, wenn ein Key dazu existiert.
-        let key = if !auth.is_empty() {
-            if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
-                &auth[7..]
-            } else {
-                auth
-            }
-        } else {
-            xapi
-        };
-        return crate::core::key::lookup_key(key.trim())
-            .is_some_and(|(k, u)| crate::core::gate::gate(&k, &u, crate::core::gate::Use::Read, None, false).is_ok());
-    }
-    // Nur fremde Cookies (kein lr_s, keine Auth): unbekannt -> nicht cachen
-    false
-}
-
-/// Wert des Session-Cookies aus dem rohen Cookie-Header (ohne ReqInfo/Parts-Umbau).
-/// Bei `LR_SECURE_COOKIES=1` strikt nur `__Host-lr_s` (Cookie-Tossing-Schutz).
-fn session_cookie_val(cookie: &str) -> Option<String> {
-    let pref = crate::config::cookie_name(crate::config::COOKIE);
-    for part in cookie.split(';') {
-        if let Some((k, v)) = part.trim().split_once('=')
-            && k.trim() == pref
-        {
-            return Some(v.trim().trim_matches('"').to_string());
-        }
-    }
-    None
+    // Authorization/X-API-Key ohne Session (Bearer case-insensitiv): nur cachen, wenn ein Key dazu existiert.
+    let key = match auth.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("bearer ") => &auth[7..],
+        _ if !auth.is_empty() => auth,
+        _ => xapi,
+    };
+    let (k, u) = crate::core::key::lookup_key(key.trim())?;
+    crate::core::gate::gate(&k, &u, crate::core::gate::Use::Read, None, false).is_ok().then(|| u.i64("id"))
 }
 
 /// Gewünschte Kodierung wie tower-http: höchste q, bei Gleichstand br vor gzip; `q=0` schließt aus.
@@ -276,15 +279,12 @@ pub async fn layer(req: Request, next: Next) -> Response {
     // Bei login_wall oder ungültigem/widerrufenem Cookie nicht aus dem Cache bedienen.
     let path = req.uri().path();
     let is_api_path = crate::web::is_api_path(path);
-    let is_known = known_identity(&req);
-    let wall_bypass_risk = !is_api_path
-        && db::get_setting("login_required") == "1"
-        && !session_cookie_val(&all_cookies_joined(req.headers())).is_some_and(|t| crate::ui::session::valid_session_token(&t));
-    if !is_known || wall_bypass_risk {
+    let Some(owner) = owner_of(req.headers()) else { return next.run(req).await };
+    if !is_api_path && db::get_setting("login_required") == "1" && session_cookies(req.headers()).is_empty() {
         return next.run(req).await;
     }
     let ae = hv(req.headers(), "accept-encoding").to_string();
-    let is_anon = all_cookies_joined(req.headers()).is_empty() && hv(req.headers(), "authorization").is_empty() && hv(req.headers(), "x-api-key").is_empty();
+    let is_anon = owner == 0;
     let key = key_of(&req, is_anon);
     let zone = zone_of(&req, is_anon);
     let gen_ = if rule.catalog_only { db::gen_catalog() } else { db::gen_all() };
@@ -339,6 +339,7 @@ pub async fn layer(req: Request, next: Next) -> Response {
     parts.headers.remove(header::CONTENT_LENGTH);
     let e = Arc::new(Entry {
         zone,
+        owner,
         gen_,
         at: Instant::now(),
         ttl: rule.ttl,
@@ -370,9 +371,10 @@ pub fn stats_for_test() -> (usize, usize) {
 mod tests {
     use super::*;
 
-    fn entry(zone: Zone) -> Arc<Entry> {
+    fn entry(zone: Zone, owner: i64) -> Arc<Entry> {
         Arc::new(Entry {
             zone,
+            owner,
             gen_: 0,
             at: Instant::now(),
             ttl: Duration::from_secs(30),
@@ -388,12 +390,23 @@ mod tests {
     #[test]
     fn open_requests_never_evict_the_main_zone() {
         let mut c = Store::new();
-        store(&mut c, "start".into(), entry(Zone::Main));
+        store(&mut c, "start".into(), entry(Zone::Main, 0));
         for i in 0..1000 {
-            store(&mut c, format!("flut{i}"), entry(Zone::Open));
+            store(&mut c, format!("flut{i}"), entry(Zone::Open, 0));
         }
         assert!(c.contains_key("start"));
         assert_eq!(c.len(), 1 + Zone::Open.limits().0);
         assert!(c.contains_key("flut999") && !c.contains_key("flut0"));
+    }
+    #[test]
+    fn a_user_only_evicts_own_entries() {
+        let mut c = Store::new();
+        store(&mut c, "start".into(), entry(Zone::Main, 0));
+        store(&mut c, "andere".into(), entry(Zone::Main, 1));
+        for i in 0..1000 {
+            store(&mut c, format!("flut{i}"), entry(Zone::Main, 2));
+        }
+        assert!(c.contains_key("start") && c.contains_key("andere") && c.contains_key("flut999"));
+        assert_eq!(c.len(), 2 + PER_USER.0);
     }
 }

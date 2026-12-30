@@ -501,6 +501,18 @@ pub async fn list_models_via(client: &reqwest::Client, key: &str, base_url: &str
     list_models_via_opts(client, key, base_url, map, false).await
 }
 
+/// Profilname ohne Geo und Hersteller: „EU Anthropic Claude X“ → „Claude X“. Groß-/Kleinschreibung egal.
+fn strip_geo<'a>(name: &'a str, geo: &str) -> &'a str {
+    let after = |s: &'a str, word: &str| {
+        let rest = s.get(..word.len()).filter(|p| p.eq_ignore_ascii_case(word)).map(|_| &s[word.len()..])?;
+        rest.starts_with(char::is_whitespace).then(|| rest.trim_start())
+    };
+    match after(name, geo).or_else(|| after(name, "global")) {
+        Some(rest) => after(rest, "anthropic").unwrap_or(rest),
+        None => name,
+    }
+}
+
 /// Wie `list_models_via`, mit expliziter Global-Option (Tests/Admin mit Provider-Option).
 pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url: &str, map: UrlMap<'_>, with_global: bool) -> (Vec<Value>, Option<String>) {
     let region = region_of(base_url);
@@ -542,11 +554,7 @@ pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url:
     let mut items = Vec::new();
     // Anthropic über Inference-Profile (Geo-Präfix, z. B. eu.anthropic.* / global.anthropic.*).
     // Import-Filter: Heimat-Geo (+ In-Region) immer; global nur mit Option; fremde Geo nie.
-    let geo_upper = {
-        let g = region.split('-').next().unwrap_or("").to_uppercase();
-        if g.is_empty() { "EU".to_string() } else { g }
-    };
-    let strip = Regex::new(&format!(r"(?i)^(?:{}|GLOBAL)\s+(?:Anthropic\s+)?", regex::escape(&geo_upper))).expect("regex");
+    let geo_word = region.split('-').next().filter(|g| !g.is_empty()).unwrap_or("eu");
     for pr in pd.get("inferenceProfileSummaries").and_then(|v| v.as_array()).into_iter().flatten() {
         let pid = pr.get("inferenceProfileId").and_then(|v| v.as_str()).unwrap_or("");
         let pgeo = geo_of_profile(pid);
@@ -567,7 +575,7 @@ pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url:
             continue;
         }
         let raw = pr.get("inferenceProfileName").and_then(|v| v.as_str()).unwrap_or("");
-        let name = strip.replace(raw, "").trim().to_string();
+        let name = strip_geo(raw, geo_word).trim().to_string();
         let guess = format!("anthropic/{}", SPACES.replace_all(&name.to_lowercase(), "-"));
         items.push(item(pid, &name, fm, &tables, &guess, pgeo.unwrap_or(home_geo)));
     }
@@ -635,4 +643,23 @@ pub async fn sync_prices_via(client: &reqwest::Client, map: UrlMap<'_>) -> Value
         db::audit("provider_price_sync", json!({"bedrock": res}), None);
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_geo;
+
+    #[test]
+    fn profile_names_lose_geo_and_vendor() {
+        for (raw, geo, want) in [
+            ("EU Anthropic Claude X 1", "eu", "Claude X 1"),
+            ("Global  anthropic  Claude X", "eu", "Claude X"),
+            ("US Claude X", "us", "Claude X"),
+            ("Europa Claude", "eu", "Europa Claude"),
+            ("Anthropic Claude X", "eu", "Anthropic Claude X"),
+            ("ü", "eu", "ü"),
+        ] {
+            assert_eq!(strip_geo(raw, geo), want);
+        }
+    }
 }

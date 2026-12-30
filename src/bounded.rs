@@ -119,6 +119,46 @@ impl<K: Eq + Hash + Clone> Bounded<K, ()> {
     }
 }
 
+/// Höchstens `max` gleichzeitige Vorgänge je Nutzer, damit einer allein nicht alle Plätze belegt.
+pub struct PerUser {
+    max: usize,
+    running: Mutex<HashMap<i64, usize>>,
+}
+
+/// Belegter Platz, frei beim Fallenlassen.
+pub struct Slot {
+    of: &'static PerUser,
+    uid: i64,
+}
+
+impl PerUser {
+    pub fn new(max: usize) -> Self {
+        Self { max, running: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn acquire(&'static self, uid: i64) -> Option<Slot> {
+        let mut m = self.running.lock();
+        let n = m.entry(uid).or_insert(0);
+        if *n >= self.max {
+            return None;
+        }
+        *n += 1;
+        Some(Slot { of: self, uid })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = self.of.running.lock();
+        if let Some(n) = m.get_mut(&self.uid) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.uid);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

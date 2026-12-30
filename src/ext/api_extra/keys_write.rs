@@ -240,9 +240,7 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         };
         // required_geo im Lock nicht lockern oder leeren → 403.
         let improves_geo = if b.contains_key("required_geo") {
-            let cur_geo = k.opt_str("required_geo").unwrap_or("").trim().to_lowercase();
-            let want_geo = b.get("required_geo").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
-            !cur_geo.is_empty() && cur_geo != want_geo
+            core::geo::key_geo_relaxed(k.opt_str("required_geo").unwrap_or(""), b.get("required_geo").and_then(Value::as_str).unwrap_or(""))
         } else {
             false
         };
@@ -330,7 +328,7 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         args.push(Box::new(k.i64("id")));
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a.as_ref()).collect();
         db::ex(&sql, &refs);
-        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at", "ip_allowlist", "endpoints"]
+        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at", "ip_allowlist", "endpoints", "required_geo"]
             .into_iter()
             .filter(|f| b.contains_key(*f))
             .collect();

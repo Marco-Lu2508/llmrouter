@@ -52,7 +52,7 @@
 {% if endpoints %}<h3 id="custom-endpoints" class="mt-20">{{ tr('Weitere Endpoints', 'More endpoints') }}</h3>
 <p class="fg2 small">{{ tr('Diese Adressen funktionieren wie die oben, mit festen Regeln. Sie verschärfen nur – Pflichten deines Keys oder Accounts gelten weiter.', 'These addresses work like the ones above, with fixed rules. They only tighten – requirements of your key or account still apply.') }}</p>
 {{ endpoint_table(endpoints) }}{% endif %}
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
   -H "Authorization: Bearer ${{ key_env() }}" \
   -H "Content-Type: application/json" \
   -d '{"model": "anthropic/claude-sonnet-5.5", "messages": [{"role": "user", "content": "Hallo!"}]}'</code></pre></div>
@@ -72,7 +72,7 @@
       <p class="fg2">{% if is_en %}{{ site }} uses a certificate from its <b>own CA</b>. Browsers and the system trust it once the CA is installed; Node/Bun programs (OpenCode, Claude Code, Cline …) also need <code>NODE_EXTRA_CA_CERTS</code>. Without it, you get <code>unable to verify the first certificate</code>.{% else %}{{ site }} nutzt ein Zertifikat einer <b>eigenen CA</b>. Browser und System vertrauen ihm, sobald die CA installiert ist; Node-/Bun-Programme (OpenCode, Claude Code, Cline …) brauchen zusätzlich <code>NODE_EXTRA_CA_CERTS</code>. Ohne das kommt <code>unable to verify the first certificate</code>.{% endif %}</p>
       <p class="fg2 small"><a class="btn sm" href="/ca.crt" download="{{ ca_name() }}">{% if is_en %}{{ icon('lock') }} Download {{ ca_name() }}{% else %}{{ icon('lock') }} {{ ca_name() }} herunterladen{% endif %}</a>
         {% if ca_fingerprint() %}<span class="u-ml-8 mut xs">SHA-256 <code>{{ ca_fingerprint() }}</code></span>{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Linux / macOS – Datei nach ~/.config/ legen, dann in ~/.bashrc bzw. ~/.zshrc:
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># Linux / macOS – Datei nach ~/.config/ legen, dann in ~/.bashrc bzw. ~/.zshrc:
 export NODE_EXTRA_CA_CERTS="$HOME/.config/{{ ca_name() }}"
 
 # Windows (PowerShell, einmalig – danach Terminal neu öffnen)
@@ -96,7 +96,7 @@ setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\.config\{{ ca_name() }}"</code></pre>
       <p class="fg2">{% if is_en %}<a class="link" href="https://hermes-agent.nousresearch.com/docs" target="_blank" rel="noopener">Hermes Agent</a> (CLI, TUI, Desktop &amp; Messenger) talks directly to {{ site }} – optionally via <b>OpenAI Chat Completions</b> (default), <b>Anthropic Messages</b> (native Claude prompt caching &amp; thinking) or <b>OpenAI Responses</b> (incl. WebSocket mode). Hermes has its own <code>ssl_ca_cert</code> field for self-hosted CAs – no need to modify the system trust store.{% else %}<a class="link" href="https://hermes-agent.nousresearch.com/docs" target="_blank" rel="noopener">Hermes Agent</a> (CLI, TUI, Desktop &amp; Messenger) spricht direkt mit {{ site }} – wahlweise über <b>OpenAI Chat Completions</b> (Standard), <b>Anthropic Messages</b> (natives Claude Prompt-Caching &amp; Thinking) oder <b>OpenAI Responses</b> (inkl. WebSocket-Modus). Hermes hat ein eigenes Feld <code>ssl_ca_cert</code> für selbst gehostete CAs – ein Eingriff in den System-Truststore ist nicht nötig.{% endif %}</p>
 
       <h3 class="mt-16">{% if is_en %}1. Provider in <code>$HERMES_HOME/config.yaml</code> &amp; key in <code>$HERMES_HOME/.env</code> <span class="xs mut">(Default: Hermes home directory)</span>{% else %}1. Provider in <code>$HERMES_HOME/config.yaml</code> &amp; Key in <code>$HERMES_HOME/.env</code> <span class="xs mut">(Standard: Home-Verzeichnis von Hermes)</span>{% endif %}</h3>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># $HERMES_HOME/.env  (chmod 600)
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># $HERMES_HOME/.env  (chmod 600)
 {{ key_env() }}=sk-lr-v1-...
 
 # $HERMES_HOME/config.yaml
@@ -129,7 +129,7 @@ model:
   default: anthropic/claude-sonnet-5.5</code></pre></div>
 
       <h3 class="mt-16">{{ tr('2. Einrichtung per CLI & Smoke-Test', '2. Setup via CLI & smoke test') }}</h3>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{% if ca_name() %}# Root-CA einmalig ablegen:
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{% if ca_name() %}# Root-CA einmalig ablegen:
 mkdir -p "$HERMES_HOME/certs"
 curl -fsSL {{ base_url }}/ca.crt -o "$HERMES_HOME/certs/{{ ca_name() }}"
 
@@ -164,7 +164,7 @@ hermes chat -q "Antworte nur mit OK" --oneshot -Q --provider {{ brand_slug() }} 
       {% else %}
       <p class="fg2 small">{% if is_en %}<a class="link" href="/login?next=/docs%23opencode">Sign in</a>, then you'll get the download here with exactly your models – or via key:{% else %}<a class="link" href="/login?next=/docs%23opencode">Einloggen</a>, dann gibt es hier den Download mit genau deinen Modellen – oder per Key:{% endif %}</p>
       {% endif %}
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># OpenCode 2.x  (opencode --version → „opencode v2…“)
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># OpenCode 2.x  (opencode --version → „opencode v2…“)
 curl -fsS {{ base_url }}/api/v1/clients/opencode.json \
   -H "Authorization: Bearer ${{ key_env() }}" -o ~/.config/opencode/opencode.json
 
@@ -174,14 +174,14 @@ curl -fsS "{{ base_url }}/api/v1/clients/opencode.json?version=1" \
       <p class="fg2 small">{% if is_en %}Path on Windows: <code>%USERPROFILE%\.config\opencode\opencode.json</code>. If you already have a configuration there, don't overwrite it; instead copy in the block <code>providers.{{ brand_slug() }}</code> (2.x) or <code>provider.{{ brand_slug() }}</code> (1.x). The file contains <b>no key</b>. New models or prices: just run the command again.{% else %}Pfad unter Windows: <code>%USERPROFILE%\.config\opencode\opencode.json</code>. Hast du dort schon eine Konfiguration, nicht überschreiben, sondern den Block <code>providers.{{ brand_slug() }}</code> (2.x) bzw. <code>provider.{{ brand_slug() }}</code> (1.x) hineinkopieren. Die Datei enthält <b>keinen Key</b>. Neue Modelle oder Preise: Befehl einfach nochmal ausführen.{% endif %}</p>
 
       <h3 class="mt-16">{{ tr('2. Key setzen & starten', '2. Set key & start') }}</h3>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"          # Windows: setx {{ key_env() }} "sk-lr-v1-…"
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>export {{ key_env() }}="sk-lr-v1-…"          # Windows: setx {{ key_env() }} "sk-lr-v1-…"
 {% if ca_name() %}export NODE_EXTRA_CA_CERTS="$HOME/.config/{{ ca_name() }}"   # siehe Zertifikat
 {% endif %}opencode</code></pre></div>
       <p class="fg2 small">{% if is_en %}Open <code>/models</code> in OpenCode and select a model under <b>{{ site }}</b>. As the default in <code>opencode.json</code>: <code>"model": "{{ brand_slug() }}/anthropic/claude-sonnet-5.5"</code>.{% else %}In OpenCode <code>/models</code> öffnen und unter <b>{{ site }}</b> ein Modell wählen. Als Standard in <code>opencode.json</code>: <code>"model": "{{ brand_slug() }}/anthropic/claude-sonnet-5.5"</code>.{% endif %}</p>
 
       <h3 class="mt-16">{{ tr('3. Reasoning-Stufe & Fast-Mode wählen', '3. Choose reasoning level & Fast mode') }}</h3>
       <p class="fg2 small">{% if is_en %}Everything runs via the model's <b>variants</b>: cycle through them in the TUI with <code>ctrl+t</code> (the active variant is shown next to the model name), on the command line with <code>#variante</code>:{% else %}Alles läuft über die <b>Varianten</b> des Modells: in der TUI mit <code>ctrl+t</code> durchschalten (die aktive Variante steht neben dem Modellnamen), auf der Kommandozeile mit <code>#variante</code>:{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># OpenCode 2.x
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code># OpenCode 2.x
 opencode run -m "{{ brand_slug() }}/openai/gpt-6.1-sol#fast-high" "Refactor parseToken"
 # OpenCode 1.x
 opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refactor parseToken"</code></pre></div>
@@ -195,7 +195,7 @@ opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refac
         <tr><td><span class="mut">{{ tr('ohne Variante', 'no variant') }}</span></td><td>{{ tr('Standard-Tier, Reasoning-Default des Modells', 'Standard tier, model\'s reasoning default') }}</td></tr>
       </tbody></table></div>
       <p class="fg2 small">{{ tr('Fast-Varianten erscheinen nur, wenn der Admin Fast für deinen Account freigeschaltet hat. Was ein Tier pro Modell kostet, steht auf der Modellseite unter „Preise“. Agenten können eine Variante fest nutzen (2.x):', 'Fast variants only appear if the admin has enabled Fast for your account. What a tier costs per model is shown on the model page under “Prices”. Agents can use a variant permanently (2.x):') }}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>"agents": {"plan": {"model": "{{ brand_slug() }}/anthropic/claude-opus-5.5#high"}}</code></pre></div>
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>"agents": {"plan": {"model": "{{ brand_slug() }}/anthropic/claude-opus-5.5#high"}}</code></pre></div>
 
       <h3 class="mt-16">{{ tr('Probleme?', 'Problems?') }}</h3>
       <div class="tbl-card tbl"><table><thead><tr><th class="u-w-250">{{ tr('Meldung', 'Message') }}</th><th>{{ tr('Lösung', 'Solution') }}</th></tr></thead><tbody>
@@ -211,7 +211,7 @@ opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refac
 
     <section class="msec" id="claude-code"><h2>Claude Code</h2>
       <p class="fg2">{% if is_en %}Claude Code uses the Anthropic API – {{ site }} passes Claude models through 1:1 (Thinking, Prompt-Caching, Fast-Mode, Tool-Use) and automatically translates for all other models. In <code>~/.claude/settings.json</code>:{% else %}Claude Code spricht die Anthropic-API – {{ site }} reicht Claude-Modelle 1:1 durch (Thinking, Prompt-Caching, Fast-Mode, Tool-Use) und übersetzt bei allen anderen Modellen automatisch. In <code>~/.claude/settings.json</code>:{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "env": {
     "ANTHROPIC_BASE_URL": "{{ base_url }}",
     "ANTHROPIC_AUTH_TOKEN": "sk-lr-v1-…",
@@ -229,7 +229,7 @@ opencode run -m {{ brand_slug() }}/openai/gpt-6.1-sol --variant fast-high "Refac
 
     <section class="msec" id="codex"><h2>Codex CLI</h2>
       <p class="fg2">{% if is_en %}Codex uses the Responses API – it works with <b>every</b> model at {{ site }}. In <code>~/.codex/config.toml</code> (not in the project <code>.codex/</code>, where Codex ignores providers):{% else %}Codex nutzt die Responses-API – die geht bei {{ site }} mit <b>jedem</b> Modell. In <code>~/.codex/config.toml</code> (nicht im Projekt-<code>.codex/</code>, dort ignoriert Codex Provider):{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>model = "openai/gpt-6.1-sol"
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>model = "openai/gpt-6.1-sol"
 model_provider = "{{ brand_slug() }}"
 model_reasoning_effort = "high"
 
@@ -267,7 +267,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
 
     <section class="msec" id="openai"><h2>{{ tr('OpenAI-Format', 'OpenAI format') }}</h2>
       <p class="fg2 small">{% if is_en %}Endpoints under <code>{{ base_url }}/api/v1</code> (or <code>/v1</code>): <code>chat/completions</code>, <code>responses</code>, <code>completions</code> (legacy text and autocomplete, internally via chat), <code>fim/completions</code> (fill-in-the-middle in Mistral format), <code>embeddings</code>, <code>models</code>, <code>moderations</code>, image/audio/video, <code>batches</code>, <code>files</code>. {{ site }} itself corrects typos in the path such as a duplicated <code>/v1</code> or a trailing slash; unknown paths return a JSON error message with a hint. Instructions for all common tools: <a class="link" href="/docs/clients">Harnesses &amp; clients</a>.{% else %}Endpunkte unter <code>{{ base_url }}/api/v1</code> (oder <code>/v1</code>): <code>chat/completions</code>, <code>responses</code>, <code>completions</code> (Legacy-Text und Autocomplete, intern über Chat), <code>fim/completions</code> (Fill-in-the-Middle im Mistral-Format), <code>embeddings</code>, <code>models</code>, <code>moderations</code>, Bild/Audio/Video, <code>batches</code>, <code>files</code>. Tippfehler im Pfad wie doppeltes <code>/v1</code> oder ein Slash am Ende korrigiert {{ site }} selbst; unbekannte Pfade geben eine JSON-Fehlermeldung mit Hinweis. Anleitungen für alle gängigen Tools: <a class="link" href="/docs/clients">Harnesse &amp; Clients</a>.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/chat/completions \
   -H "Authorization: Bearer ${{ key_env() }}" \
   -H "Content-Type: application/json" \
   -H "X-Title: Meine App" \
@@ -280,7 +280,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
       <p class="fg2 small">{% if is_en %}Supported: <code>messages</code> (text, images as <code>image_url</code> – https or <code>data:</code> URL), <code>tools</code>/<code>tool_choice</code>/<code>parallel_tool_calls</code>, <code>response_format</code> (<code>json_object</code>, <code>json_schema</code>), <code>temperature</code>, <code>top_p</code>, <code>stop</code>, <code>seed</code>, <code>max_tokens</code>/<code>max_completion_tokens</code>, <code>reasoning</code>/<code>reasoning_effort</code>, <code>service_tier</code>, <code>stream</code>. What a model supports of this is listed in <code>supported_parameters</code>. The response contains <code>usage.cost</code> in $ and <code>usage.cost_details</code> (input, cache read, cache write, output separately).{% else %}Unterstützt: <code>messages</code> (Text, Bilder als <code>image_url</code> – https oder <code>data:</code>-URL), <code>tools</code>/<code>tool_choice</code>/<code>parallel_tool_calls</code>, <code>response_format</code> (<code>json_object</code>, <code>json_schema</code>), <code>temperature</code>, <code>top_p</code>, <code>stop</code>, <code>seed</code>, <code>max_tokens</code>/<code>max_completion_tokens</code>, <code>reasoning</code>/<code>reasoning_effort</code>, <code>service_tier</code>, <code>stream</code>. Was ein Modell davon kann, steht in <code>supported_parameters</code>. Die Antwort enthält <code>usage.cost</code> in $ und <code>usage.cost_details</code> (Input, Cache-Read, Cache-Write, Output getrennt).{% endif %}</p>
       <p class="fg2 small">{% if is_en %}Deliberately filtered (would incur costs bypassing billing or store data at the provider): <code>store</code>, <code>n</code> &gt; 1, <code>web_search_options</code>. <code>background</code> remains filtered in Chat/Anthropic – passed through in Responses (see <a class="link" href="#responses">Responses API</a>).{% else %}Bewusst gefiltert (würden an der Abrechnung vorbei kosten oder Daten beim Anbieter speichern): <code>store</code>, <code>n</code> &gt; 1, <code>web_search_options</code>. <code>background</code> ist in Chat/Anthropic weiterhin gefiltert – in Responses durchgereicht (siehe <a class="link" href="#responses">Responses-API</a>).{% endif %}</p>
       <h3 class="mt-14">Tools &amp; JSON</h3>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "model": "google/gemini-3.8-flash",
   "messages": [{"role": "user", "content": "Wetter in Berlin?"}],
   "tools": [{"type": "function", "function": {
@@ -311,7 +311,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
       Abgerechnet wird das Tier, das der Anbieter tatsächlich geliefert hat (bei Überlast stufen OpenAI/Google Fast auf Standard herunter – dann zahlst du Standard). Fast und Ultrafast schaltet der Admin pro Account frei, sonst <code>403</code>.{% endif %}</p></section>
 
     <section class="msec" id="anthropic"><h2>{{ tr('Anthropic-Format', 'Anthropic format') }}</h2>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/v1/messages \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/v1/messages \
   -H "x-api-key: ${{ key_env() }}" \
   -H "anthropic-version: 2023-06-01" \
   -H "content-type: application/json" \
@@ -320,7 +320,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
       <p class="fg2 small">{% if is_en %}Works with any model – GPT, Gemini, DeepSeek etc. are automatically translated (incl. tools and streaming). With Claude directly at the provider, everything passes through 1:1: thinking with signatures, <code>cache_control</code>, PDFs (<code>document</code>), fast mode. Beta headers are only passed through if they cost nothing extra (e.g. <code>interleaved-thinking</code>, <code>extended-cache-ttl</code>, <code>thinking-binding-controls</code>). Server tools (<code>web_search</code>, <code>code_execution</code>, MCP) are blocked because they cost outside token prices. <code>/v1/messages/count_tokens</code> is also available. <b>Compaction</b> (<code>compaction</code> field with beta <code>compact-2026-09-04</code>, without <code>context_management</code> in the same request) is billed via <code>usage.iterations</code>; without the beta you get a 400 instead of silent compaction. The <b>MCP connector</b> (<code>mcp_servers</code>) only runs natively on Anthropic routes – when translated to OpenAI format, 400. <b>Web search and code execution</b> are only billed with a fee from the provider response on the real Anthropic API (and web search on Vertex); on Bedrock, Azure Foundry and third-party compatible providers you get a 400..{% else %}Funktioniert mit jedem Modell – GPT, Gemini, DeepSeek usw. werden automatisch übersetzt (inkl. Tools und Streaming). Bei Claude direkt beim Anbieter geht alles 1:1 durch: Thinking mit Signaturen, <code>cache_control</code>, PDFs (<code>document</code>), Fast-Mode. Beta-Header werden nur durchgereicht, wenn sie nichts extra kosten (z. B. <code>interleaved-thinking</code>, <code>extended-cache-ttl</code>, <code>thinking-binding-controls</code>). Server-Tools (<code>web_search</code>, <code>code_execution</code>, MCP) sind gesperrt, weil sie außerhalb der Token-Preise kosten. <code>/v1/messages/count_tokens</code> ist ebenfalls verfügbar. <b>Compaction</b> (<code>compaction</code>-Feld mit Beta <code>compact-2026-09-04</code>, ohne <code>context_management</code> im selben Request) wird über <code>usage.iterations</code> gebucht; ohne Beta gibt es 400 statt stiller Verdichtung. Der <b>MCP-Connector</b> (<code>mcp_servers</code>) läuft nur nativ auf Anthropic-Routen – bei Übersetzung ins OpenAI-Format 400. <b>Web-Suche und Code-Execution</b> werden nur auf der echten Anthropic-API (und Web-Suche auf Vertex) mit Gebühr aus der Anbieter-Antwort abgerechnet; auf Bedrock, Azure-Foundry und fremden kompatiblen Anbietern gibt es 400..{% endif %}</p></section>
 
     <section class="msec" id="responses"><h2>{{ tr('Responses-API', 'Responses API') }}</h2>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/responses \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/responses \
   -H "Authorization: Bearer ${{ key_env() }}" \
   -H "Content-Type: application/json" \
   -d '{"model": "openai/gpt-6.1-sol", "input": "Hallo!", "reasoning": {"effort": "medium"}}'</code></pre></div>
@@ -362,7 +362,7 @@ env_key = "{{ key_env() }}"</code></pre></div>
           <tr><td>Rerank</td><td><code>POST /api/v1/rerank</code></td><td><code>results[].index/relevance_score</code></td><td>{{ tr('nach Verbrauch', 'by usage') }}</td></tr>
           <tr><td>Embeddings</td><td><code>POST /api/v1/embeddings</code></td><td><code>data[].embedding</code></td><td>{{ tr('pro Token', 'per token') }}</td></tr>
         </tbody></table></div>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>from openai import OpenAI
 import base64
 
 client = OpenAI(base_url="{{ base_url }}/api/v1", api_key="sk-lr-…")
@@ -406,7 +406,7 @@ print(text.text)</code></pre></div>
 
     <section class="msec" id="residency"><h2>{{ tr('Datenresidenz', 'Data residency') }}</h2>
       <p class="fg2 small">{% if is_en %}Some providers specify a region (e.g. EU). Whether a provider meets your requirement is determined by its geo: <code>providers.geo</code>/<code>providers.region</code>, possibly different per route (<code>routes.geo</code>, e.g. Bedrock profiles <code>eu.</code>/<code>global.</code>). An unknown geo <b>never</b> meets a requirement (fail-closed) – “EU only” never runs global, UK or unknown.{% else %}Manche Anbieter nennen eine Region (z. B. EU). Ob ein Anbieter deine Vorgabe erfüllt, entscheidet seine Geo: <code>providers.geo</code>/<code>providers.region</code>, je Route ggf. abweichend (<code>routes.geo</code>, z. B. Bedrock-Profile <code>eu.</code>/<code>global.</code>). Unbekannte Geo erfüllt <b>nie</b> eine Pflicht (fail-closed) – „nur EU“ läuft nie global, UK oder unbekannt.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>{
   "model": "openai/gpt-6.1-sol",
   "provider": {"data_residency": "eu"},   // nur EU-Anbieter
   "messages": [...]

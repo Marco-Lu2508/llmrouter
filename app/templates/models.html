@@ -127,9 +127,9 @@
       <label class="btn sm{{ ' pinned' if pinned }}" {% if not me %}data-login-gate="/login?next=/models"{% endif %}><input type="checkbox" name="pinned" value="1" {{ 'checked' if pinned }} data-autosubmit hidden>{{ icon('star','s14') }} {{ tr('Angepinnt', 'Pinned') }}</label>
       <a class="btn sm" href="/compare">{{ icon('columns','s14') }} {{ tr('Vergleich', 'Compare') }}</a>
       <div class="seg na-viewseg" role="group" aria-label="{{ tr('Ansicht', 'View') }}">
-        <button name="view" value="grid" class="{{ 'on' if view == 'grid' }}" title="{{ tr('Raster', 'Grid') }}">{{ icon('grid','s14') }}</button>
-        <button name="view" value="list" class="{{ 'on' if view == 'list' }}" title="{{ tr('Liste', 'List') }}">{{ icon('list','s14') }}</button>
-        <button name="view" value="table" class="{{ 'on' if view == 'table' }}" title="{{ tr('Tabelle', 'Table') }}">{{ icon('layers','s14') }}</button>
+        <button type="submit" name="view" value="grid" class="{{ 'on' if view == 'grid' }}" title="{{ tr('Raster', 'Grid') }}">{{ icon('grid','s14') }}</button>
+        <button type="submit" name="view" value="list" class="{{ 'on' if view == 'list' }}" title="{{ tr('Liste', 'List') }}">{{ icon('list','s14') }}</button>
+        <button type="submit" name="view" value="table" class="{{ 'on' if view == 'table' }}" title="{{ tr('Tabelle', 'Table') }}">{{ icon('layers','s14') }}</button>
       </div>
     </form>
 

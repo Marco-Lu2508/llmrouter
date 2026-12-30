@@ -8,7 +8,6 @@
 {% block head %}{% endblock %}
 <link rel="preload" href="/static/fonts/plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('app.css') }}">
-<link rel="stylesheet" href="{{ asset('refine.css') }}">
 <link rel="stylesheet" href="{{ asset('util.css') }}">
 <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
@@ -62,7 +61,7 @@
       <button type="button" class="top-icon-btn" data-theme-toggle aria-pressed="false" title="{{ tr('Hell / Dunkel umschalten', 'Toggle light / dark theme') }}" aria-label="{{ tr('Hell / Dunkel', 'Light / Dark') }}">{{ icon('moon','s16') }}</button>
       {% if me %}
       <div class="menu">
-        <button class="avatar-pill" data-menu aria-label="{{ tr('Account-Menü', 'Account menu') }}" aria-haspopup="true">
+        <button type="button" class="avatar-pill" data-menu aria-label="{{ tr('Account-Menü', 'Account menu') }}" aria-haspopup="true">
           <span class="avatar">{{ (me.name or me.email)[:1]|upper }}</span>
           <span class="avatar-name hm">{{ me.name or me.email.split('@')[0] }}</span>
         </button>
@@ -182,6 +181,6 @@
     <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> {{ tr('navigieren', 'navigate') }}</span><span><kbd>Enter</kbd> {{ tr('öffnen', 'open') }}</span><span><kbd>esc</kbd> {{ tr('schließen', 'close') }}</span></div>
   </div>
 </div>
-<button class="totop" aria-label="{{ tr('Nach oben', 'Back to top') }}">↑</button>
+<button type="button" class="totop" aria-label="{{ tr('Nach oben', 'Back to top') }}">↑</button>
 </body>
 </html>

@@ -2,7 +2,7 @@
 
       <h3 id="moderation">Moderation</h3>
       <p class="fg2">{% if is_en %}<code>POST {{ base_url }}/api/v1/moderations</code> (also <code>/v1/moderations</code>) in OpenAI format. <code>input</code> is a string, a list of strings, or a list of parts (<code>{"type":"text"}</code>, <code>{"type":"image_url"}</code>); <code>model</code> defaults to <code>omni-moderation-latest</code>. Free – the request appears in your activity with <code>$0</code>. If no OpenAI access is configured for the admin, you get <code>503</code>.{% else %}<code>POST {{ base_url }}/api/v1/moderations</code> (auch <code>/v1/moderations</code>) im OpenAI-Format. <code>input</code> ist ein String, eine Liste von Strings oder eine Liste von Teilen (<code>{"type":"text"}</code>, <code>{"type":"image_url"}</code>); <code>model</code> ist standardmäßig <code>omni-moderation-latest</code>. Kostenlos – die Anfrage erscheint in deiner Aktivität mit <code>$0</code>. Ist beim Admin kein OpenAI-Zugang eingerichtet, kommt <code>503</code>.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/moderations \
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/api/v1/moderations \
   -H "Authorization: Bearer ${{ key_env() }}" -H "Content-Type: application/json" \
   -d '{"input": "Text, der geprüft werden soll"}'</code></pre></div>
 
@@ -24,7 +24,7 @@
 
       <h3 id="realtime">Realtime (WebSocket)</h3>
       <p class="fg2">{% if is_en %}<code>wss://{{ base_url.split('://', 1)[-1] }}/v1/realtime?model=openai/gpt-realtime</code> – OpenAI Realtime protocol (GA). Sign in via the <code>Authorization: Bearer sk-lr-…</code> header or, in the browser, via the <code>openai-insecure-api-key.&lt;key&gt;</code> subprotocol. Only models with realtime pricing; each response (<code>response.done</code>) is billed by text, audio, image and cache tokens. Input transcription is off, a connection lasts at most 60 minutes, and when the limit is reached the connection is closed after the current response finishes.{% else %}<code>wss://{{ base_url.split('://', 1)[-1] }}/v1/realtime?model=openai/gpt-realtime</code> – OpenAI-Realtime-Protokoll (GA). Anmeldung per Header <code>Authorization: Bearer sk-lr-…</code> oder im Browser über das Subprotokoll <code>openai-insecure-api-key.&lt;key&gt;</code>. Nur Modelle mit Realtime-Preisliste; abgerechnet wird jede Antwort (<code>response.done</code>) nach Text-, Audio-, Bild- und Cache-Tokens. Eingabe-Transkription ist abgeschaltet, eine Verbindung dauert höchstens 60 Minuten, bei erreichtem Limit wird nach der laufenden Antwort getrennt.{% endif %}</p>
-      <div class="codebox"><button class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>import json, os, websockets, asyncio
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>import json, os, websockets, asyncio
 async def main():
     async with websockets.connect("wss://{{ base_url.split('://', 1)[-1] }}/v1/realtime?model=openai/gpt-realtime",
             additional_headers={"Authorization": "Bearer " + os.environ["{{ key_env() }}"]}) as ws:
