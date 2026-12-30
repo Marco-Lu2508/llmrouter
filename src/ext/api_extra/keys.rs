@@ -54,6 +54,7 @@ pub fn key_json(k: &Row) -> Value {
         "limit_remaining": remaining,
         "limit_reset": if reset == "never" { Value::Null } else { json!(reset) },
         "include_byok_in_limit": false,
+        "endpoints": core::endpoints::key_slugs(k.opt_str("endpoints")),
         "usage": usage_all,
         "usage_daily": usage_for("daily"),
         "usage_weekly": usage_for("weekly"),

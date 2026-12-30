@@ -94,6 +94,10 @@ pub async fn keys_create(req: Request) -> Response {
         Ok(g) => g.map(str::to_string),
         Err(e) => return err_typed(400, &e, None),
     };
+    let eps = match core::endpoints::check_key_slugs(&user, None, b.get("endpoints")) {
+        Ok(v) => v,
+        Err(e) => return err_typed(400, &e, None),
+    };
     // feat-security: IP-Allowlist (streng validiert, ungültig → 400)
     let ip_allow: Option<String> = if b.contains_key("ip_allowlist") {
         let raw = b.get("ip_allowlist").and_then(Value::as_str).unwrap_or("");
@@ -132,8 +136,8 @@ pub async fn keys_create(req: Request) -> Response {
         let kid = db::ex_on(
             &tx,
             "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost,\
-             limit_reset, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,?,1,?,?,?,?,?,0,?,?)",
-            &[&new_id, &uid, &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow],
+             limit_reset, is_mgmt, required_geo, ip_allowlist, endpoints) VALUES(?,?,?,?,?,1,?,?,?,?,?,0,?,?,?)",
+            &[&new_id, &uid, &name, &prefix, &hash, &now, &now, &exp, &lim, &reset_s, &key_geo, &ip_allow, &eps],
         )
         .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
@@ -192,6 +196,11 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         Ok(b) => b,
         Err(e) => return e,
     };
+    let eps = match b.contains_key("endpoints").then(|| core::endpoints::check_key_slugs(&user, k.opt_str("endpoints"), b.get("endpoints"))) {
+        Some(Err(e)) => return err_typed(400, &e, None),
+        Some(Ok(v)) => Some(v),
+        None => None,
+    };
     // M4/Kandidat 6: Bei gesperrter Selbstbedienung keine Verbesserungen (Limit höher/ohne, Ablauf
     // später/ohne, Reaktivierung) – Verschlechterungen/Sperren bleiben erlaubt. Admins ausgenommen.
     let (self_allowed, _msg, _max) = crate::core::geo::key_create_allowed(&user);
@@ -237,8 +246,8 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         } else {
             false
         };
-        if improves_limit || improves_exp || improves_active || improves_reset || improves_ip || improves_geo {
-            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, Geo-Bindung, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
+        if improves_limit || improves_exp || improves_active || improves_reset || improves_ip || improves_geo || eps.as_ref().is_some_and(|w| core::endpoints::key_choice_relaxed(k.opt_str("endpoints"), w.as_deref())) {
+            return err_typed(403, "Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, Geo-Bindung, Endpoints, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", Some("forbidden"));
         }
     }
     let mut sets: Vec<&str> = vec![];
@@ -303,6 +312,10 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
             Err(e) => return err_typed(400, &e, None),
         }
     }
+    if let Some(v) = eps {
+        sets.push("endpoints=?");
+        args.push(Box::new(v));
+    }
     if b.contains_key("ip_allowlist") {
         let raw = b.get("ip_allowlist").and_then(Value::as_str).unwrap_or("");
         match crate::ext::security_ext::ip::parse_allowlist(raw) {
@@ -317,7 +330,7 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
         args.push(Box::new(k.i64("id")));
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a.as_ref()).collect();
         db::ex(&sql, &refs);
-        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at", "ip_allowlist"]
+        let mut fields: Vec<&str> = ["name", "disabled", "limit", "limit_reset", "expires_at", "ip_allowlist", "endpoints"]
             .into_iter()
             .filter(|f| b.contains_key(*f))
             .collect();

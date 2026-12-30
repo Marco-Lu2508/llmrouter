@@ -60,6 +60,10 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
             (k.i64("id"), if k.opt_str("allowed_models").is_some_and(|s| !s.is_empty()) { v.unwrap_or(json!([])) } else { json!([]) })
         })
         .collect();
+    let keps: Vec<(i64, J)> = keys
+        .iter()
+        .filter_map(|k| core::endpoints::key_ids(k.opt_str("endpoints")).map(|ids| (k.i64("id"), json!({"opts": core::endpoints::options(u, &ids), "ids": ids}))))
+        .collect();
     let usage: Vec<(i64, J)> = db::q(
         "SELECT key_id, COUNT(*) n, COALESCE(SUM(cost),0) c, COALESCE(SUM(prompt_tokens+completion_tokens),0) t FROM usage \
          WHERE user_id=? AND month=? AND status<400 GROUP BY key_id",
@@ -88,6 +92,8 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
     c.insert("eff_conflict".into(), Value::from(eff_conflict));
     c.insert("geos".into(), json_value(J::Array(geos())));
     c.insert("endpoints".into(), json_value(J::Array(crate::core::endpoints::public_json(&ui::public_base(req)))));
+    c.insert("ep_opts".into(), json_value(json!(core::endpoints::options(u, &[]))));
+    c.insert("keps".into(), int_map(keps));
     let r = ui::render_v(req, "settings/keys.html", Some(u), Some(s), 200, c);
     if new_key.is_some() { no_store(r) } else { r }
 }
@@ -102,6 +108,8 @@ struct Opts {
     rpm: Option<i64>,
     tpm: Option<i64>,
     allowed_models: Option<String>,
+    /// Gewählte Endpoints in Reihenfolge; None = Formular ohne diese Auswahl
+    endpoints: Option<Vec<i64>>,
     // Strikter No-Failover-Modus: Request bleibt beim gewählten lokalen Anbieter (kein Cloud-Fallback).
     no_fallback: bool,
 }
@@ -172,6 +180,7 @@ fn key_opts(f: &Form) -> Result<Opts, String> {
         rpm: num(f, "rpm").map_err(|_| bad())?.map(|x| x as i64),
         tpm: num(f, "tpm").map_err(|_| bad())?.map(|x| x as i64),
         allowed_models: if models.is_empty() { None } else { Some(crate::pyjson::dumps_opts(&json!(models), false, false)) },
+        endpoints: f.get("endpoint").is_some().then(|| f.getlist("endpoint").into_iter().filter_map(|v| v.trim().parse().ok()).collect()),
         no_fallback: f.get("no_fallback").is_some_and(|v| !v.is_empty()),
     };
     if o.rpm.is_some_and(|r| r > 10000) {
@@ -214,6 +223,10 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
         Ok(g) => g.map(str::to_string),
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
+    let eps = match core::endpoints::check_key_choice(&u, None, o.endpoints.as_deref().unwrap_or_default()) {
+        Ok(v) => v,
+        Err(e) => return go("/settings/keys", None, Some(&e)),
+    };
     let raw = new_api_key();
     let mgmt: i64 = if f.get("is_mgmt").is_some_and(|v| !v.is_empty()) { 1 } else { 0 };
     let now = db::now();
@@ -241,8 +254,8 @@ pub async fn key_create(req: ReqInfo, body: Bytes) -> Response {
         let kid = db::ex_on(
             &tx,
             "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
-             limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?)",
-            &[&new_id, &uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist],
+             limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist, endpoints) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            &[&new_id, &uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &mgmt, &key_geo, &o.ip_allowlist, &eps],
         )
         .map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
         tx.commit().map_err(|_| "Key konnte nicht angelegt werden".to_string())?;
@@ -284,6 +297,14 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
     if f.s("expires") == "keep" {
         o.expires_at = k.opt_f64("expires_at");
     }
+    let cur_eps = k.opt_str("endpoints");
+    let eps = match &o.endpoints {
+        None => cur_eps.map(str::to_string),
+        Some(ids) => match core::endpoints::check_key_choice(&u, cur_eps, ids) {
+            Ok(v) => v,
+            Err(e) => return go("/settings/keys", None, Some(&e)),
+        },
+    };
     // Kandidat 6: Bei gesperrter Selbstbedienung keine Verbesserungen im UI-Edit (Limit/Ablauf/RPM/TPM
     // höher/ohne, Ablauf später/entfernt). Sperren/Verschärfen und Umbenennen bleiben erlaubt.
     {
@@ -312,6 +333,7 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                 || models_relaxed(k.opt_str("allowed_models"), o.allowed_models.as_deref())
                 // no_fallback im Lock nicht abschalten.
                 || (k.opt_i64("no_fallback").unwrap_or(0) != 0 && !o.no_fallback)
+                || core::endpoints::key_choice_relaxed(cur_eps, eps.as_deref())
                 // required_geo im Lock nicht lockern oder entfernen.
                 || {
                     let cur_geo = k.opt_str("required_geo").unwrap_or("").trim().to_lowercase();
@@ -319,7 +341,7 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
                     !cur_geo.is_empty() && cur_geo != want_geo
                 };
             if better {
-                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, Geo-Bindung, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
+                return go("/settings/keys", None, Some("Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, Geo-Bindung, Endpoints, No-Fallback und IP-Allowlist kann nur ein Admin lockern"));
             }
         }
     }
@@ -334,8 +356,8 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
     db::ex(
-        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=? WHERE id=?",
-        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &kid],
+        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=?, endpoints=? WHERE id=?",
+        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &eps, &kid],
     );
     // No-Failover nur schreiben, wenn die Spalte existiert (Migration durch Schwester-Builder).
     if db::q1("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='no_fallback'", &[]).is_some() {

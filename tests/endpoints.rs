@@ -227,6 +227,161 @@ async fn test_endpoint_header_spoof_disabled_and_host() {
     clear();
 }
 
+/// Key auf Endpoints festlegen (Reihenfolge wie angegeben).
+fn bind(raw: &str, ids: &[i64]) {
+    db::ex("UPDATE api_keys SET endpoints=? WHERE key_hash=?", &[&json!(ids).to_string(), &security::hash_key(raw)]);
+}
+
+#[tokio::test]
+async fn test_key_uses_its_endpoints_in_order() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let (eu, gl) = setup().await;
+    let (_uid, raw) = user("chain");
+    let e_eu = endpoint("eu", json!({"name": "EU", "geo": "eu"}));
+    let e_gl = endpoint("global", json!({"name": "Global"}));
+    let e_no = endpoint("aus", json!({"name": "Aus", "enabled": 0}));
+    let url = "/v1/chat/completions";
+
+    // EU ist teurer, steht aber vorn; „Kein Failover“ des Anbieters bricht die gewählte Kette nicht ab
+    bind(&raw, &[e_eu, e_gl]);
+    db::ex("UPDATE providers SET no_fallback=1 WHERE id=?", &[&eu]);
+    let order = [("provider-wunsch", json!({"order": ["ep-global"]})), ("ohne", json!({}))];
+    for (what, prefs) in order {
+        let b = json!({"model": "acme/ep", "max_tokens": 5, "provider": prefs, "messages": [{"role": "user", "content": "hi"}]});
+        let r = app.client.post(app.url(url)).bearer_auth(&raw).json(&b).send().await.unwrap();
+        assert_eq!(r.status(), 200, "{what}");
+        assert_eq!((last().str("provider"), last().str("endpoint")), ("ep-eu", "eu"), "{what}");
+    }
+    let base = db::q1("SELECT base_url b FROM providers WHERE id=?", &[&eu]).unwrap().str("b").to_string();
+    db::ex("UPDATE providers SET base_url='http://127.0.0.1:1/v1' WHERE id=?", &[&eu]);
+    assert_eq!(chat(&app, url, &raw, "acme/ep", &[]).await.status(), 200, "EU fällt aus → Global");
+    assert_eq!((last().str("provider"), last().str("endpoint")), ("ep-global", "global"));
+    // Nur EU erlaubt: Ausfall bleibt ein Fehler, nie Global
+    bind(&raw, &[e_eu]);
+    let before = last().i64("id");
+    assert!(chat(&app, url, &raw, "acme/ep", &[]).await.status().as_u16() >= 500);
+    let leaked = db::q1("SELECT COUNT(*) n FROM usage WHERE id>? AND provider='ep-global'", &[&before]).unwrap().i64("n");
+    assert_eq!(leaked, 0);
+    db::ex("UPDATE providers SET base_url=?, no_fallback=0 WHERE id=?", &[&base, &eu]);
+    db::ex("UPDATE usage SET status=200 WHERE provider='ep-eu'", &[]);
+
+    // Modell fehlt beim ersten Endpoint → nächster; ohne weiteren 404
+    let r = chat(&app, url, &raw, "acme/ep-other", &[]).await;
+    assert_eq!(r.status(), 404);
+    assert!(r.text().await.unwrap().contains("Endpoints dieses API-Keys (EU)"));
+    bind(&raw, &[e_eu, e_gl]);
+    assert_eq!(chat(&app, url, &raw, "acme/ep-other", &[]).await.status(), 200);
+    assert_eq!(last().str("provider"), "ep-global");
+
+    // Andere Adresse als erlaubt: 403; die eigene geht, und die Modell-Liste passt dazu
+    bind(&raw, &[e_eu]);
+    let r = chat(&app, "/global/v1/chat/completions", &raw, "acme/ep", &[]).await;
+    assert_eq!(r.status(), 403);
+    assert_eq!(chat(&app, "/eu/v1/chat/completions", &raw, "acme/ep", &[]).await.status(), 200);
+    let j: Value = app.client.get(app.url("/v1/models")).bearer_auth(&raw).send().await.unwrap().json().await.unwrap();
+    let ids: Vec<&str> = j["data"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(ids.contains(&"acme/ep") && !ids.contains(&"acme/ep-other"), "{ids:?}");
+
+    // Ausgeschaltet, gelöscht oder unlesbar: gesperrt statt frei – auch wenn danach ein neuer Endpoint entsteht
+    for v in [json!([e_no]).to_string(), "kaputt".to_string()] {
+        db::ex("UPDATE api_keys SET endpoints=? WHERE key_hash=?", &[&v, &security::hash_key(&raw)]);
+        assert_eq!(chat(&app, url, &raw, "acme/ep", &[]).await.status(), 404, "{v}");
+    }
+    let top = db::q1("SELECT MAX(id) i FROM endpoints", &[]).unwrap().i64("i");
+    bind(&raw, &[top]);
+    core::endpoints::delete(top);
+    let input = core::endpoints::Input { slug: "neu".into(), name: "Neu".into(), enabled: true, public: true, ..Default::default() };
+    let new = core::endpoints::save(&core::endpoints::validate(&input, None).ok().unwrap(), None);
+    assert!(new > top, "gelöschte ID wieder vergeben");
+    assert_eq!(chat(&app, url, &raw, "acme/ep", &[]).await.status(), 404);
+    let _ = gl;
+    clear();
+}
+
+#[tokio::test]
+async fn test_key_endpoints_via_api_rotation_and_sub_key() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let _p = setup().await;
+    let (uid, mgmt) = user("keyapi");
+    db::ex("UPDATE api_keys SET is_mgmt=1 WHERE key_hash=?", &[&security::hash_key(&mgmt)]);
+    endpoint("eu", json!({"name": "EU", "geo": "eu"}));
+    endpoint("global", json!({"name": "Global"}));
+    endpoint("intern", json!({"name": "Intern", "public": 0}));
+    let post = |b: Value| app.client.post(app.url("/api/v1/keys")).bearer_auth(&mgmt).json(&b).send();
+    for bad in [json!(["gibtsnicht"]), json!(["intern"]), json!("eu")] {
+        assert_eq!(post(json!({"name": "x", "endpoints": bad})).await.unwrap().status(), 400, "{bad}");
+    }
+    let j: Value = post(json!({"name": "kette", "endpoints": ["eu", "global"]})).await.unwrap().json().await.unwrap();
+    assert_eq!(j["data"]["endpoints"], json!(["eu", "global"]));
+    let (raw, hash) = (j["key"].as_str().unwrap().to_string(), j["data"]["hash"].as_str().unwrap().to_string());
+    let patch = |b: Value| app.client.patch(app.url(&format!("/api/v1/keys/{hash}"))).bearer_auth(&mgmt).json(&b).send();
+    let j: Value = patch(json!({"endpoints": ["eu"]})).await.unwrap().json().await.unwrap();
+    assert_eq!(j["data"]["endpoints"], json!(["eu"]));
+
+    // Rotation und Sub-Key erben die Festlegung
+    let kid = db::q1("SELECT id FROM api_keys WHERE key_hash=?", &[&security::hash_key(&raw)]).unwrap().i64("id");
+    let of = |id: i64| db::q1("SELECT endpoints e FROM api_keys WHERE id=?", &[&id]).unwrap().str("e").to_string();
+    let r = app.client.post(app.url("/v1/keys/ephemeral")).bearer_auth(&raw).json(&json!({"ttl_seconds": 300})).send().await.unwrap();
+    if r.status().is_success() {
+        let t = r.text().await.unwrap();
+        let v: Value = serde_json::from_str(&t).unwrap();
+        let sub = ["key", "api_key", "token"].iter().find_map(|k| v[*k].as_str()).expect(&t).to_string();
+        assert_eq!(chat(&app, "/v1/chat/completions", &sub, "acme/ep-other", &[]).await.status(), 404);
+    } else {
+        panic!("Sub-Key: {}", r.text().await.unwrap());
+    }
+    let was = of(kid);
+    let rot = llmrouter::ext::v3::key_rotation::rotate_key(kid, uid, 0.0).ok().unwrap();
+    assert_eq!(of(rot.new_key_id), was);
+
+    // Gesperrte Selbstbedienung: enger ja, weiter nein
+    let e_hash = db::q1("SELECT key_hash h FROM api_keys WHERE id=?", &[&rot.new_key_id]).unwrap().str("h").to_string();
+    db::set_setting("keys_self_service", "0");
+    let r = app.client.patch(app.url(&format!("/api/v1/keys/{e_hash}"))).bearer_auth(&mgmt).json(&json!({"endpoints": null})).send().await.unwrap();
+    db::set_setting("keys_self_service", "1");
+    assert_eq!(r.status(), 403);
+    clear();
+}
+
+#[tokio::test]
+async fn test_key_form_offers_only_created_endpoints() {
+    let _g = serial().await;
+    clear();
+    let app = TestApp::spawn().await;
+    let (uid, _raw) = user("form");
+    app.login("ep-form@firma.de").await;
+    let page = async || app.get_text("/settings/keys").await;
+    let html = page().await;
+    assert!(!html.contains("name=\"endpoint\""), "ohne Endpoints keine Auswahl");
+    let a = endpoint("lokal", json!({"name": "Hauslokal", "geo": "local"}));
+    let b = endpoint("usa", json!({"name": "Amerika", "geo": "us"}));
+    endpoint("intern", json!({"name": "Geheimnis", "public": 0}));
+    let html = page().await;
+    assert!(html.contains("Hauslokal") && html.contains("Amerika") && !html.contains("Geheimnis"));
+    let csrf = TestApp::csrf_of(&html).expect("csrf");
+    let kid = db::q1("SELECT id FROM api_keys WHERE user_id=? ORDER BY id DESC LIMIT 1", &[&uid]).unwrap().i64("id");
+    let save = async |extra: &[(&str, String)]| {
+        let mut f = vec![("csrf", csrf.clone()), ("name", "k".to_string()), ("expires", "keep".to_string())];
+        f.extend(extra.iter().cloned());
+        app.client.post(app.url(&format!("/settings/keys/{kid}/edit"))).header("origin", app.url("")).form(&f).send().await.unwrap();
+        db::q1("SELECT endpoints e FROM api_keys WHERE id=?", &[&kid]).unwrap().opt_str("e").map(str::to_string)
+    };
+    let two = Some(json!([b, a]).to_string());
+    assert_eq!(save(&[("endpoint", b.to_string()), ("endpoint", String::new()), ("endpoint", a.to_string())]).await, two);
+    assert!(page().await.contains("Endpoints: Amerika → Hauslokal"));
+    assert_eq!(save(&[]).await, two, "Formular ohne Auswahl ändert nichts");
+    core::endpoints::delete(b);
+    assert!(page().await.contains(&format!("<option value=\"{b}\" selected>")), "gelöschter Endpoint bleibt gewählt");
+    assert_eq!(save(&[("endpoint", String::new())]).await, None);
+    clear();
+}
+
 #[tokio::test]
 async fn test_endpoints_in_docs_and_admin() {
     let _g = serial().await;

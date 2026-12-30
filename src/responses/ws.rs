@@ -207,27 +207,11 @@ async fn prepare_turn(
         if parts.is_empty() { None } else { Some(parts.join(",")) }
     };
     let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish_joined.as_deref(), host);
-    let eff_geo = if eff_duties.conflict || eff_duties.unknown || (eff_duties.eu && eff_duties.local) {
-        None
-    } else if eff_duties.eu {
-        Some("eu")
-    } else if eff_duties.local {
-        Some("local")
-    } else {
-        eff_duties.single
-    };
     let eff_conflict = eff_duties.conflict || eff_duties.unknown;
     let all = core::routing::routes_for(model.i64("id"), None, Some(user));
     let (mut routes, _why) = crate::proxy::prepare::geo_filter_duties(all, &eff_duties, None);
     if eff_conflict || (eff_duties.is_restricted() && routes.is_empty()) {
-        let g = if eff_duties.is_restricted() { eff_duties.label() } else { "Datenresidenz".to_string() };
-        let _ = eff_geo;
-        let msg = if eff_conflict {
-            format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
-        } else {
-            format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{slug}'")
-        };
-        return Err(TurnErr::new(msg, "no_endpoints"));
+        return Err(TurnErr::new(eff_duties.no_route(&slug), "no_endpoints"));
     }
     // Operator-Regel: der Router baut nichts nach – nur OpenAI direkt nativ.
     let azure = routes.iter().any(is_azure);

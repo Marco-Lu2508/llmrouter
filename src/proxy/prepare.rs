@@ -139,7 +139,12 @@ pub fn effective_with_host(user: Option<&Row>, key: Option<&Row>, wish: Option<&
 
 /// Wie `effective_with_host`, aber als Duties-Menge (Paar `{eu,local}` bleibt exakt erhalten):
 /// Host-Pflicht wird per `combine_duties` eingemischt (Paar-Bildung erlaubt, sonst Konflikt).
+/// Dazu kommen die Endpoints, auf die der Key festgelegt ist.
 pub fn effective_with_host_duties(user: Option<&Row>, key: Option<&Row>, wish: Option<&str>, host: &str) -> core::geo::Duties {
+    core::geo::with_key_endpoints(geo_duties(user, key, wish, host), key, host)
+}
+
+fn geo_duties(user: Option<&Row>, key: Option<&Row>, wish: Option<&str>, host: &str) -> core::geo::Duties {
     let base = core::geo::effective_duties_with(user, key, wish);
     if base.conflict || base.unknown {
         return base;
@@ -177,12 +182,14 @@ pub fn body_duties(user: Option<&Row>, key: Option<&Row>, body: &Value) -> (core
     let ep = core::endpoints::current().or_else(|| core::endpoints::by_host(host));
     let host = if host.is_empty() { ep.as_ref().map(|e| e.synthetic_host()).unwrap_or_default() } else { host.to_string() };
     let zdr = ep.is_some_and(|e| e.zdr) || body.pointer("/provider/zdr") == Some(&Value::Bool(true));
-    (effective_with_host_duties(user, key, body_wish(body).as_deref(), &host), zdr)
+    let duties = effective_with_host_duties(user, key, body_wish(body).as_deref(), &host);
+    let zdr = zdr || duties.zdr();
+    (duties, zdr)
 }
 
 /// Kann eine Route die Duties-Pflicht erfüllen? (Primär-Geo + `geo_also`.)
 pub fn route_satisfies_duties(r: &Route, duties: &core::geo::Duties) -> bool {
-    core::geo::satisfies_all(duties, core::geo::route_geo(r).as_deref(), r.pgeo_also.as_deref())
+    core::geo::base_satisfied(duties, core::geo::route_geo(r).as_deref(), r.pgeo_also.as_deref()) && core::geo::admit_route(duties, r).is_some()
 }
 
 /// Routen nach wirksamer Geo filtern. `geo` = wirksame Pflicht (None = alle); `conflict` = nichts erfüllt sie.
@@ -209,7 +216,7 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
     let mut out: Vec<Route> = Vec::new();
     // Eigener Endpoint: Anbieter-Auswahl und ZDR gelten an jedem Eingang, der Routen nach Pflichten filtert.
     let ep = crate::core::endpoints::current();
-    for r in routes {
+    for mut r in routes {
         if let Some(e) = &ep
             && let Err(reason) = e.route_ok(&r)
         {
@@ -220,7 +227,7 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
         let ok_geo = if conflict {
             false
         } else {
-            core::geo::satisfies_all(duties, rg.as_deref(), r.pgeo_also.as_deref())
+            core::geo::base_satisfied(duties, rg.as_deref(), r.pgeo_also.as_deref())
         };
         let ok_region = match wish_region.map(str::trim).filter(|s| !s.is_empty()) {
             None => true,
@@ -232,7 +239,17 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
             }
         };
         if ok_geo && ok_region {
-            out.push(r);
+            // Key auf Endpoints festgelegt: Der erste, der die Route zulässt, bestimmt ihren Platz.
+            match core::geo::admit_route(duties, &r) {
+                Some((tier, via)) => {
+                    r.ep_tier = tier;
+                    r.ep = via;
+                    out.push(r);
+                }
+                None => {
+                    why.insert(r.route_id, "nicht über die Endpoints dieses API-Keys".to_string());
+                }
+            }
         } else {
             let reason = if conflict {
                 format!("{label} (widersprüchliche Pflichten – kein Anbieter erfüllt sie)")
@@ -244,6 +261,7 @@ pub fn geo_filter_duties(routes: Vec<Route>, duties: &core::geo::Duties, wish_re
             why.insert(r.route_id, reason);
         }
     }
+    out.sort_by_key(|r| r.ep_tier);
     (out, why)
 }
 
@@ -262,7 +280,9 @@ fn prepare_in(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Val
     let uid = user.i64("id");
     // Endpoint mit Zero Data Retention: wie `provider.zdr: true` vom Client (geht auch an OpenRouter mit).
     // Nicht-Objekt-`provider` (z. B. null/Array/String) überschreiben, damit ZDR nie unterdrückt werden kann.
-    if crate::core::endpoints::current().is_some_and(|e| e.zdr)
+    let host = body.get("_lr_host").and_then(Value::as_str).unwrap_or("");
+    let key_zdr = core::endpoints::of_key(key, host).is_some_and(|v| !v.is_empty() && v.iter().all(|e| e.zdr));
+    if (key_zdr || crate::core::endpoints::current().is_some_and(|e| e.zdr))
         && let Some(o) = body.as_object_mut()
     {
         match o.get_mut("provider").and_then(Value::as_object_mut) {
@@ -404,15 +424,10 @@ fn prepare_in(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Val
         wish_region.as_deref(),
     );
     if geo_routes.is_empty() && (eff_duties.is_restricted() || wish_region.is_some()) {
-        // Echte Pflicht als Label – nie eine angenommene Geo (früher fälschlich "eu").
-        let geo_label = core::geo::duties_label(&eff_duties);
-        let geo_label = if geo_label.is_empty() { "Datenresidenz".to_string() } else { geo_label };
-        let msg = if eff_conflict {
-            format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)")
-        } else if wish_region.is_some() && !eff_duties.is_restricted() {
+        let msg = if wish_region.is_some() && !eff_duties.is_restricted() {
             format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (Region {})", wish_region.as_deref().unwrap_or(""))
         } else {
-            format!("Kein Anbieter erfüllt die Datenresidenz {geo_label} für '{slug}'")
+            eff_duties.no_route(&slug)
         };
         return Err(err(in_fmt, 404, &msg, Some("no_endpoints")));
     }
@@ -443,7 +458,7 @@ fn prepare_in(in_fmt: &str, endpoint: &str, key: &Row, user: &Row, mut body: Val
     if let Some(sg) = signer
         && !routes.is_empty()
         && routes[0].route_id != sg
-        && let Some(pos) = routes.iter().position(|r| r.route_id == sg)
+        && let Some(pos) = routes.iter().position(|r| r.route_id == sg && r.ep_tier == routes[0].ep_tier)
         && !meta.sick.contains(&sg)
     {
         let w = routes.remove(pos);

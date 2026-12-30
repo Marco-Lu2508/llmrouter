@@ -85,7 +85,7 @@ fn native_provider_for(user: &Row, key: &Row, host: &str, wish: Option<&str>) ->
         let prim = p.opt_str("geo").filter(|s| !s.trim().is_empty())
             .map(str::to_string)
             .or_else(|| p.opt_str("region").filter(|s| !s.trim().is_empty()).map(|r| crate::core::geo::geo_of_region(r).to_string()));
-        crate::core::geo::satisfies_all(&duties, prim.as_deref(), p.opt_str("geo_also"))
+        crate::core::geo::admit_provider(&duties, p.i64("id"), p.i64("zdr"), None, prim.as_deref(), p.opt_str("geo_also"))
     })
 }
 

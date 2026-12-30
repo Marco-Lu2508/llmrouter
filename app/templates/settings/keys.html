@@ -28,6 +28,14 @@
       {% else %}<div class="mut small">{{ tr('Noch keine Modelle.', 'No models yet.') }}</div>{% endfor %}
     </div>
   </details>
+  {% set ke = keps.get(k.id) if k else none %}{% set eopts = ke.opts if ke else ep_opts %}{% set eids = ke.ids if ke else [] %}
+  {% if eopts %}<div class="mt-12"><label>{{ tr('Erlaubte Endpoints', 'Allowed endpoints') }}</label>
+    <div class="small mut" style="margin:4px 0 8px">{{ tr('Der Key nutzt nur diese Endpoints, in dieser Reihenfolge: Fällt der erste aus oder hat er das Modell nicht, kommt der nächste dran. Danach ist Schluss.', 'The key uses only these endpoints, in this order: if the first one fails or does not have the model, the next one takes over. After that it stops.') }}</div>
+    {% for i in range([[eopts|length, 6]|min, eids|length]|max) %}{% set cur = eids[i] if i < eids|length else none %}
+    <div class="row gap-8 mb-6"><span class="small mut" style="min-width:58px">{{ tr('zuerst', 'first') if i == 0 else tr('danach', 'then') }}</span>
+      <select name="endpoint" class="grow" aria-label="{{ tr('Erlaubter Endpoint', 'Allowed endpoint') }} {{ i + 1 }}"><option value="">{{ tr('– keine Festlegung, alle Anbieter –', '– not restricted, all providers –') if i == 0 else '–' }}</option>
+        {% for e in eopts %}<option value="{{ e.id }}"{{ ' selected' if cur is not none and e.id == cur }}>{{ e.name or tr('gelöschter Endpoint', 'deleted endpoint') }}{% if e.geo and e.name and e.geo|lower != e.name|lower %} ({{ e.geo|upper }}){% endif %}{% if e.off and e.name %} – {{ tr('ausgeschaltet', 'disabled') }}{% endif %}</option>{% endfor %}</select></div>
+    {% endfor %}</div>{% endif %}
   <div class="mt-12"><label>{{ tr('Datenresidenz', 'Data residency') }} <span class="xs mut">({{ tr('Clients können strenger wählen, aber nie lockern', 'Clients may tighten, never loosen') }}{% if eff_geo %} – {{ tr('deine Pflicht:', 'your requirement:') }} {{ eff_geo|upper }}{% if eff_conflict %} ({{ tr('widersprüchlich', 'conflicting') }}){% endif %}{% endif %})</span></label>
     <select name="required_geo"><option value="">– {{ tr('keine eigene Pflicht', 'no own requirement') }} –</option>{% for g in geos %}<option value="{{ g.v }}" {{ 'selected' if k and k.required_geo == g.v }}>{{ g.l }}</option>{% endfor %}{% if not geos|selectattr('v', 'equalto', 'local')|list %}<option value="local" {{ 'selected' if k and k.required_geo == 'local' }}>LOCAL</option>{% endif %}</select>
     <div class="xs mut" style="margin-top:3px">{{ tr('„local“ = nur lokale Server (z. B. llama.cpp/Ollama auf deinem Netz), nie Cloud.', '“local” = local servers only (e.g. llama.cpp/Ollama on your network), never cloud.') }}</div></div>
@@ -66,6 +74,7 @@
   {% for k in keys %}{% set ku = kusage.get(k.id) %}{% set st = kstate[k.id] %}{% set km = kmodels[k.id] %}
   <tr{% if not st[0][0] or not k.active %} style="opacity:.62"{% endif %}><td><b>{{ k.name }}</b><div class="xs mut nowrap">{% if is_en %}created <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span>{% else %}erstellt <span data-localtime="{{ '%d'|format(k.created_at) }}" data-fmt="date">{{ k.created_at|date }}</span>{% endif %}</div>
       {% if km %}<div class="xs mut" title="{{ km|join(', ') }}">{% if is_en %}only {{ km|length }} model{{ 's' if km|length != 1 }}{% else %}nur {{ km|length }} Modell{{ 'e' if km|length != 1 }}{% endif %}</div>{% endif %}
+      {% set ke = keps.get(k.id) %}{% if ke %}<div class="xs mut">Endpoints: {% for i in ke.ids %}{% for e in ke.opts if e.id == i %}{% if e.off %}<s>{{ e.name or tr('gelöscht', 'deleted') }}</s>{% else %}{{ e.name }}{% endif %}{% endfor %}{% if not loop.last %} → {% endif %}{% endfor %}</div>{% endif %}
       {% if k.required_geo %}<div class="xs mut">{{ tr('Datenresidenz:', 'Data residency:') }} {{ k.required_geo|upper }}</div>{% endif %}
       {% if k.no_fallback %}<div class="xs"><span class="pill local">{{ tr('kein Failover', 'no failover') }}</span></div>{% endif %}
       {% if k.rpm %}<div class="xs mut">max. {{ k.rpm }}/min</div>{% endif %}

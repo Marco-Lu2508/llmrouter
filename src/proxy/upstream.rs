@@ -445,7 +445,7 @@ pub fn build_upstream(in_fmt: &str, body: &Value, route: &Route, endpoint: &str,
         }
         let cp = body.get("provider").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null);
         let deny = cp.get("data_collection").map(pystr).is_some_and(|s| s.to_lowercase() == "deny");
-        let zdr = cp.get("zdr") == Some(&Value::Bool(true));
+        let zdr = cp.get("zdr") == Some(&Value::Bool(true)) || route.ep.as_ref().is_some_and(|e| e.zdr);
         if deny || zdr {
             let mut pv = p.get("provider").and_then(Value::as_object).cloned().unwrap_or_default();
             if deny {

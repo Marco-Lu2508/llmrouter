@@ -106,8 +106,8 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
             top
         }
     } else if routes.first().is_some_and(|r| r.pno_fb) {
-        let pid = routes[0].provider_id;
-        routes.into_iter().filter(|r| r.provider_id == pid).collect()
+        let (pid, tier) = (routes[0].provider_id, routes[0].ep_tier);
+        routes.into_iter().filter(|r| r.provider_id == pid || r.ep_tier > tier).collect()
     } else {
         routes
     };

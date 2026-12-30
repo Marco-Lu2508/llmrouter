@@ -116,12 +116,7 @@ pub fn check_item_host_wish(user: &Row, key: &Row, model_slug: &str, host: &str,
             let rs = routes_for(model.i64("id"), None, Some(user));
             let (f, _w) = crate::proxy::prepare::geo_filter_duties(rs, &duties, None);
             if f.is_empty() {
-                let g = duties.label();
-                return Err(if duties.conflict {
-                    format!("Kein Anbieter erfüllt die Datenresidenz für '{mslug}' (widersprüchliche Pflichten)")
-                } else {
-                    format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{mslug}'")
-                });
+                return Err(duties.no_route(&mslug));
             }
         }
     }
@@ -188,7 +183,7 @@ pub fn pick_route_host_wish(model: &Row, endpoint: &str, body: Option<&Value>, u
     let mut prof = request_profile(Some(model.str("slug")), body, kind, None);
     prof.rate = 0.0;
     let t = now();
-    let mut best: Option<(i64, f64, Route)> = None;
+    let mut best: Option<((i64, i64), f64, Route)> = None;
     for r in rs {
         let st = route_stats(r.route_id);
         let sick = match st.last_fail_ts.filter(|t| *t != 0.0) {
@@ -199,10 +194,10 @@ pub fn pick_route_host_wish(model: &Row, endpoint: &str, body: Option<&Value>, u
         let c = (v * 1e6).round() / 1e6; // Python: round(est * 1e6, 6)
         let better = match &best {
             None => true,
-            Some((bs, bc, _)) => (sick, c) < (*bs, *bc),
+            Some((bs, bc, _)) => ((sick, r.ep_tier), c) < (*bs, *bc),
         };
         if better {
-            best = Some((sick, c, r));
+            best = Some(((sick, r.ep_tier), c, r));
         }
     }
     best.map(|(_, _, r)| r)

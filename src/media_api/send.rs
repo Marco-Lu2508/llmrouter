@@ -122,7 +122,7 @@ pub async fn run(
     let strict_n = if strict_key {
         1
     } else if strict_provider {
-        routes.iter().take_while(|r| r.i64("provider_id") == routes[0].i64("provider_id")).count().max(1)
+        routes.iter().take_while(|r| r.i64("provider_id") == routes[0].i64("provider_id") || r.i64("ep_tier") > routes[0].i64("ep_tier")).count().max(1)
     } else {
         routes.len()
     };

@@ -206,7 +206,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             ("prompt_est", body.get("_lr_pt").cloned().unwrap_or(Value::Null)),
         ]);
         // Endpoint jetzt festhalten: Stream-Buchungen laufen später außerhalb des Request-Kontexts
-        if let Some(e) = crate::core::endpoints::current() {
+        if let Some(e) = crate::core::endpoints::current().or_else(|| route.ep.clone()) {
             log.insert("endpoint".into(), json!(e.slug));
         }
         log.extend(route_log(Some(dec), route, iu, if iu > 0 { Some(&routes[iu - 1].0) } else { None }, last_err.0));

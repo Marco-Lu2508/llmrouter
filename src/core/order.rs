@@ -92,12 +92,14 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         });
     }
     let srt = prefs.get("sort").map(|v| if v.is_object() { v.get("by").cloned().unwrap_or(Value::Null) } else { v.clone() });
-    let sort_s: String = srt
+    let wished: Option<String> = srt
         .as_ref()
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| o.sort.filter(|s| !s.is_empty()).map(str::to_string))
+        .or_else(|| o.sort.filter(|s| !s.is_empty()).map(str::to_string));
+    let has_wish = wished.is_some();
+    let sort_s: String = wished
         .or_else(|| crate::core::endpoints::current().map(|e| e.sort.clone()).filter(|s| !s.is_empty()))
         .or_else(|| {
             let d = db::get_setting("default_sort");
@@ -105,6 +107,13 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         })
         .unwrap_or_else(|| "price".into());
     let sort = if ["price", "throughput", "latency", "priority"].contains(&sort_s.as_str()) { sort_s } else { "price".into() };
+    // Key mit fester Endpoint-Reihenfolge: Innerhalb eines Endpoints gilt dessen eigene Routing-Vorgabe.
+    let sort_of = |r: &Route| -> &str {
+        match &r.ep {
+            Some(e) if !has_wish => crate::core::endpoints::SORTS.iter().copied().find(|s| *s == e.sort).unwrap_or(&sort),
+            _ => &sort,
+        }
+    };
 
     let mut stats_map: HashMap<i64, RouteStats> = HashMap::new();
     for r in &rs {
@@ -150,19 +159,21 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
 
     let mut probed: Option<i64> = None;
     if o.probe && !sick_why.is_empty() && sort == "price" && prefs.get("order").is_none() {
+        // Günstiger als der beste gesunde Anbieter – oder in der Reihenfolge des Keys vor ihm
+        let first_tier = rs.iter().filter(|r| sick_of[&r.route_id] == 0).map(|r| r.ep_tier).min();
         let healthy: Vec<f64> = rs
             .iter()
-            .filter(|r| sick_of[&r.route_id] == 0)
+            .filter(|r| sick_of[&r.route_id] == 0 && Some(r.ep_tier) == first_tier)
             .filter_map(|r| rank.get(&r.route_id).copied())
             .collect();
         let min_h = healthy.iter().copied().fold(f64::INFINITY, f64::min);
         let mut cand: Vec<&Route> = rs
             .iter()
             .filter(|r| sick_of[&r.route_id] == 1 && rank.contains_key(&r.route_id))
-            .filter(|r| healthy.is_empty() || rank[&r.route_id] < min_h)
+            .filter(|r| first_tier.is_none_or(|t| r.ep_tier < t || (r.ep_tier == t && rank[&r.route_id] < min_h)))
             .filter(|r| probe_due(r, &stats_map[&r.route_id]))
             .collect();
-        cand.sort_by(|a, b| rank[&a.route_id].partial_cmp(&rank[&b.route_id]).unwrap_or(std::cmp::Ordering::Equal));
+        cand.sort_by(|a, b| a.ep_tier.cmp(&b.ep_tier).then(rank[&a.route_id].partial_cmp(&rank[&b.route_id]).unwrap_or(std::cmp::Ordering::Equal)));
         if let Some(c) = cand.first() {
             probed = Some(c.route_id);
             sick_of.insert(c.route_id, 0);
@@ -170,22 +181,23 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
     }
 
     let std_tier = matches!(o.tier, None | Some("standard"));
-    // Python-Schlüssel: (only, sick, -pin, k, priority, -tie_prefer, route_id); k = round(rank*1e6, 6) bzw. Durchsatz/Latenz
+    // Schlüssel: (only, sick, Platz des Endpoints, -pin, k, priority, -tie_prefer, route_id); k = round(rank*1e6, 6) bzw. Durchsatz/Latenz
     let mut keyed: Vec<(Vec<f64>, Route)> = rs
         .into_iter()
         .map(|r| {
             let s = &stats_map[&r.route_id];
             let only_fl = if std_tier && r.has_only() { 1.0 } else { 0.0 };
-            let k = match sort.as_str() {
+            let k = match sort_of(&r) {
                 "throughput" => -s.tps.unwrap_or(0.0),
                 "latency" => s.latency_ms.unwrap_or(1e9),
                 "priority" => 0.0,
                 _ => crate::ui::pyfmt::round_py(rank.get(&r.route_id).copied().unwrap_or(0.0) * 1e6, 6),
             };
-            let pin = if sort == "price" { pin_first(&r) } else { 0 };
+            let pin = if sort_of(&r) == "price" { pin_first(&r) } else { 0 };
             let key = vec![
                 only_fl,
                 sick_of[&r.route_id] as f64,
+                r.ep_tier as f64,
                 -(pin as f64),
                 k,
                 r.priority as f64,
@@ -206,7 +218,7 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         let mut i = 0usize;
         while i < rs.len() {
             let mut j = i + 1;
-            while j < rs.len() && same_rank(&rs[i], &rs[j], &rank, sort.as_str()) {
+            while j < rs.len() && same_rank(&rs[i], &rs[j], &rank, sort_of(&rs[i])) {
                 j += 1;
             }
             if j - i > 1 && rs[i..j].iter().any(|r| r.weight.max(1) > 1) && sick_of[&rs[i].route_id] == 0 {
@@ -283,6 +295,10 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
         rs.insert(0, w);
         pin_override = true;
     }
+    // Die Reihenfolge der Endpoints am Key steht über Abo, Client-Wunsch und Cache-Treue; gestörte Anbieter bleiben hinten.
+    if rs.iter().any(|r| r.ep_tier != rs[0].ep_tier) {
+        rs.sort_by_key(|r| (std_tier && r.has_only(), sick_of[&r.route_id], r.ep_tier));
+    }
     // Strikter No-Fallback: Client `allow_fallbacks:false`, explizites `no_fallback`
     // (Header X-LR-No-Fallback / Key / Nutzer) oder Anbieter-Flag am Spitzenreiter
     // (`pno_fb` = providers.no_fallback) – der Router darf dann nach dem ersten
@@ -293,8 +309,9 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
     } else if rs.first().is_some_and(|r| r.pno_fb) {
         // Anbieter-Striktheit: alle Routen dieses einen Anbieters bleiben (gleicher Account),
         // fremde Anbieter fliegen raus – kein stiller Wechsel auf einen anderen Anbieter.
-        let pid = rs[0].provider_id;
-        rs.retain(|r| r.provider_id == pid);
+        // Spätere Endpoints eines festgelegten Keys bleiben: Diesen Wechsel hat der Nutzer ausdrücklich gewählt.
+        let (pid, tier) = (rs[0].provider_id, rs[0].ep_tier);
+        rs.retain(|r| r.provider_id == pid || r.ep_tier > tier);
     }
     if prefs.get("allow_fallbacks").and_then(Value::as_bool) == Some(false) {
         rs.truncate(1);
@@ -329,7 +346,7 @@ pub fn order_routes(routes: Vec<Route>, o: &OrderOpts) -> (Vec<Route>, OrderMeta
 /// innerhalb von 0,1 %; bei sort=priority genügt gleiche Priorität. Kranke Routen/Abos/Ties
 /// bleiben außen vor (die Gewichtung gilt nur für gesunde Standard-Routen).
 fn same_rank(a: &Route, b: &Route, rank: &HashMap<i64, f64>, sort: &str) -> bool {
-    if a.priority != b.priority || pin_first(a) != pin_first(b) || tie_prefer(a) != tie_prefer(b) {
+    if a.ep_tier != b.ep_tier || a.priority != b.priority || pin_first(a) != pin_first(b) || tie_prefer(a) != tie_prefer(b) {
         return false;
     }
     if sort == "priority" {

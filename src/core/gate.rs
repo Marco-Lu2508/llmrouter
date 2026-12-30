@@ -46,6 +46,11 @@ pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool)
     if u != Use::Playground && !key.bool("active") {
         return Err(deny(401, "API-Key deaktiviert".into(), "key_disabled"));
     }
+    if u != Use::Manage
+        && let Some(why) = crate::core::endpoints::key_denied(key)
+    {
+        return Err(deny(403, why, "endpoint_not_allowed"));
+    }
     if matches!(u, Use::Read | Use::Manage) {
         if is_expired(key) {
             return Err(deny(401, crate::brand::msg("API-Key abgelaufen"), "key_expired"));

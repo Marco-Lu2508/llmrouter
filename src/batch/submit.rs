@@ -53,8 +53,7 @@ pub async fn submit_pending(app: &AppState, b: &Row) {
                 || duties.unknown
                 || strict_mismatch
                 || !route_geo_ok(b, &route)
-                || (duties.is_restricted()
-                    && !crate::core::geo::satisfies_all(&duties, crate::core::geo::route_geo(&route).as_deref(), route.pgeo_also.as_deref()))
+                || !crate::proxy::prepare::route_satisfies_duties(&route, &duties)
             {
                 let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
                 db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);

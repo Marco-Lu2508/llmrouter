@@ -6,6 +6,9 @@
 //!   Azure-Deployment-Typen); sonst gilt die Geo des Anbieters.
 //! - Unbekannt = keine Zusage: erfüllt nie eine Pflicht wie „nur EU“ (fail-closed).
 
+use std::sync::Arc;
+
+use crate::core::endpoints::Endpoint;
 use crate::db::RowExt;
 
 /// Bekannte Geo-Werte (normalisiert).
@@ -69,7 +72,7 @@ pub fn geo_of_region(region: &str) -> &'static str {
 /// Eine Pflicht-Anforderung: normalisierte Geos (einzeln oder das Paar `{eu,local}`), `global` = keine
 /// Einschränkung. Fail-closed: unbekannte Pflicht erfüllt nie etwas; das Paar `{eu,local}` darf nur ein
 /// lokal-im-EU-Raum-Anbieter erfüllen (primär `local` mit `geo_also` containing `eu`), nie ein Cloud-Anbieter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Duties {
     pub eu: bool,
     pub local: bool,
@@ -78,6 +81,9 @@ pub struct Duties {
     pub conflict: bool,
     /// Pflicht war gesetzt, aber unbekannt/ungültig → nichts erfüllt sie.
     pub unknown: bool,
+    /// Endpoints, auf die der API-Key festgelegt ist, in seiner Reihenfolge: Einer davon muss den Anbieter zulassen.
+    /// Leere Liste = keiner verfügbar → nichts erfüllt sie.
+    pub via: Option<Arc<Vec<Arc<Endpoint>>>>,
 }
 
 impl Duties {
@@ -87,7 +93,22 @@ impl Duties {
     }
     /// Ist irgendeine echte Pflicht gesetzt?
     pub fn is_restricted(&self) -> bool {
-        self.eu || self.local || self.single.is_some() || self.conflict || self.unknown
+        self.eu || self.local || self.single.is_some() || self.conflict || self.unknown || self.via.is_some()
+    }
+    /// Verlangt jeder Endpoint des Keys Zero Data Retention?
+    pub fn zdr(&self) -> bool {
+        self.via.as_ref().is_some_and(|v| !v.is_empty() && v.iter().all(|e| e.zdr))
+    }
+    /// Meldung, wenn kein Anbieter die Pflichten für dieses Modell erfüllt.
+    pub fn no_route(&self, slug: &str) -> String {
+        if self.conflict || self.unknown {
+            return format!("Kein Anbieter erfüllt die Datenresidenz für '{slug}' (widersprüchliche Pflichten)");
+        }
+        match self.via.as_deref().map(|v| via_names(v)) {
+            Some(names) if names.is_empty() => format!("Kein Anbieter für '{slug}': Die Endpoints dieses API-Keys sind gelöscht, ausgeschaltet oder hier nicht erlaubt"),
+            Some(names) => format!("Kein Anbieter für '{slug}' über die Endpoints dieses API-Keys ({names})"),
+            None => format!("Kein Anbieter erfüllt die Datenresidenz {} für '{slug}'", self.label()),
+        }
     }
     /// Kanonische Speicher-/Cache-Form (leer = keine Einschränkung).
     pub fn canon(&self) -> String {
@@ -117,6 +138,45 @@ impl Duties {
     }
 }
 
+/// `Lokal → EU → Global`
+pub fn via_names(v: &[Arc<Endpoint>]) -> String {
+    v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(" → ")
+}
+
+/// Festlegung des Keys auf Endpoints an die Pflichten hängen. Verlangen alle dieselbe Geo, gilt sie auch als Pflicht – so
+/// sehen sie auch Zusatzdienste, Regeln und gespeicherte Batches.
+pub fn with_key_endpoints(d: Duties, key: Option<&crate::db::Row>, host: &str) -> Duties {
+    let Some(eps) = key.and_then(|k| crate::core::endpoints::of_key(k, host)) else { return d };
+    if d.conflict || d.unknown {
+        return d;
+    }
+    let same = eps.first().and_then(|e| e.required_geo()).filter(|g| eps.iter().all(|e| e.required_geo() == Some(*g)));
+    let mut d = match same {
+        Some(g) => combine_duties(&[duty_raw(&d), Some(g)]),
+        None => d,
+    };
+    d.via = Some(Arc::new(eps));
+    d
+}
+
+/// Lässt einer der Endpoints des Keys diese Route zu? Ok = (Platz in der Reihenfolge, Endpoint); ohne Festlegung (0, None).
+pub fn admit_route(d: &Duties, r: &crate::core::Route) -> Option<(i64, Option<Arc<Endpoint>>)> {
+    let Some(via) = &d.via else { return Some((0, None)) };
+    let geo = route_geo(r);
+    let i = via.iter().position(|e| e.allows_model(&r.mslug) && e.route_ok(r).is_ok() && endpoint_geo_ok(e, geo.as_deref(), r.pgeo_also.as_deref()))?;
+    Some((i as i64, Some(via[i].clone())))
+}
+
+/// Wie `admit_route` für einen Anbieter-Datensatz (ID, ZDR-Zusage, Geo) samt übriger Pflichten; `slug` = Modell, falls bekannt.
+pub fn admit_provider(d: &Duties, id: i64, zdr: i64, slug: Option<&str>, geo: Option<&str>, also: Option<&str>) -> bool {
+    satisfies_all(d, geo, also)
+        && d.via.as_ref().is_none_or(|v| v.iter().any(|e| slug.is_none_or(|s| e.allows_model(s)) && e.provider_ok(id, zdr) && endpoint_geo_ok(e, geo, also)))
+}
+
+fn endpoint_geo_ok(e: &Endpoint, geo: Option<&str>, also: Option<&str>) -> bool {
+    e.required_geo().is_none_or(|g| base_satisfied(&duties_of(g), geo, also))
+}
+
 /// Route-Geos, die eine Pflicht erfüllen können: primäre Geo + `geo_also`-Zusätze (normalisiert, ohne `local`
 /// als Zusatz einer Cloud-Primärgeo – Zusätze gelten nur für `eu`-Erfüllung eines `local`-Anbieters, s. `satisfies_all`).
 pub fn route_geos(primary: Option<&str>, also: Option<&str>) -> Vec<&'static str> {
@@ -142,11 +202,17 @@ pub fn route_geos(primary: Option<&str>, also: Option<&str>) -> Vec<&'static str
 /// - `local` → NUR primär `local` (nie Cloud).
 /// - `{eu,local}` → primär `local` mit `eu` in `geo_also`.
 /// - Einzel-Geo (`us`, …) → exakt diese Primär-Geo.
+/// - Festgelegter Key → zusätzlich die Geo mindestens eines seiner Endpoints.
 pub fn satisfies_all(duties: &Duties, route_primary: Option<&str>, route_also: Option<&str>) -> bool {
+    base_satisfied(duties, route_primary, route_also) && duties.via.as_ref().is_none_or(|v| v.iter().any(|e| endpoint_geo_ok(e, route_primary, route_also)))
+}
+
+/// Datenresidenz allein, ohne die Endpoints des Keys.
+pub fn base_satisfied(duties: &Duties, route_primary: Option<&str>, route_also: Option<&str>) -> bool {
     if duties.conflict || duties.unknown {
         return false;
     }
-    if !duties.is_restricted() {
+    if !(duties.eu || duties.local || duties.single.is_some()) {
         return true;
     }
     let prim = route_primary.and_then(norm);
@@ -172,6 +238,11 @@ pub fn service_satisfies(duties: &Duties, geo: &str) -> bool {
     if duties.conflict || duties.unknown {
         return false;
     }
+    if let Some(via) = &duties.via
+        && !via.iter().any(|e| e.required_geo().is_none_or(|g| service_satisfies(&duties_of(g), geo)))
+    {
+        return false;
+    }
     let g = norm(geo).unwrap_or("global");
     match (duties.eu, duties.local, duties.single) {
         (_, true, _) => g == "local",
@@ -185,7 +256,7 @@ pub fn service_satisfies(duties: &Duties, geo: &str) -> bool {
 pub fn provider_satisfies(p: &crate::db::Row, duties: &Duties) -> bool {
     let set = |k: &str| p.opt_str(k).filter(|s| !s.trim().is_empty());
     let geo = set("geo").or_else(|| set("region").map(geo_of_region));
-    satisfies_all(duties, geo, p.opt_str("geo_also"))
+    admit_provider(duties, p.i64("id"), p.i64("zdr"), None, geo, p.opt_str("geo_also"))
 }
 
 /// Erfüllt eine Route mit `route_geo` die Pflicht `required`? Keine Pflicht → immer. Pflicht gesetzt → nur exakt

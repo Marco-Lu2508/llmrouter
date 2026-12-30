@@ -689,8 +689,8 @@
 ["Key-Format ungültig", "Invalid key format"],
 ["Key-Limit erreicht ({:.2} / {:.2} $, Reset: {per})", "Key limit reached ({:.2} / {:.2} $, Reset: {per})", 1],
 ["Key-Limit wäre mit laufenden Requests überschritten", "Key limit would be exceeded with running requests"],
-["Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", "Key self-service is blocked for your account – only an admin can change limits, expiry, reset, IP allowlist and reactivation"],
-["Key-Selbstbedienung ist gesperrt – Limits, Ablauf und IP-Allowlist kann nur ein Admin verbessern", "Key self-service is blocked – only an admin can improve limits, expiry and IP allowlist"],
+["Key-Selbstbedienung ist für deinen Account gesperrt – Limits, Ablauf, Reset, Geo-Bindung, Endpoints, IP-Allowlist und Reaktivierung kann nur ein Admin ändern", "Key self-service is blocked for your account – only an admin can change limits, expiry, reset, data residency, endpoints, IP allowlist, and reactivation"],
+["Key-Selbstbedienung ist gesperrt – Limits, Ablauf, erlaubte Modelle, Geo-Bindung, Endpoints, No-Fallback und IP-Allowlist kann nur ein Admin lockern", "Key self-service is blocked – only an admin can loosen limits, expiry, allowed models, data residency, endpoints, no-failover, and IP allowlist"],
 ["Key-Token-Limit erreicht (Reset: {per})", "Key token limit reached (Reset: {per})", 1],
 ["Key-Token-Limit wäre mit laufenden Requests überschritten", "Key token limit would be exceeded with running requests"],
 ["Keys-API & OAuth", "Keys API & OAuth"],
@@ -1777,6 +1777,15 @@
 ["Batch würde das Budget der Abteilung „{name}“ überschreiten (geschätzt bis {est_cost:.2} $)", "Batch would exceed the budget of department “{name}” (estimated up to {est_cost:.2} $)", 1],
 ["Batch würde das Token-Budget der Abteilung „{name}“ überschreiten", "Batch would exceed the token budget of department “{name}”", 1],
 ["Ungültiger Header-Name für die Gesprächs-Kennung", "Invalid header name for the conversation key"],
-["Unbekannte Einstellung für die Gesprächs-Kennung", "Unknown setting for the conversation key"]
+["Unbekannte Einstellung für die Gesprächs-Kennung", "Unknown setting for the conversation key"],
+["Kein Anbieter erfüllt die Datenresidenz {} für '{slug}'", "No provider meets the data residency {} for '{slug}'", 1],
+["Kein Anbieter für '{slug}': Die Endpoints dieses API-Keys sind gelöscht, ausgeschaltet oder hier nicht erlaubt", "No provider for '{slug}': the endpoints of this API key are deleted, disabled, or not allowed here", 1],
+["Kein Anbieter für '{slug}' über die Endpoints dieses API-Keys ({names})", "No provider for '{slug}' via the endpoints of this API key ({names})", 1],
+["nicht über die Endpoints dieses API-Keys", "not via the endpoints of this API key"],
+["Dieser API-Key ist für den Endpoint {} nicht freigegeben", "This API key is not allowed on the endpoint {}", 1],
+["Diesen Endpoint kannst du für deinen Key nicht wählen", "You cannot choose this endpoint for your key"],
+["Höchstens {MAX_PER_KEY} Endpoints je Key", "At most {MAX_PER_KEY} endpoints per key", 1],
+["Unbekannter Endpoint '{}'", "Unknown endpoint '{}'", 1],
+["endpoints muss eine Liste von Endpoint-Namen sein, z. B. [\"local\", \"eu\"]", "endpoints must be a list of endpoint names, e.g. [\"local\", \"eu\"]"]
 ]
 }

@@ -25,7 +25,7 @@ pub fn check(s: Service, duties: &Duties) -> Result<(), (u16, &'static str)> {
     if !service_satisfies(duties, &get_setting(geo)) {
         return Err((403, no_geo));
     }
-    if crate::core::endpoints::current().is_some_and(|ep| ep.zdr) && get_setting(zdr) != "1" {
+    if (duties.zdr() || crate::core::endpoints::current().is_some_and(|ep| ep.zdr)) && get_setting(zdr) != "1" {
         return Err((403, no_zdr));
     }
     Ok(())

@@ -2,7 +2,7 @@
 //! Preise = `:batch`-Endpoint. Fehler (z. B. 402/404) → Items lokal abarbeiten (Normalpreis).
 use serde_json::{Value, json};
 
-use super::common::{batch_host, batch_no_fallback, effective_geo, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
+use super::common::{batch_host, batch_no_fallback, now, route_geo_ok, route_of, upstream_body, upstream_err_text, with_headers};
 use super::worker::kick;
 use crate::db::{self, Row, RowExt};
 use crate::state::AppState;
@@ -24,9 +24,9 @@ pub async fn submit_openrouter(app: &AppState, b: &Row, rid: i64, items: &[Row])
     {
         let bu = db::q1("SELECT * FROM users WHERE id=?", &[&b.i64("user_id")]);
         let bk = db::q1("SELECT * FROM api_keys WHERE id=?", &[&b.i64("key_id")]);
-        let (eff_geo, eff_conflict) = effective_geo(bu.as_ref(), bk.as_ref(), &batch_host(b));
+        let duties = crate::proxy::prepare::effective_with_host_duties(bu.as_ref(), bk.as_ref(), None, &batch_host(b));
         let strict_mismatch = batch_no_fallback(b) && route.route_id != rid;
-        if eff_conflict || strict_mismatch || !route_geo_ok(b, &route) || !crate::core::geo::satisfies(eff_geo, crate::core::geo::route_geo(&route).as_deref()) {
+        if strict_mismatch || !route_geo_ok(b, &route) || !crate::proxy::prepare::route_satisfies_duties(&route, &duties) {
             let res = json!({"type": "api_error", "message": "kein Provider erfüllt die Datenresidenz"}).to_string();
             for it in items {
                 db::ex("UPDATE batch_items SET status='errored', result=?, updated_at=? WHERE id=?", &[&res, &now(), &it.i64("id")]);

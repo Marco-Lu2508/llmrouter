@@ -326,9 +326,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             "max": gr_eff.max_input_chars,
         }).to_string());
         let policy = format!(
-            "k={}|geo={}|ep={}|gr={}",
+            "k={}|geo={}|eps={}|ep={}|gr={}",
             key.i64("id"),
             key.opt_str("required_geo").unwrap_or(""),
+            key.opt_str("endpoints").unwrap_or(""),
             ep_slug,
             gr_hash
         );
@@ -376,7 +377,9 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             };
             // Eigener Endpoint mit Anbieter-Regeln (nur/ohne/ZDR): ein gecachter Treffer kann nicht belegen,
             // welcher Anbieter ihn erzeugt hat → kein Treffer (fail-closed), normaler Weg mit Filter.
-            let geo_ok = geo_ok && core::endpoints::current().is_none_or(|e| !e.restricts_providers());
+            let geo_ok = geo_ok
+                && core::endpoints::current().is_none_or(|e| !e.restricts_providers())
+                && eff_duties.via.as_ref().is_none_or(|v| v.iter().all(|e| !e.restricts_providers() && e.models_allow.is_empty() && e.models_block.is_empty()));
             if geo_ok {
             // R4-3: Cache-Treffer darf keine Freigabe umgehen – Modell + Tier vor dem Ausspielen prüfen.
             // (Key-ID im Hash würde den Cache pro Key zerschneiden; die Prüfung hier ist der kleinere Umbau

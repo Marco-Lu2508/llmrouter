@@ -189,8 +189,6 @@ pub fn model_routes_host_wish(
     let all_routes = core::routing::routes_for(model.i64("id"), None, Some(user));
     let host = host.unwrap_or("");
     let eff_duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish, host);
-    let eff_conflict = eff_duties.conflict || eff_duties.unknown;
-    let eff_geo = eff_duties.single.or(if eff_duties.eu && !eff_duties.local { Some("eu") } else if eff_duties.local && !eff_duties.eu { Some("local") } else { None });
     let (filtered, _why) = crate::proxy::prepare::geo_filter_duties(all_routes, &eff_duties, None);
     let rs: Vec<Row> = filtered
         .iter()
@@ -198,14 +196,8 @@ pub fn model_routes_host_wish(
         .filter(|r| media::pricing(r).and_then(|m| m.get("kind").and_then(Value::as_str).map(str::to_string)).as_deref() == Some(kind))
         .collect();
     if rs.is_empty() {
-        if eff_conflict || eff_geo.is_some() || eff_duties.is_restricted() {
-            let g = eff_duties.label();
-            let msg = if eff_conflict {
-                format!("Kein Anbieter erfüllt die Datenresidenz für '{mslug}' (widersprüchliche Pflichten)")
-            } else {
-                format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{mslug}'")
-            };
-            return Err(err_code(404, &msg, "no_endpoints"));
+        if eff_duties.is_restricted() {
+            return Err(err_code(404, &eff_duties.no_route(&mslug), "no_endpoints"));
         }
         return Err(err(503, &format!("Für '{mslug}' ist gerade kein Provider verfügbar")));
     }
@@ -223,12 +215,13 @@ fn lc_set(v: &Value) -> Vec<String> {
 /// Günstigste Schätzung zuerst; Nutzer-Wünsche wie bei OpenRouter: provider.only / ignore / order (Slug oder Tag).
 pub fn order(routes: Vec<Row>, est: &dyn Fn(&Row) -> f64, prefs: &Value) -> Vec<Row> {
     // gestört zuletzt; Abo mit „immer zuerst“ (pin_first, Qwen Token Plan) vor allen anderen; sonst günstigste Schätzung
-    let mut keyed: Vec<((i64, i64, f64), Row)> = routes
+    let bad_of = |r: &Row| i64::from(r.opt_f64("or_status").unwrap_or(0.0) < 0.0);
+    type Rank = ((i64, i64), i64, f64); // (gestört, Platz des Endpoints), Abo, Preis
+    let mut keyed: Vec<(Rank, Row)> = routes
         .into_iter()
         .map(|r| {
-            let bad = i64::from(r.opt_f64("or_status").unwrap_or(0.0) < 0.0);
             let pin = -r.opt_i64("ppin").unwrap_or(0).min(1);
-            ((bad, pin, crate::ui::pyfmt::round_py(est(&r), 8)), r)
+            (((bad_of(&r), r.i64("ep_tier")), pin, crate::ui::pyfmt::round_py(est(&r), 8)), r)
         })
         .collect();
     keyed.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.partial_cmp(&b.0.2).unwrap_or(std::cmp::Ordering::Equal)));
@@ -259,11 +252,15 @@ pub fn order(routes: Vec<Row>, est: &dyn Fn(&Row) -> f64, prefs: &Value) -> Vec<
             });
         }
     }
+    // Die Reihenfolge der Endpoints am Key steht über dem Client-Wunsch.
+    if rs.iter().any(|r| r.i64("ep_tier") != rs[0].i64("ep_tier")) {
+        rs.sort_by_key(|r| (bad_of(r), r.i64("ep_tier")));
+    }
     // Anbieter-Striktheit (providers.no_fallback, als pno_fb in der Routen-Zeile): nur Routen
     // des besten Anbieters bleiben – kein Wechsel auf einen fremden Anbieter.
     if rs.first().is_some_and(|r| r.opt_i64("pno_fb").unwrap_or(0) != 0) {
-        let pid = rs[0].i64("provider_id");
-        rs.retain(|r| r.i64("provider_id") == pid);
+        let (pid, tier) = (rs[0].i64("provider_id"), rs[0].i64("ep_tier"));
+        rs.retain(|r| r.i64("provider_id") == pid || r.i64("ep_tier") > tier);
     }
     rs
 }

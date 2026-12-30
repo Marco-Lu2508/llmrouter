@@ -414,7 +414,7 @@ fn maybe_bg_job_on_created(
 fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, mut log: Row, local_id: String, t0: f64) -> Response {
     let (route, slug) = (c.route, c.slug.to_string());
     // Endpoint jetzt festhalten: die Buchung am Stream-Ende läuft außerhalb des Request-Kontexts
-    if let Some(e) = crate::core::endpoints::current() {
+    if let Some(e) = crate::core::endpoints::current().or_else(|| route.ep.clone()) {
         log.insert("endpoint".into(), json!(e.slug));
     }
     let acc = Arc::new(Mutex::new(Acc { meter: Meter::new(t0), rid: local_id.clone(), usage: None, rtier: None, status: 200, finish: None, ntools: 0,

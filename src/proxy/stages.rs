@@ -56,7 +56,10 @@ pub fn rank_routes(rq: &Rq, user: &Row, pr: &mut Prepared) {
     if rq.header("x-lr-routing").eq_ignore_ascii_case("adaptive") || db::get_setting("routing_mode") == "adaptive" {
         // Bewertung einmal je Route lesen: Während des Sortierens ändert sie sich durch andere Requests.
         let score: HashMap<i64, f64> = pr.routes.iter().map(|r| (r.route_id, channel_tools::route_score(r.route_id))).collect();
-        pr.routes.sort_by(|a, b| score[&b.route_id].total_cmp(&score[&a.route_id]));
+        // Nur innerhalb eines Endpoints: Die Reihenfolge des Keys geht vor.
+        for part in pr.routes.chunk_by_mut(|a, b| a.ep_tier == b.ep_tier) {
+            part.sort_by(|a, b| score[&b.route_id].total_cmp(&score[&a.route_id]));
+        }
     }
     let sticky = Some(rq.header("x-lr-session")).filter(|s| !s.is_empty()).unwrap_or_else(|| rq.header("x-lr-conv-id"));
     if sticky.is_empty() || pr.routes.len() < 2 {

@@ -1,7 +1,8 @@
-//! IDs für Nutzer und API-Keys, die nie ein zweites Mal vergeben werden.
+//! IDs für Nutzer, API-Keys und Endpoints, die nie ein zweites Mal vergeben werden.
 //!
 //! `INTEGER PRIMARY KEY` nimmt nach dem Löschen der höchsten Zeile dieselbe Zahl noch einmal. Verbrauch, Access Groups,
 //! Budgets und Guardrails hängen aber ohne Fremdschlüssel an der ID – ein neuer Nutzer oder Key würde sie erben.
+//! Ebenso zeigen Keys auf ihre erlaubten Endpoints: Ein neuer Endpoint darf nie den Platz eines gelöschten einnehmen.
 use rusqlite::Connection;
 
 /// Ab hier liegen die künstlichen Key-IDs der IdP-JWT-Anmeldung (`proxy::handle`).
@@ -11,6 +12,7 @@ pub const SYNTHETIC: i64 = 1_000_000_000;
 pub enum Kind {
     User,
     Key,
+    Endpoint,
 }
 
 impl Kind {
@@ -18,6 +20,7 @@ impl Kind {
         match self {
             Kind::User => "users",
             Kind::Key => "api_keys",
+            Kind::Endpoint => "endpoints",
         }
     }
 
@@ -46,6 +49,7 @@ impl Kind {
                 "SELECT CAST(SUBSTR(scope, 5) AS INTEGER) i FROM temp_budget_boosts WHERE scope GLOB 'key:*'",
                 "SELECT CAST(SUBSTR(scope, 5) AS INTEGER) i FROM guardrails WHERE scope GLOB 'key:*'",
             ],
+            Kind::Endpoint => &["SELECT j.value i FROM api_keys k, json_each(COALESCE(k.endpoints, '[]')) j"],
         }
     }
 }

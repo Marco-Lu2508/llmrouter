@@ -225,18 +225,12 @@ fn check(req: &ReqInfo, subs: &[String], path_translate: bool) -> Result<Checked
             }
             let prim = r.opt_str("pgeo").filter(|s| !s.trim().is_empty()).map(str::to_string)
                 .or_else(|| r.opt_str("pregion").filter(|s| !s.trim().is_empty()).map(|p| core::geo::geo_of_region(p).to_string()));
-            core::geo::satisfies_all(&duties, prim.as_deref(), r.opt_str("pgeo_also"))
+            core::geo::admit_provider(&duties, r.i64("provider_id"), r.i64("pzdr"), Some(r.str("slug")), prim.as_deref(), r.opt_str("pgeo_also"))
         })
         .collect();
     if geo_cands.is_empty() {
         let first_slug = cands[0].str("slug");
-        let g = duties.label();
-        let msg = if duties.conflict || duties.unknown {
-            format!("Kein Anbieter erfüllt die Datenresidenz für '{first_slug}' (widersprüchliche Pflichten)")
-        } else {
-            format!("Kein Anbieter erfüllt die Datenresidenz {g} für '{first_slug}'")
-        };
-        return Err((msg, "no_endpoints"));
+        return Err((duties.no_route(first_slug), "no_endpoints"));
     }
     let mut chosen: Option<(Row, String, Prices)> = None;
     let mut last_err: Option<(String, &'static str)> = None;

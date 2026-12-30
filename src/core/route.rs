@@ -97,6 +97,11 @@ pub struct Route {
     pub deprecated_at: Option<f64>,
     pub audio_ok: Option<i64>,
     pub replaced_by: Option<String>,
+    /// Endpoint, über den ein festgelegter Key diese Route nutzt, und dessen Platz in der Reihenfolge des Keys (0 = zuerst;
+    /// ohne Festlegung immer 0). Setzt `proxy::prepare::geo_filter_duties`.
+    #[serde(skip)]
+    pub ep: Option<std::sync::Arc<crate::core::endpoints::Endpoint>>,
+    pub ep_tier: i64,
 }
 
 impl Route {
@@ -182,6 +187,8 @@ impl Route {
             deprecated_at: r.opt_f64("deprecated_at"),
             audio_ok: r.opt_i64("audio_ok"),
             replaced_by: r.opt_str("replaced_by").map(str::to_string),
+            ep: None,
+            ep_tier: 0,
         }
     }
 

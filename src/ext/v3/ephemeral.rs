@@ -381,7 +381,7 @@ pub fn lookup_hash(h: String) -> Option<(Row, Row)> {
                 p.team_disabled AS p_team_disabled, p.team_id AS p_team_id, p.no_fallback AS p_no_fallback, \
                 p.rpm AS p_rpm, p.tpm AS p_tpm, p.limit_tokens AS p_limit_tokens, p.expires_at AS p_expires_at, \
                 p.limit_cost AS p_limit_cost, p.limit_reset AS p_limit_reset, p.allowed_models AS p_allowed_models, \
-                p.required_geo AS p_required_geo, p.ip_allowlist AS p_ip_allowlist \
+                p.required_geo AS p_required_geo, p.ip_allowlist AS p_ip_allowlist, p.endpoints AS p_endpoints \
          FROM ephemeral_keys e \
          JOIN api_keys p ON p.id = e.parent_key_id \
          WHERE e.key_hash=? AND e.revoked_at IS NULL AND p.active=1 AND e.expires_at > ?",
@@ -449,6 +449,9 @@ pub fn lookup_hash(h: String) -> Option<(Row, Row)> {
         let both = geos.join("+");
         let d = geo::duties_of(&both);
         k.insert("required_geo".into(), Value::from(if d.unknown || d.conflict { both } else { d.canon().to_string() }));
+    }
+    if let Some(v) = erow.opt_str("p_endpoints") {
+        k.insert("endpoints".into(), Value::from(v));
     }
     // Eine eigene IP-Liste hat der Sub-Key nicht (beim Ausstellen nur kopiert) → es gilt die des Parent-Keys.
     if let Some(ip) = erow.opt_str("p_ip_allowlist").filter(|s| !s.trim().is_empty()) {

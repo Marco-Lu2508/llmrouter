@@ -21,6 +21,7 @@ pub struct RotationResult {
 /// Regeln übernehmen, die nur über die Key-ID zugeordnet sind. Fehlt eine, wäre der neue Key freier als der alte –
 /// deshalb bricht jeder Fehler die Rotation ab.
 fn copy_policies(tx: &rusqlite::Transaction<'_>, old: i64, new: i64, now: f64) -> rusqlite::Result<()> {
+    tx.execute("UPDATE api_keys SET endpoints=(SELECT endpoints FROM api_keys WHERE id=?1) WHERE id=?2", [old, new])?;
     tx.execute(
         "INSERT OR REPLACE INTO settings(k, v) SELECT 'access_group_key_' || ?2, v FROM settings WHERE k='access_group_key_' || ?1",
         [old, new],

@@ -13,6 +13,9 @@
 //! - Anbieter und ZDR: `proxy::prepare::geo_filter_duties` (alle Eingänge, die Routen nach Pflichten filtern).
 //! - Routing: `core::order::order_routes` (Client-Wunsch und Modell-Suffix gehen vor, dann Endpoint, dann global).
 //!
+//! Ein API-Key kann auf eine geordnete Liste von Endpoints festgelegt sein ([`of_key`]): Er erreicht dann nur Anbieter, die
+//! einer davon zulässt, und zwar in dieser Reihenfolge (z. B. Lokal → EU → Global), auch über die Standard-Adresse.
+//!
 //! Endpoints verschärfen nur: sie lockern nie eine Pflicht von Key, Nutzer oder Abteilung.
 
 use std::collections::BTreeSet;
@@ -44,7 +47,7 @@ pub const RESERVED: &[&str] = &[
 /// Routing-Vorgaben eines Endpoints (leer = globale Einstellung).
 pub const SORTS: &[&str] = &["price", "throughput", "latency", "priority"];
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Endpoint {
     pub id: i64,
     pub slug: String,
@@ -415,6 +418,98 @@ pub fn all_json(public_base: &str) -> Vec<Value> {
     all().iter().map(|e| e.to_json(public_base)).collect()
 }
 
+// --- Erlaubte Endpoints eines API-Keys ------------------------------------------------------------------------------
+
+/// Höchstzahl Endpoints je Key.
+pub const MAX_PER_KEY: usize = 20;
+
+/// Endpoint-IDs eines Keys in seiner Reihenfolge; None = keine Einschränkung. Unlesbares gilt als leere Liste (sperrt).
+pub fn key_ids(raw: Option<&str>) -> Option<Vec<i64>> {
+    raw.map(str::trim).filter(|s| !s.is_empty()).map(json_ids)
+}
+
+/// Endpoints, über die der Key bei diesem Request laufen darf; None = keine Einschränkung. Gelöschte und ausgeschaltete
+/// fallen weg – bleibt keiner übrig, ist der Key gesperrt. Läuft der Request selbst über einen Endpoint, zählt nur dieser.
+pub fn of_key(key: &Row, host: &str) -> Option<Vec<Arc<Endpoint>>> {
+    let ids = key_ids(key.opt_str("endpoints"))?;
+    let here = current().or_else(|| by_host(host));
+    Some(ids.into_iter().filter_map(by_id).filter(|e| e.enabled && here.as_ref().is_none_or(|h| h.id == e.id)).collect())
+}
+
+/// Meldung, wenn der Key über den Endpoint des laufenden Requests nicht benutzt werden darf.
+pub fn key_denied(key: &Row) -> Option<String> {
+    let here = current()?;
+    let ids = key_ids(key.opt_str("endpoints"))?;
+    (!ids.contains(&here.id)).then(|| format!("Dieser API-Key ist für den Endpoint {} nicht freigegeben", here.name))
+}
+
+/// Darf der Nutzer diesen Endpoint für seine Keys wählen?
+fn selectable(e: &Endpoint, user: &Row) -> bool {
+    e.enabled && (e.public || user.str("role") == "admin")
+}
+
+/// Auswahl für das Key-Formular: `[{id, name, geo, off}]`. Was am Key schon steht, bleibt wählbar – auch gelöschte Endpoints,
+/// damit ein Key durch bloßes Speichern nie freier wird.
+pub fn options(user: &Row, cur: &[i64]) -> Vec<Value> {
+    let mut out: Vec<Value> = all()
+        .iter()
+        .filter(|e| selectable(e, user) || cur.contains(&e.id))
+        .map(|e| json!({"id": e.id, "name": e.name, "geo": e.required_geo(), "off": !e.enabled}))
+        .collect();
+    out.extend(cur.iter().filter(|i| by_id(**i).is_none()).map(|i| json!({"id": i, "name": Value::Null, "geo": Value::Null, "off": true})));
+    out
+}
+
+/// Gewählte Endpoints prüfen und in die Speicherform bringen (None = keine Einschränkung). `cur` = bisheriger Wert.
+pub fn check_key_choice(user: &Row, cur: Option<&str>, want: &[i64]) -> Result<Option<String>, String> {
+    let have = key_ids(cur).unwrap_or_default();
+    let mut ids: Vec<i64> = Vec::new();
+    for id in want {
+        if !have.contains(id) && !by_id(*id).is_some_and(|e| selectable(&e, user)) {
+            return Err("Diesen Endpoint kannst du für deinen Key nicht wählen".into());
+        }
+        if !ids.contains(id) {
+            ids.push(*id);
+        }
+    }
+    if ids.len() > MAX_PER_KEY {
+        return Err(format!("Höchstens {MAX_PER_KEY} Endpoints je Key"));
+    }
+    Ok((!ids.is_empty()).then(|| json!(ids).to_string()))
+}
+
+/// `endpoints` der Keys-API (Liste von Slugs, `null`/leer = keine Einschränkung) in die Speicherform bringen.
+pub fn check_key_slugs(user: &Row, cur: Option<&str>, v: Option<&Value>) -> Result<Option<String>, String> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("endpoints muss eine Liste von Endpoint-Namen sein, z. B. [\"local\", \"eu\"]".into()),
+    };
+    let mut ids = Vec::new();
+    for x in list {
+        let slug = x.as_str().unwrap_or("");
+        let Some(e) = by_slug(slug) else {
+            return Err(format!("Unbekannter Endpoint '{}'", slug.chars().take(40).collect::<String>()));
+        };
+        ids.push(e.id);
+    }
+    check_key_choice(user, cur, &ids)
+}
+
+/// Slugs der Endpoints eines Keys für die API; None = keine Einschränkung.
+pub fn key_slugs(raw: Option<&str>) -> Option<Vec<String>> {
+    key_ids(raw).map(|ids| ids.into_iter().filter_map(by_id).map(|e| e.slug.clone()).collect())
+}
+
+/// Lockert der Wechsel von `cur` nach `want` die Festlegung (entfernt sie oder nimmt Endpoints dazu)?
+pub fn key_choice_relaxed(cur: Option<&str>, want: Option<&str>) -> bool {
+    match (key_ids(cur), key_ids(want)) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(c), Some(w)) => w.iter().any(|i| !c.contains(i)),
+    }
+}
+
 // --- Validierung & Speichern ----------------------------------------------------------------------------------------
 
 /// Formulardaten eines Endpoints.
@@ -600,10 +695,11 @@ pub fn save(c: &Clean, id: Option<i64>) -> i64 {
         }
         None => {
             let pos = db::q1("SELECT COALESCE(MAX(position), 0) + 1 p FROM endpoints", &[]).map(|r| r.i64("p")).unwrap_or(1);
+            let new_id = db::conn().ok().and_then(|c| db::ids::next(&c, db::ids::Kind::Endpoint).ok());
             db::ex(
-                "INSERT INTO endpoints(slug, name, description, host, geo, models_allow, models_block, providers_only, providers_ignore, \
-                 sort, zdr, enabled, public, position, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                &[&c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &c.sort, &zdr, &en, &pu, &pos, &now, &now],
+                "INSERT INTO endpoints(id, slug, name, description, host, geo, models_allow, models_block, providers_only, providers_ignore, \
+                 sort, zdr, enabled, public, position, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                &[&new_id, &c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &c.sort, &zdr, &en, &pu, &pos, &now, &now],
             )
         }
     };

@@ -163,7 +163,7 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
 ### Custom endpoints
 
 Under *Admin → Endpoints* you create extra base URLs that the router serves next to the default
-one — every existing API key works on all of them:
+one — every API key works on all of them unless it is restricted to some:
 
 - **Path or own host:** each endpoint is reachable at `<public-url>/<slug>/api/v1` (OpenAI) and
   `<public-url>/<slug>` (Anthropic), optionally also under its own hostname such as
@@ -173,6 +173,11 @@ one — every existing API key works on all of them:
   lowest latency, priority) and zero data retention.
 - **Only ever stricter:** an endpoint never relaxes a requirement of the key, user or department.
   Turned off, its path answers `404` and its own host `403` — nothing runs without its rules.
+- **Endpoints per API key:** on the keys page (or with `"endpoints": ["local", "eu"]` in the Keys
+  API) a user restricts a key to some of your endpoints in a fixed order, e.g. Local → EU → Global.
+  The router tries them in that order and never leaves the list, whichever address the request
+  uses. The choice only appears once you have created endpoints. A deleted endpoint never opens a
+  key: if none is left, the key is blocked.
 - **Visible where it matters:** public endpoints are listed in the docs and on the keys page;
   usage is recorded per endpoint (requests and spend in the admin list).
 
