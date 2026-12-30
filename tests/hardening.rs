@@ -282,8 +282,8 @@ async fn pii_vault_covers_all_kinds_and_enterprise_page_shows_names() {
     db::set_setting("pii_vault_terms", "Erika Mustermann, Email");
     let now = db::now();
     // ausgedachter Schlüssel, zusammengesetzt, damit Secret-Scanner nicht anschlagen
-    let text = &format!("Erika Mustermann, erika@example.org, IBAN DE89370400440532013000, Karte 4111 1111 1111 1111, Key sk-{}", "proj-AbCdEf0123456789AbCdEf0123456789");
-    let (out, n) = pii_vault::tokenize(5, "c", text, now);
+    let text = format!("Erika Mustermann, erika@example.org, IBAN DE89370400440532013000, Karte 4111 1111 1111 1111, Key sk-{}", "proj-AbCdEf0123456789AbCdEf0123456789");
+    let (out, n) = pii_vault::tokenize(5, "c", &text, now);
     for t in ["<TERM_1>", "<EMAIL_1>", "<IBAN_1>", "<CARD_1>", "<SECRET_1>"] {
         assert!(out.contains(t), "{t} fehlt: {out}");
     }
