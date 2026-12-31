@@ -18,6 +18,7 @@ pub async fn serial() -> (tokio::sync::MutexGuard<'static, ()>, parking_lot::Mut
     crate::common::init_env();
     let g = SERIAL.lock().await;
     let sync = SERIAL_SYNC.lock();
+    allow_fakes();
     llmrouter::core::reset_caches();
     llmrouter::proxy::models::invalidate();
     (g, sync)
@@ -27,7 +28,15 @@ pub async fn serial() -> (tokio::sync::MutexGuard<'static, ()>, parking_lot::Mut
 pub fn serial_sync_guard() -> parking_lot::MutexGuard<'static, ()> {
     crate::common::init_env();
     llmrouter::core::reset_caches();
-    SERIAL_SYNC.lock()
+    let sync = SERIAL_SYNC.lock();
+    allow_fakes();
+    sync
+}
+
+/// Die Treiber prüfen ihre Zieladresse. Jeder Test gibt die Fakes auf 127.0.0.1 selbst frei, sonst hinge er davon ab, welcher
+/// Test zuerst läuft.
+fn allow_fakes() {
+    unsafe { std::env::set_var("LR_ALLOW_PRIVATE_FETCH", "1") };
 }
 
 /// Nutzer (exempt) + Roh-API-Key → (uid, key_id, raw). Idempotent je E-Mail (wie media_api-Fix).

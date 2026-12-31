@@ -10,7 +10,6 @@ use crate::h::*;
 #[tokio::test]
 async fn api_start_billing_stop_runpod() {
     // SAFETY: dieser Testprozess ist der einzige, der die Variable hier fuer Health-Pings auf Fakes braucht.
-    unsafe { std::env::set_var("LR_ALLOW_PRIVATE_FETCH", "1") };
     let _g = serial().await;
     clean();
     let rp = spawn_fake(runpod_router()).await;
