@@ -20,8 +20,6 @@
 //!   gemeldet; die Start-Schätzung kommt aus der `gen_price`-Regel der Route.
 use axum::http::{HeaderMap, Method};
 use serde_json::{Value, json};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as B64;
 
 use crate::db::Row;
 use crate::ext::genmedia::caps::{MediaKind, Mode};
@@ -358,16 +356,7 @@ impl GenDriver for TripoDriver {
         if (crate::db::now() as i64 - ts_n).abs() > 300 {
             return Err(bad());
         }
-        let key_b64 = secret.strip_prefix("whsec_").unwrap_or(&secret);
-        let key = B64.decode(key_b64).unwrap_or_else(|_| key_b64.as_bytes().to_vec());
-        let expect = {
-            use hmac::{Hmac, KeyInit, Mac};
-            use sha2::Sha256;
-            let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&key).unwrap_or_else(|_| <Hmac<Sha256> as KeyInit>::new_from_slice(b"").expect("hmac"));
-            m.update(format!("{ts_found}.").as_bytes());
-            m.update(raw_body);
-            hex::encode(m.finalize().into_bytes())
-        };
+        let expect = hex::encode(hmac_sha256(&webhook_key(&secret)?, &[format!("{ts_found}.").as_bytes(), raw_body]));
         if !crate::security::compare_digest(expect.as_bytes(), v1_found.as_bytes()) {
             return Err(bad());
         }

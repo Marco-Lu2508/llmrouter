@@ -467,10 +467,8 @@ pub fn verify_standard_webhook(secret: &str, headers: &HeaderMap, body: &[u8]) -
     if (crate::db::now() as i64 - ts_n).abs() > 300 {
         return Err(bad());
     }
-    let key_b64 = secret.strip_prefix("whsec_").unwrap_or(secret);
-    let key = B64.decode(key_b64).unwrap_or_else(|_| key_b64.as_bytes().to_vec());
-    let signed = format!("{id}.{ts}.{}", String::from_utf8_lossy(body));
-    let expect = hmac_sha256_b64(&key, signed.as_bytes());
+    let key = webhook_key(secret)?;
+    let expect = B64.encode(hmac_sha256(&key, &[format!("{id}.{ts}.").as_bytes(), body]));
     let ok = sigs.split_whitespace().any(|s| {
         let v = s.strip_prefix("v1,").unwrap_or(s);
         crate::security::compare_digest(expect.as_bytes(), v.as_bytes())
@@ -481,12 +479,26 @@ pub fn verify_standard_webhook(secret: &str, headers: &HeaderMap, body: &[u8]) -
     Ok((id, ts))
 }
 
-fn hmac_sha256_b64(key: &[u8], data: &[u8]) -> String {
+/// Schlüssel aus einem `whsec_…`-Geheimnis (Base64-Teil, sonst der Text selbst). Bleibt nichts übrig, etwa bei einem
+/// eingetragenen `whsec_` ohne Rest, wird abgelehnt: Mit leerem Schlüssel könnte jeder gültig unterschreiben.
+pub fn webhook_key(secret: &str) -> Result<Vec<u8>, DriverError> {
+    let s = secret.trim();
+    let s = s.strip_prefix("whsec_").unwrap_or(s).trim();
+    let key = B64.decode(s).unwrap_or_else(|_| s.as_bytes().to_vec());
+    if key.is_empty() {
+        return Err(DriverError::upstream(503, "Kein Webhook-Secret hinterlegt"));
+    }
+    Ok(key)
+}
+
+/// HMAC-SHA256 über die aneinandergehängten Teile.
+pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
     use hmac::{Hmac, KeyInit, Mac};
-    use sha2::Sha256;
-    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(key).unwrap_or_else(|_| <Hmac<Sha256> as KeyInit>::new_from_slice(b"").expect("hmac"));
-    m.update(data);
-    B64.encode(m.finalize().into_bytes())
+    let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key).expect("HMAC nimmt jede Schlüssellänge");
+    for p in parts {
+        m.update(p);
+    }
+    m.finalize().into_bytes().to_vec()
 }
 
 /// Hex-String → Bytes (für fal-Signaturen).
@@ -606,5 +618,32 @@ mod input_tests {
         assert!(png.get_ref().len() > MAX_INLINE);
         let out = shrink_image(png.get_ref(), MAX_INLINE).expect("klein");
         assert!(out.len() <= MAX_INLINE && out.starts_with(&[0xFF, 0xD8]));
+    }
+}
+
+#[cfg(test)]
+mod webhook_tests {
+    use super::*;
+
+    fn signed(key: &[u8], body: &[u8]) -> HeaderMap {
+        let ts = (crate::db::now() as i64).to_string();
+        let sig = B64.encode(hmac_sha256(key, &[format!("e1.{ts}.").as_bytes(), body]));
+        let mut h = HeaderMap::new();
+        for (k, v) in [("webhook-id", "e1".to_string()), ("webhook-timestamp", ts), ("webhook-signature", format!("v1,{sig}"))] {
+            h.insert(k, v.parse().expect("header"));
+        }
+        h
+    }
+
+    /// Ein Geheimnis ohne Inhalt darf nie mit leerem Schlüssel prüfen.
+    #[test]
+    fn empty_webhook_secret_never_verifies() {
+        for secret in ["", "  ", "whsec_", " whsec_ "] {
+            let e = verify_standard_webhook(secret, &signed(b"", b"{}"), b"{}").expect_err(secret);
+            assert_eq!(e.status, 503, "{secret:?}");
+        }
+        let secret = format!("whsec_{}", B64.encode(b"webhook-test"));
+        assert!(verify_standard_webhook(&secret, &signed(b"webhook-test", b"{}"), b"{}").is_ok());
+        assert_eq!(verify_standard_webhook(&secret, &signed(b"webhook-test", b"{}"), b"{ }").expect_err("Body").status, 401);
     }
 }

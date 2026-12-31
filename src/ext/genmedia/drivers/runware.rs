@@ -22,8 +22,6 @@
 //!   Signatur – nur URL-Parameter als Token. Wir nehmen daher **keinen**
 //!   Webhook an und melden keinen an (nur Polling). Ein Token im
 //!   Webhook-Pfad wäre rätbar und damit keine Prüfung.
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 
 use axum::http::{HeaderMap, Method};
 use serde_json::{Map, Value, json};
@@ -53,16 +51,10 @@ fn auth_header(key: &str) -> Vec<(String, String)> {
 /// Runware verlangt UUID-v4-Form für `taskUUID`; aus der Job-ID abgeleitet
 /// bleibt ein erneutes Senden (unklarer Ausgang) dieselbe Aufgabe.
 fn task_uuid(job_id: &str) -> String {
-    // FNV-ähnliche Mischung über zwei unabhängige Hasher für 16 Bytes.
-    fn mix(seed: &str, salt: u64) -> u64 {
-        let mut h = DefaultHasher::new();
-        seed.hash(&mut h);
-        salt.hash(&mut h);
-        h.finish()
-    }
+    use sha2::Digest;
+    // SHA-256, weil das Ergebnis auch nach einem Update gleich bleiben muss: Eine andere Nummer wäre ein zweiter, bezahlter Auftrag.
     let mut b = [0u8; 16];
-    b[0..8].copy_from_slice(&mix(job_id, 0x9e37_79b9_7f4a_7c15).to_be_bytes());
-    b[8..16].copy_from_slice(&mix(job_id, 0xc2b2_ae3d_27d4_eb4f).to_be_bytes());
+    b.copy_from_slice(&sha2::Sha256::digest(job_id.as_bytes())[..16]);
     b[6] = (b[6] & 0x0f) | 0x40; // Version 4
     b[8] = (b[8] & 0x3f) | 0x80; // Variante RFC 4122
     format!(
@@ -530,4 +522,15 @@ fn mode_of(caps_list: &[String]) -> Option<Mode> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod uuid_tests {
+    /// Fester Wert: Ändert er sich, starten wiederholte Aufträge beim Anbieter doppelt.
+    #[test]
+    fn task_uuid_is_stable() {
+        let u = super::task_uuid("gen_1");
+        assert!(super::is_uuid(&u) && u != super::task_uuid("gen_2"));
+        assert_eq!(u, "251f8146-4045-4e85-b185-bb9fc7a6e6bd");
+    }
 }
