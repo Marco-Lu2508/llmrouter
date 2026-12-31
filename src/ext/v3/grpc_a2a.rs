@@ -93,11 +93,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
         Ok(p) => p,
         Err(_) => return grpc_response("3", b"{\"error\":\"invalid_argument\"}"),
     };
-    // Reine Health-/Reflection-Checks sind die einzige Ausnahme vom Limit-Zähler.
-    let is_pure_check = payload.iter().all(|b| b.is_ascii_whitespace()) && matches!(method.as_str(), "Ping" | "HealthCheck" | "Reflection");
-    if !is_pure_check
-        && admit(&key, &user, "openai").is_err()
-    {
+    if admit(&key, &user, "openai").is_err() {
         return grpc_response("8", b"{\"error\":\"rate_limited\"}");
     }
     let reply = match method.as_str() {

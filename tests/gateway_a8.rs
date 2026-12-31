@@ -185,7 +185,23 @@ async fn discovery_login_and_host_reflection() {
     assert_eq!(r.status().as_u16(), 401, "login_required muss greifen");
     let r = cl.get(app.url("/api/v1/edge/profile")).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 401);
+    // API-Key genügt; die Antwort nennt Host und Port der Anfrage
+    let k = key(user("disco@example.org", "user"), "disco");
+    let port = app.base_url.rsplit(':').next().unwrap().to_string();
+    for path in ["/api/v1/cli/manifest", "/api/v1/edge/profile?client=codex"] {
+        assert_eq!(cl.get(app.url(path)).bearer_auth("falsch").send().await.unwrap().status(), 401, "{path}");
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let r = cl.get(app.url(path)).bearer_auth(&k).header("host", format!("{host}:{port}")).send().await.unwrap();
+            let st = r.status();
+            let txt = r.text().await.unwrap_or_default();
+            assert!(st == 200 && txt.contains(&format!("{host}:{port}")), "{path} {host}: {st} {txt}");
+        }
+    }
     db::set_setting("login_required", "0");
+    db::set_setting("lan_allowlist", "router.lan");
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).header("host", "router.lan:8000").send().await.unwrap().status(), 200);
+    db::set_setting("lan_allowlist", "");
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).header("host", "router.lan:8000").send().await.unwrap().status(), 503);
     // Fremder Host-Header wird nicht in die Config gespiegelt.
     let r = cl.get(app.url("/api/v1/cli/manifest")).header("host", "evil.example").send().await.unwrap();
     let st = r.status().as_u16();
@@ -257,10 +273,10 @@ async fn simulate_geo_sla_and_cost_privacy() {
         .await
         .unwrap();
     let cand = &r["candidates"][0];
-    for f in ["route_id", "provider", "region", "price_in", "price_out"] {
+    for f in ["route_id", "provider", "region", "price_in", "price_out", "est_cost_usd", "within_max_cost"] {
         assert!(cand.get(f).is_none(), "{f} muss verborgen sein: {r}");
     }
-    assert!(cand.get("est_cost_usd").is_some());
+    assert!(cand.is_object() && r["allowed"] == json!(true), "Entscheidung bleibt sichtbar: {r}");
     db::set_setting("privacy_hide_user_costs", "0");
 }
 
@@ -357,7 +373,7 @@ async fn edge_daemon_paths_and_streaming() {
     let r = cl.get(format!("{base}/api/v1/admin/enterprise")).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 403, "admin-pfad muss am edge scheitern");
     assert_eq!(hits.load(Ordering::SeqCst), before, "admin-pfad darf upstream nie erreichen");
-    let r = cl.post(format!("{base}/v1/echo")).body("hallo").send().await.unwrap();
+    let r = cl.post(format!("{base}/v1/messages")).body("hallo").send().await.unwrap();
     assert_eq!(r.status().as_u16(), 200);
     let txt = r.text().await.unwrap();
     assert!(txt.contains("chunk0"), "antwort gestreamt: {txt}");

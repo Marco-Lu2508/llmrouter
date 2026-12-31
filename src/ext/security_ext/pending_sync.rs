@@ -5,6 +5,9 @@
 //! ins signierte Pending-Cookie wandert nur diese ID. Erst nach bestandener TOTP-Prüfung wird sie gelesen,
 //! gelöscht und per `apply_login` angewendet. Vorher ändert sich am bestehenden Account nichts (Gruppen,
 //! Abteilung, Rolle, Budgets, Name, E-Mail, Login-Zeitstempel, neue Verknüpfung).
+//!
+//! Im Cluster kann der Code auf einem anderen Knoten eingegeben werden: Der Eintrag geht deshalb verschlüsselt über den
+//! Cluster-Bus mit. Doppelt verwenden lässt er sich trotzdem nicht, das Pending-Cookie gilt clusterweit einmal.
 use crate::db::{self, RowExt};
 use crate::ext::org::provision::ExtIdentity;
 
@@ -23,14 +26,48 @@ CREATE INDEX IF NOT EXISTS lr_pending_sync_exp ON pending_idp_sync(expires_at);
 pub fn store(user_id: i64, idp_id: i64, ext: &ExtIdentity) -> Option<String> {
     let id = crate::security::token_urlsafe(32);
     let exp = db::now() + 300.0;
-    let json = serde_json::to_string(ext).ok()?;
+    let entry = Entry { id: id.clone(), user_id, idp_id, ext: ext.clone(), exp };
+    save(&entry)?;
+    db::ex("DELETE FROM pending_idp_sync WHERE expires_at <= ?", &[&db::now()]);
+    let sealed = crate::security::encrypt(&serde_json::to_string(&entry).ok()?);
+    crate::ext::v3::pg_cluster::broadcast_event("idp_pending", &sealed);
+    Some(id)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Entry {
+    id: String,
+    user_id: i64,
+    idp_id: i64,
+    ext: ExtIdentity,
+    exp: f64,
+}
+
+fn save(e: &Entry) -> Option<()> {
+    let json = serde_json::to_string(&e.ext).ok()?;
     db::try_ex(
-        "INSERT INTO pending_idp_sync(id, user_id, idp_id, identity_json, expires_at) VALUES(?,?,?,?,?)",
-        &[&id, &user_id, &idp_id, &json, &exp],
+        "INSERT OR IGNORE INTO pending_idp_sync(id, user_id, idp_id, identity_json, expires_at) VALUES(?,?,?,?,?)",
+        &[&e.id, &e.user_id, &e.idp_id, &json, &e.exp],
     )
     .ok()?;
-    db::ex("DELETE FROM pending_idp_sync WHERE expires_at <= ?", &[&db::now()]);
-    Some(id)
+    Some(())
+}
+
+/// Auf einem anderen Knoten zurückgehalten.
+pub fn apply_remote(sealed: &str) {
+    let entry = crate::security::try_decrypt(Some(sealed)).ok().and_then(|s| serde_json::from_str::<Entry>(&s).ok());
+    match entry {
+        Some(e) if e.exp > db::now() => {
+            save(&e);
+        }
+        Some(_) => {}
+        None => tracing::warn!("Zurückgehaltene Anmeldung eines anderen Knotens nicht lesbar – haben alle Knoten dasselbe LR_SECRET_KEY?"),
+    }
+}
+
+/// Liegt der Eintrag vor? Wird vor der Code-Prüfung gefragt, damit kein Code umsonst verbraucht wird.
+pub fn exists(id: &str, user_id: i64) -> bool {
+    db::q1("SELECT 1 FROM pending_idp_sync WHERE id=? AND user_id=? AND expires_at>?", &[&id, &user_id, &db::now()]).is_some()
 }
 
 /// Atomar lesen + löschen (einmalig). `None`: unbekannt, abgelaufen oder zu einem anderen Nutzer gehörend.

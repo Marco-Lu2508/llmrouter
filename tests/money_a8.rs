@@ -155,6 +155,16 @@ fn paypal_local_checks() {
     assert!(!payment_providers::paypal_cert_ok("https://evil.example/v1/notifications/certs/CERT-1", false));
     assert!(!payment_providers::paypal_cert_ok("http://api.paypal.com/v1/notifications/certs/CERT-1", false));
     assert!(!payment_providers::paypal_cert_ok("https://evil.example/bedrock-runtime.amazonaws.com", false));
+    for u in ["CERT-1?x=1", "CERT-1#x", "CERT-1/..", "../certs/CERT-1", "%2e%2e/CERT-1", "", "CERT-1/x"] {
+        let u = format!("https://api.paypal.com/v1/notifications/certs/{u}");
+        assert!(!payment_providers::paypal_cert_ok(&u, false), "{u}");
+    }
+    for (start, path) in [("https://api.paypal.com:8443", "v1/notifications"), ("https://a@api.paypal.com", "v1/notifications"), ("https://api.paypal.com", "x"), (" https://api.paypal.com", "v1/notifications")] {
+        let u = format!("{start}/{path}/certs/C");
+        assert!(!payment_providers::paypal_cert_ok(&u, false), "{u}");
+    }
+    let cert = payment_providers::PaypalCert::from_pem(include_str!("fixtures/paypal_webhook_cert.txt")).unwrap();
+    assert!(cert.valid_at(1_830_000_000.0) && !cert.valid_at(1_700_000_000.0) && !cert.valid_at(2_200_000_000.0), "Gültigkeit des Zertifikats");
     // Lokale RSA-Prüfung mit synthetischem Vektor.
     let der = payment_providers::pem_to_der(include_str!("fixtures/paypal_webhook_cert.txt")).unwrap();
     let spki = payment_providers::spki_from_x509_der(&der).expect("SPKI aus Testzertifikat");

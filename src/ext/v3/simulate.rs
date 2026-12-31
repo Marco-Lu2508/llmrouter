@@ -149,7 +149,8 @@ pub async fn simulate_handler(req: Request) -> Response {
             let pout = r.price_out;
             let est = (in_tok * pin + out_tok * pout) / 1_000_000.0;
             if hide {
-                json!({"est_cost_usd": est, "within_max_cost": sla.max_cost.is_none_or(|m| est <= m)})
+                // Auch keine geschätzten Kosten: Bei 1 Mio. Tokens stünde dort genau der Preis.
+                json!({})
             } else {
                 json!({
                     "route_id": r.route_id,

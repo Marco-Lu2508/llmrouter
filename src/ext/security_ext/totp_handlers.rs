@@ -192,52 +192,28 @@ pub fn maybe_challenge_sync(
     Some(set_pending_cookie_sync(redirect("/login/2fa", StatusCode::SEE_OTHER), uid, &nxt, &pwv, &sync_id))
 }
 
+const EXPIRED: &str = "Sitzung abgelaufen – bitte neu anmelden";
+
 /// Wendet eine zurückgehaltene IdP-Synchronisation an (nach bestandener Challenge, vor der Session).
-/// `Err` = Login nicht (mehr) erlaubt → KEINE Session ausstellen. Fehlender/abgelaufener Eintrag = `Ok`
-/// (der Code war gültig, nur der Sync ist weg – fail-closed wäre hier ein Lockout ohne Grund).
+/// `Err` = KEINE Session ausstellen. Das gilt auch, wenn der Eintrag fehlt: Mit ihm fehlten Gruppenpflicht, Sperre und
+/// Verknüpfung.
 pub fn apply_pending_sync(sync_id: &str, uid: i64) -> Result<(), String> {
     if sync_id.is_empty() {
         return Ok(());
     }
-    let Some((idp_id, ext)) = super::pending_sync::take(sync_id, uid) else {
-        tracing::warn!("pending_idp_sync für Nutzer {uid} nicht gefunden/abgelaufen – Login ohne Sync fortsetzen");
-        return Ok(());
-    };
-    let Some(idp) = crate::ext::idp::by_id(idp_id) else {
-        return Ok(());
-    };
-    // Sperr-Gründe (disabled/Gruppe) gelten sofort – auch ohne Verknüpfung (SAML-Fall unten).
-    let allowed = idp.required_groups.is_empty()
-        || ext.groups.iter().any(|g| idp.required_groups.iter().any(|p| crate::ext::org::provision::group_matches(p, g)));
-    if ext.disabled || !allowed {
-        let why = if ext.disabled { "beim Identitätsanbieter gesperrt" } else { "in keiner freigegebenen Gruppe" };
-        return Err(format!("Kein Zugang – Account {why}"));
+    let (idp_id, ext) = super::pending_sync::take(sync_id, uid).ok_or(EXPIRED)?;
+    let idp = crate::ext::idp::by_id(idp_id).ok_or(EXPIRED)?;
+    if ext.via_saml {
+        // SAML ordnet über die signierte NameID zu und kennt keine Verknüpfung in `user_identities`.
+        return crate::ext::v3::saml::groups_allowed(&idp, &ext.groups).map(|()| crate::ext::v3::saml::sync_groups(uid, &ext.groups));
     }
-    // Frische Entscheidung gegen den aktuellen Stand (aktiv/enabled) – resolve erneut, dann apply.
-    match crate::ext::org::provision::resolve_login(&idp, &ext, crate::ext::org::Purpose::Login) {
-        Ok(resolved) => {
-            crate::ext::org::provision::apply_login(&idp, &ext, &resolved)?;
-            Ok(())
-        }
-        Err(msg) => {
-            // SAML-Sonderfall: Die Assertion wurde per NameID (= E-Mail) dem bestehenden Nutzer zugeordnet,
-            // ohne dass je eine `user_identities`-Zeile existierte. resolve lehnt die Mail-Verknüpfung dann ab
-            // („schon einen Account") – hier wenden wir nur die Gruppen an (wie der alte ACS-Pfad), weil
-            // Identität (signierte Assertion) und 2FA bereits feststehen. Alles andere bleibt eine Ablehnung.
-            let user = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&uid]);
-            let belongs = user.as_ref().is_some_and(|u| {
-                let mail = ext.email.as_deref().unwrap_or("");
-                !mail.is_empty() && u.str("email").eq_ignore_ascii_case(mail)
-            });
-            if belongs && msg.contains("gibt es schon einen Account") {
-                if idp.sync_groups {
-                    crate::ext::org::groups::apply_groups(uid, &idp, &ext.groups, ext.department.as_deref(), ext.dn.as_deref());
-                }
-                return Ok(());
-            }
-            Err(msg)
-        }
+    // Neu entscheiden: Seit dem Start der Anmeldung können Sperre, Gruppenpflicht oder Verknüpfung sich geändert haben.
+    let resolved = crate::ext::org::provision::resolve_login(&idp, &ext, crate::ext::org::Purpose::Login)?;
+    if resolved.uid != uid {
+        return Err(EXPIRED.into()); // inzwischen mit einem anderen Account verknüpft
     }
+    crate::ext::org::provision::apply_login(&idp, &ext, &resolved)?;
+    Ok(())
 }
 
 /// GET /login/2fa – Challenge-Formular (nur mit Pending-Cookie sinnvoll).
@@ -307,21 +283,9 @@ pub fn verify_and_consume(uid: i64, code: &str) -> Result<bool, rusqlite::Error>
 pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
     let Some((uid, nxt, pending_jti, pwv, pending_exp, sync_id)) = read_pending_raw(&req) else {
-        return go("/login", None, Some("Sitzung abgelaufen – bitte neu anmelden"));
+        return go("/login", None, Some(EXPIRED));
     };
-    // CSRF: Token an das Pending-Cookie gebunden. Fehlt das Token, lehnen wir nur ab, wenn der Browser
-    // Herkunfts-Header MITGESCHICKT hat (Origin/Sec-Fetch-Site) – ohne diese Header gibt es keinen
-    // Browser-CSRF-Vektor (und Non-Browser-Clients/Tests bleiben funktionsfähig). Falsches Token = immer ablehnen.
-    let want_csrf = pending_csrf(uid, &pending_jti, &pwv);
-    let given = f.s("csrf").trim();
-    let has_origin = req
-        .header("origin")
-        .or_else(|| req.header("sec-fetch-site"))
-        .is_some_and(|v| !v.trim().is_empty());
-    if given.is_empty() && has_origin {
-        return go("/login/2fa", None, Some("Sicherheitsprüfung fehlgeschlagen – Seite neu laden"));
-    }
-    if !given.is_empty() && !security::compare_digest(given.as_bytes(), want_csrf.as_bytes()) {
+    if !security::compare_digest(f.s("csrf").trim().as_bytes(), pending_csrf(uid, &pending_jti, &pwv).as_bytes()) {
         return go("/login/2fa", None, Some("Sicherheitsprüfung fehlgeschlagen – Seite neu laden"));
     }
     if challenge_throttled(&req, uid) {
@@ -333,17 +297,21 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     if !row.bool("enabled") {
         return go("/login", None, Some("Zwei-Faktor ist nicht aktiv"));
     }
+    // Vor dem Code: Ein Einmal-Code soll nicht für eine Anmeldung verbraucht werden, die nicht mehr klappen kann.
+    if !sync_id.is_empty() && !super::pending_sync::exists(&sync_id, uid) {
+        return clear_pending_cookie(go("/login", None, Some(EXPIRED)));
+    }
     let code = f.s("code").trim().to_string();
     let outcome = verify_and_consume(uid, &code);
     match outcome {
         Ok(true) => {
             if !try_consume_pending_jti(&pending_jti, pending_exp) {
-                return go("/login", None, Some("Anmeldung wurde bereits abgeschlossen – bitte neu anmelden"));
+                return clear_pending_cookie(go("/login", None, Some("Anmeldung wurde bereits abgeschlossen – bitte neu anmelden")));
             }
             // H1: zurückgehaltene IdP-Synchronisation erst JETZT anwenden; lehnt sie ab → keine Session.
             if let Err(why) = apply_pending_sync(&sync_id, uid) {
                 tracing::warn!("2FA-Sync für Nutzer {uid} abgelehnt: {why}");
-                return go("/login", None, Some(&why));
+                return clear_pending_cookie(go("/login", None, Some(&why)));
             }
             return finish_login(&req, uid, &nxt);
         }

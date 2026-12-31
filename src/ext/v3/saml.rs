@@ -255,7 +255,7 @@ fn asn1_time(tag: u8, val: &[u8]) -> Option<i64> {
 }
 
 /// Gültigkeitsfenster (notBefore, notAfter) eines X.509-Zertifikats, sonst `None` (SPKI/rohes PKCS#1).
-fn cert_validity(der: &[u8]) -> Option<(i64, i64)> {
+pub(crate) fn cert_validity(der: &[u8]) -> Option<(i64, i64)> {
     let (0x30, cert, end) = der_read_tlv(der, 0)? else { return None };
     let (0x30, tbs, _) = der_read_tlv(cert, 0)? else { return None };
     if end != der.len() {
@@ -1151,53 +1151,55 @@ pub async fn acs_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unbekannter oder gesperrter SAML-Nutzer"}))).into_response();
     };
-    // H1: Vor einer 2FA-Challenge darf der Account NICHT verändert werden (Gruppen, Abteilung, Rolle,
-    // last_login_at). Ohne 2FA bleibt das Verhalten wie bisher (Gruppen sofort anwenden).
-    let has_2fa = crate::ext::security_ext::totp_handlers::is_enabled(user.i64("id"));
-    let mut resp = if has_2fa {
-        // Identität serverseitig zurückhalten; angewendet wird sie erst nach bestandener Challenge.
-        // Gibt es keinen SAML-IdP in der DB (reine Settings-Konfiguration), wird nur last_login_at nach 2FA gesetzt.
-        let sync = crate::ext::idp::by_slug("saml").map(|idp| {
-            (
-                idp.id,
-                crate::ext::org::provision::ExtIdentity {
-                    subject: assertion.name_id.clone(),
-                    email: Some(assertion.name_id.clone()),
-                    email_verified: Some(true),
-                    groups: assertion.groups.clone(),
-                    ..Default::default()
-                },
-            )
-        });
-        match crate::ext::security_ext::totp_handlers::maybe_challenge_sync(&info_req, &user, &relay_next, sync) {
-            Some(challenge) => challenge,
-            None => {
-                // 2FA wurde gerade deaktiviert o. ä. – normaler Login wie ohne 2FA.
-                if !assertion.groups.is_empty()
-                    && let Some(idp) = crate::ext::idp::by_slug("saml")
-                {
-                    crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
-                }
-                db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
-                let mut r = Redirect::to(&relay_next).into_response();
-                *r.status_mut() = StatusCode::SEE_OTHER;
-                crate::pages::set_session(r, &user)
-            }
+    // Gruppenpflicht des IdP – mit und ohne 2FA gleich.
+    let idp = crate::ext::idp::by_slug("saml");
+    if let Some(Err(why)) = idp.as_ref().map(|i| groups_allowed(i, &assertion.groups)) {
+        crate::ui::hit(&bucket);
+        return (StatusCode::FORBIDDEN, Json(json!({"error": why}))).into_response();
+    }
+    // Mit 2FA ändert sich am Account erst nach bestandener Challenge etwas; bis dahin liegt die Identität auf dem Server.
+    // Ohne SAML-IdP in der DB (reine Settings-Konfiguration) gibt es nichts zurückzuhalten.
+    let sync = idp.map(|i| {
+        (
+            i.id,
+            crate::ext::org::provision::ExtIdentity {
+                subject: assertion.name_id.clone(),
+                email: Some(assertion.name_id.clone()),
+                email_verified: Some(true),
+                groups: assertion.groups.clone(),
+                via_saml: true,
+                ..Default::default()
+            },
+        )
+    });
+    let mut resp = match crate::ext::security_ext::totp_handlers::maybe_challenge_sync(&info_req, &user, &relay_next, sync) {
+        Some(challenge) => challenge,
+        None => {
+            sync_groups(user.i64("id"), &assertion.groups);
+            db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
+            let mut r = Redirect::to(&relay_next).into_response();
+            *r.status_mut() = StatusCode::SEE_OTHER;
+            crate::pages::set_session(r, &user)
         }
-    } else {
-        if !assertion.groups.is_empty()
-            && let Some(idp) = crate::ext::idp::by_slug("saml")
-        {
-            crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
-        }
-        db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
-        let mut r = Redirect::to(&relay_next).into_response();
-        *r.status_mut() = StatusCode::SEE_OTHER;
-        crate::pages::set_session(r, &user)
     };
     resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     set_saml_req_cookie(&mut resp, "", 0); // Bindung ist verbraucht
     resp
+}
+
+/// Verlangt der IdP eine Gruppe, muss die Assertion sie nennen.
+pub fn groups_allowed(idp: &crate::ext::idp::Idp, groups: &[String]) -> Result<(), String> {
+    let ok = idp.required_groups.is_empty() || groups.iter().any(|g| idp.required_groups.iter().any(|p| crate::ext::org::provision::group_matches(p, g)));
+    if ok { Ok(()) } else { Err("Kein Zugang – Account in keiner freigegebenen Gruppe".into()) }
+}
+
+/// Gruppen aus der Assertion übernehmen, sofern der IdP das vorsieht.
+pub fn sync_groups(uid: i64, groups: &[String]) {
+    if !groups.is_empty()
+        && let Some(idp) = crate::ext::idp::by_slug("saml").filter(|i| i.sync_groups)
+    {
+        crate::ext::org::groups::apply_groups(uid, &idp, groups, None, None);
+    }
 }
 
 /// GET /auth/saml/metadata — SP-Metadata-XML für den IdP (z. B. Keycloak/Okta/Entra).

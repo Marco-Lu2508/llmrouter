@@ -12,6 +12,9 @@ use llmrouter::web::pagecache;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+/// Die Tests teilen sich eine DB und stellen Einstellungen um (Key-Regeln, Anmeldepflicht) – deshalb nacheinander.
+static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn mkuser(email: &str) -> (i64, String) {
     let uid = db::ex(
         "INSERT INTO users(email, pw_hash, role, active, exempt, created_at) VALUES(?,?,'user',1,1,?)",
@@ -30,6 +33,7 @@ async fn login(app: &TestApp, email: &str) -> String {
 
 #[tokio::test]
 async fn one_user_cannot_crowd_out_others() {
+    let _g = LOCK.lock().await;
     init_env();
     let app = TestApp::spawn().await;
     db::set_setting("login_required", "0");
@@ -88,6 +92,7 @@ async fn one_user_cannot_crowd_out_others() {
 
 #[tokio::test]
 async fn edge_forwards_what_the_gateway_needs() {
+    let _g = LOCK.lock().await;
     async fn up(req: Request) -> Response {
         let h: Value = req.headers().iter().map(|(k, v)| (k.to_string(), json!(v.to_str().unwrap_or("")))).collect::<serde_json::Map<_, _>>().into();
         let body = axum::body::Body::from_stream(futures::stream::unfold(0, |i| async move {
@@ -97,7 +102,7 @@ async fn edge_forwards_what_the_gateway_needs() {
             tokio::time::sleep(Duration::from_millis(150)).await;
             Some((Ok::<_, std::io::Error>(format!("data: {i}\n\n")), i + 1))
         }));
-        if req.uri().path() == "/v1/stream" {
+        if req.uri().path() == "/v1/responses" {
             return ([("content-type", "text/event-stream"), ("mcp-session-id", "s-1"), ("set-cookie", "a=b")], body).into_response();
         }
         axum::Json(json!({"path": req.uri().to_string(), "headers": h})).into_response()
@@ -110,12 +115,12 @@ async fn edge_forwards_what_the_gateway_needs() {
     let cl = reqwest::Client::builder().no_proxy().build().unwrap();
 
     let sent = ["anthropic-beta", "openai-beta", "x-lr-project", "idempotency-key", "mcp-session-id", "mcp-protocol-version"];
-    let mut rb = cl.get(format!("{base}/v1/echo?a=1")).header("cookie", "geheim=1").header("x-api-key", "fremd").header("x-forwarded-for", "1.2.3.4");
+    let mut rb = cl.get(format!("{base}/v1/models?a=1")).header("cookie", "geheim=1").header("x-api-key", "fremd").header("x-forwarded-for", "1.2.3.4");
     for h in sent {
         rb = rb.header(h, "wert");
     }
     let j: Value = rb.send().await.unwrap().json().await.unwrap();
-    assert!(j["path"].as_str().unwrap().ends_with("/v1/echo?a=1"), "{j}");
+    assert!(j["path"].as_str().unwrap().ends_with("/v1/models?a=1"), "{j}");
     for h in sent {
         assert_eq!(j["headers"][h], "wert", "{h}");
     }
@@ -124,9 +129,9 @@ async fn edge_forwards_what_the_gateway_needs() {
         assert!(j["headers"].get(h).is_none(), "{h}");
     }
     for (host, want) in [("[::1]", 200), ("[::1]:4141", 200), ("localhost", 200), ("evil.example", 403)] {
-        assert_eq!(cl.get(format!("{base}/v1/echo")).header("host", host).send().await.unwrap().status(), want, "{host}");
+        assert_eq!(cl.get(format!("{base}/v1/models")).header("host", host).send().await.unwrap().status(), want, "{host}");
     }
-    let mut r = cl.get(format!("{base}/v1/stream")).send().await.unwrap();
+    let mut r = cl.get(format!("{base}/v1/responses")).send().await.unwrap();
     assert!(r.headers()["mcp-session-id"] == "s-1" && r.headers().get("set-cookie").is_none());
     let t = Instant::now();
     assert_eq!(&r.chunk().await.unwrap().unwrap()[..], b"data: 0\n\n");
@@ -138,13 +143,14 @@ async fn edge_forwards_what_the_gateway_needs() {
     let app = edge_daemon::router(up.base.trim_end_matches('/').to_string(), "sk-edge".into(), Some(lan)).unwrap();
     tokio::spawn(async move { axum::serve(l, app).await });
     for (k, v, want) in [("x-none", "", 401), ("authorization", "Bearer falsch", 401), ("authorization", "Bearer lan-token", 200), ("x-api-key", "lan-token", 200)] {
-        assert_eq!(cl.get(format!("{base}/v1/echo")).header(k, v).send().await.unwrap().status(), want, "{k}: {v}");
+        assert_eq!(cl.get(format!("{base}/v1/models")).header(k, v).send().await.unwrap().status(), want, "{k}: {v}");
     }
     assert!(edge_daemon::router("kein-url".into(), String::new(), None).is_err());
 }
 
 #[tokio::test]
 async fn key_geo_can_be_tightened_and_is_audited() {
+    let _g = LOCK.lock().await;
     init_env();
     let app = TestApp::spawn().await;
     let (uid, _) = mkuser("geo-lock@example.org");
@@ -199,6 +205,7 @@ async fn mcp_up(req: Request) -> Response {
 
 #[tokio::test]
 async fn mcp_answers_are_checked_and_streams_stay_live() {
+    let _g = LOCK.lock().await;
     use llmrouter::ext::gw_guard::store;
     use std::sync::atomic::Ordering;
     init_env();
@@ -265,7 +272,7 @@ async fn mcp_answers_are_checked_and_streams_stay_live() {
 
     // Abgelehntes zählt weder auf den Sub-Key noch auf Requests/Minute
     let sub: Value = cl.post(app.url("/v1/keys/ephemeral")).bearer_auth(&key).json(&json!({"max_requests": 5, "allowed_mcp_tools": ["outjson/anderes"]})).send().await.unwrap().json().await.unwrap();
-    let sub_key = sub["key"].as_str().unwrap();
+    let sub_key = sub["key"].as_str().unwrap_or_else(|| panic!("{sub}"));
     let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&sub["id"].as_i64()]).unwrap().i64("n");
     for (srv, want) in [("gibtsnicht", 404), ("outzu", 403), ("outjson", 403)] {
         assert_eq!(call(sub_key, srv, "x").send().await.unwrap().status(), want, "{srv}");
@@ -290,6 +297,7 @@ fn loopback_hosts() {
 /// Das eingestellte Key-Limit gilt überall gleich: Team-Keys, Keys-API, Rotation. Leer = unbegrenzt.
 #[tokio::test]
 async fn key_limit_is_the_same_everywhere() {
+    let _g = LOCK.lock().await;
     use llmrouter::ext::v3::key_rotation::rotate_key;
     init_env();
     let app = TestApp::spawn().await;
@@ -347,6 +355,7 @@ async fn key_limit_is_the_same_everywhere() {
 /// Moderation: erst prüfen, dann zählen; Access Groups und CEL gelten auch hier.
 #[tokio::test]
 async fn moderation_follows_policies_before_counting() {
+    let _g = LOCK.lock().await;
     use llmrouter::ext::v3::access_groups;
     init_env();
     let app = TestApp::spawn().await;
@@ -357,7 +366,7 @@ async fn moderation_follows_policies_before_counting() {
     let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&sub["id"].as_i64()]).unwrap().i64("n");
     let send = async |key: &str, body: Vec<u8>| cl.post(app.url("/v1/moderations")).bearer_auth(key).body(body).send().await.unwrap().status().as_u16();
     let ok = || json!({"input": "hallo"}).to_string().into_bytes();
-    let sub_key = sub["key"].as_str().unwrap();
+    let sub_key = sub["key"].as_str().unwrap_or_else(|| panic!("{sub}"));
     for (body, want) in [(b"{".to_vec(), 400), (b"{}".to_vec(), 400), (json!({"input": "x", "model": "gpt-4o"}).to_string().into_bytes(), 400), (vec![b' '; llmrouter::proxy::MAX_BODY + 1], 413), (ok(), 503)] {
         assert_eq!(send(sub_key, body).await, want);
     }

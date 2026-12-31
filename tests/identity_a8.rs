@@ -104,6 +104,35 @@ fn h1_resolve_changes_nothing_apply_writes() {
     let _ = u;
 }
 
+/// Fehlt der zurückgehaltene Eintrag, gibt es keine Session; ein anderer Knoten kann ihn nachliefern.
+#[test]
+fn h1_pending_sync_fail_closed_und_cluster() {
+    use llmrouter::ext::security_ext::{pending_sync, totp_handlers::apply_pending_sync};
+    common::init_env();
+    let idp_id = mk_idp("a8-pending");
+    let email = "pending@example.org";
+    let u = mkuser(email, "geheim1234");
+    assert!(apply_pending_sync("gibt-es-nicht", u).is_err(), "ohne Eintrag keine Anmeldung");
+    assert!(apply_pending_sync("", u).is_ok(), "Passwort-Login ohne IdP");
+
+    // Ausnahme nur für SAML: Darf ein OIDC-/LDAP-Konto nicht verknüpft werden, endet die Anmeldung
+    db::ex("UPDATE idps SET link_by_email=0 WHERE id=?", &[&idp_id]);
+    let e = ext("sub-pending", email, &[]);
+    let id = pending_sync::store(u, idp_id, &e).unwrap();
+    assert!(pending_sync::exists(&id, u) && !pending_sync::exists(&id, u + 1));
+    assert!(apply_pending_sync(&id, u).unwrap_err().contains("gibt es schon einen Account"));
+    assert!(!pending_sync::exists(&id, u), "einmalig");
+    let id = pending_sync::store(u, idp_id, &ExtIdentity { via_saml: true, ..e.clone() }).unwrap();
+    assert!(apply_pending_sync(&id, u).is_ok());
+
+    // Eintrag eines anderen Knotens: verschlüsselt, abgelaufene und fremde zählen nicht
+    let entry = |id: &str, exp: f64| security::encrypt(&json!({"id": id, "user_id": u, "idp_id": idp_id, "ext": e, "exp": exp}).to_string());
+    pending_sync::apply_remote(&entry("knoten-b", db::now() + 60.0));
+    pending_sync::apply_remote(&entry("knoten-alt", db::now() - 1.0));
+    pending_sync::apply_remote("kein-token");
+    assert!(pending_sync::exists("knoten-b", u) && !pending_sync::exists("knoten-alt", u));
+}
+
 // --- M3: Metadaten-IPs ----------------------------------------------------------------------
 
 #[test]
@@ -572,4 +601,10 @@ async fn h1_saml_gruppen_erst_nach_2fa() {
     let r = c.post(app.url("/login/2fa")).form(&[("code", code.as_str()), ("csrf", pending.as_str())]).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 303, "challenge: {}", r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("?"));
     assert_eq!(user_row(email).opt_i64("department_id"), Some(dept), "nach 2FA Abteilung gesetzt");
+    let idp = llmrouter::ext::idp::by_slug("saml").unwrap();
+    assert!(saml::groups_allowed(&idp, &[]).is_ok(), "ohne Gruppenpflicht");
+    db::ex("UPDATE idps SET required_groups='SAML-Gruppe' WHERE id=?", &[&idp_id]);
+    let idp = llmrouter::ext::idp::by_slug("saml").unwrap();
+    assert!(saml::groups_allowed(&idp, &["SAML-Gruppe".into()]).is_ok() && saml::groups_allowed(&idp, &["andere".into()]).is_err());
+    db::ex("UPDATE idps SET required_groups='' WHERE id=?", &[&idp_id]);
 }

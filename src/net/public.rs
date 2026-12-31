@@ -70,7 +70,12 @@ fn host_list(raw: &str) -> Vec<String> {
 /// Freigabe für vom Admin eingetragene Ziele: `LR_FETCH_ALLOW_HOSTS` oder die LAN-Allowlist der Oberfläche
 /// (`settings.lan_allowlist`, audit-geloggt, kein Neustart nötig). Ohne Eintrag bleibt alles gesperrt.
 pub fn host_allowed(host: &str) -> bool {
-    env_allowed(host) || (crate::db::pool().is_some() && host_in(&host_list(&crate::db::get_setting("lan_allowlist")), host))
+    env_allowed(host) || (crate::db::pool().is_some() && host_allowed_with(host, &crate::db::get_setting("lan_allowlist")))
+}
+
+/// Wie `host_allowed` mit der LAN-Allowlist `lan` – für ein Formular, das sie gerade erst einreicht.
+pub fn host_allowed_with(host: &str, lan: &str) -> bool {
+    env_allowed(host) || host_in(&host_list(lan), host)
 }
 
 fn freed(host: &str, lan: bool) -> bool {

@@ -420,10 +420,12 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 401);
     assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 401);
     db::set_setting("login_required", &_saved_login_required);
-    // Ohne public_url und ohne vertrauenswürdigen Host (Testhost ist kein Loopback) jetzt 503 statt Spiegelung.
+    // Ohne public_url wird ein fremder Host nicht gespiegelt (503), Loopback mit beliebigem Port schon.
     // Mit gesetzter public_url klappt die Discovery wieder.
-    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 503);
-    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 503);
+    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).header("host", "evil.example").send().await.unwrap().status().as_u16(), 503);
+    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 200);
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).header("host", "evil.example").send().await.unwrap().status().as_u16(), 503);
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 200);
     let _saved_pu = db::get_setting("public_url");
     db::set_setting("public_url", app.base_url.trim_end_matches('/'));
     assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 200);
@@ -1183,6 +1185,14 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
             assert_eq!(db::get_setting(field), value);
         }
     }
+
+    // Freigabe und http-Adresse im selben Formular; ohne Freigabe bleibt es bei https
+    for (lan, want) in [("", 400), ("vault.lan", 200)] {
+        let f = [("csrf", adm_cookie.1.as_str()), ("vault_addr", "http://vault.lan:8200"), ("lan_allowlist", lan)];
+        assert_eq!(no_red.post(app.url("/admin/enterprise")).header("cookie", &adm_cookie.0).form(&f).send().await.unwrap().status(), want, "lan={lan}");
+    }
+    db::set_setting("vault_addr", "");
+    db::set_setting("lan_allowlist", "");
 
     // v2.9.29 Regressionstests:
     // 1) localhost. (Trailing Dot) wird in net::public::check_url blockiert!

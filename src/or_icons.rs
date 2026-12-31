@@ -61,6 +61,10 @@ const STYLE_PROPS: &[&str] = &[
 /// Darf dieser `style=`-Wert durch? Nur `eigenschaft: wert; …` mit erlaubten Eigenschaften,
 /// Werten ohne `url(` (außer `url(#id)`), `expression(`, `javascript:` usw.
 fn style_attr_ok(v: &str) -> bool {
+    // In CSS steht `\75rl(` für `url(` – Icons brauchen keine Escapes.
+    if v.contains('\\') {
+        return false;
+    }
     let low = v.to_ascii_lowercase();
     if low.contains("expression(") || low.contains("javascript:") || low.contains("vbscript:")
         || low.contains("behavior") || low.contains("-moz-binding") || low.contains("@import")
@@ -106,7 +110,7 @@ fn attr_value_ok(name: &str, v: &str) -> bool {
             || low.starts_with("data:image/gif")
             || low.starts_with("data:image/webp");
     }
-    if low.contains("javascript:") || low.contains("vbscript:") {
+    if low.contains("javascript:") || low.contains("vbscript:") || val.contains('\\') {
         return false;
     }
     let mut rest = low.as_str();
@@ -467,6 +471,8 @@ mod unit {
             br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" style="background:url(javascript:alert(1))"/></svg>"#,
             br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="url(https://evil.example/x.svg#y)"/></svg>"#,
             br#"<svg xmlns="http://www.w3.org/2000/svg"><text x="1" y="2">Hallo</text></svg>"#,
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:\75rl(https://evil.example/x)"/></svg>"#,
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\75rl(https://evil.example/x)"/></svg>"#,
             br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" onclick="alert(1)"/></svg>"#,
         ];
         for bad in bads {

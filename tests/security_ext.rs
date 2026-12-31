@@ -51,6 +51,11 @@ async fn get_text(c: &reqwest::Client, app: &common::TestApp, path: &str) -> Str
     c.get(app.url(path)).send().await.expect("GET").text().await.unwrap_or_default()
 }
 
+/// Token aus dem 2FA-Formular (hängt am Pending-Cookie des Clients).
+async fn pending_csrf(c: &reqwest::Client, app: &common::TestApp) -> String {
+    csrf(&get_text(c, app, "/login/2fa").await)
+}
+
 // --- TOTP-Kern -----------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -166,14 +171,16 @@ async fn totp_setup_confirm_login_replay_und_backup() {
     assert_eq!(st(&r), 303);
     assert!(loc(&r).starts_with("/login"), "ohne 2FA keine volle Session, bekam {}", loc(&r));
     // 5) falscher TOTP-Code auf Challenge → weiterhin keine Session
-    let r = c2.post(app.url("/login/2fa")).form(&[("code", &bad)]).send().await.expect("2fa bad");
+    let tk = pending_csrf(&c2, &app).await;
+    let r = c2.post(app.url("/login/2fa")).form(&[("code", &bad), ("csrf", &tk)]).send().await.expect("2fa bad");
     let r2 = c2.get(app.url("/settings/account")).send().await.expect("nach falsch");
     assert!(loc(&r2).starts_with("/login"), "falscher Code darf keine Session geben");
     let _ = r;
     // 6) richtiger TOTP-Code → Session (Confirm hat Schritt S verbraucht → Folgeschritt-Code,
     // der wegen ±1-Toleranz noch gültig ist; Replay desselben Schritts wird in Schritt 7 geprüft)
     let good2 = totp::code_for_step(&secret_bytes, totp::step_of(db::now() as i64) + 1);
-    let r = c2.post(app.url("/login/2fa")).form(&[("code", &good2)]).send().await.expect("2fa good");
+    let tk = pending_csrf(&c2, &app).await;
+    let r = c2.post(app.url("/login/2fa")).form(&[("code", &good2), ("csrf", &tk)]).send().await.expect("2fa good");
     assert_eq!(st(&r), 303, "Challenge-OK: {}", st(&r));
     let page = get_text(&c2, &app, "/settings/account").await;
     assert!(page.contains(email) || page.contains("Account"), "nach richtiger Challenge eingeloggt: Status-Loc={} Seite={:.200}", loc(&r), page);
@@ -181,18 +188,21 @@ async fn totp_setup_confirm_login_replay_und_backup() {
     let c3 = app.new_client(false);
     let r = c3.post(app.url("/login")).form(&[("email", email), ("password", PW)]).send().await.expect("login3");
     assert!(loc(&r).contains("/login/2fa"));
-    let r = c3.post(app.url("/login/2fa")).form(&[("code", &good2)]).send().await.expect("replay");
+    let tk = pending_csrf(&c3, &app).await;
+    let r = c3.post(app.url("/login/2fa")).form(&[("code", &good2), ("csrf", &tk)]).send().await.expect("replay");
     let r2 = c3.get(app.url("/settings/account")).send().await.expect("nach replay");
     assert!(loc(&r2).starts_with("/login"), "Replay desselben Schritts muss abgelehnt werden (Status {} Loc {})", st(&r), loc(&r2));
     // 8) Backup-Code: einmalig, danach verbraucht
     let bk = backups[0].clone();
-    let _r = c3.post(app.url("/login/2fa")).form(&[("code", &bk)]).send().await.expect("backup");
+    let tk = pending_csrf(&c3, &app).await;
+    let _r = c3.post(app.url("/login/2fa")).form(&[("code", &bk), ("csrf", &tk)]).send().await.expect("backup");
     let page = get_text(&c3, &app, "/settings/account").await;
     assert!(page.contains(email) || page.contains("Account"), "Backup-Code muss einloggen");
     // zweiter Login mit demselben Backup-Code → abgelehnt
     let c4 = app.new_client(false);
     let _ = c4.post(app.url("/login")).form(&[("email", email), ("password", PW)]).send().await.expect("login4");
-    let r = c4.post(app.url("/login/2fa")).form(&[("code", &bk)]).send().await.expect("backup replay");
+    let tk = pending_csrf(&c4, &app).await;
+    let r = c4.post(app.url("/login/2fa")).form(&[("code", &bk), ("csrf", &tk)]).send().await.expect("backup replay");
     let r2 = c4.get(app.url("/settings/account")).send().await.expect("nach backup-replay");
     assert!(loc(&r2).starts_with("/login"), "verbrauchter Backup-Code muss abgelehnt werden");
     let _ = r;
@@ -258,9 +268,14 @@ async fn totp_pending_cookie_parallel_replay_blocked() {
     let ca = app.new_client(false);
     let cb = app.new_client(false);
     let url = app.url("/login/2fa");
+    let page = ca.get(&url).header("cookie", &pending_kv).send().await.expect("Formular").text().await.unwrap_or_default();
+    let tk = csrf(&page);
+    // Ohne Token geht nichts, auch ohne Origin-Header, und der Code bleibt unverbraucht
+    let r = ca.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[0])]).send().await.expect("ohne Token");
+    assert!(loc(&r).starts_with("/login/2fa") && loc(&r).contains("err="), "{}", loc(&r));
     let (ra, rb) = tokio::join!(
-        ca.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[0])]).send(),
-        cb.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[1])]).send(),
+        ca.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[0]), ("csrf", &tk)]).send(),
+        cb.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[1]), ("csrf", &tk)]).send(),
     );
     let ra = ra.expect("req a");
     let rb = rb.expect("req b");
@@ -279,7 +294,7 @@ async fn totp_pending_cookie_parallel_replay_blocked() {
 
     // Ein weiterer Versuch mit demselben Cookie und einem dritten unverbrauchten Backup-Code muss scheitern
     let cc = app.new_client(false);
-    let rc = cc.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[2])]).send().await.expect("req c");
+    let rc = cc.post(&url).header("cookie", &pending_kv).form(&[("code", &backups[2]), ("csrf", &tk)]).send().await.expect("req c");
     assert!(!has_sess(&rc), "bereits verbrauchtes 2fa2-Cookie darf keine Session mehr ausstellen");
     assert!(loc(&rc).starts_with("/login"), "erwartet Redirect auf /login, bekam {}", loc(&rc));
 }

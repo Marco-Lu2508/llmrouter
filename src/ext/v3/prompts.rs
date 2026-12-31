@@ -168,7 +168,7 @@ pub async fn upsert_handler(req: Request) -> Response {
         v.get("owner_id").and_then(Value::as_i64).filter(|x| *x > 0).or_else(|| {
             v.get("owner")
                 .and_then(Value::as_str)
-                .and_then(|mail| db::q1("SELECT id FROM users WHERE email=?", &[&mail.trim()]))
+                .and_then(|mail| db::q1("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", &[&mail.trim()]))
                 .map(|r| r.i64("id"))
         })
     } else {

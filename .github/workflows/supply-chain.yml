@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"] # docker.yml wartet auch bei Release-Tags auf diesen Lauf
   schedule:
     - cron: "17 4 * * 1" # Montags 04:17 UTC
   workflow_dispatch:

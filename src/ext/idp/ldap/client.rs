@@ -216,6 +216,7 @@ pub fn build_identity(cfg: &Cfg, entry: &Entry, groups: Vec<String>) -> ExtIdent
     let mut attrs: Map<String, Value> = Map::new();
     attrs.insert("dn".into(), json!(entry.dn));
     ExtIdentity {
+        via_saml: false,
         subject: subject_of(cfg, entry),
         email: email.map(|s| s.trim().to_string()),
         email_verified: Some(true),

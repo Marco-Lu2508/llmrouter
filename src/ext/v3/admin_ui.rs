@@ -164,6 +164,11 @@ pub async fn page(req: Request) -> Response {
 }
 
 fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
+    validate_url_with(key, raw, &db::get_setting("lan_allowlist"))
+}
+
+/// `lan`: die LAN-Allowlist, die nach dem Speichern gilt.
+fn validate_url_with(key: &str, raw: &str, lan: &str) -> Result<(), String> {
     if raw.is_empty() {
         return Ok(());
     }
@@ -172,12 +177,11 @@ fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
     if host.is_empty() {
         return Err(format!("{key}: Host fehlt"));
     }
-    let is_loopback = crate::net::public::is_loopback_host(host);
-    // http:// ist für Loopback (Tests) und für Hosts der LAN-Allowlist erlaubt – dieselbe Regel wie `net::public`.
-    let lan_ok = is_loopback || crate::net::public::host_allowed(host.trim_start_matches('[').trim_end_matches(']'));
-    let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && (lan_ok || (cfg!(debug_assertions) && is_loopback)));
-    if !scheme_ok {
-        return Err(format!("{key}: nur https:// erlaubt"));
+    // Dieselbe Regel wie `net::public` beim Abruf: http:// nur für freigegebene Hosts, auch Loopback braucht den Eintrag.
+    // Debug-Builds (Tests) sprechen mit lokalen Fake-Servern.
+    let http_ok = crate::net::public::host_allowed_with(host, lan) || (cfg!(debug_assertions) && crate::net::public::is_loopback_host(host));
+    if u.scheme() != "https" && !(u.scheme() == "http" && http_ok) {
+        return Err(format!("{key}: nur https:// erlaubt (http:// nur für Hosts aus der LAN-Allowlist)"));
     }
     if u.username() != "" || u.password().is_some() {
         return Err(format!("{key}: eingebettete Zugangsdaten nicht erlaubt"));
@@ -242,10 +246,11 @@ pub async fn save(req: Request) -> Response {
     }
     // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
     let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url", "search_base_url", "idp_jwt_jwks_url"];
+    let lan = pairs.get("lan_allowlist").cloned().unwrap_or_else(|| db::get_setting("lan_allowlist"));
     for k in url_keys {
         if let Some(v) = pairs.get(k) {
             let trimmed = v.trim();
-            if let Err(err_msg) = validate_setting_url(k, trimmed) {
+            if let Err(err_msg) = validate_url_with(k, trimmed, &lan) {
                 return refuse(&info, &u, &s, &err_msg);
             }
         }

@@ -37,10 +37,10 @@ pub const MAX: usize = 100;
 
 /// Erste Pfad-Segmente, die die App selbst belegt (und API-Wurzeln) – nie als Endpoint-Slug.
 pub const RESERVED: &[&str] = &[
-    "activity", "admin", "anthropic", "api", "apps", "assets", "auth", "batches", "ca", "ca.crt", "chat", "compare",
+    "a2a", "activity", "admin", "anthropic", "api", "apps", "assets", "auth", "batches", "ca", "ca.crt", "chat", "compare",
     "docs", "embeddings", "favicon.ico", "files", "health", "images", "keys", "lang", "login", "logout", "mcp",
     "media", "metrics", "model", "models", "oauth", "org", "passthrough", "playground", "providers", "rankings",
-    "realtime", "robots.txt", "scim", "settings", "signup", "static", "stats", "status", "v1", "v2", "well-known",
+    "realtime", "robots.txt", "scim", "settings", "signup", "static", "stats", "status", "v1", "v1beta", "v2", "well-known",
     "www",
 ];
 

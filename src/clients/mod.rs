@@ -32,28 +32,34 @@ fn qint(req: &ReqInfo, k: &str, default: i64) -> Result<i64, Response> {
     }
 }
 
+/// Wer fragt nach einer Client-Konfiguration? API-Key (Bearer/x-api-key) oder Login; ohne beides nur, wenn die Instanz keine
+/// Anmeldung verlangt.
+pub fn caller(req: &ReqInfo) -> Result<(Option<Row>, Option<Row>), Response> {
+    let deny = |status: u16, why: &str| Err(crate::pages::json_resp(status, &json!({"error": {"message": why, "code": status}})));
+    let raw = raw_key(&Rq { headers: req.headers.clone(), path: req.path.clone(), query: req.query.clone() });
+    if !raw.is_empty() {
+        let Some((k, u)) = core::key::lookup_key(&raw) else { return deny(401, "Ungültiger API-Key") };
+        return match core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
+            Ok(()) => Ok((Some(u), Some(k))),
+            Err(d) => deny(d.status, &d.why),
+        };
+    }
+    match current(req) {
+        Some((u, _)) => Ok((Some(u), None)),
+        None if crate::db::get_setting("login_required") == "1" => deny(401, "Anmeldung oder API-Key erforderlich"),
+        None => Ok((None, None)),
+    }
+}
+
 /// GET /api/v1/clients/opencode.json (auch /v1/…): mit API-Key (Bearer/x-api-key) oder eingeloggt → nur deine Modelle und Tiers.
 async fn opencode_config(req: ReqInfo) -> Response {
     let (version, download) = match (qint(&req, "version", 2), qint(&req, "download", 0)) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    let rq = Rq { headers: req.headers.clone(), path: req.path.clone(), query: req.query.clone() };
-    let raw = raw_key(&rq);
-    let (user, key): (Option<Row>, Option<Row>) = if !raw.is_empty() {
-        match core::key::lookup_key(&raw) {
-            Some((k, u)) => match core::gate::gate(&k, &u, core::gate::Use::Read, None, false) {
-                Ok(()) => (Some(u), Some(k)),
-                Err(d) => return crate::pages::json_resp(d.status, &json!({"error": {"message": d.why, "code": d.status}})),
-            },
-            None => return crate::pages::json_resp(401, &json!({"error": {"message": "Ungültiger API-Key", "code": 401}})),
-        }
-    } else if let Some((u, _)) = current(&req) {
-        (Some(u), None)
-    } else if crate::db::get_setting("login_required") == "1" {
-        return crate::pages::json_resp(401, &json!({"error": {"message": "Anmeldung oder API-Key erforderlich", "code": 401}}));
-    } else {
-        (None, None)
+    let (user, key) = match caller(&req) {
+        Ok(c) => c,
+        Err(e) => return e,
     };
     let host = crate::proxy::prepare::request_host_of(&req.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&req.headers);

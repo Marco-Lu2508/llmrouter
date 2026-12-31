@@ -50,7 +50,7 @@ pub fn run_json_abi(
     max_mem_bytes: usize,
 ) -> Result<Value, String> {
     if wasm_bytes.is_empty() || wasm_bytes.len() > MAX_WASM_BYTES {
-        return Err("WASM-Modul muss zwischen 1 und 512 KB groß sein".into());
+        return Err("WASM-Modul muss zwischen 1 Byte und 256 KB groß sein".into());
     }
     let in_bytes = serde_json::to_vec(input_json).map_err(|_| "JSON-Input ungültig".to_string())?;
     if in_bytes.len() > MAX_IO_JSON_BYTES {
@@ -90,7 +90,7 @@ pub fn run_json_abi(
 /// Führt eine pure `(i32, i32) -> i32` WASM-Exportfunktion isoliert in `wasmi` aus.
 pub fn run_i32_pair(wasm_bytes: &[u8], export_name: &str, a: i32, b: i32, fuel_limit: u64, max_mem_bytes: usize) -> Result<i32, String> {
     if wasm_bytes.is_empty() || wasm_bytes.len() > MAX_WASM_BYTES {
-        return Err("WASM-Modul muss zwischen 1 und 512 KB groß sein".into());
+        return Err("WASM-Modul muss zwischen 1 Byte und 256 KB groß sein".into());
     }
     let engine: &WasmEngine = &WASM_ENGINE;
     let module = Module::new(engine, wasm_bytes).map_err(|e| format!("WASM-Kompilierung fehlgeschlagen: {e}"))?;

@@ -75,9 +75,9 @@ fn forward_response_header(k: &str) -> bool {
     EXACT.contains(&k) || ["anthropic-", "openai-", "mcp-", "x-lr-", "x-ratelimit-"].iter().any(|p| k.starts_with(p))
 }
 
-/// Darf der Pfad durch den Edge-Daemon? Nur Inferenz- und Client-Pfade; Admin, Schlüsselverwaltung und interne Pfade nie.
-/// Kodierte Trenner und Punkt-Segmente lehnen wir ganz ab, statt sie aufzulösen: Das Gateway dekodiert anders oft als wir
-/// und sähe sonst einen anderen Pfad als den geprüften.
+/// Darf der Pfad durch den Edge-Daemon? Nur Inferenz- und Client-Pfade, geprüft in der Form, die das Gateway daraus macht
+/// (`pathfix` kürzt z. B. `/api/v1/v1/keys` zu `/api/v1/keys`). Kodierte Trenner und Punkt-Segmente lehnen wir ganz ab, statt
+/// sie aufzulösen: Das Gateway dekodiert anders oft als wir und sähe sonst einen anderen Pfad als den geprüften.
 pub fn edge_path_ok(raw_path: &str) -> bool {
     let mut p = raw_path.split(['?', '#']).next().unwrap_or("").to_string();
     // Bis zum festen Punkt dekodieren; jede Zwischenstufe muss sauber sein.
@@ -87,19 +87,33 @@ pub fn edge_path_ok(raw_path: &str) -> bool {
         }
         let dec = percent_encoding::percent_decode_str(&p).decode_utf8_lossy().into_owned();
         if dec == p {
-            return allowed(&p);
+            return allowed(&crate::web::pathfix::fix_path(&p, None));
         }
         p = dec;
     }
     false
 }
 
+/// Erstes Segment hinter `/v1` bzw. `/api/v1`. Bewusst eine Positivliste: Neue Verwaltungs-Routen sind damit von selbst
+/// gesperrt. Nicht dabei sind u. a. Admin, Keys, Prompts, Projekte, Berichte, Sandbox und Webhooks.
+const CLIENT_PATHS: [&str; 29] = [
+    "audio", "batches", "chat", "cli", "clients", "completions", "containers", "conversations", "credits", "decisions", "edge", "embeddings", "files",
+    "fim", "generation", "hub", "images", "key", "live", "messages", "models", "moderations", "realtime", "rerank", "responses", "search",
+    "simulate", "vector_stores", "videos",
+];
+
 fn allowed(p: &str) -> bool {
-    const DENY: [&str; 6] = ["/api/v1/admin", "/v1/admin", "/api/v1/keys", "/v1/keys", "/api/v1/auth", "/v1/auth"];
-    const ALLOW: [&str; 7] = ["/v1", "/v1beta", "/api/v1", "/anthropic", "/mcp", "/a2a", "/health"];
-    let under = |base: &str| p.strip_prefix(base).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+    let first = |rest: &str| rest.trim_start_matches('/').split('/').next().unwrap_or("").to_string();
+    let under = |base: &str| p.strip_prefix(base).filter(|r| r.is_empty() || r.starts_with('/'));
+    if let Some(rest) = under("/anthropic/v1") {
+        return matches!(first(rest).as_str(), "messages" | "models");
+    }
+    if let Some(rest) = under("/api/v1").or_else(|| under("/v1")) {
+        return rest.is_empty() || CLIENT_PATHS.contains(&first(rest).as_str());
+    }
     // `/a2a.v1.AgentService/{method}` ist die gRPC-Form
-    !DENY.iter().any(|d| under(d)) && (p.starts_with("/a2a.") || ALLOW.iter().any(|a| under(a)))
+    let segs: Vec<&str> = p.split('/').skip(1).collect();
+    p == "/health" || p.starts_with("/v1beta/models/") || matches!(segs[..], ["mcp", _] | ["a2a", _, "rpc"] | ["a2a.v1.AgentService", _])
 }
 
 /// Begrenzt ein gestreamtes Body-Stream auf `MAX_EDGE_BODY` (Fehler danach statt endlosem Puffer).
@@ -285,6 +299,16 @@ mod tests {
         // Doppelt kodiert: Das Gateway sieht hier eine Admin-Route, aufgelöst sähe der Pfad harmlos aus.
         for bad in ["/api/v1/admin/enterprise/team-keys/1/%252e%252e/%252e%252e/%252e%252e/%252e%252e/models", "/%2561dmin", "//v1//chat", "/v1%2Fkeys", "/v1/a%5c..%5cb", "/api/v1/keys/abc", "/api/v1/auth/keys"] {
             assert!(!edge_path_ok(bad), "{bad}");
+        }
+        // Das Gateway kürzt doppelte Präfixe – geprüft wird, was danach übrig bleibt
+        for bad in ["/api/v1/v1/admin/export/usage", "/api/v1/api/v1/admin/key-rotate", "/v1/v1/keys/ephemeral", "/v1/api/v1/keys", "/anthropic/v1/v1/admin", "/api/v1/%76%31/admin/key-rotate", "/v1/v1/v1/auth/keys/"] {
+            assert!(!edge_path_ok(bad), "{bad}");
+        }
+        for bad in ["/api/v1/sandbox/wasm", "/api/v1/prompts", "/api/v1/prompts/x/rollback", "/api/v1/projects", "/api/v1/reports/spend", "/api/v1/webhooks/stripe", "/anthropic/v1/keys", "/v1beta/keys", "/mcp/v1/admin/x", "/a2a/api/v1/admin/x"] {
+            assert!(!edge_path_ok(bad), "{bad}");
+        }
+        for ok in ["/v1/v1/chat/completions", "/api/v1/v1/models", "/v1", "/v1/responses/r1/cancel", "/v1/messages/batches", "/api/v1/edge/profile", "/v1/vector_stores/a/files"] {
+            assert!(edge_path_ok(ok), "{ok}");
         }
         assert!(edge_path_ok("/v1/models/openai%2Fgpt-5") && edge_path_ok("/api/v1/key"));
     }

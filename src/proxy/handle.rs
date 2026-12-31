@@ -734,7 +734,9 @@ pub async fn embed(state: &AppState, rq: &Rq, key: &Row, user: &Row, text: &str)
     }
     let _eph = if v3::ephemeral::is_ephemeral_key_row(key) {
         let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
-        match v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est) {
+        let kh = key.str("key_hash");
+        // Ein eigener Aufruf beim Anbieter zählt auch als eigener Request des Sub-Keys.
+        match v3::ephemeral::try_reserve_inflight(kh, est).and_then(|g| v3::ephemeral::consume_request(kh).map(|()| g)) {
             Ok(g) => Some(g),
             Err(_) => {
                 v3::release_budgets();

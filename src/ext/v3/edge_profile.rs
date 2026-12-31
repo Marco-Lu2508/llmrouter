@@ -21,8 +21,8 @@ pub async fn profile_handler(Query(q): Query<ProfileQuery>, req: Request) -> Res
     let (parts, _) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
     // Discovery folgt `login_required` wie die anderen Client-Endpunkte (siehe clients/mod.rs).
-    if crate::db::get_setting("login_required") == "1" && crate::ui::current(&info).is_none() {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Anmeldung oder API-Key erforderlich"}}))).into_response();
+    if let Err(e) = crate::clients::caller(&info) {
+        return e;
     }
     let Some(base) = crate::ui::session::public_base_checked(&info) else {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Öffentliche URL nicht konfiguriert: bitte public_url setzen, statt einen fremden Host zu spiegeln"}}))).into_response();

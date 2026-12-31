@@ -257,6 +257,7 @@ fn apply_security(ev: &Event) {
         "session_revoked" => crate::ui::session::revoke_remote(&ev.payload),
         "token_used" => super::once::consumed_remote(&ev.payload),
         "mcp_session" => crate::ext::gw_mcp::sessions::apply_remote(&ev.payload),
+        "idp_pending" => crate::ext::security_ext::pending_sync::apply_remote(&ev.payload),
         _ => {}
     }
 }
@@ -501,7 +502,7 @@ async fn fetch_security_events_since(client: &Client, after_id: i64) -> Result<V
         let rows = client
             .query(
                 "SELECT id, ts, origin_node, event_type, payload FROM lr_cluster_events \
-                 WHERE event_type IN ('session_revoked', 'token_used', 'mcp_session') AND id > $1 ORDER BY id ASC LIMIT 500",
+                 WHERE event_type IN ('session_revoked', 'token_used', 'mcp_session', 'idp_pending') AND id > $1 ORDER BY id ASC LIMIT 500",
                 &[&cur],
             )
             .await

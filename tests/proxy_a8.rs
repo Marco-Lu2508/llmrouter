@@ -311,6 +311,41 @@ async fn h9_cache_hit_rechecked_and_masked() {
     let _ = kid;
 }
 
+/// Der Embedding-Aufruf des semantischen Caches zählt beim Sub-Key als eigener Request und entfällt ohne Kontingent.
+#[tokio::test]
+async fn semantic_cache_counts_against_sub_key() {
+    let _g = serial();
+    let app = TestApp::spawn().await;
+    let up = FakeUpstream::spawn(Router::new().fallback(post(|| async {
+        axum::Json(json!({"object": "list", "model": "up", "data": [{"index": 0, "object": "embedding", "embedding": [0.6, 0.8]}], "usage": {"prompt_tokens": 1, "total_tokens": 1}}))
+    })))
+    .await;
+    let pid = db::ex(
+        "INSERT INTO providers(name,label,type,base_url,api_key_enc,enabled,created_at) VALUES('a9emb','A9','openai',?,?,1,?)",
+        &[&up.base, &security::encrypt("sk-up"), &db::now()],
+    );
+    let mid = db::ex("INSERT INTO models(slug,name,author,enabled,created_at) VALUES('a9emb/e','e','a9',1,?)", &[&db::now()]);
+    db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,'up',1.0,0.0,1)", &[&mid, &pid]);
+    db::set_setting("rcache_embed_model", "a9emb/e");
+    let (uid, _, key) = mkuser("a9emb@example.org");
+    let sub: Value = app.client.post(app.url("/v1/keys/ephemeral")).bearer_auth(&key).json(&json!({"max_requests": 1})).send().await.unwrap().json().await.unwrap();
+    let raw = sub["key"].as_str().unwrap_or_else(|| panic!("{sub}"));
+    let (sub_key, _) = llmrouter::core::key::lookup_key(raw).expect("Sub-Key");
+    let rq = llmrouter::proxy::util::Rq { headers: Default::default(), path: "/v1/chat/completions".into(), query: Default::default() };
+    let user = user_row(uid);
+    let embed = async || llmrouter::proxy::handle::embed(&app.state, &rq, &sub_key, &user, "hallo").await;
+    assert_eq!(embed().await, Some(vec![0.6, 0.8]));
+    let used = || db::q1("SELECT used_requests n FROM ephemeral_keys WHERE id=?", &[&sub["id"].as_i64()]).unwrap().i64("n");
+    assert_eq!(used(), 1);
+    assert_eq!(embed().await, None, "Kontingent verbraucht");
+    assert_eq!(used(), 1);
+    assert_eq!(limits::inflight_of(uid), 0, "Reservierung ist frei");
+    db::set_setting("rcache_embed_model", "");
+    for (t, id) in [("routes WHERE model_id", mid), ("models WHERE id", mid), ("providers WHERE id", pid)] {
+        db::ex(&format!("DELETE FROM {t}=?"), &[&id]);
+    }
+}
+
 #[tokio::test]
 async fn m14_invalid_upstream_id_ends_job() {
     let _g = serial();

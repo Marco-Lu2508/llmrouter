@@ -155,8 +155,9 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   and reject timestamps outside ±5 minutes to stop replays. On partial batch failure only the
   undelivered events are resent.
 - **Local edge daemon:** `llmrouter edge` proxies coding-agent traffic and only forwards its key to
-  inference/client paths (`/v1`, `/v1beta`, `/api/v1` without admin/keys, `/anthropic`, `/mcp`, `/a2a`,
-  `/health`) — never to admin, management, passthrough, internal, SCIM or metrics paths. A non-loopback
+  a fixed list of client paths: chat, messages, responses, models, media, files, batches, search, realtime,
+  MCP servers, A2A agents and similar. Everything else is refused, including admin, keys, prompts, projects,
+  reports, sandbox, passthrough, SCIM and metrics. A non-loopback
   bind (`LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1`) additionally requires `LLMROUTER_EDGE_TOKEN`, which
   clients send as their API key (`Authorization: Bearer` or `x-api-key`); without it the daemon refuses to
   start.

@@ -34,6 +34,9 @@ pub struct ExtIdentity {
     pub dn: Option<String>,
     /// vom IdP als gesperrt gemeldet (AD userAccountControl, SCIM active=false)
     pub disabled: bool,
+    /// kam über SAML: der Account steht über die signierte NameID schon fest
+    #[serde(default)]
+    pub via_saml: bool,
     /// weitere Angaben zum Speichern (UPN, Titel …), nur Anzeige
     pub attrs: Map<String, Value>,
 }

@@ -233,6 +233,7 @@ pub async fn ext_identity(idp: &Idp, claims: &Map<String, Value>, ui: &Map<Strin
     if let Some(t) = sval(claims, "tid") { attrs.insert("tid".into(), Value::String(t)); }
     let _ = subject.len();
     Ok(ExtIdentity {
+        via_saml: false,
         subject,
         email,
         email_verified: verified,

@@ -252,6 +252,7 @@ impl UserState {
     /// In eine `ExtIdentity` für `org::provision(Purpose::Sync)` übersetzen. `groups` = aktuelle SCIM-Gruppen.
     pub fn to_ext(&self, subject: &str, groups: Vec<String>) -> ExtIdentity {
         ExtIdentity {
+            via_saml: false,
             subject: subject.to_string(),
             email: self.primary_email(),
             email_verified: Some(true),

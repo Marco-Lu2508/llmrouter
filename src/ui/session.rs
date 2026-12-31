@@ -153,8 +153,8 @@ pub fn host_reflection_ok(req: &ReqInfo) -> bool {
     if !pu.trim().is_empty() {
         return true;
     }
-    let host = req.netloc.split('@').next_back().unwrap_or("").trim();
-    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).trim_end_matches('.');
+    let host = crate::core::geo::host_only(req.netloc.split('@').next_back().unwrap_or(""));
+    let bare = host.trim_end_matches('.');
     if bare.is_empty() {
         return false;
     }

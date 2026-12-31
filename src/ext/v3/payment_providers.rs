@@ -10,7 +10,6 @@
 
 
 use std::sync::LazyLock;
-use std::time::Instant;
 
 use axum::Json;
 use axum::extract::Request;
@@ -84,15 +83,14 @@ pub fn paypal_time_ok(s: &str, now: f64) -> bool {
     t >= now - PAYPAL_TIME_WINDOW_S && t <= now + 300.0
 }
 
-/// cert_url: https + exakter Host der gewählten Umgebung (+ plausibler Pfad)?
+/// Nur die Adressform, die PayPal dokumentiert: `https://<Host der Umgebung>/v1/notifications/certs/<Kennung>`. Ohne Query,
+/// Fragment, Port und Zugangsdaten – sonst wäre jede Variante ein eigener Abruf und ein eigener Cache-Eintrag.
 pub fn paypal_cert_ok(cert_url: &str, sandbox: bool) -> bool {
-    let Ok(u) = url::Url::parse(cert_url.trim()) else { return false };
-    if u.scheme() != "https" {
-        return false;
-    }
-    let host = u.host_str().unwrap_or("").to_lowercase();
+    let Ok(u) = url::Url::parse(cert_url) else { return false };
     let hosts: &[&str] = if sandbox { PAYPAL_SANDBOX_HOSTS } else { PAYPAL_LIVE_HOSTS };
-    hosts.iter().any(|x| *x == host) && u.path().contains("/certs/")
+    let Some(host) = u.host_str().filter(|h| hosts.contains(h)) else { return false };
+    let Some(id) = cert_url.strip_prefix(&format!("https://{host}/v1/notifications/certs/")) else { return false };
+    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 
 /// Umgebung aus der konfigurierten Verify-/OAuth-URL (`sandbox` im Host → Sandbox).
@@ -212,33 +210,51 @@ pub fn spki_from_x509_der(der: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Zertifikat (PEM) laden + SPKI extrahieren, mit 12-h-Cache je cert_url (Bounded via HashMap+TTL).
-type CertCache = std::collections::HashMap<String, (Instant, Vec<u8>)>;
-static CERT_CACHE: LazyLock<std::sync::Mutex<CertCache>> = LazyLock::new(|| std::sync::Mutex::new(CertCache::new()));
+/// Öffentlicher Schlüssel samt Gültigkeit (Unix-Sekunden, von–bis).
+#[derive(Clone)]
+pub struct PaypalCert {
+    pub spki: Vec<u8>,
+    valid: (i64, i64),
+}
+
+impl PaypalCert {
+    pub fn from_pem(pem: &str) -> Option<Self> {
+        let der = pem_to_der(pem)?;
+        Some(Self { spki: spki_from_x509_der(&der)?, valid: super::saml::cert_validity(&der)? })
+    }
+
+    pub fn valid_at(&self, now: f64) -> bool {
+        (self.valid.0..=self.valid.1).contains(&(now as i64))
+    }
+}
+
+const CERT_TTL_S: f64 = 12.0 * 3600.0;
+static CERT_CACHE: LazyLock<crate::bounded::Bounded<String, PaypalCert>> = LazyLock::new(|| crate::bounded::Bounded::new(32));
+
+/// Schlüssel des Zertifikats unter `cert_url` (vorher mit `paypal_cert_ok` geprüft). `None`: nicht ladbar oder abgelaufen –
+/// dann entscheidet PayPals eigene Prüf-API.
 pub async fn paypal_cert_spki(cert_url: &str) -> Option<Vec<u8>> {
-    {
-        let g = CERT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, v)) = g.get(cert_url)
-            && at.elapsed() < std::time::Duration::from_secs(12 * 3600)
-        {
-            return Some(v.clone());
+    let now = db::now();
+    let cert = match CERT_CACHE.fresh(cert_url, CERT_TTL_S, now) {
+        Some(c) => c,
+        None => {
+            let u = url::Url::parse(cert_url).ok()?;
+            net::public::check_url(&u).ok()?;
+            let resp = net::public::client().get(u).timeout(std::time::Duration::from_secs(15)).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let raw = read_limited(resp, 64 * 1024).await.ok()?;
+            let c = PaypalCert::from_pem(&String::from_utf8_lossy(&raw))?;
+            CERT_CACHE.put(cert_url.to_string(), c.clone(), now);
+            c
         }
-    }
-    let Ok(u) = url::Url::parse(cert_url) else { return None };
-    if net::public::check_url(&u).is_err() {
+    };
+    if !cert.valid_at(now) {
+        tracing::warn!("PayPal-Zertifikat ist nicht (mehr) gültig: {cert_url}");
         return None;
     }
-    let client = net::public::client();
-    let resp = client.get(cert_url).timeout(std::time::Duration::from_secs(15)).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let raw = read_limited(resp, 64 * 1024).await.ok()?;
-    let pem = String::from_utf8_lossy(&raw);
-    let der = pem_to_der(&pem)?;
-    let spki = spki_from_x509_der(&der)?;
-    CERT_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(cert_url.to_string(), (Instant::now(), spki.clone()));
-    Some(spki)
+    Some(cert.spki)
 }
 
 fn rate_limit_webhook(parts: &axum::http::request::Parts, name: &str) -> bool {
