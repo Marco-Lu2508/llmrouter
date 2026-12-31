@@ -12,8 +12,10 @@ pub const MAX_REFS: usize = 8;
 /// Längengrenzen für Namen und Beschreibung.
 pub const MAX_NAME: usize = 80;
 pub const MAX_DESC: usize = 4000;
-/// Rohtext-Grenze je `ref` (Zeichen) – Nutzereingaben nie über 2 MB in `refs`.
-pub const MAX_REF_LEN: usize = 2 * 1024 * 1024;
+/// Längster Verweis: eine Kennung oder eine https-Adresse, nie der Inhalt selbst.
+pub const MAX_REF_LEN: usize = 4096;
+/// Einträge je Nutzer.
+pub const MAX_PER_USER: i64 = 200;
 
 /// Zeile eines Besetzungseintrags (nur eigene; fremd = None → 404 beim Aufrufer).
 pub fn own_cast(uid: i64, id: &str) -> Option<Row> {
@@ -46,7 +48,7 @@ pub fn valid_ref(s: &str) -> bool {
 }
 
 /// Eintrag anlegen/aktualisieren. `Err(meldung)` bei ungültigen Angaben.
-/// Nur gültige `ref`s werden gespeichert (Rohtext über 2 MB wird abgelehnt).
+/// Nur gültige `ref`s werden gespeichert.
 pub fn upsert(uid: i64, body: &Value) -> Result<Row, String> {
     let id_in = body.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("character").trim().to_string();
@@ -72,7 +74,7 @@ pub fn upsert(uid: i64, body: &Value) -> Result<Row, String> {
             let Some(s) = it.as_str() else { continue };
             let s = s.trim();
             if s.len() > MAX_REF_LEN {
-                return Err("Referenz zu lang (max. 2 MB)".into());
+                return Err("Verweis zu lang (max. 4096 Zeichen)".into());
             }
             if !valid_ref(s) || super::contract::resolve_ref_for_input(uid, s).is_none() {
                 return Err("Ein Referenzbild wurde nicht gefunden".into());
@@ -94,10 +96,14 @@ pub fn upsert(uid: i64, body: &Value) -> Result<Row, String> {
         }
     }
     let id = new_id("cast_");
-    db::ex(
-        "INSERT INTO studio_cast(id, user_id, kind, name, description, refs, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
-        &[&id, &uid, &kind, &name, &desc, &serde_json::json!(refs).to_string(), &now, &now],
+    let n = db::ex_count(
+        "INSERT INTO studio_cast(id, user_id, kind, name, description, refs, created_at, updated_at) SELECT ?1,?2,?3,?4,?5,?6,?7,?7 \
+         WHERE (SELECT COUNT(*) FROM studio_cast WHERE user_id=?2) < ?8",
+        &[&id, &uid, &kind, &name, &desc, &serde_json::json!(refs).to_string(), &now, &MAX_PER_USER],
     );
+    if n == 0 {
+        return Err(format!("Höchstens {MAX_PER_USER} Einträge in der Besetzung"));
+    }
     own_cast(uid, &id).ok_or_else(|| "Eintrag konnte nicht angelegt werden".into())
 }
 

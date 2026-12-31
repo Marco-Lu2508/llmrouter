@@ -19,6 +19,23 @@ pub const MAX_MESSAGES: i64 = 2000;
 /// Obergrenze für `data` je Unterhaltung (Zeichen des JSON-Texts, ~4 MB).
 pub const MAX_DATA_CHARS: usize = 4_000_000;
 
+/// Alle Unterhaltungen eines Nutzers zusammen (Klartext-Bytes).
+pub const MAX_USER_BYTES: i64 = 256 << 20;
+
+/// Größe dieses Stands in Bytes. `Err`, wenn er allein oder mit den übrigen Unterhaltungen zu groß ist.
+fn fits(uid: i64, id: &str, messages: &[Value], data: Option<&Value>, kept: i64) -> Result<i64, String> {
+    let text: usize = messages.iter().map(|m| m.to_string().len()).sum();
+    if text > MAX_DATA_CHARS {
+        return Err("Feld 'messages' zu groß (max. 4 MB)".into());
+    }
+    let size = i64::try_from(text).unwrap_or(i64::MAX) + data.map_or(kept, |d| i64::try_from(d.to_string().len()).unwrap_or(i64::MAX));
+    let other = db::q1("SELECT COALESCE(SUM(bytes),0) n FROM studio_conversations WHERE user_id=? AND id<>?", &[&uid, &id]).map_or(0, |r| r.i64("n"));
+    if other + size > MAX_USER_BYTES {
+        return Err("Speicher für Chats ist voll – bitte alte Chats löschen".into());
+    }
+    Ok(size)
+}
+
 /// Ist der Abgleich global erlaubt? Standard aus (opt-in je Nutzer zusätzlich).
 pub fn global_allowed() -> bool {
     db::get_setting(SETTING_GLOBAL).trim() == "1"
@@ -141,6 +158,9 @@ pub fn upsert_conv(uid: i64, body: &Value) -> Result<(Row, Option<Value>), Strin
     let now = db::now();
     let data_enc = data.as_ref().map(|v| crate::security::encrypt(&v.to_string()));
     let first_data = data_enc.clone().unwrap_or_default();
+    // Ohne neues `data` bleibt das gespeicherte und zählt weiter.
+    let kept = own_conv(uid, &id_in).and_then(|r| conv_data(&r)).map_or(0, |d| i64::try_from(d.to_string().len()).unwrap_or(i64::MAX));
+    let bytes = fits(uid, &id_in, &messages, data.as_ref(), kept)?;
     if id_in.is_empty() {
         let n = db::q1("SELECT COUNT(*) n FROM studio_conversations WHERE user_id=?", &[&uid]).map(|r| r.i64("n")).unwrap_or(0);
         if n >= MAX_CONVERSATIONS {
@@ -148,8 +168,8 @@ pub fn upsert_conv(uid: i64, body: &Value) -> Result<(Row, Option<Value>), Strin
         }
         let id = new_id("conv_");
         db::ex(
-            "INSERT INTO studio_conversations(id, user_id, title, rev, data_enc, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
-            &[&id, &uid, &title, &1, &first_data, &now, &now],
+            "INSERT INTO studio_conversations(id, user_id, title, rev, data_enc, bytes, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            &[&id, &uid, &title, &1, &first_data, &bytes, &now, &now],
         );
         replace_messages(&id, &messages);
         let row = own_conv(uid, &id).ok_or_else(|| "Unterhaltung konnte nicht angelegt werden".to_string())?;
@@ -168,8 +188,8 @@ pub fn upsert_conv(uid: i64, body: &Value) -> Result<(Row, Option<Value>), Strin
             return Err(format!("Höchstens {MAX_CONVERSATIONS} Unterhaltungen"));
         }
         db::ex(
-            "INSERT INTO studio_conversations(id, user_id, title, rev, data_enc, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
-            &[&id_in, &uid, &title, &1, &first_data, &now, &now],
+            "INSERT INTO studio_conversations(id, user_id, title, rev, data_enc, bytes, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            &[&id_in, &uid, &title, &1, &first_data, &bytes, &now, &now],
         );
         replace_messages(&id_in, &messages);
         let row = own_conv(uid, &id_in).ok_or_else(|| "Unterhaltung konnte nicht angelegt werden".to_string())?;
@@ -190,14 +210,14 @@ pub fn upsert_conv(uid: i64, body: &Value) -> Result<(Row, Option<Value>), Strin
     let n = match &data_enc {
         Some(enc) => {
             db::ex_count(
-                "UPDATE studio_conversations SET title=?, rev=?, data_enc=?, updated_at=? WHERE id=? AND user_id=? AND rev=?",
-                &[&title, &new_rev, &enc, &now, &id_in, &uid, &cur_rev],
+                "UPDATE studio_conversations SET title=?, rev=?, data_enc=?, bytes=?, updated_at=? WHERE id=? AND user_id=? AND rev=?",
+                &[&title, &new_rev, &enc, &bytes, &now, &id_in, &uid, &cur_rev],
             )
         }
         None => {
             db::ex_count(
-                "UPDATE studio_conversations SET title=?, rev=?, updated_at=? WHERE id=? AND user_id=? AND rev=?",
-                &[&title, &new_rev, &now, &id_in, &uid, &cur_rev],
+                "UPDATE studio_conversations SET title=?, rev=?, bytes=?, updated_at=? WHERE id=? AND user_id=? AND rev=?",
+                &[&title, &new_rev, &bytes, &now, &id_in, &uid, &cur_rev],
             )
         }
     };

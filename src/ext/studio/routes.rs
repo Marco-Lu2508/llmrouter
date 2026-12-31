@@ -199,6 +199,11 @@ async fn chat_handler(State(st): State<AppState>, req: Request) -> Response {
     if runs::running_count(uid) >= runs::MAX_RUNS_PER_USER {
         return fail(429, "Zu viele laufende Antworten – bitte warten oder eine abbrechen");
     }
+    // Vor dem Start: Ein abgelehnter Strom ließe sonst einen Lauf zurück, der kostet und den niemand sieht.
+    let watch = match auth::Watch::open(&info, uid) {
+        Ok(w) => w,
+        Err(e) => return e,
+    };
     let conv = Some(text("conversation_id")).filter(|c| !c.is_empty());
     let run_id = runs::create_run(uid, key.i64("id"), &model, &json!(msgs), &tools, max_steps, max_cost, conv);
     runs::append_event(&run_id, "run", &json!({"run_id": run_id, "model": model, "max_steps": max_steps.min(runs::MAX_STEPS_HARD), "max_cost_usd": max_cost, "conversation_id": conv}));
@@ -211,7 +216,7 @@ async fn chat_handler(State(st): State<AppState>, req: Request) -> Response {
         project_id: stored.project_id,
     };
     runs::spawn_run(runs::RunCtx::new(st, key, user, headers), run_id.clone(), msgs, opts);
-    no_store(runs::stream_response(run_id, 0))
+    no_store(runs::stream_response(run_id, 0, watch))
 }
 
 /// Skill über die Registry auflösen (nach Merge aktiv). Fehler ehrlich mit Status.
@@ -309,7 +314,10 @@ async fn run_events(State(_st): State<AppState>, Path(id): Path<String>, req: Re
         return fail(404, "Lauf nicht gefunden");
     };
     let after: i64 = req.query_param("after").and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    no_store(runs::stream_response(id, after))
+    match auth::Watch::open(&req, user.i64("id")) {
+        Ok(w) => no_store(runs::stream_response(id, after, w)),
+        Err(e) => e,
+    }
 }
 
 /// GET /api/studio/runs/{id}
@@ -864,7 +872,7 @@ async fn list_boards(req: ReqInfo) -> Response {
         Ok(u) => u,
         Err(e) => return e,
     };
-    let rows = db::q("SELECT id, title, status, updated_at FROM studio_storyboards WHERE user_id=? ORDER BY created_at DESC LIMIT ?", &[&user.i64("id"), &100]);
+    let rows = db::q("SELECT id, title, status, updated_at FROM studio_storyboards WHERE user_id=? ORDER BY created_at DESC LIMIT ?", &[&user.i64("id"), &storyboard::MAX_PER_USER]);
     let data: Vec<Value> = rows.iter().map(|b| json!({"id": b.str("id"), "title": b.str("title"), "status": b.str("status"), "updated_at": b.f64("updated_at")})).collect();
     no_store(json_resp(200, &json!({"data": data})))
 }

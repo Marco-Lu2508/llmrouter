@@ -1053,3 +1053,42 @@ async fn uploads_and_artifacts_are_limited() {
     assert_eq!(n, artifacts::MAX_PER_USER);
     assert!(artifacts::own_artifact(uid, &last).is_some(), "das neueste bleibt");
 }
+
+/// Besetzung, Looks, Storyboards und Chats wachsen nicht unbegrenzt; Vorhandenes lässt sich weiter ändern.
+#[tokio::test]
+async fn studio_rows_and_chats_are_limited() {
+    use llmrouter::ext::studio::{cast, looks, storyboard, syncdata};
+    let _g = serial().await;
+    let (_app, _up, uid, _b) = setup().await;
+    for t in ["studio_cast", "studio_looks", "studio_storyboards", "studio_conversations"] {
+        db::ex(&format!("DELETE FROM {t} WHERE user_id=?"), &[&uid]);
+    }
+    for i in 0..cast::MAX_PER_USER {
+        db::ex("INSERT INTO studio_cast(id,user_id,name) VALUES(?,?,?)", &[&format!("cast_l{i}"), &uid, &format!("n{i}")]);
+        db::ex("INSERT INTO studio_looks(id,user_id,name) VALUES(?,?,'n')", &[&format!("look_l{i}"), &uid]);
+        db::ex("INSERT INTO studio_storyboards(id,user_id) VALUES(?,?)", &[&format!("sb_l{i}"), &uid]);
+    }
+    assert!(cast::upsert(uid, &json!({"name": "neu"})).is_err() && cast::upsert(uid, &json!({"id": "cast_l1", "name": "anders"})).is_ok());
+    assert!(looks::upsert(uid, &json!({"name": "neu"})).is_err() && looks::upsert(uid, &json!({"id": "look_l1", "name": "anders"})).is_ok());
+    assert!(storyboard::upsert_board(uid, &json!({"title": "neu"})).is_err() && storyboard::upsert_board(uid, &json!({"id": "sb_l1", "title": "anders"})).is_ok());
+    // Zu große Aufnahme: nichts wird gespeichert, auch der Titel nicht.
+    for shot in [json!({"params": {"x": "y".repeat(30_000)}}), json!({"start_ref": format!("https://example.org/{}", "a".repeat(5000))})] {
+        assert!(storyboard::upsert_board(uid, &json!({"id": "sb_l1", "title": "kaputt", "shots": [shot]})).is_err());
+    }
+    assert_eq!(storyboard::own_board(uid, "sb_l1").expect("board").str("title"), "anders");
+    // Chats: je Unterhaltung und insgesamt
+    let msg = |n: usize| json!([{"role": "user", "content": "x".repeat(n)}]);
+    assert!(syncdata::upsert_conv(uid, &json!({"messages": msg(4_100_000)})).is_err());
+    let (row, _) = syncdata::upsert_conv(uid, &json!({"messages": msg(1000), "data": {"a": "b".repeat(500)}})).expect("passt");
+    let size = row.i64("bytes");
+    assert!((1500..1700).contains(&size), "{size}");
+    // Ohne `data` bleibt das gespeicherte erhalten und zählt weiter.
+    let (row, _) = syncdata::upsert_conv(uid, &json!({"id": row.str("id"), "rev": 1, "messages": msg(1000)})).expect("ändern");
+    assert_eq!(row.i64("bytes"), size);
+    db::ex("INSERT INTO studio_conversations(id,user_id,bytes) VALUES('conv_big',?,?)", &[&uid, &(syncdata::MAX_USER_BYTES - 2000)]);
+    assert!(syncdata::upsert_conv(uid, &json!({"messages": msg(1000)})).is_err());
+    assert!(syncdata::upsert_conv(uid, &json!({"id": row.str("id"), "rev": 2, "messages": msg(1100)})).is_ok());
+    for t in ["studio_cast", "studio_looks", "studio_storyboards", "studio_conversations"] {
+        db::ex(&format!("DELETE FROM {t} WHERE user_id=?"), &[&uid]);
+    }
+}

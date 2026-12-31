@@ -18,6 +18,29 @@ use super::compilebody;
 use super::contract::resolve_ref_for_input;
 use super::library;
 
+/// Storyboards je Nutzer und Aufnahmen je Storyboard.
+pub const MAX_PER_USER: i64 = 200;
+const MAX_SHOTS: usize = 100;
+/// Einstellungen einer Aufnahme (JSON-Text).
+const MAX_PARAMS: usize = 20_000;
+
+/// Größen vor dem ersten Schreiben prüfen, sonst bliebe ein halb gespeichertes Storyboard zurück.
+fn check_sizes(shots: &[Value]) -> Result<(), String> {
+    if shots.len() > MAX_SHOTS {
+        return Err(format!("Höchstens {MAX_SHOTS} Aufnahmen je Storyboard"));
+    }
+    for sh in shots {
+        let len = |k: &str| sh.get(k).filter(|v| !v.is_null()).map_or(0, |v| v.to_string().len());
+        if len("params") + len("shot") + len("look_id") + len("cast_ids") > MAX_PARAMS {
+            return Err("Einstellungen einer Aufnahme sind zu groß".into());
+        }
+        if len("start_ref").max(len("end_ref")) > cast::MAX_REF_LEN {
+            return Err(format!("Verweis zu lang (max. {} Zeichen)", cast::MAX_REF_LEN));
+        }
+    }
+    Ok(())
+}
+
 /// Storyboard-Zeile (nur eigene).
 pub fn own_board(uid: i64, id: &str) -> Option<Row> {
     db::q1("SELECT * FROM studio_storyboards WHERE id=? AND user_id=?", &[&id, &uid])
@@ -95,12 +118,17 @@ pub fn upsert_board(uid: i64, body: &Value) -> Result<Row, String> {
     let chain = body.get("chain").and_then(Value::as_bool).unwrap_or(false);
     let parallel = body.get("parallel").and_then(Value::as_bool).unwrap_or(false);
     let now = db::now();
+    check_sizes(body.get("shots").and_then(Value::as_array).map_or(&[], Vec::as_slice))?;
     let board_id = if id_in.is_empty() {
         let id = new_id("sb_");
-        db::ex(
-            "INSERT INTO studio_storyboards(id, user_id, title, status, chain, parallel, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
-            &[&id, &uid, &title, &"draft", &i64::from(chain), &i64::from(parallel), &now, &now],
+        let n = db::ex_count(
+            "INSERT INTO studio_storyboards(id, user_id, title, status, chain, parallel, created_at, updated_at) SELECT ?1,?2,?3,'draft',?4,?5,?6,?6 \
+             WHERE (SELECT COUNT(*) FROM studio_storyboards WHERE user_id=?2) < ?7",
+            &[&id, &uid, &title, &i64::from(chain), &i64::from(parallel), &now, &MAX_PER_USER],
         );
+        if n == 0 {
+            return Err(format!("Höchstens {MAX_PER_USER} Storyboards"));
+        }
         id
     } else {
         own_board(uid, &id_in).ok_or_else(|| "Storyboard nicht gefunden".to_string())?;
@@ -111,9 +139,6 @@ pub fn upsert_board(uid: i64, body: &Value) -> Result<Row, String> {
         id_in
     };
     if let Some(shots) = body.get("shots").and_then(Value::as_array) {
-        if shots.len() > 100 {
-            return Err("Höchstens 100 Aufnahmen je Storyboard".into());
-        }
         let existing: Vec<Row> = db::q("SELECT * FROM studio_shots WHERE storyboard_id=?", &[&board_id]);
         let by_id: std::collections::HashMap<String, Row> = existing.iter().map(|r| (r.str("id").to_string(), r.clone())).collect();
         let mut seen_ids: Vec<String> = Vec::new();

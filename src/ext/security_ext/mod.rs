@@ -38,6 +38,15 @@ pub fn current_ip() -> Option<String> {
     CLIENT_IP.try_with(|s| s.clone()).ok()
 }
 
+/// `f` mit der Client-IP vom Öffnen eines Stroms ausführen. Der Request-Kontext endet mit dem Handler; ohne ihn bliebe die
+/// IP-Allowlist des Keys bei jeder späteren Prüfung unbeachtet.
+pub fn with_ip<T>(ip: Option<&str>, f: impl FnOnce() -> T) -> T {
+    match ip {
+        Some(ip) => CLIENT_IP.sync_scope(ip.to_string(), f),
+        None => f(),
+    }
+}
+
 /// Aktueller User-Agent aus dem Request-Kontext (leer außerhalb eines Requests mit Layer).
 pub fn current_ua() -> String {
     CLIENT_UA.try_with(|s| s.clone()).unwrap_or_default()

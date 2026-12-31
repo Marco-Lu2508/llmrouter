@@ -375,15 +375,17 @@ pub async fn media_events(State(st): State<AppState>, Path(id): Path<String>, re
     };
     let uid = user.i64("id");
     let first = job_json(&job);
+    let mut watch = match auth::Watch::open(&req, uid) {
+        Ok(w) => w,
+        Err(e) => return e,
+    };
     let stream = async_stream::stream! {
         let mut last = first.clone();
         yield Ok::<_, std::convert::Infallible>(format!("event: status\ndata: {}\n\n", serde_json::to_string(&first).unwrap_or_default()));
-        let mut ticks = 0u32;
-        loop {
+        while watch.ok() {
             let st_now = last.get("status").and_then(Value::as_str).unwrap_or("").to_string();
             if matches!(st_now.as_str(), "completed" | "failed" | "blocked" | "canceled" | "expired") { break; }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            ticks += 1;
             let Some(cur) = crate::ext::genmedia::store::own_job(uid, &id) else { break };
             let cur_v = job_json(&cur);
             if cur_v != last {
@@ -393,7 +395,6 @@ pub async fn media_events(State(st): State<AppState>, Path(id): Path<String>, re
                     yield Ok(format!("event: status\ndata: {}\n\n", serde_json::to_string(&cur_v).unwrap_or_default()));
                 }
             }
-            if ticks > 1800 { break; }
         }
     };
     let mut r = Response::new(Body::from_stream(stream));

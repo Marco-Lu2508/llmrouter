@@ -1028,10 +1028,10 @@ fn split_name(name: &str) -> (&str, &str) {
 
 /// SSE-Antwort: Ereignisse aus der DB streamen, Leser über `Notify` wecken
 /// (DB-Abfrage nur als Rückfall für andere Knoten alle 2 s).
-pub fn stream_response(run_id: String, after: i64) -> Response {
+pub fn stream_response(run_id: String, after: i64, mut watch: super::auth::Watch) -> Response {
     let stream = async_stream::stream! {
         let (mut cur, mut quiet) = (after, 0u32);
-        loop {
+        while watch.ok() {
             // Erst anmelden, dann lesen: Was dazwischen kommt, weckt trotzdem.
             let wake = RUN_NOTIFY.notified();
             tokio::pin!(wake);

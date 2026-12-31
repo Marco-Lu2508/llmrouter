@@ -32,3 +32,22 @@ fn sse_events_byte_exact_at_every_split() {
     assert!(evs[0].ends_with(b"\n\n") && evs[1].ends_with(b"\n\n"));
 }
 
+/// Beide Arten von Leerzeilen, gemischt und an jeder Stelle geteilt; große Ereignisse in kleinen Stücken bleiben schnell.
+#[test]
+fn sse_events_split_at_every_byte() {
+    let raw = b"data: a\n\ndata: b\r\n\r\ndata: c\r\n\n: x\n\nrest";
+    let want: Vec<&[u8]> = vec![b"data: a\n\n", b"data: b\r\n\r\n", b"data: c\r\n\n", b": x\n\n"];
+    for step in 1..raw.len() {
+        let mut g = SseEvents::new();
+        let got: Vec<Vec<u8>> = raw.chunks(step).flat_map(|c| g.push(c)).collect();
+        assert_eq!(got, want, "step {step}");
+        assert_eq!(g.finish(), b"rest");
+    }
+    let t0 = std::time::Instant::now();
+    let mut g = SseEvents::new();
+    for _ in 0..4000 {
+        assert!(g.push(&[b'x'; 1000]).is_empty());
+    }
+    assert_eq!(g.pending(), 4_000_000);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(10), "{:?}", t0.elapsed());
+}

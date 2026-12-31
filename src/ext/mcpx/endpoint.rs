@@ -37,6 +37,8 @@ use super::upstream;
 
 static CACHE: LazyLock<std::sync::Arc<Cache>> = LazyLock::new(|| std::sync::Arc::new(Cache::default()));
 const MAX_BODY: usize = 4_000_000;
+/// Offene GET-Ströme je Nutzer. Eigener Zähler: Stille Ströme sollen keine Aufrufe über `/mcp/NAME` verdrängen.
+static STREAMS: crate::core::slots::Slots = crate::core::slots::Slots::new(8);
 /// srv_id der gebündelten Sitzung (kein DB-Server; Bindung über `gw_mcp::sessions`).
 const BUNDLE_SRV: i64 = 0;
 
@@ -588,27 +590,26 @@ async fn mcp_get_admin(State(_st): State<AppState>, req: Request) -> Response {
 
 async fn mcp_get_inner(req: Request) -> Response {
     let (parts, _body) = req.into_parts();
+    if !crate::web::origin_allowed(&parts.headers) {
+        return rpc_err(403, -32001, "Origin nicht erlaubt", &Value::Null);
+    }
     let raw = raw_key(&Rq::from_parts(&parts));
     let (_key, user) = match auth(&raw) {
         Ok(a) => a,
         Err(e) => return e,
     };
-    let _uid = user.i64("id");
+    let Some(slot) = STREAMS.take(user.i64("id")) else {
+        return rpc_err(429, -32005, &format!("Höchstens {} gleichzeitige MCP-Verbindungen", STREAMS.max()), &Value::Null);
+    };
     let ip = crate::ext::security_ext::current_ip();
     let stream = async_stream::stream! {
+        let _slot = slot;
         yield Ok::<bytes::Bytes, std::io::Error>(bytes::Bytes::from("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/ping\"}\n\n"));
         let every = std::time::Duration::from_millis(gw_mcp::RECHECK_MS.load(std::sync::atomic::Ordering::Relaxed).max(10));
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         loop {
             tick.tick().await;
-            let ok = {
-                use crate::ext::security_ext::CLIENT_IP;
-                let check = || lookup_key(&raw).is_some_and(|(k, u)| gate::check(&k, &u, gate::Use::Infer, None, false).is_ok());
-                match &ip {
-                    Some(ip) => CLIENT_IP.sync_scope(ip.clone(), check),
-                    None => check(),
-                }
-            };
+            let ok = crate::ext::security_ext::with_ip(ip.as_deref(), || lookup_key(&raw).is_some_and(|(k, u)| gate::check(&k, &u, gate::Use::Infer, None, false).is_ok()));
             if !ok {
                 break;
             }
@@ -636,6 +637,9 @@ async fn mcp_delete_admin(State(_st): State<AppState>, req: Request) -> Response
 
 async fn mcp_delete_inner(endpoint: String, req: Request) -> Response {
     let (parts, _b) = req.into_parts();
+    if !crate::web::origin_allowed(&parts.headers) {
+        return rpc_err(403, -32001, "Origin nicht erlaubt", &Value::Null);
+    }
     let raw = raw_key(&Rq::from_parts(&parts));
     let (key, user) = match auth(&raw) {
         Ok(a) => a,

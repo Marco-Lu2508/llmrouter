@@ -21,6 +21,7 @@ pub mod order;
 pub mod prices;
 pub mod route;
 pub mod routing;
+pub mod slots;
 pub mod sticky;
 pub mod stats;
 pub mod timepricing;

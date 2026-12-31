@@ -702,3 +702,32 @@ async fn websocket_sends_service_key_and_ends_when_key_is_locked() {
     assert!(end.is_ok(), "Verbindung muss nach der Sperre enden");
     clean();
 }
+
+/// SSE über den Proxy: Auch wenn der Dienst schweigt, endet der Strom, sobald die IP-Allowlist des Keys nicht mehr passt.
+#[tokio::test]
+async fn silent_stream_ends_when_the_ip_is_no_longer_allowed() {
+    use futures::StreamExt;
+    let _g = serial().await;
+    clean();
+    let env = Env::new("sseproxy@example.test").await;
+    let svc = spawn_fake(axum::Router::new().route(
+        "/sse",
+        axum::routing::get(|| async {
+            let s = futures::stream::iter([Ok::<_, std::io::Error>("data: 1\n\n")]).chain(futures::stream::pending());
+            ([("content-type", "text/event-stream")], axum::body::Body::from_stream(s))
+        }),
+    ))
+    .await;
+    let now = llmrouter::core::now_ts();
+    db::ex(
+        "INSERT INTO compute_sessions(id, mark, user_id, key_id, provider, gpu, status, upstream_id, created_at, started_at, last_activity, ready_at, endpoint_url) VALUES('cmp_sse1','lr_sse1',?,?,'runpod','G','running','p1',?,?,?,?,?)",
+        &[&env.uid, &env.kid, &now, &now, &now, &now, &svc.base],
+    );
+    let mut r = env.get("/v1/compute/sessions/cmp_sse1/proxy/sse").await;
+    assert_eq!(r.status().as_u16(), 200);
+    assert!(r.chunk().await.expect("stück").is_some());
+    db::ex("UPDATE api_keys SET ip_allowlist='10.9.9.9' WHERE id=?", &[&env.kid]);
+    let end = tokio::time::timeout(std::time::Duration::from_secs(15), r.chunk()).await.expect("Strom muss enden");
+    assert!(!matches!(end, Ok(Some(_))));
+    clean();
+}

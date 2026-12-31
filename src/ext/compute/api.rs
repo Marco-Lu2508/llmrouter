@@ -374,10 +374,13 @@ fn proxy_target(endpoint: &str, rest: &str) -> Option<String> {
 const RECHECK: Duration = Duration::from_secs(5);
 
 /// Darf eine offene Verbindung weiterlaufen? Die Sitzung läuft noch, und Key und Nutzer sind nicht gesperrt oder abgelaufen.
-fn still_allowed(sid: &str, key_id: i64) -> bool {
+/// `ip` stammt vom Öffnen, damit auch die IP-Allowlist des Keys weiter gilt.
+fn still_allowed(sid: &str, key_id: i64, ip: Option<&str>) -> bool {
     let live = store::session_by_id(sid).is_some_and(|s| s.str("status") == "running" && s.opt_f64("expires_at").is_none_or(|e| e <= 0.0 || core::now_ts() < e));
     let Some(key) = db::q1("SELECT * FROM api_keys WHERE id=? AND active=1", &[&key_id]).filter(|_| live) else { return false };
-    db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&key.i64("user_id")]).is_some_and(|u| core::gate::check(&key, &u, core::gate::Use::Infer, None, false).is_ok())
+    db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&key.i64("user_id")]).is_some_and(|u| {
+        crate::ext::security_ext::with_ip(ip, || core::gate::check(&key, &u, core::gate::Use::Infer, None, false).is_ok())
+    })
 }
 
 /// Header für den Proxy filtern: keine Hop-by-Hop-, Router- und Anmelde-Header an den Dienst
@@ -464,21 +467,24 @@ async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String,
         let stream = resp.bytes_stream();
         let sid_touch = s.str("id").to_string();
         let kid = key.i64("id");
+        let ip = crate::ext::security_ext::current_ip();
         let body = Body::from_stream(async_stream::stream! {
             let mut st = Box::pin(stream);
             let mut last_touch = std::time::Instant::now();
-            let mut last_check = std::time::Instant::now();
-            while let Some(item) = st.next().await {
+            let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+            loop {
+                // Die Prüfung läuft auch, wenn der Dienst schweigt.
+                let item = tokio::select! {
+                    item = st.next() => item,
+                    _ = recheck.tick() => {
+                        if still_allowed(&sid_touch, kid, ip.as_deref()) { continue } else { break }
+                    }
+                };
+                let Some(item) = item else { break };
                 // Lange SSE-Verbindungen zaehlen als Aktivitaet (Leerlauf-Zaehler zuruecksetzen).
                 if last_touch.elapsed() >= Duration::from_secs(60) {
                     reaper::touch_activity(&sid_touch);
                     last_touch = std::time::Instant::now();
-                }
-                if last_check.elapsed() >= RECHECK {
-                    if !still_allowed(&sid_touch, kid) {
-                        break;
-                    }
-                    last_check = std::time::Instant::now();
                 }
                 match item {
                     Ok(chunk) => yield Ok::<_, std::io::Error>(chunk),
@@ -549,6 +555,7 @@ async fn proxy_ws(State(_st): State<AppState>, Path((id, rest)): Path<(String, S
     reaper::touch_activity(&sid);
     let kid = key.i64("id");
     let ep = core::endpoints::current();
+    let ip = crate::ext::security_ext::current_ip();
     ws.max_message_size(32 << 20).max_frame_size(32 << 20).on_upgrade(move |client_sock| {
         core::endpoints::scope(ep, async move {
             use axum::extract::ws::Message as Cl;
@@ -592,7 +599,7 @@ async fn proxy_ws(State(_st): State<AppState>, Path((id, rest)): Path<(String, S
             let revoked = async {
                 loop {
                     tokio::time::sleep(RECHECK).await;
-                    if !still_allowed(&sid, kid) {
+                    if !still_allowed(&sid, kid, ip.as_deref()) {
                         break;
                     }
                 }

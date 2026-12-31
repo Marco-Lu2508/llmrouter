@@ -529,6 +529,9 @@ pub async fn serve_file(path: &str, declared: &str, file_name: &str, range: &str
     b.status(StatusCode::OK).header(header::CONTENT_LENGTH, len.to_string()).body(Body::from_stream(stream)).unwrap_or_default()
 }
 
+/// Offene Ereignis-Ströme je Nutzer.
+static STREAMS: crate::core::slots::Slots = crate::core::slots::Slots::new(64);
+
 /// GET /v1/media/generations/{id}/events – SSE mit dem aktuellen Stand, dann Updates
 /// bis zum Endzustand (mit Heartbeat). Auth wie bei den übrigen Job-Routen.
 pub async fn generation_events(State(_st): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
@@ -545,7 +548,12 @@ pub async fn generation_events(State(_st): State<AppState>, Path(id): Path<Strin
     let uid = user.i64("id");
     let id2 = id.clone();
     let headers_c = rq.headers.clone();
+    let ip = crate::ext::security_ext::current_ip();
+    let Some(slot) = STREAMS.take(uid) else {
+        return err(429, "Zu viele offene Verbindungen");
+    };
     let stream = async_stream::stream! {
+        let _slot = slot;
         let mut last_status = v.str("status").to_string();
         let mut last_prog = v.f64("progress").to_string();
         let mut last_auth = std::time::Instant::now();
@@ -563,7 +571,7 @@ pub async fn generation_events(State(_st): State<AppState>, Path(id): Path<Strin
             if last_auth.elapsed() >= std::time::Duration::from_secs(60) {
                 last_auth = std::time::Instant::now();
                 let rq_now = Rq { headers: headers_c.clone(), path: format!("/v1/media/generations/{id2}"), query: Vec::new() };
-                if authenticate_check(&rq_now, FMT).is_err() {
+                if crate::ext::security_ext::with_ip(ip.as_deref(), || authenticate_check(&rq_now, FMT).is_err()) {
                     break;
                 }
             }

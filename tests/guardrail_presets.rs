@@ -202,12 +202,8 @@ async fn presidio_presets_block_mask_report() {
     db::ex("DELETE FROM external_guardrails", &[]);
 }
 
-#[tokio::test]
-async fn azure_bedrock_and_model_armor_presets() {
-    let _g = LOCK.lock().await;
-    init();
-    let fake = FakeUpstream::spawn(guardrail_fake()).await;
-    // Nutzer/Key bei Bedarf selbst anlegen (Tests laufen in beliebiger Reihenfolge).
+/// Nutzer samt Key, die mehrere Tests brauchen; jeder legt sie bei Bedarf selbst an.
+async fn ensure_user() {
     if db::q1("SELECT id FROM users WHERE email='guard-user@example.org'", &[]).is_none() {
         let app = TestApp::spawn().await;
         let _ = app.signup("guard-admin2@example.org", PW).await;
@@ -216,6 +212,14 @@ async fn azure_bedrock_and_model_armor_presets() {
         let _ = app.login("guard-user@example.org").await;
         let _ = app.new_key().await;
     }
+}
+
+#[tokio::test]
+async fn azure_bedrock_and_model_armor_presets() {
+    let _g = LOCK.lock().await;
+    init();
+    let fake = FakeUpstream::spawn(guardrail_fake()).await;
+    ensure_user().await;
     let urow = db::q1("SELECT * FROM users WHERE email='guard-user@example.org'", &[]).expect("Nutzer muss existieren");
     let krow = db::q1("SELECT * FROM api_keys WHERE user_id=? ORDER BY id DESC LIMIT 1", &[&urow.i64("id")]).unwrap();
 
@@ -404,6 +408,7 @@ alerts:
 async fn fix_presidio_union_and_anonymizer_url() {
     let _g = LOCK.lock().await;
     init();
+    ensure_user().await;
     // Fake: de -> PERSON-Treffer, en -> EMAIL-Treffer; Anonymize ersetzt beide Worte.
     let fake = FakeUpstream::spawn(Router::new()
         .route("/analyze", post(|_h: HeaderMap, b: Bytes| async move {
@@ -661,4 +666,65 @@ routes:
         let res = declarative::parse_text(y.as_bytes(), "b.yaml").and_then(|v| declarative::validate(&v));
         assert!(res.is_err(), "{bad}");
     }
+}
+
+/// Zugangsdaten aus Admin-API und Datei kommen beim Prüfdienst an, `action` aus der Datei gilt, ein Export löscht nichts.
+#[tokio::test]
+async fn stored_credentials_reach_the_engine() {
+    use llmrouter::ext::v3::guardrail_adapters::{Action, cfg_of};
+    let _g = LOCK.lock().await;
+    init();
+    let fake = FakeUpstream::spawn(guardrail_fake()).await;
+    let app = TestApp::spawn().await;
+    db::ex("DELETE FROM external_guardrails", &[]);
+    let _ = app.signup("guard-cred@example.org", PW).await;
+    db::ex("UPDATE users SET role='admin', active=1 WHERE email='guard-cred@example.org'", &[]);
+    let raw = llmrouter::security::new_api_key();
+    db::ex(
+        "INSERT INTO api_keys(user_id,name,prefix,key_hash,active,created_at,is_mgmt) SELECT id,'m','m',?,1,?,0 FROM users WHERE email='guard-cred@example.org'",
+        &[&llmrouter::security::hash_key(&raw), &db::now()],
+    );
+    let create = |body: Value| app.client.post(app.url("/api/v1/admin/enterprise/external-guardrails")).bearer_auth(&raw).json(&body).send();
+    let row = |id: i64| db::q1("SELECT * FROM external_guardrails WHERE id=?", &[&id]).expect("Zeile");
+    let r = create(json!({"engine": "bedrock_guardrail", "url": fake.base, "config": {"guardrail_id": "test-id", "access_key": "AKIATEST", "secret_key": "test-secret-key"}})).await.expect("anlegen");
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap_or_default());
+    let id = db::q1("SELECT MAX(id) n FROM external_guardrails", &[]).expect("id").i64("n");
+    assert!(!row(id).str("config").contains("AKIATEST"));
+    let r = app.client.post(app.url(&format!("/api/v1/admin/enterprise/external-guardrails/{id}/test"))).bearer_auth(&raw).send().await.expect("test");
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap_or_default());
+    // Service-Account als Objekt; Anonymizer im eigenen Netz ohne Freigabe wird abgelehnt.
+    let r = create(json!({"engine": "model_armor", "url": fake.base, "config": {"template_id": "t", "service_account": {"client_email": "a@example.org"}}})).await.expect("anlegen");
+    assert_eq!(r.status(), 201);
+    let ma = db::q1("SELECT * FROM external_guardrails WHERE engine='model_armor'", &[]).expect("Zeile");
+    assert!(!ma.str("config").contains("client_email") && cfg_of(&ma).config["service_account"].as_str().is_some_and(|s| s.contains("a@example.org")));
+    let r = create(json!({"engine": "presidio", "url": format!("{}/analyze", fake.base), "config": {"anonymizer_url": "http://10.1.2.3/x"}})).await.expect("anlegen");
+    assert_eq!(r.status(), 400);
+
+    // Datei
+    db::ex("DELETE FROM external_guardrails", &[]);
+    unsafe { std::env::set_var("LR_TEST_BR_KEY", "AKIAFILE") };
+    unsafe { std::env::set_var("LR_TEST_BR_SECRET", "file-secret-key") };
+    let yaml = "version: 1\nguardrails:\n  - engine: bedrock_guardrail\n    url: https://bedrock-runtime.eu-central-1.amazonaws.com\n    action: mask\n    config:\n      guardrail_id: cred-guard\n      access_key: ${LR_TEST_BR_KEY}\n      secret_key: ${LR_TEST_BR_SECRET}\n";
+    let v = declarative::parse_text(yaml.as_bytes(), "cred.yaml").expect("parsen");
+    declarative::apply(&v).expect("anwenden");
+    let id = db::q1("SELECT id FROM external_guardrails", &[]).expect("id").i64("id");
+    let check = |step: &str| {
+        let c = cfg_of(&row(id));
+        assert_eq!((c.config["access_key"].as_str(), c.config["secret_key"].as_str(), c.action), (Some("AKIAFILE"), Some("file-secret-key"), Action::Mask), "{step}");
+    };
+    check("neu");
+    let again = declarative::apply(&v).expect("erneut");
+    assert_eq!(again["counts"]["guardrail.unchanged"], json!(1), "{again}");
+    declarative::apply(&declarative::export()).expect("export anwenden");
+    check("nach Export");
+    // Ein neues Geheimnis kommt an.
+    unsafe { std::env::set_var("LR_TEST_BR_SECRET", "rotated-key") };
+    let v = declarative::parse_text(yaml.as_bytes(), "cred.yaml").expect("parsen");
+    declarative::apply(&v).expect("rotieren");
+    assert_eq!(cfg_of(&row(id)).config["secret_key"], "rotated-key");
+    // Altbestand mit Werten in `config`
+    db::ex("UPDATE external_guardrails SET config=?, config_enc='' WHERE id=?", &[&json!({"access_key": "AKIAOLD", "secret_key_enc": llmrouter::security::encrypt("old-secret")}).to_string(), &id]);
+    let c = cfg_of(&row(id));
+    assert_eq!((c.config["access_key"].as_str(), c.config["secret_key"].as_str()), (Some("AKIAOLD"), Some("old-secret")));
+    db::ex("DELETE FROM external_guardrails", &[]);
 }

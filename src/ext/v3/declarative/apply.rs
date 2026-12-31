@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
 use crate::db;
+use crate::ext::v3::guardrail_adapters as adapters;
 use crate::security;
 use super::state::{has, val_top_str};
 use super::*;
@@ -66,21 +67,23 @@ pub fn is_managed_id(kind: &str, id: i64) -> bool {
     key.ok().flatten().is_some_and(|k| is_managed(kind, &k))
 }
 
-/// Trennt Geheimnisse aus einer Guardrail-Config: bereinigter Klartext + verschlüsselte Felder.
-fn split_secrets(cfg: &Value) -> (Value, String) {
-    let mut clean = cfg.as_object().cloned().unwrap_or_default();
-    let mut encs = Map::new();
-    for plain in ["access_key", "secret_key", "session_token", "service_account"] {
-        if let Some(v) = clean.remove(plain).and_then(|x| x.as_str().map(str::to_string)).filter(|x| !x.is_empty()) {
-            encs.insert(format!("{plain}_enc"), json!(security::encrypt(&v)));
+/// Trennt Geheimnisse aus einer Guardrail-Config: bereinigter Klartext + verschlüsselte Felder. Was die Datei nicht nennt,
+/// bleibt wie gespeichert (ein Export enthält nie Geheimnisse); ein leerer Wert löscht. Unverändertes behält seinen
+/// Geheimtext, sonst gälte jede Zeile bei jedem Start als geändert.
+fn split_secrets(cfg: &Value, stored: &str) -> (Value, String) {
+    let old: Map<String, Value> = serde_json::from_str(stored).unwrap_or_default();
+    let (mut clean, mut encs) = adapters::split_secrets(cfg);
+    clean.remove("action");
+    let plain = |v: &Value| security::decrypt(v.as_str());
+    for name in adapters::SECRETS {
+        let enc = format!("{name}_enc");
+        let Some(was) = old.get(&enc) else { continue };
+        if encs.get(&enc).map_or(cfg.get(name).is_none(), |new| plain(new) == plain(was)) {
+            encs.insert(enc, was.clone());
         }
     }
-    clean.remove("access_key_enc");
-    clean.remove("secret_key_enc");
-    clean.remove("session_token_enc");
-    clean.remove("service_account_enc");
-    clean.remove("action");
-    (Value::Object(clean), Value::Object(encs).to_string())
+    let encs = if encs == old { stored.to_string() } else { Value::Object(encs).to_string() };
+    (Value::Object(clean), encs)
 }
 
 /// Gespeicherte ID einer verwalteten Guardrail/Alert-Zeile zum natürlichen Schlüssel.
@@ -572,7 +575,6 @@ fn apply_inner_rest(c: &Connection, _v: &Value, items: &dyn Fn(&str) -> Vec<Valu
     for g in items("guardrails") {
         let natkey = guardrail_key(&g);
         let engine = s(&g, "engine");
-        let action_raw = if s(&g, "action").is_empty() { "block".to_string() } else { s(&g, "action") };
         let existing_id = guardrail_id_for(c, &g);
         // Vollständige aktuelle Zeile laden (für Vergleiche).
         #[allow(clippy::type_complexity)]
@@ -623,30 +625,18 @@ fn apply_inner_rest(c: &Connection, _v: &Value, items: &dyn Fn(&str) -> Vec<Valu
             if has(&g, "timeout_ms") { timeout_ms = g.get("timeout_ms").and_then(Value::as_i64).unwrap_or(5000).clamp(100, 30_000); }
             if has(&g, "threshold") { threshold = fnum(&g, "threshold"); }
         }
-        // Config/Extra: gesetzt -> bereinigt + verschlüsselt speichern; fehlend -> Bestand behalten
-        // (Altbestand mit Klartext wird beim nächsten gesetzten Schreiben umgestellt).
-        let (cfg_clean, cfg_enc_new) = if has(&g, "config") {
-            let with_action = {
-                let mut m = g.get("config").and_then(Value::as_object).cloned().unwrap_or_default();
-                m.insert("action".into(), json!(action_raw));
-                Value::Object(m)
-            };
-            split_secrets(&with_action)
-        } else {
-            (Value::Object(serde_json::from_str::<Map<String, Value>>(&config_plain).unwrap_or_default()), config_enc.clone())
-        };
-        let (extra_clean, extra_enc_new) = if has(&g, "extra") {
-            split_secrets(g.get("extra").unwrap_or(&Value::Null))
-        } else {
-            (Value::Object(serde_json::from_str::<Map<String, Value>>(&extra_plain).unwrap_or_default()), extra_enc.clone())
-        };
-        if has(&g, "config") || cur_full.is_none() {
-            config_plain = cfg_clean.to_string();
-            config_enc = cfg_enc_new;
-        }
-        if has(&g, "extra") || cur_full.is_none() {
-            extra_plain = extra_clean.to_string();
-            extra_enc = extra_enc_new;
+        // Config/Extra: gesetzt -> bereinigt + verschlüsselt speichern; fehlend -> Bestand behalten.
+        let stored: Map<String, Value> = serde_json::from_str(&config_plain).unwrap_or_default();
+        let (cfg_new, cfg_enc_new) = split_secrets(&g.get("config").cloned().unwrap_or_else(|| Value::Object(stored.clone())), &config_enc);
+        // `action` steht in der Datei neben `config`, gelesen wird sie aus `config` (`cfg_of`).
+        let action = Some(s(&g, "action")).filter(|a| !a.is_empty()).map(Value::String).or_else(|| stored.get("action").cloned()).unwrap_or_else(|| json!("block"));
+        let mut cfg_new = cfg_new.as_object().cloned().unwrap_or_default();
+        cfg_new.insert("action".into(), action);
+        config_plain = Value::Object(cfg_new).to_string();
+        config_enc = cfg_enc_new;
+        if has(&g, "extra") {
+            let (clean, enc) = split_secrets(g.get("extra").unwrap_or(&Value::Null), &extra_enc);
+            (extra_plain, extra_enc) = (clean.to_string(), enc);
         }
         let secret_plain = s(&g, "secret");
         let secret_changed = !secret_plain.is_empty() && security::try_decrypt(Some(&secret_enc)).ok().as_deref() != Some(secret_plain.as_str());
@@ -664,8 +654,8 @@ fn apply_inner_rest(c: &Connection, _v: &Value, items: &dyn Fn(&str) -> Vec<Valu
                 bump("guardrail", "created", 1);
             }
             Some(id) => {
-                let changed = cur_full.as_ref().is_some_and(|(u, se, oe, en, ge, zd, la, cp, di, tm, th, ep, ce_, _ee_)| {
-                    u != &url || se != &secret_enc || oe != &on_error || en != &enabled || ge != &geo || zd != &zdr || la != &languages || cp != &config_plain || di != &direction || tm != &timeout_ms || th != &threshold || ep != &extra_plain || (!ce_.is_empty() && ce_ != &config_enc) || (!has(&g, "config") && !ce_.is_empty())
+                let changed = cur_full.as_ref().is_some_and(|(u, se, oe, en, ge, zd, la, cp, di, tm, th, ep, ce_, ee_)| {
+                    u != &url || se != &secret_enc || oe != &on_error || en != &enabled || ge != &geo || zd != &zdr || la != &languages || cp != &config_plain || di != &direction || tm != &timeout_ms || th != &threshold || ep != &extra_plain || ce_ != &config_enc || ee_ != &extra_enc
                 });
                 if changed || secret_changed {
                     c.execute(

@@ -194,11 +194,13 @@ fn replace_exact(v: &mut Value, map: &HashMap<&str, &str>) {
 #[path = "ext_guardrails/tests.rs"]
 mod tests;
 
-/// Zerlegt einen SSE-Strom in vollständige Ereignisse samt Trenner (`\n\n` oder `\r\n\r\n`), Byte für Byte unverändert.
+/// Zerlegt einen SSE-Strom in vollständige Ereignisse samt Leerzeile (`\n` oder `\r\n`), Byte für Byte unverändert.
 /// Stücke dürfen überall enden, auch mitten in einem Umlaut.
 #[derive(Default)]
 pub struct SseEvents {
     buf: Vec<u8>,
+    /// So weit ist `buf` schon ohne Ergebnis durchsucht. Ein großes Ereignis in vielen Stücken kostete sonst quadratisch viel.
+    scanned: usize,
 }
 
 impl SseEvents {
@@ -207,32 +209,40 @@ impl SseEvents {
         Self::default()
     }
 
-    /// Fügt Bytes hinzu und gibt vollständige Ereignisse (inkl. Trenner) zurück.
+    /// Fügt Bytes hinzu und gibt vollständige Ereignisse (inkl. Leerzeile) zurück.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            if let Some(n) = find_seq(&self.buf, b"\n\n") {
-                out.push(self.buf.drain(..n + 2).collect());
-                continue;
-            }
-            if let Some(n) = find_seq(&self.buf, b"\r\n\r\n") {
-                out.push(self.buf.drain(..n + 4).collect());
-                continue;
-            }
-            break;
+        let (mut start, mut from) = (0, self.scanned.saturating_sub(2));
+        while let Some(n) = event_end(&self.buf[from..]) {
+            from += n;
+            out.push(self.buf[start..from].to_vec());
+            start = from;
         }
+        self.buf.drain(..start);
+        self.scanned = self.buf.len();
         out
+    }
+
+    /// Bytes des noch unvollständigen Ereignisses. Wer den Strom aufhebt, begrenzt sie.
+    pub fn pending(&self) -> usize {
+        self.buf.len()
     }
 
     /// Rest beim Streamende (unvollständiges letztes Ereignis unverändert mitgeben).
     pub fn finish(&mut self) -> Vec<u8> {
+        self.scanned = 0;
         std::mem::take(&mut self.buf)
     }
 }
 
-fn find_seq(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+/// Länge bis einschließlich der ersten Leerzeile.
+fn event_end(b: &[u8]) -> Option<usize> {
+    (0..b.len()).filter(|i| b[*i] == b'\n').find_map(|i| match b.get(i + 1..) {
+        Some([b'\n', ..]) => Some(i + 2),
+        Some([b'\r', b'\n', ..]) => Some(i + 3),
+        _ => None,
+    })
 }
 
 /// Gibt es aktive Ausgabe-Regeln für diesen Nutzer? (für Pfade ohne Stream-Hülle)

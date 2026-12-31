@@ -426,3 +426,48 @@ async fn runware_cancel_reports_not_possible() {
     assert_eq!(done["status"], "completed", "{done}");
     assert!(usage_of(&id).expect("u").f64("cost") > 0.0);
 }
+
+/// Katalog: Der Schlüssel geht an keine Adresse aus dem Index, fremde Server werden nicht gefragt, jedes Schema nur einmal.
+#[tokio::test]
+async fn catalog_never_sends_the_key() {
+    use axum::http::{HeaderMap, Uri};
+    let _g = SERIAL.lock().await;
+    clean();
+    type Log = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+    let (own, foreign): (Log, Log) = Default::default();
+    let (l1, l2) = (own.clone(), foreign.clone());
+    let evil = FakeUpstream::spawn(axum::Router::new().fallback(move |u: Uri| {
+        l2.lock().expect("log").push((u.path().to_string(), false));
+        async { axum::Json(json!({})) }
+    }))
+    .await;
+    let evil_url = format!("{}/schema.json", evil.base);
+    let docs = FakeUpstream::spawn(axum::Router::new().fallback(move |u: Uri, h: HeaderMap| {
+        l1.lock().expect("log").push((u.path().to_string(), h.contains_key("authorization")));
+        let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let evil_url = evil_url.clone();
+        async move {
+            axum::Json(if u.path().ends_with("index.json") {
+                json!([
+                    {"air": "a:1@1", "name": "A", "status": "live", "capabilities": ["text-to-image"], "schema": format!("http://{host}/docs/models/a/schema.json")},
+                    {"air": "b:1@1", "name": "B", "status": "live", "capabilities": ["text-to-image"], "schema": evil_url},
+                ])
+            } else {
+                json!({"info": {"x-pricing": {"rates": [{"amount": 0.02, "unit": "output"}]}},
+                    "components": {"schemas": {"RequestBody": {"items": {"properties": {"width": {"type": "integer"}}}}}}})
+            })
+        }
+    }))
+    .await;
+    let pid = provider(&format!("{}/v1", docs.base), "test-token");
+    let route = db::q1("SELECT p.*, p.id AS provider_id FROM providers p WHERE p.id=?", &[&pid]).expect("route");
+    let drv = llmrouter::ext::genmedia::driver::driver_for("runware").expect("treiber");
+    let models = drv.models(&route).await.unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!(models.len(), 2);
+    assert!(models[0].caps.is_some() && models[0].gen_price == Some(json!({"amount": 0.02, "per": "request"})));
+    assert!(models[1].caps.is_none());
+    let seen = own.lock().expect("log").clone();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen.iter().all(|(_, auth)| !auth), "{seen:?}");
+    assert!(foreign.lock().expect("log").is_empty());
+}

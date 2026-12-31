@@ -79,6 +79,42 @@ pub fn session_only(req: &ReqInfo) -> Result<Row, Response> {
     current(req).map(|(u, _)| u).ok_or_else(|| err(401, "Nicht angemeldet – bitte neu anmelden"))
 }
 
+/// Offene Ereignis-Ströme je Nutzer, über alle Tabs.
+pub static STREAMS: crate::core::slots::Slots = crate::core::slots::Slots::new(32);
+/// So lange bleibt ein Strom höchstens offen; der Browser verbindet sich danach neu.
+pub const MAX_STREAM: std::time::Duration = std::time::Duration::from_secs(1800);
+
+/// Ein offener Ereignis-Strom: belegt einen Platz und prüft regelmäßig, ob die Anmeldung noch gilt.
+pub struct Watch {
+    token: String,
+    opened: std::time::Instant,
+    checked: std::time::Instant,
+    _slot: crate::core::slots::Slot,
+}
+
+impl Watch {
+    /// `Err` = 429, zu viele offene Ströme.
+    pub fn open(req: &ReqInfo, uid: i64) -> Result<Watch, Response> {
+        let Some(slot) = STREAMS.take(uid) else {
+            return Err(err(429, "Zu viele offene Verbindungen – bitte einen Tab schließen"));
+        };
+        let now = std::time::Instant::now();
+        Ok(Watch { token: crate::ui::session::read_session_cookie(req).unwrap_or_default(), opened: now, checked: now, _slot: slot })
+    }
+
+    /// Darf der Strom weiterlaufen? Nicht nach Abmelden, Sperre oder Passwortwechsel und nicht länger als `MAX_STREAM`.
+    pub fn ok(&mut self) -> bool {
+        let every = std::time::Duration::from_millis(crate::ext::gw_mcp::RECHECK_MS.load(std::sync::atomic::Ordering::Relaxed));
+        if self.checked.elapsed() >= every {
+            if !crate::ui::session::valid_session_token(&self.token) {
+                return false;
+            }
+            self.checked = std::time::Instant::now();
+        }
+        self.opened.elapsed() < MAX_STREAM
+    }
+}
+
 /// Anzeige-Form einer Studio-Zeile für Listen (ohne interne Spalten).
 pub fn public_row(r: &Row, skip: &[&str]) -> Value {
     let mut o = serde_json::Map::new();

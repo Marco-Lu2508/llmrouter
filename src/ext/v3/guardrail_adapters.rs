@@ -7,7 +7,7 @@
 //! `ext_guardrails`, damit neue Engines kein Duplikat brauchen.
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::db::{Row, RowExt};
 use crate::proxy::util::read_limited;
@@ -109,24 +109,43 @@ pub struct Cfg {
     pub config: Value,
 }
 
+/// Zugangsdaten in `config`. Sie liegen verschlüsselt als `<name>_enc` in der Spalte `config_enc`, nie im Klartext in `config`.
+pub const SECRETS: [&str; 4] = ["access_key", "secret_key", "session_token", "service_account"];
+
+/// Trennt die Zugangsdaten ab: `config` ohne sie und die verschlüsselten Felder für `config_enc`. Ein Service-Account darf
+/// als Text oder als JSON-Objekt kommen.
+pub fn split_secrets(cfg: &Value) -> (Map<String, Value>, Map<String, Value>) {
+    let mut clean = cfg.as_object().cloned().unwrap_or_default();
+    let mut encs = Map::new();
+    for name in SECRETS {
+        // Altbestand: schon verschlüsselt, aber noch in `config`.
+        let old = clean.remove(&format!("{name}_enc")).map(|v| security::decrypt(v.as_str()));
+        let plain = match clean.remove(name) {
+            Some(Value::String(s)) => s,
+            Some(v @ Value::Object(_)) => v.to_string(),
+            _ => old.unwrap_or_default(),
+        };
+        if !plain.trim().is_empty() {
+            encs.insert(format!("{name}_enc"), json!(security::encrypt(&plain)));
+        }
+    }
+    (clean, encs)
+}
+
 /// Aus einer DB-Zeile lesen (secret wird entschlüsselt, nie geloggt).
 pub fn cfg_of(r: &Row) -> Cfg {
-    let mut config: Value = serde_json::from_str(r.str("config")).unwrap_or(json!({}));
-    // Bedrock-Zugangsdaten: verschlüsselt (`*_enc`) bevorzugt, Altbestand (Klartext in config)
-    // wird gelesen, aber beim nächsten Speichern verschlüsselt (s. declarative apply).
-    if let Some(o) = config.as_object_mut() {
-        for (plain, enc) in [("access_key", "access_key_enc"), ("secret_key", "secret_key_enc"), ("session_token", "session_token_enc")] {
-            if let Some(e) = o.get(enc).and_then(Value::as_str).filter(|x| !x.is_empty()).map(|x| security::decrypt(Some(x))).filter(|x| !x.is_empty()) {
-                o.insert(plain.into(), json!(e));
-            }
-            o.remove(enc);
+    let mut config: Map<String, Value> = serde_json::from_str(r.str("config")).unwrap_or_default();
+    let stored: Map<String, Value> = serde_json::from_str(r.opt_str("config_enc").unwrap_or("")).unwrap_or_default();
+    // `config_enc` zuerst. Altbestand trägt die Werte noch in `config`, verschlüsselt oder im Klartext.
+    for name in SECRETS {
+        let enc = format!("{name}_enc");
+        let old = config.remove(&enc);
+        let plain = [stored.get(&enc), old.as_ref()].into_iter().flatten().filter_map(Value::as_str).map(|e| security::decrypt(Some(e))).find(|p| !p.is_empty());
+        if let Some(p) = plain {
+            config.insert(name.into(), json!(p));
         }
-        // Model-Armor-Service-Account: `service_account_enc` (verschlüsselte SA-JSON) -> Klartext für vertex::bearer.
-        if let Some(e) = o.get("service_account_enc").and_then(Value::as_str).filter(|x| !x.is_empty()).map(|x| security::decrypt(Some(x))).filter(|x| !x.is_empty()) {
-            o.insert("service_account".into(), json!(e));
-        }
-        o.remove("service_account_enc");
     }
+    let config = Value::Object(config);
     let extra: Value = serde_json::from_str(r.str("extra")).unwrap_or(json!({}));
     let action_raw = config.get("action").and_then(Value::as_str).unwrap_or("block").to_string();
     Cfg {
@@ -512,8 +531,6 @@ async fn check_piece(cfg: &Cfg, languages: &str, text: &str) -> Result<Verdict, 
         "model_armor" => model_armor_url(cfg),
         _ => target_url(cfg),
     };
-    let url = url::Url::parse(&line).map_err(|_| "invalid_url")?;
-    net::public::check_url(&url).map_err(|_| "ssrf_blocked")?;
     let client = net::public::client();
     let timeout = Duration::from_millis(cfg.timeout_ms.clamp(100, 30_000) as u64);
     let bodies = payloads(cfg, languages, text);
@@ -563,6 +580,9 @@ fn parse_verdict(cfg: &Cfg, v: &Value) -> Verdict {
 
 /// Ein POST mit Engine-Auth (Bedrock SigV4 statt Bearer), begrenzter Antwort.
 async fn post_json(client: &reqwest::Client, cfg: &Cfg, url: &str, body: &Value, timeout: Duration) -> Result<Vec<u8>, &'static str> {
+    // Hier, damit keine Adresse daran vorbeikommt – auch nicht die des Presidio-Anonymizers aus `config`.
+    let target = url::Url::parse(url).map_err(|_| "invalid_url")?;
+    net::public::check_url(&target).map_err(|_| "ssrf_blocked")?;
     let bytes = serde_json::to_vec(body).map_err(|_| "serialize")?;
     let mut rb = client.post(url).timeout(timeout);
     let mut ct_set = false;

@@ -26,6 +26,13 @@ const MAX_WAIT: Duration = Duration::from_secs(2);
 /// So lange darf der Client nichts hören, dann folgt ein SSE-Kommentar.
 const QUIET: Duration = Duration::from_secs(10);
 
+/// Größtes einzelnes Ereignis und so viel wartet höchstens insgesamt. Ein Bild steht als Base64 in einem Ereignis.
+const MAX_HELD: usize = 32 << 20;
+/// So viel Text merkt sich der Strom als schon geprüft.
+const MAX_SEEN: usize = 4 << 20;
+/// So viel sammelt eine Regel, die nur meldet.
+const MAX_REPORT: usize = 4 << 20;
+
 /// Schlüssel, deren Zeichenketten der Mensch oder ein Werkzeug zu sehen bekommt.
 const TEXT: &[&str] = &[
     "text", "content", "reasoning", "reasoning_content", "refusal", "thinking", "summary", "arguments", "partial_json", "output_text", "transcript",
@@ -173,11 +180,24 @@ pub struct OutStream {
     since: Instant,
     /// Schon geprüfte vollständige Texte: Responses wiederholt denselben Text in bis zu vier Abschluss-Ereignissen.
     seen: HashMap<String, String>,
+    /// Bytes in `held` und in `seen`
+    held_bytes: usize,
+    seen_bytes: usize,
+}
+
+/// JSON eines Ereignisses; `Null`, wenn es keins trägt.
+fn event_json(raw: &[u8]) -> Result<Value, String> {
+    let text = String::from_utf8_lossy(raw);
+    let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
+    match data.join("\n").trim() {
+        "" | "[DONE]" => Ok(Value::Null),
+        d => serde_json::from_str(d).map_err(|_| "nicht prüfbares Stream-Ereignis".to_string()),
+    }
 }
 
 impl OutStream {
     pub fn new(chk: OutCheck) -> OutStream {
-        OutStream { chk, events: SseEvents::new(), held: VecDeque::new(), fresh: 0, since: Instant::now(), seen: HashMap::new() }
+        OutStream { chk, events: SseEvents::new(), held: VecDeque::new(), fresh: 0, since: Instant::now(), seen: HashMap::new(), held_bytes: 0, seen_bytes: 0 }
     }
 
     /// Neue Bytes; Rückgabe = was jetzt gesendet werden darf. Err = sperren.
@@ -185,6 +205,13 @@ impl OutStream {
         let mut whole = false;
         for raw in self.events.push(bytes) {
             whole |= self.hold(raw)?;
+        }
+        if self.events.pending() > MAX_HELD {
+            return Err("Stream-Ereignis zu groß".into());
+        }
+        // Text wartet auf seine Fortsetzung, dahinter stauen sich etwa Bilder: prüfen, was da ist, und alles freigeben.
+        if self.held_bytes > MAX_HELD {
+            return self.release(true).await;
         }
         if whole || self.fresh >= SECTION || (self.fresh > 0 && self.since.elapsed() >= MAX_WAIT) {
             return self.release(false).await;
@@ -208,19 +235,14 @@ impl OutStream {
 
     /// Ereignis aufnehmen; `true` = es enthält einen vollständigen, noch nicht geprüften Text.
     fn hold(&mut self, raw: Vec<u8>) -> Result<bool, String> {
-        let text = String::from_utf8_lossy(&raw);
-        let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
-        let data = data.join("\n");
-        let json = match data.trim() {
-            "" | "[DONE]" => Value::Null,
-            d => serde_json::from_str(d).map_err(|_| "nicht prüfbares Stream-Ereignis".to_string())?,
-        };
+        let json = event_json(&raw)?;
         let leaves = leaves(&json);
         if self.fresh == 0 {
             self.since = Instant::now();
         }
         self.fresh += leaves.iter().map(|l| l.text.chars().count()).sum::<usize>();
         let whole = leaves.iter().any(|l| l.field.is_none() && !self.seen.contains_key(&l.text));
+        self.held_bytes += raw.len();
         self.held.push_back(Held { raw, json, leaves });
         Ok(whole)
     }
@@ -229,7 +251,9 @@ impl OutStream {
     fn front(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         while self.held.front().is_some_and(|h| h.leaves.is_empty()) {
-            out.extend(self.held.pop_front().map(|h| h.raw).unwrap_or_default());
+            let raw = self.held.pop_front().map(|h| h.raw).unwrap_or_default();
+            self.held_bytes -= raw.len();
+            out.extend(raw);
         }
         out
     }
@@ -250,7 +274,10 @@ impl OutStream {
         if !ask.is_empty() {
             let mut new = self.chk.texts(&ask).await?;
             let new_whole = new.split_off(grown.len());
-            self.seen.extend(whole.into_iter().zip(new_whole));
+            for (old, new) in whole.into_iter().zip(new_whole) {
+                self.seen_bytes += old.len() + new.len();
+                self.seen.insert(old, new);
+            }
             let fields: Vec<Field> = grown.iter().zip(new).map(|((id, old), new)| Field::new(id, old, new)).collect();
             let n = if last { self.held.len() } else { self.sendable(&fields) };
             return Ok(self.send(n, &fields));
@@ -309,6 +336,7 @@ impl OutStream {
             .collect();
         let mut out = Vec::new();
         for mut h in self.held.drain(..n) {
+            self.held_bytes -= h.raw.len();
             let mut changed = false;
             for l in &h.leaves {
                 let new = match &l.field {
@@ -321,6 +349,11 @@ impl OutStream {
                 }
             }
             if changed { out.extend(rewrite(&h.raw, &h.json)) } else { out.extend(h.raw) }
+        }
+        // Vergessen kostet nur eine erneute Prüfung.
+        if self.seen_bytes > MAX_SEEN {
+            self.seen.clear();
+            self.seen_bytes = 0;
         }
         // Wird etwas zurückgehalten, muss es spätestens nach `MAX_WAIT` erneut geprüft werden.
         out.extend(self.front());
@@ -376,12 +409,24 @@ where
     async_stream::stream! {
         futures::pin_mut!(inner);
         if chk.only_report() {
-            let mut seen = Vec::new();
+            // Nur Ereignisse mit Text aufheben, und auch davon nicht beliebig viel.
+            let (mut events, mut seen, mut full) = (SseEvents::new(), Vec::new(), false);
             while let Some(item) = inner.next().await {
-                if let Ok(b) = &item {
-                    seen.extend_from_slice(b);
+                if let (Ok(b), false) = (&item, full) {
+                    for raw in events.push(b) {
+                        if event_json(&raw).map_or(true, |v| !leaves(&v).is_empty()) {
+                            seen.extend(raw);
+                        }
+                    }
+                    full = seen.len() > MAX_REPORT || events.pending() > MAX_HELD;
                 }
                 yield item;
+            }
+            if full {
+                let ids = (Some(chk.user.i64("id")), Some(chk.key.i64("id")));
+                crate::ext::gw_guard::store::log_event(ids.0, ids.1, "external", "skipped", "stream too large: only the beginning was checked");
+            } else {
+                seen.extend(events.finish());
             }
             tokio::spawn(async move {
                 if let Err(why) = chk.sse(&seen).await {

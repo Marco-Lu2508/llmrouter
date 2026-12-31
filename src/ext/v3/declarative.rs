@@ -447,6 +447,11 @@ pub fn validate(v: &Value) -> Result<(), String> {
         {
             return Err(err(format!("guardrails[{i}].config muss ein Objekt sein")));
         }
+        if let Some(u) = go.get("config").and_then(|c| c.get("anonymizer_url")).and_then(Value::as_str)
+            && !u.trim().is_empty()
+        {
+            url_ok("guardrails", i, "config.anonymizer_url", u)?;
+        }
     }
     // Alarme
     for (i, it) in items("alerts").iter().enumerate() {

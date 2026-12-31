@@ -266,3 +266,46 @@ async fn all_http_formats_are_guarded() {
     }
     db::ex("DELETE FROM external_guardrails", &[]);
 }
+
+/// Ein Ereignis ohne Ende sperrt, Bilder hinter wartendem Text stauen sich nicht unbegrenzt.
+#[tokio::test]
+async fn held_data_is_limited() {
+    let _g = LOCK.lock().await;
+    init();
+    let fake = guard_fake().await;
+    rule(&fake.base, "block");
+    let mut g = OutStream::new(check());
+    let mut end = Ok(Vec::new());
+    for _ in 0..40 {
+        end = g.push(&vec![b'x'; 1 << 20]).await;
+        if end.is_err() {
+            break;
+        }
+    }
+    assert!(end.expect_err("muss sperren").contains("zu groß"));
+    let mut g = OutStream::new(check());
+    let mut out = g.push(&sse(&[chat(0, "Hallo")])).await.expect("ok").len();
+    let image = format!("data: {}\n\n", json!({"type": "response.image_generation_call.partial_image", "partial_image_b64": "A".repeat(3 << 20)}));
+    for _ in 0..12 {
+        out += g.push(image.as_bytes()).await.expect("ok").len();
+    }
+    assert!(out > 30 << 20, "{out}");
+    db::ex("DELETE FROM external_guardrails", &[]);
+}
+
+/// Nur melden: Der Strom bleibt unverändert, gesammelt wird nur der Anfang, und das steht im Protokoll.
+#[tokio::test]
+async fn report_only_keeps_a_limited_copy() {
+    use futures::StreamExt as _;
+    let _g = LOCK.lock().await;
+    init();
+    let fake = guard_fake().await;
+    rule(&fake.base, "report");
+    db::ex("DELETE FROM guardrail_events", &[]);
+    let part = Bytes::from(sse(&[chat(0, &"wort ".repeat(40_000))]));
+    let parts: Vec<Result<Bytes, std::io::Error>> = (0..40).map(|_| Ok(part.clone())).collect();
+    let got: Vec<_> = llmrouter::ext::v3::ext_output::guard(futures::stream::iter(parts), check(), "openai").collect().await;
+    assert_eq!(got.iter().filter_map(|x| x.as_ref().ok()).map(Bytes::len).sum::<usize>(), part.len() * 40);
+    assert!(db::q1("SELECT 1 FROM guardrail_events WHERE action='skipped' AND detail LIKE '%too large%'", &[]).is_some());
+    db::ex("DELETE FROM external_guardrails", &[]);
+}

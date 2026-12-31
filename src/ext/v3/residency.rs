@@ -1,12 +1,12 @@
-//! Datenresidenz und Zero Data Retention für Zusatzdienste (Suche, MCP-Server, A2A-Agents). Der Router kennt deren
-//! Standort nicht, der Admin sagt ihn zu (*Admin → Enterprise*). Ohne Zusage gilt `global` und „speichert Daten“.
+//! Datenresidenz und Zero Data Retention für Suche und A2A-Agents. Der Router kennt deren Standort nicht, der Admin sagt
+//! ihn zu (*Admin → Enterprise*). Ohne Zusage gilt `global` und „speichert Daten“. MCP-Server haben eigene Angaben, siehe
+//! `mcpx::aggregate::check_geo_zdr`.
 use crate::core::geo::{Duties, service_satisfies};
 use crate::db::get_setting;
 
 #[derive(Clone, Copy)]
 pub enum Service {
     Search,
-    Mcp,
     A2a,
 }
 
@@ -19,7 +19,6 @@ pub fn check(s: Service, duties: &Duties) -> Result<(), (u16, &'static str)> {
         Service::Search => {
             ("search_geo", "search_zdr", "Search-Provider verletzt Datenresidenz-Pflicht", "Search-Provider verletzt ZDR-Pflicht dieses Endpoints")
         }
-        Service::Mcp => ("mcp_default_geo", "mcp_default_zdr", "MCP-Server verletzt Datenresidenz-Pflicht", "MCP-Server verletzt ZDR-Pflicht dieses Endpoints"),
         Service::A2a => ("a2a_default_geo", "a2a_default_zdr", "A2A-Agent verletzt Datenresidenz-Pflicht", "A2A-Agent verletzt ZDR-Pflicht dieses Endpoints"),
     };
     if !service_satisfies(duties, &get_setting(geo)) {

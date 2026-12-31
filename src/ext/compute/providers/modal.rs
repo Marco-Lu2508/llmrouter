@@ -48,7 +48,9 @@ impl ModalDriver {
         if url.is_empty() {
             return InstState::Error;
         }
-        let health = format!("{}/health", url.trim_end_matches('/'));
+        let Some(health) = http::checked_url(&format!("{}/health", url.trim_end_matches('/'))) else {
+            return InstState::Error;
+        };
         match self.client.get(&health).timeout(self.timeout()).send().await {
             Ok(r) if r.status().is_success() => InstState::Running,
             Ok(r) if r.status().as_u16() == 404 => InstState::Starting,

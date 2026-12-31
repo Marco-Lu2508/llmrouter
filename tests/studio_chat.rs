@@ -965,3 +965,28 @@ async fn connectors_show_state_and_rules() {
     assert_eq!(tool("echo")["read_only"], true);
     db::ex("DELETE FROM mcp_servers WHERE name='fxtot'", &[]);
 }
+
+/// Offene Ströme enden nach dem Abmelden und sind je Nutzer begrenzt.
+#[tokio::test]
+async fn event_streams_end_with_the_session_and_are_limited() {
+    use llmrouter::ext::{gw_mcp::RECHECK_MS, studio::auth::STREAMS};
+    let _g = serial().await;
+    let (app, _up, uid, _b) = setup().await;
+    let (c, _csrf) = client_for(&app, "studio-a@example.org").await;
+    db::ex(
+        "INSERT INTO studio_runs(id,user_id,model,status,created_at,updated_at) VALUES('run_watch',?,'studio/chat','waiting_approval',?,?)",
+        &[&uid, &now(), &now()],
+    );
+    let url = app.url("/api/studio/runs/run_watch/events");
+    let all: Vec<_> = (0..STREAMS.max()).map_while(|_| STREAMS.take(uid)).collect();
+    assert_eq!(c.get(&url).send().await.expect("voll").status(), 429);
+    drop(all);
+    RECHECK_MS.store(200, std::sync::atomic::Ordering::Relaxed);
+    let r = c.get(&url).send().await.expect("strom");
+    assert_eq!(r.status(), 200);
+    db::ex("UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", &[&uid]);
+    let end = tokio::time::timeout(std::time::Duration::from_secs(10), r.text()).await;
+    RECHECK_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    assert!(end.is_ok(), "Strom muss nach dem Abmelden enden");
+    db::ex("DELETE FROM studio_runs WHERE id='run_watch'", &[]);
+}

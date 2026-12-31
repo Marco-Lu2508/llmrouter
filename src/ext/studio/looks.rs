@@ -9,6 +9,9 @@ use super::auth::{cut, new_id};
 /// Sichtbarkeiten eines Looks.
 pub const VISIBILITIES: &[&str] = &["private", "team"];
 
+/// Looks je Nutzer.
+pub const MAX_PER_USER: i64 = 200;
+
 /// Zeile eines Looks laden (sichtbar: eigener oder Team-Look eines eigenen Teams).
 pub fn visible_look(uid: i64, id: &str) -> Option<Row> {
     let r = db::q1("SELECT * FROM studio_looks WHERE id=?", &[&id])?;
@@ -77,11 +80,14 @@ pub fn upsert(uid: i64, body: &Value) -> Result<Row, String> {
         return db::q1("SELECT * FROM studio_looks WHERE id=?", &[&id_in]).ok_or_else(|| "Look nicht gefunden".to_string());
     }
     let id = new_id("look_");
-    db::ex(
+    let n = db::ex_count(
         "INSERT INTO studio_looks(id, user_id, name, visibility, team_id, camera, lens, light, movement, color, negative, created_at, updated_at) \
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        &[&id, &uid, &name, &visibility, &team_id, &camera, &lens, &light, &movement, &color, &negative, &now, &now],
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12 WHERE (SELECT COUNT(*) FROM studio_looks WHERE user_id=?2) < ?13",
+        &[&id, &uid, &name, &visibility, &team_id, &camera, &lens, &light, &movement, &color, &negative, &now, &MAX_PER_USER],
     );
+    if n == 0 {
+        return Err(format!("Höchstens {MAX_PER_USER} Looks"));
+    }
     db::q1("SELECT * FROM studio_looks WHERE id=?", &[&id]).ok_or_else(|| "Look konnte nicht angelegt werden".to_string())
 }
 

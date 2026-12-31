@@ -101,22 +101,8 @@ fn set_header(h: &mut Vec<(String, String)>, k: &str, v: &str) {
     h.push((k.to_owned(), v.to_owned()));
 }
 
-const MAX_MCP_CONN_PER_USER: i64 = 8;
-static MCP_CONN: LazyLock<std::sync::Mutex<std::collections::HashMap<i64, i64>>> =
-    LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
-struct McpConnGuard(i64);
-impl Drop for McpConnGuard {
-    fn drop(&mut self) {
-        let mut m = MCP_CONN.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(v) = m.get_mut(&self.0) {
-            *v = (*v - 1).max(0);
-            if *v == 0 {
-                m.remove(&self.0);
-            }
-        }
-    }
-}
+/// Gleichzeitige Verbindungen über `/mcp/NAME` je Nutzer.
+static MCP_CONN: crate::core::slots::Slots = crate::core::slots::Slots::new(8);
 
 /// Upstream-Header: Nur MCP-Header aus dem Request, dann die Zugangsdaten des Servers
 /// (über `credentials::headers_for` im Aufrufer aufgelöst). Die Session-ID kommt nur
@@ -321,14 +307,9 @@ fn mcpx_ok(srv: &Row, key: &Row, user: &Row, parts: &axum::http::request::Parts)
     Ok(())
 }
 
-/// Gilt alles noch, was beim Öffnen des Streams galt? `ip` stammt vom Öffnen: Der Request-Kontext endet mit dem Handler,
-/// ohne ihn bliebe die IP-Allowlist des Keys ungeprüft.
+/// Gilt alles noch, was beim Öffnen des Streams galt? `ip` stammt vom Öffnen.
 fn still_allowed(raw: &str, server: &str, ip: Option<&str>) -> bool {
-    use crate::ext::security_ext::CLIENT_IP;
-    match ip {
-        Some(ip) => CLIENT_IP.sync_scope(ip.to_string(), || access_ok(raw, server)),
-        None => access_ok(raw, server),
-    }
+    crate::ext::security_ext::with_ip(ip, || access_ok(raw, server))
 }
 
 fn access_ok(raw: &str, server: &str) -> bool {
@@ -341,20 +322,17 @@ fn access_ok(raw: &str, server: &str) -> bool {
 async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
+    if !crate::web::origin_allowed(&parts.headers) {
+        return rpc_err(403, "Origin nicht erlaubt");
+    }
     let raw_key = raw_key(&Rq::from_parts(&parts));
     let (key, user) = match auth(&raw_key) {
         Ok(a) => a,
         Err(e) => return e,
     };
     let uid = user.i64("id");
-    let _conn_guard = {
-        let mut m = MCP_CONN.lock().unwrap_or_else(|e| e.into_inner());
-        let cur = m.get(&uid).copied().unwrap_or(0);
-        if cur >= MAX_MCP_CONN_PER_USER {
-            return rpc_err(429, &format!("Höchstens {MAX_MCP_CONN_PER_USER} gleichzeitige MCP-Verbindungen"));
-        }
-        *m.entry(uid).or_insert(0) += 1;
-        McpConnGuard(uid)
+    let Some(_conn_guard) = MCP_CONN.take(uid) else {
+        return rpc_err(429, &format!("Höchstens {} gleichzeitige MCP-Verbindungen", MCP_CONN.max()));
     };
     let method = parts.method.clone();
     let Some(srv) = db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&name]) else {
@@ -391,17 +369,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     let mut mcpx_calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
     let mut mcpx_guards: Vec<crate::media_api::bill::ReserveGuard> = Vec::new();
     let mut mcpx_prices: std::collections::HashMap<String, crate::ext::mcpx::billing::Price> = std::collections::HashMap::new();
-    // Datenresidenz- & ZDR-Prüfung analog a2a.rs für ALLE Methoden (GET SSE, POST, DELETE — Fail-Closed!).
-    {
-        let host = crate::proxy::prepare::request_host_of(&parts.headers);
-        let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
-        let duties = crate::proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
-        if let Err((status, why)) = crate::ext::v3::residency::check(crate::ext::v3::residency::Service::Mcp, &duties) {
-            return rpc_err(status, why);
-        }
-        if !group_allows(&key, &user, &name) {
-            return rpc_err(403, "MCP-Server durch zugewiesene Access Group gesperrt");
-        }
+    // Geo und ZDR hat `mcpx_ok` geprüft, für jede Methode und mit den Angaben dieses Servers.
+    if !group_allows(&key, &user, &name) {
+        return rpc_err(403, "MCP-Server durch zugewiesene Access Group gesperrt");
     }
     // Client-Query-Strings niemals blind an die Admin-konfigurierte Upstream-URL anhängen (HPP-Schutz!).
     let url = srv.str("url").to_string();

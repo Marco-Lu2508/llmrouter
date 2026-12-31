@@ -851,15 +851,7 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
         return bad("language must be a comma-separated list of two-letter codes, e.g. de,en");
     };
     let languages = languages.join(",");
-    // URL je Engine gegen SSRF prüfen; Bedrock/Model Armor dürfen eine Basis ohne vollen Pfad sein
-    // (die Kennungen stehen in `config`), deshalb für sie nur die Basis prüfen, wenn sie nicht leer ist.
-    let check_url = match engine {
-        "bedrock_guardrail" | "model_armor" if !url_s.contains("/guardrail/") && !url_s.contains(":sanitize") => {
-            url_s.to_string()
-        }
-        _ => url_s.to_string(),
-    };
-    if let Err(m) = validate_setting_url("guardrail_url", &check_url) {
+    if let Err(m) = validate_setting_url("guardrail_url", url_s) {
         return bad(m);
     }
     let timeout_ms = v.get("timeout_ms").and_then(Value::as_i64).unwrap_or(5000).clamp(100, 30_000);
@@ -867,6 +859,11 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
     let mut config = v.get("config").cloned().unwrap_or(json!({}));
     if !config.is_object() {
         return bad("config must be an object");
+    }
+    if let Some(a) = config.get("anonymizer_url").and_then(Value::as_str)
+        && let Err(m) = validate_setting_url("config.anonymizer_url", a.trim())
+    {
+        return bad(m);
     }
     if let Some(o) = config.as_object_mut() {
         o.insert("action".into(), json!(action));
@@ -881,16 +878,8 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
     let enabled = i64::from(!matches!(v.get("enabled"), Some(Value::Bool(false))));
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
     // Bedrock-/SA-Zugangsdaten aus config verschlüsselt herauslösen (nie Klartext in config).
-    let (config_clean, config_enc) = {
-        let mut o = config.as_object().cloned().unwrap_or_default();
-        let mut encs = serde_json::Map::new();
-        for plain in ["access_key", "secret_key", "session_token", "service_account"] {
-            if let Some(val) = o.remove(plain).and_then(|x| x.as_str().map(str::to_string)).filter(|x| !x.is_empty()) {
-                encs.insert(format!("{plain}_enc"), json!(crate::security::encrypt(&val)));
-            }
-        }
-        (Value::Object(o), Value::Object(encs))
-    };
+    let (config_clean, config_enc) = super::guardrail_adapters::split_secrets(&config);
+    let (config_clean, config_enc) = (Value::Object(config_clean), Value::Object(config_enc));
     let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled, geo, zdr, language, config, config_enc, direction, timeout_ms, threshold, extra) VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", &[&engine, &url_s, &sec_enc, &on_err, &enabled, &geo, &zdr, &languages, &config_clean.to_string(), &config_enc.to_string(), &direction, &timeout_ms, &threshold, &extra.to_string()]), "guardrail conflict") {
         Ok(i) => i,
         Err(r) => return r,

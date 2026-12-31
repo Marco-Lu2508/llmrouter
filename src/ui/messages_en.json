@@ -2030,6 +2030,16 @@
 ["Ephemeral Keys dürfen keine Colab-Runtime starten", "Ephemeral keys must not start a Colab runtime"],
 ["Speicher-Kontingent erreicht – bitte alte Dateien in der Mediathek löschen", "Storage quota reached – please delete old files in the library"],
 ["Zu viele ungültige Webhooks – kurz warten", "Too many invalid webhooks – wait a moment"],
-["Adresse des Anbieters ist nicht erlaubt (LAN-Allowlist prüfen)", "Provider address is not allowed (check the LAN allowlist)"]
+["Adresse des Anbieters ist nicht erlaubt (LAN-Allowlist prüfen)", "Provider address is not allowed (check the LAN allowlist)"],
+["Zu viele offene Verbindungen – bitte einen Tab schließen", "Too many open connections – please close a tab"],
+["Zu viele offene Verbindungen", "Too many open connections"],
+["Verweis zu lang (max. 4096 Zeichen)", "Reference too long (max. 4096 characters)"],
+["Einstellungen einer Aufnahme sind zu groß", "The settings of a shot are too large"],
+["Feld 'messages' zu groß (max. 4 MB)", "Field 'messages' is too large (max. 4 MB)"],
+["Speicher für Chats ist voll – bitte alte Chats löschen", "Chat storage is full – please delete old chats"],
+["Origin nicht erlaubt", "Origin not allowed"],
+["Höchstens {} Einträge in der Besetzung", "At most {} cast entries", 1],
+["Höchstens {} Looks", "At most {} looks", 1],
+["Höchstens {} Storyboards", "At most {} storyboards", 1]
 ]
 }

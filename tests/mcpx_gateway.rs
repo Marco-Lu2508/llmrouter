@@ -430,3 +430,48 @@ async fn gateway_single_server_rules_apply() {
     assert!(v["result"]["approval_id"].is_string(), "{v}");
     let _ = user;
 }
+
+/// `/mcp/NAME` richtet sich nach den Angaben des Servers, nicht nach den Vorgaben für alle.
+#[tokio::test]
+async fn single_server_uses_its_own_geo_and_zdr() {
+    let _g = LOCK.lock().await;
+    let (app, _fake, user, _other, key, _ko) = setup().await;
+    let call = || {
+        let rb = app.new_client(false).post(app.url("/mcp/fxa")).bearer_auth(&key).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "hi"}}}));
+        async move { rb.send().await.expect("mcp").status().as_u16() }
+    };
+    db::set_setting("mcp_default_geo", "global");
+    db::set_setting("mcp_default_zdr", "0");
+    db::ex("UPDATE users SET required_geo='eu' WHERE id=?", &[&user]);
+    assert_eq!(call().await, 403, "ohne eigene Angabe gilt die Vorgabe");
+    db::ex("UPDATE mcp_servers SET mcp_geo='eu', mcp_zdr=1 WHERE name='fxa'", &[]);
+    assert_eq!(call().await, 200);
+    db::set_setting("mcp_default_geo", "eu");
+    db::ex("UPDATE mcp_servers SET mcp_geo='us' WHERE name='fxa'", &[]);
+    assert_eq!(call().await, 403, "die Angabe des Servers schlägt die Vorgabe");
+    db::set_setting("mcp_default_geo", "");
+    db::set_setting("mcp_default_zdr", "");
+    db::ex("UPDATE users SET required_geo='' WHERE id=?", &[&user]);
+}
+
+/// Fremde Seiten kommen an keine Methode, und ein Nutzer kann Ströme nicht unbegrenzt stapeln.
+#[tokio::test]
+async fn origin_and_open_streams_are_checked_for_every_method() {
+    let _g = LOCK.lock().await;
+    let (app, _fake, _user, _other, key, key_o) = setup().await;
+    let c = app.new_client(false);
+    for (m, path) in [("GET", "/mcp"), ("DELETE", "/mcp"), ("GET", "/mcp/router"), ("GET", "/mcp/fxa"), ("POST", "/mcp/fxa"), ("DELETE", "/mcp/fxa")] {
+        let r = c.request(m.parse().expect("m"), app.url(path)).bearer_auth(&key).header("origin", "https://boese.example").body("{}").send().await.expect("req");
+        assert_eq!(r.status(), 403, "{m} {path}");
+    }
+    let open = |k: &str| c.get(app.url("/mcp")).bearer_auth(k).send();
+    let mut streams = Vec::new();
+    for _ in 0..8 {
+        let r = open(&key).await.expect("strom");
+        assert_eq!(r.status(), 200);
+        streams.push(r);
+    }
+    assert_eq!(open(&key).await.expect("neunter").status(), 429);
+    assert_eq!(open(&key_o).await.expect("anderer").status(), 200);
+    drop(streams);
+}

@@ -367,9 +367,9 @@ impl GenDriver for RunwareDriver {
     fn models<'a>(&'a self, route: &'a Row) -> Fut<'a, Result<Vec<RemoteModel>, DriverError>> {
         Box::pin(async move {
             // Katalog: öffentlicher Index (id, AIR, Fähigkeiten, Schema-URL) +
-            // `modelSearch`-Aufgabe. Wir nutzen den Index (kein Auth nötig) und
-            // leiten je Modell die Fähigkeiten aus dem Schema-Dokument ab.
-            let key = route_api_key(route).await;
+            // `modelSearch`-Aufgabe. Wir nutzen den Index und leiten je Modell die
+            // Fähigkeiten aus dem Schema-Dokument ab. Beides ist öffentlich: Der
+            // Schlüssel geht dabei nie mit.
             let base = base_of(route);
             // Basis kann `https://api.runware.ai/v1` sein; das Schema-Dokument
             // liegt unter `https://runware.ai/docs/models/<id>/schema.json`.
@@ -388,7 +388,7 @@ impl GenDriver for RunwareDriver {
                 }
             };
             let idx_url = format!("{docs_base}/models/index.json");
-            let (code, v, retry) = call_json(&crate::net::public::client(), route, Method::GET, &idx_url, &auth_header(&key), None).await?;
+            let (code, v, retry) = call_json(&crate::net::public::client(), route, Method::GET, &idx_url, &[], None).await?;
             if code >= 400 {
                 return Err(DriverError { status: if (400..500).contains(&code) { code } else { 502 }, message: error_text(&v, "Katalog konnte nicht geladen werden"), retry_after: retry, accepted: false, never_sent: false });
             }
@@ -400,8 +400,9 @@ impl GenDriver for RunwareDriver {
                 if air.is_empty() || schema_url.is_empty() {
                     continue;
                 }
-                let caps = caps_of_schema_url(route, &key, &schema_url, &air, m).await;
-                let gen_price = gen_price_of_schema(route, &key, &schema_url).await;
+                let schema = fetch_schema(route, &docs_base, &schema_url).await;
+                let caps = schema.as_ref().and_then(|v| caps_of_schema(v, &air, m));
+                let gen_price = schema.as_ref().and_then(gen_price_of_schema);
                 out.push(RemoteModel {
                     upstream_id: air,
                     name: m.get("name").and_then(Value::as_str).map(str::to_string),
@@ -418,8 +419,7 @@ impl GenDriver for RunwareDriver {
 
 /// Fähigkeiten aus dem Schema des Modells ableiten (OpenAPI `RequestBody.properties`,
 /// `inputs.*` als Rollen, `info.x-capabilities` als Modi, `info.x-pricing` für die Regel).
-async fn caps_of_schema_url(route: &Row, key: &str, schema_url: &str, air: &str, meta: &Value) -> Option<crate::ext::genmedia::caps::Caps> {
-    let v = fetch_schema(route, key, schema_url).await?;
+fn caps_of_schema(v: &Value, air: &str, meta: &Value) -> Option<crate::ext::genmedia::caps::Caps> {
     let rb = v.pointer("/components/schemas/RequestBody/items")?.clone();
     let props_all = rb.get("properties")?.as_object()?.clone();
     // Nur echte Eingabe-Parameter übernehmen (keine Steuer-Felder der Aufgabe).
@@ -459,16 +459,20 @@ async fn caps_of_schema_url(route: &Row, key: &str, schema_url: &str, air: &str,
     Some(caps)
 }
 
-async fn fetch_schema(route: &Row, key: &str, schema_url: &str) -> Option<Value> {
-    let (code, v, _) = call_json(&crate::net::public::client(), route, Method::GET, schema_url, &auth_header(key), None).await.ok()?;
+/// Schema-Dokument laden. Die Adresse steht in einer fremden Antwort: nur vom Server der Doku und nur erlaubte Ziele.
+async fn fetch_schema(route: &Row, docs_base: &str, schema_url: &str) -> Option<Value> {
+    let (url, docs) = (url::Url::parse(schema_url).ok()?, url::Url::parse(docs_base).ok()?);
+    if url.origin() != docs.origin() || crate::net::public::check_url(&url).is_err() {
+        return None;
+    }
+    let (code, v, _) = call_json(&crate::net::public::client(), route, Method::GET, url.as_str(), &[], None).await.ok()?;
     (code < 400).then_some(v)
 }
 
 /// Preisregel aus `info["x-pricing"].rates` (Doku: `amount`/`unit`):
 /// `durationSecond` → `second`, `output` → `request`. Nur wenn genau ein
 /// einschlägiger Satz ohne Sale existiert – sonst keine Regel (Admin setzt).
-async fn gen_price_of_schema(route: &Row, key: &str, schema_url: &str) -> Option<Value> {
-    let v = fetch_schema(route, key, schema_url).await?;
+fn gen_price_of_schema(v: &Value) -> Option<Value> {
     let pricing = v.pointer("/info/x-pricing")?;
     let rates = pricing.get("rates").and_then(Value::as_array)?;
     let mut found: Option<Value> = None;

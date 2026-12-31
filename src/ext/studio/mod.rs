@@ -188,6 +188,7 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("studio_runs", "lr_project", "INTEGER NOT NULL DEFAULT 0"),
     ("studio_run_events", "payload_enc", "TEXT NOT NULL DEFAULT ''"),
     ("studio_conversations", "data_enc", "TEXT NOT NULL DEFAULT ''"),
+    ("studio_conversations", "bytes", "INTEGER NOT NULL DEFAULT 0"),
     ("studio_shots", "attempts", "INTEGER NOT NULL DEFAULT 0"),
     ("studio_assets", "deleted", "INTEGER NOT NULL DEFAULT 0"),
     ("studio_attachments", "mime", "TEXT NOT NULL DEFAULT ''"),

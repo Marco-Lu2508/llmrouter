@@ -184,7 +184,7 @@ pub fn desired_map(v: &Value) -> BTreeMap<(String, String), Value> {
         let mut o = Map::new();
         o.insert("engine".into(), json!(s(&g, "engine")));
         o.insert("url".into(), json!(s(&g, "url")));
-        o.insert("action".into(), json!(if s(&g, "action").is_empty() { "block".to_string() } else { s(&g, "action") }));
+        if !s(&g, "action").is_empty() { o.insert("action".into(), json!(s(&g, "action"))); }
         if has(&g, "on_error") { o.insert("on_error".into(), json!(s(&g, "on_error"))); }
         if has(&g, "enabled") { o.insert("enabled".into(), json!(b(&g, "enabled", true))); }
         if has(&g, "geo") { o.insert("geo".into(), json!(crate::core::geo::norm(&s(&g, "geo")).unwrap_or("global").to_string())); }
