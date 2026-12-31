@@ -21,6 +21,12 @@ pub const MEDIA_PG: &[(&str, &str, &str)] = &[
     ("transcription", "Transkription", "file"), ("rerank", "Rerank", "list"),
 ];
 
+/// Reiter der Ansicht „Erzeugen“. 3D und Audio gibt es nur als Auftrag (genmedia), sie kommen im Browser dazu.
+const STUDIO_TABS: &[(&str, &str, &str)] = &[
+    ("image", "Bild", "image"), ("video", "Video", "video"), ("3d", "3D", "cube"), ("audio", "Audio", "audio"),
+    ("speech", "Sprachausgabe", "audio"), ("transcription", "Transkription", "file"), ("rerank", "Rerank", "list"),
+];
+
 fn is_media_kind(k: &str) -> bool {
     MEDIA_PG.iter().any(|(a, _, _)| *a == k)
 }
@@ -116,7 +122,7 @@ pub fn chat_models(cat: &super::catalog::Catalog, u: &Row) -> Vec<J> {
             let mods: Vec<&str> = r.get("modalities").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect()).unwrap_or_default();
             json!({"slug": r.get("slug"), "name": r.get("name"), "author": r.get("author"), "logo": alogo_html(Some(r.str("author")), 18, false),
                    "pin": r.get("price_in"), "pout": r.get("price_out"), "ctx": r.get("ctx").and_then(J::as_f64).filter(|x| *x != 0.0).map(|x| x as i64).unwrap_or(0),
-                   "rl": chat_reasoning(&rs), "img": mods.contains(&"image"), "tiers": tv})
+                   "rl": chat_reasoning(&rs), "tools": r.get("tools"), "img": mods.contains(&"image"), "tiers": tv})
         })
         .collect()
 }
@@ -140,6 +146,13 @@ pub async fn chat_page(req: ReqInfo) -> Response {
     c.insert("why".into(), Value::from(why));
     c.insert("uid".into(), Value::from(u.i64("id")));
     c.insert("chat_models".into(), json_value(J::Array(chat_models(&cat, &u))));
+    let view = match req.query_param("view") {
+        Some(v @ ("create" | "library" | "cast" | "board")) => v,
+        _ if req.path == "/playground" => "create",
+        _ => "chat",
+    };
+    c.insert("view".into(), Value::from(view));
+    create_ctx(&req, &u, &mut c);
     ui::render_v(&req, "chat.html", Some(&u), Some(&s), 200, c)
 }
 
@@ -237,12 +250,13 @@ pub async fn chat_generation(req: ReqInfo) -> Response {
     )
 }
 
-/// GET /playground
+/// GET /playground – ältere Adresse derselben Seite, öffnet „Erzeugen“.
 pub async fn media_playground(req: ReqInfo) -> Response {
-    let (u, s) = match need_user(&req, false, None) {
-        Ok(x) => x,
-        Err(e) => return e,
-    };
+    chat_page(req).await
+}
+
+/// Angaben für die Ansicht „Erzeugen“ (klassische Medienmodelle, letzte Videos, vorgewählte Art).
+fn create_ctx(req: &ReqInfo, u: &Row, c: &mut BTreeMap<String, Value>) {
     let model = req.query_param("model").unwrap_or("").to_string();
     let mut kind = req.query_param("kind").unwrap_or("image").to_string();
     if !model.is_empty()
@@ -251,14 +265,14 @@ pub async fn media_playground(req: ReqInfo) -> Response {
     {
         kind = m0.str("om").to_string();
     }
-    if !is_media_kind(&kind) {
+    if !STUDIO_TABS.iter().any(|(k, _, _)| *k == kind) {
         kind = "image".into();
     }
     let mut data = serde_json::Map::new();
     let host = crate::proxy::prepare::request_host_of(&req.headers);
     for (k, _, _) in MEDIA_PG {
         let mut rows: Vec<J> = Vec::new();
-        for (m, rs) in media_models_host(k, Some(&u), &host) {
+        for (m, rs) in media_models_host(k, Some(u), &host) {
             let mp = media::pricing(&route_row(&rs[0])).unwrap_or_default();
             let hl = min_head(&rs);
             let mut params = serde_json::Map::new();
@@ -282,17 +296,11 @@ pub async fn media_playground(req: ReqInfo) -> Response {
         }
         data.insert(k.to_string(), J::Array(rows));
     }
-    let (ok, why) = core::access_state(&u);
     let vids = db::q("SELECT * FROM videos WHERE user_id=? ORDER BY created_at DESC LIMIT 12", &[&u.i64("id")]);
-    let mut c: BTreeMap<String, Value> = BTreeMap::new();
     c.insert("kind".into(), Value::from(kind.clone()));
-    c.insert("tabs".into(), json_value(J::Array(MEDIA_PG.iter().map(|(k, l, i)| json!([k, crate::ui::msgs::msg(l), i])).collect())));
-    c.insert("pre".into(), Value::from(model.clone()));
-    c.insert("ok".into(), Value::from(ok));
-    c.insert("why".into(), Value::from(why));
+    c.insert("tabs".into(), json_value(J::Array(STUDIO_TABS.iter().map(|(k, l, i)| json!([k, crate::ui::msgs::msg(l), i])).collect())));
     c.insert("vids".into(), json_value(J::Array(vids.into_iter().map(J::Object).collect())));
     c.insert("pg".into(), json_value(json!({"models": data, "kind": kind, "pre": model})));
-    ui::render_v(&req, "media.html", Some(&u), Some(&s), 200, c)
 }
 
 /// Session + CSRF-Header (POST) statt API-Key; danach dieselben Prüfungen wie die API (`_pg_auth`):

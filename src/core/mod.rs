@@ -5,6 +5,7 @@
 //! `conv` (Kurven, Gesamtrechnung), `sticky` (conv_key, Sticky, Pausen), `stats` (Route-Statistiken, Profile, Schätzung),
 //! `key`/`limits` (Key-Limits, Reservierung), `models` (Auflösung, Merge), `live` (Live-Generierungen, Serien).
 
+pub mod adaptive;
 pub mod conv;
 pub mod cost;
 pub mod endpoints;
@@ -347,6 +348,7 @@ pub use limits::{max_parallel, release, reserve, reserve_candidates, wait_slot, 
 
 /// Alle In-Memory-Caches des Routings leeren (Python-Tests: `_stats_cache, _crate, _probe, _curves, _ulast, _sticky`).
 pub fn reset_caches() {
+    adaptive::clear_all();
     stats::clear_all();
     routing::clear_probe();
     conv::clear_all();

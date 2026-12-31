@@ -271,6 +271,11 @@ pub async fn search(State(st): State<AppState>, Path(id): Path<String>, req: Req
                 alerts::emit("guardrail_block".into(), "high".into(), format!("vector store search blocked: {why}"));
                 return err(502, &format!("Suchergebnis durch Output-Guardrail blockiert ({why})"));
             }
+            // Externe Ausgabe-Guardrails auch auf Vektor-Suchergebnisse.
+            if let Err(ge) = crate::ext::v3::ext_guardrails::check_output(&user, &key, &mut up.json).await {
+                alerts::emit("guardrail_block".into(), "high".into(), format!("vector store search blocked (external): {}", ge.message));
+                return err(502, &format!("Suchergebnis durch Output-Guardrail blockiert ({})", ge.message));
+            }
             ok_json(200, &up.json)
         }
         Ok(up) => upstream_err(&up, "Suche fehlgeschlagen"),

@@ -32,6 +32,68 @@ struct AlertJob {
     event: String,
     severity: String,
     message: String,
+    link_url: String,
+}
+
+/// Schweregrad-Rang (leer = 0 = alle). Unbekannt zählt wie `warning`.
+pub fn severity_rank(sev: &str) -> i64 {
+    match sev.trim().to_ascii_lowercase().as_str() {
+        "info" | "low" => 1,
+        "warning" | "warn" => 2,
+        "high" | "error" => 3,
+        "critical" | "fatal" => 4,
+        "" => 0,
+        _ => 2,
+    }
+}
+
+/// Drossel-/Wiederholungs-Zustand je (Regel, Event) (RAM; Neustart setzt ihn zurück – bewusst,
+/// weil ein Alarm nach einem Neustart eher einmal zu viel als nie kommen soll).
+/// Wert: (letzter Versand, Rang des letzten Versands, unterdrückte Meldungen seither).
+#[allow(clippy::type_complexity)]
+static THROTTLE: LazyLock<parking_lot::Mutex<std::collections::HashMap<(i64, String), (f64, i64, u64)>>> =
+    LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+
+/// Darf diese (Regel, Event) jetzt senden? Gibt `Some(unterdrückte)` zurück, wenn gesendet werden darf
+/// (inkl. der seither unterdrückten Meldungen, die der Aufrufer mitsenden muss), sonst `None`.
+/// Wichtig: Erst filtert der Aufrufer die Schwere, dann wird hier gedrosselt – und eine höhere
+/// Stufe bricht die Drossel sofort durch (ein „info“ darf nie einen „critical“ verdrängen).
+pub fn throttle_take(rule_id: i64, event: &str, rank: i64, throttle_s: i64, repeat_s: i64, now: f64) -> Option<u64> {
+    if throttle_s <= 0 && repeat_s <= 0 {
+        return Some(0);
+    }
+    let key = (rule_id, event.to_string());
+    let mut map = THROTTLE.lock();
+    match map.get(&key).copied() {
+        None => {
+            map.insert(key, (now, rank, 0));
+            Some(0)
+        }
+        Some((last, last_rank, suppressed)) => {
+            let gap = if repeat_s > 0 { repeat_s } else { throttle_s };
+            let due = now - last >= gap as f64;
+            let higher = rank > last_rank;
+            if due || higher {
+                map.insert(key, (now, rank, 0));
+                Some(suppressed)
+            } else {
+                if let Some(e) = map.get_mut(&key) {
+                    e.2 += 1;
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Wie `throttle_take`, ohne Zähler (Bestandskompatibilität für Aufrufer/Tests).
+pub fn throttle_allows(rule_id: i64, throttle_s: i64, repeat_s: i64, now: f64) -> bool {
+    throttle_take(rule_id, "", 0, throttle_s, repeat_s, now).is_some()
+}
+
+/// Testzustand für Drossel-Tests zurücksetzen.
+pub fn reset_throttle() {
+    THROTTLE.lock().clear();
 }
 
 static QUEUE_TX: OnceLock<mpsc::Sender<AlertJob>> = OnceLock::new();
@@ -91,7 +153,7 @@ async fn deliver_with_retry(job: AlertJob) {
         return;
     }
     let client = crate::net::public::client();
-    let mut payload = format_channel(&job.channel, &job.event, &job.severity, &job.message);
+    let mut payload = format_channel_linked(&job.channel, &job.event, &job.severity, &job.message, &job.link_url);
     let sec = security::decrypt(job.secret_enc.as_deref());
     let is_pagerduty = job.channel == "pagerduty";
     if is_pagerduty {
@@ -169,20 +231,120 @@ pub fn sign_payload(secret: &str, body: &[u8]) -> String {
 
 /// Formatiert ein Alert-Event für den jeweiligen Zielkanal.
 pub fn format_channel(channel: &str, event: &str, severity: &str, message: &str) -> Value {
+    format_channel_linked(channel, event, severity, message, "")
+}
+
+/// Wie `format_channel`, mit optionalem Aktions-Link (Slack-Button bzw. Teams-Adaptive-Card).
+/// Slack: Kopf max. 150, Abschnitt max. 3000 Zeichen; `&`, `<`, `>` werden maskiert,
+/// damit Text wie `<!channel>` keine Benachrichtigung auslöst. Sprache = Instanzsprache.
+pub fn format_channel_linked(channel: &str, event: &str, severity: &str, message: &str, link_url: &str) -> Value {
+    let en = crate::ui::i18n::default_lang() == "en";
+    let text = format!("[{severity}] {event}: {message}");
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let trunc = |t: &str, n: usize| -> String {
+        let mut c: Vec<char> = t.chars().collect();
+        if c.len() > n {
+            c.truncate(n.saturating_sub(1));
+            c.push('…');
+        }
+        c.into_iter().collect()
+    };
     match channel {
-        "slack" => json!({"text": format!("[{severity}] {event}: {message}")}),
+        "slack" => {
+            let sev_name = match severity_rank(severity) {
+                4 => if en { "Critical" } else { "Kritisch" },
+                3 => if en { "High" } else { "Hoch" },
+                1 => "Info",
+                _ => if en { "Warning" } else { "Warnung" },
+            };
+            let headline = trunc(&format!("{sev_name}: {event}"), 150);
+            let body = esc(&trunc(message, 3000));
+            let ctx = if en {
+                format!("Severity: *{}* · Source: LLM Router", esc(severity))
+            } else {
+                format!("Schweregrad: *{}* · Quelle: LLM Router", esc(severity))
+            };
+            let mut blocks = json!([
+                {"type": "header", "text": {"type": "plain_text", "text": headline, "emoji": true}},
+                {"type": "section", "text": {"type": "mrkdwn", "text": body}},
+                {"type": "context", "elements": [{"type": "mrkdwn", "text": trunc(&ctx, 3000)}]}
+            ]);
+            if !link_url.trim().is_empty()
+                && let Some(arr) = blocks.as_array_mut()
+            {
+                arr.push(json!({"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": if en { "Open details" } else { "Details öffnen" }, "emoji": true}, "url": link_url}]}));
+            }
+            json!({"text": esc(&text), "blocks": blocks})
+        }
         "discord" => json!({"content": format!("**[{severity}] {event}** — {message}")}),
-        "teams" => json!({"text": format!("[{severity}] {event}: {message}")}),
+        "teams" => {
+            // Aktueller Weg (Stand Recherche): Power-Automate-Workflow („Send webhook alerts to a
+            // channel“) mit Adaptive Card. Doku-Wrapper: `{"type":"message","attachments":[…]}`.
+            // Die Farbe steht als `color` am Kopf-TextBlock IN der Karte (kein erfundenes Top-Feld).
+            let (color, sev_label) = match severity_rank(severity) {
+                4 => ("Attention", if en { "Critical" } else { "Kritisch" }),
+                3 => ("Warning", if en { "High" } else { "Hoch" }),
+                1 => ("Neutral", "Info"),
+                _ => ("Accent", if en { "Warning" } else { "Warnung" }),
+            };
+            let mut body = json!([
+                {"type": "TextBlock", "size": "Medium", "weight": "Bolder", "color": color, "text": event, "wrap": true},
+                {"type": "TextBlock", "text": message, "wrap": true},
+                {"type": "FactSet", "facts": [
+                    {"title": if en { "Severity" } else { "Schweregrad" }, "value": format!("{sev_label} ({severity})")},
+                    {"title": if en { "Source" } else { "Quelle" }, "value": "LLM Router"}
+                ]}
+            ]);
+            if !link_url.trim().is_empty()
+                && let Some(arr) = body.as_array_mut()
+            {
+                arr.push(json!({"type": "ActionSet", "actions": [{"type": "Action.OpenUrl", "title": if en { "Open details" } else { "Details öffnen" }, "url": link_url}]}));
+            }
+            json!({
+                "type": "message",
+                "text": text,
+                "attachments": [{
+                    "contentType": "application/vnd.microsoft.card.adaptive",
+                    "contentUrl": null,
+                    "content": {
+                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "type": "AdaptiveCard",
+                        "version": "1.4",
+                        "body": body,
+                        "msteams": {"width": "Full"}
+                    }
+                }]
+            })
+        }
         "pagerduty" => json!({
             "event_action": "trigger",
             // PagerDuty nimmt nur critical/error/warning/info an, alles andere wird mit 400 verworfen.
             "payload": {
                 "summary": format!("{event}: {message}"),
                 "severity": match severity { "critical" => "critical", "high" | "error" => "error", "info" | "low" => "info", _ => "warning" },
-                "source": "llmrouter"
+                "source": "llmrouter",
+                "custom_details": {"event": event}
             }
         }),
         _ => json!({"event": event, "severity": severity, "message": message, "ts": db::now()}),
+    }
+}
+
+/// Schickt eine Testnachricht an genau eine Regel (Testknopf der Oberfläche, ohne Drossel).
+pub fn deliver_test(rule_id: i64, channel: &str, url: &str, secret_enc: Option<&str>, link_url: &str) {
+    let Some(tx) = ensure_worker() else { return };
+    let job = AlertJob {
+        rule_id,
+        channel: channel.to_string(),
+        url: url.to_string(),
+        secret_enc: secret_enc.map(str::to_string),
+        event: "test".into(),
+        severity: "info".into(),
+        message: "Testnachricht vom LLM Router – die Zustellung funktioniert.".into(),
+        link_url: link_url.to_string(),
+    };
+    if tx.try_send(job).is_err() {
+        record_delivery(rule_id, "test", channel, 0, false, 0, "queue full");
     }
 }
 
@@ -200,22 +362,46 @@ pub fn emit(event: String, severity: String, message: String) {
             let _ = super::email_brand::send_email(mail_to.trim(), &subj, &msg_m).await;
         });
     }
-    let rules = db::q("SELECT id, channel, url, secret_enc FROM alert_rules WHERE enabled=1 AND (event_filter='' OR event_filter=?)", &[&event]);
+    let rules = db::q(
+        "SELECT id, channel, url, COALESCE(url_enc,'') AS url_enc, secret_enc, min_severity, link_url, throttle_seconds, repeat_seconds FROM alert_rules WHERE enabled=1 AND (event_filter='' OR event_filter=?)",
+        &[&event],
+    );
     if rules.is_empty() {
         return;
     }
     let Some(tx) = ensure_worker() else {
         return;
     };
+    let now_s = crate::db::now();
     for r in rules {
+        let rule_id = r.i64("id");
+        // Erst filtern, dann drosseln: was die Mindeststufe nicht erreicht, läuft weder
+        // in die Drossel noch ins Protokoll – es darf einen späteren Alarm nicht verdrängen.
+        let min_rank = severity_rank(r.str("min_severity"));
+        let rank = severity_rank(&severity);
+        if rank < min_rank {
+            continue;
+        }
+        let suppressed = match throttle_take(rule_id, &event, rank, r.i64("throttle_seconds"), r.i64("repeat_seconds"), now_s) {
+            Some(n) => n,
+            // Unterdrückt: nur zählen (im RAM), keine DB-/Log-Zeile je Stück. Der Zähler
+            // wird mit der nächsten erlaubten Meldung mitgesendet (s. u.).
+            None => continue,
+        };
+        let message = if suppressed > 0 {
+            format!("{message} (+{suppressed} unterdrückten Meldungen)") 
+        } else {
+            message.clone()
+        };
         let job = AlertJob {
-            rule_id: r.i64("id"),
+            rule_id,
             channel: r.str("channel").to_string(),
-            url: r.str("url").to_string(),
+            url: super::declarative::alert_url_of(r.str("url"), r.str("url_enc")),
             secret_enc: r.opt_str("secret_enc").map(str::to_string),
             event: event.clone(),
             severity: severity.clone(),
             message: message.clone(),
+            link_url: r.str("link_url").to_string(),
         };
         if tx.try_send(job).is_err() {
             record_delivery(r.i64("id"), &event, r.str("channel"), 0, false, 0, "queue full");

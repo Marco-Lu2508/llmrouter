@@ -602,6 +602,12 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
     if c.prices.kind != "tokens" {
         inner.started = Some(Instant::now());
     }
+    // Externe Ausgabe-Regeln koennen im Realtime-Strom nicht abschnittsweise laufen:
+    // Session ablehnen statt ungeprueft zu streamen (fail-closed).
+    if crate::ext::v3::ext_guardrails::has_output_rules(c.user.i64("id")) {
+        let _ = reject(&cl_tx, "Externe Ausgabe-Guardrails werden für Realtime nicht unterstützt – Session abgelehnt", "guardrail_unsupported", 1008).await;
+        return;
+    }
     let guard = output_guard::enabled().then(|| Mutex::new(RtGuard::new(output_guard::terms(&c.user, &c.key))));
     let sh = Shared { key: c.key, user: c.user, rt: c.rt, prices: c.prices, variant, fee, inner: Mutex::new(inner), guard };
     let (mut up_tx, mut up_rx) = up.split();

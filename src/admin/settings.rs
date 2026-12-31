@@ -224,6 +224,16 @@ pub async fn save(req: ReqInfo, body: Bytes) -> Response {
 
     // Standardsprache (Feld fehlt → unverändert; nur de/en)
     let lang_v: Option<&str> = fget(&f, "default_lang").map(|v| if v.trim().eq_ignore_ascii_case("en") { "en" } else { "de" });
+    // Deklarativ verwaltete Einstellungen werden nicht überschrieben (Sperre).
+    {
+        let managed_keys: Vec<&str> = ["site_name", "default_lang", "registration_open", "login_required", "strict_origin", "grace_days", "billing_mode", "fee_currency", "price_currency", "default_sort", "route_cache_rate", "response_cache", "rcache_embed_model", "max_parallel", "public_url", "vat_pct", "vat_from", "default_required_geo", "keys_self_service", "max_keys_per_user", "org_min_group"]
+            .into_iter()
+            .filter(|k| crate::ext::v3::declarative::is_managed("setting", k))
+            .collect();
+        if !managed_keys.is_empty() {
+            return err_go("/admin/settings", &crate::ext::v3::declarative::managed_msg("setting", &managed_keys.join(", ")));
+        }
+    }
     // --- Schreiben (alle Prüfungen bestanden) -------------------------------------------------------
     db::set_setting("site_name", &site_v);
     if let Some(v) = lang_v {

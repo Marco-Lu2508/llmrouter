@@ -1,0 +1,48 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}{{ tr('Skills', 'Skills') }}{% endblock %}
+{% block settings %}
+<div class="row between wrap"><div><h1>{{ tr('Skills', 'Skills') }}</h1><p class="lead">{{ tr('Mehrteilige Anweisungen mit Referenzen, Modellrollen und erlaubten Werkzeugen. In Chat und Responses über das Feld skill nutzbar; ein Skill erweitert nie Rechte.', 'Multi-part instructions with references, model roles and allowed tools. Usable in chat and responses via the skill field; a skill never extends rights.') }}</p></div></div>
+
+<h2>{{ tr('Deine Skills', 'Your skills') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Name', 'Name') }}</th><th>{{ tr('Slug', 'Slug') }}</th><th>{{ tr('Sichtbarkeit', 'Visibility') }}</th><th>{{ tr('Version', 'Version') }}</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><b>{{ r.name }}</b><div class="xs mut">{{ r.description or '–' }}</div></td>
+  <td class="mono small">{{ r.slug }}</td>
+  <td><span class="pill">{{ r.visibility }}</span></td>
+  <td class="small">v{{ r.version or '–' }}<div class="xs mut">{{ tr('aktuell', 'active') }} · {{ tr('neueste', 'latest') }} v{{ r.latest_version }}</div></td>
+  <td class="r nowrap">
+    <a class="btn sm" href="/v1/skills/{{ r.slug }}/export">{{ tr('Export (ZIP)', 'Export (ZIP)') }}</a>
+    {% if r.can_write %}<button class="btn sm danger" type="button" data-skill-delete="{{ r.slug }}">{{ tr('Löschen', 'Delete') }}</button>{% endif %}
+  </td></tr>
+{% else %}
+<tr><td colspan="5" class="mut">{{ tr('Noch keine Skills. Lege oben einen an oder importiere ein SKILL.md-ZIP über die API (POST /v1/skills/import).', 'No skills yet. Create one below or import a SKILL.md ZIP via the API (POST /v1/skills/import).') }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+
+<h2 class="mt-24">{{ tr('Skill anlegen / neue Fassung', 'Create skill / new version') }}</h2>
+<form method="post" action="/skills/save" class="card pad set-sec">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="sk-slug">{{ tr('Slug', 'Slug') }}</label><input id="sk-slug" name="slug" required maxlength="80" placeholder="mein-skill"></div>
+    <div><label for="sk-name">{{ tr('Name', 'Name') }}</label><input id="sk-name" name="name" maxlength="200"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="sk-desc">{{ tr('Beschreibung', 'Description') }}</label><input id="sk-desc" name="description" maxlength="2000"></div>
+    <div><label for="sk-vis">{{ tr('Sichtbarkeit', 'Visibility') }}</label>
+      <select id="sk-vis" name="visibility">
+        <option value="private">{{ tr('Privat', 'Private') }}</option>
+        <option value="team">{{ tr('Team', 'Team') }}</option>
+        {% if is_admin %}<option value="all">{{ tr('Alle (nur Admin)', 'Everyone (admin only)') }}</option>{% endif %}
+      </select></div>
+  </div>
+  <label class="mt-10" for="sk-team">{{ tr('Team-ID (nur bei Team)', 'Team ID (team only)') }}</label>
+  <input id="sk-team" name="team_id" inputmode="numeric" placeholder="…">
+  <label class="mt-10" for="sk-ins">{{ tr('Anweisungen (Markdown, {{var}} möglich)', 'Instructions (Markdown, {{var}} possible)') }}</label>
+  <textarea id="sk-ins" name="instructions" rows="8" required></textarea>
+  <label class="mt-10" for="sk-tools">{{ tr('Erlaubte Werkzeuge (Komma-getrennt)', 'Allowed tools (comma-separated)') }}</label>
+  <input id="sk-tools" name="tools" placeholder="search, translate">
+  <label class="chk mt-10"><input type="checkbox" name="promote" value="1" checked> {{ tr('Als aktive Fassung setzen', 'Make it the active version') }}</label>
+  <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+</form>
+<p class="xs mut mt-10">{{ tr('Import/Export als SKILL.md-ZIP läuft über die API: POST /v1/skills/import und GET /v1/skills/{slug}/export. Vollständige Verwaltung (Variablen, Rollen, Referenzen) ebenfalls über die API.', 'Import/export as SKILL.md ZIP runs through the API: POST /v1/skills/import and GET /v1/skills/{slug}/export. Full management (variables, roles, references) also via the API.') }}</p>
+{% endblock %}

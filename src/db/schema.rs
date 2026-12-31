@@ -359,6 +359,8 @@ pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("batch_jobs", "submit_token", "TEXT"),
     ("batch_items", "usage_id", "INTEGER"),
     ("batch_items", "claimed_at", "REAL"),
+    // Adaptive Verteilung je Modell (core::adaptive): NULL = globaler routing_mode.
+    ("models", "adaptive_mode", "TEXT"),
     // Gewichtetes Load Balancing (feat-routing): routes.weight – Verteilung unter gleichwertigen Routen.
     ("routes", "weight", "INTEGER NOT NULL DEFAULT 1"),
     // Striktor No-Failover je Batch (Annahmezeit festgehalten, Worker respektiert sie).
@@ -422,6 +424,12 @@ pub const DEFAULT_SETTINGS: &[(&str, &str)] = &[
     ("fee_currency", "€"),
     ("price_currency", "$"),
     ("default_sort", "price"),
+    ("adaptive_price_tolerance", "0"),
+    ("adaptive_explore_pct", "5"),
+    ("adaptive_half_life_s", "300"),
+    ("adaptive_min_samples", "20"),
+    ("rcache_max_ttl_s", "2592000"),
+    ("rcache_min_threshold", "0.8"),
     ("route_cache_rate", "95"),
     ("public_url", ""),
     ("strict_origin", "0"),

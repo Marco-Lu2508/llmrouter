@@ -70,6 +70,20 @@ impl<'a> Book<'a> {
 pub fn book(b: Book<'_>) {
     let ok = b.status == 200;
     let amount = if ok { b.amount } else { 0.0 };
+    core::record_usage(book_row(&b));
+    if ok && !b.exact && let Some(ug) = b.upstream_gen.as_deref().filter(|s| !s.is_empty()) {
+        db::ex(
+            "INSERT OR IGNORE INTO cost_checks(gen_id, upstream_gen, route_id, charged, created_at) VALUES(?,?,?,?,?)",
+            &[&b.gen_id, &ug, &b.route.i64("route_id"), &amount, &db::now()],
+        );
+    }
+}
+
+/// Spalten für eine usage-Zeile aus einem `Book` bauen (gemeinsam für `book` und
+/// Transaktions-Buchungen wie genmedia `finalize_tx` — eine Quelle, kein Duplikat).
+pub fn book_row(b: &Book<'_>) -> Row {
+    let ok = b.status == 200;
+    let amount = if ok { b.amount } else { 0.0 };
     let detail: String = crate::pyjson::dumps(&b.detail).chars().take(1000).collect();
     let mut kw = Row::new();
     let mut put = |k: &str, v: Value| {
@@ -96,13 +110,7 @@ pub fn book(b: Book<'_>) {
     put("media_detail", json!(detail));
     put("error", b.error.as_ref().map(|e| json!(e)).unwrap_or(Value::Null));
     put("app_name", b.app_name.as_ref().map(|e| json!(e)).unwrap_or(Value::Null));
-    core::record_usage(kw);
-    if ok && !b.exact && let Some(ug) = b.upstream_gen.as_deref().filter(|s| !s.is_empty()) {
-        db::ex(
-            "INSERT OR IGNORE INTO cost_checks(gen_id, upstream_gen, route_id, charged, created_at) VALUES(?,?,?,?,?)",
-            &[&b.gen_id, &ug, &b.route.i64("route_id"), &amount, &db::now()],
-        );
-    }
+    kw
 }
 
 /// Limit-Prüfung mit der Schätzung (auch beim ersten Request – Medien können teuer sein). → (ok, Grund, Guard).
@@ -122,13 +130,43 @@ fn join_guards(media: core::limits::MediaGuard, eph: Option<crate::ext::v3::ephe
     }
 }
 
-/// Geschätzte Kosten der noch nicht abgerechneten Video-Jobs.
+/// Geschätzte Restkosten offener Compute-Sitzungen (Restlaufzeit × Preis je Stunde):
+/// Laufende Sitzungen muessen beim naechsten Start wie offene Video-Jobs mitzaehlen, sonst
+/// startet man beliebig viele, weil der ReserveGuard mit dem Handler endet.
+pub fn open_compute_cost(uid: i64) -> f64 {
+    // Nur wenn die Tabelle existiert (Modul kann ausgeschaltet sein).
+    if crate::db::q1("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_sessions'", &[]).is_none() {
+        return 0.0;
+    }
+    let now = crate::core::now_ts();
+    let mut total = 0.0f64;
+    for s in crate::db::q(
+        "SELECT price_per_hour, storage_per_hour, snap_disk_gb, expires_at, created_at, started_at, billed_seconds FROM compute_sessions WHERE user_id=? AND status IN ('starting','running','stopping') AND external=0 AND deleted_at IS NULL",
+        &[&uid],
+    ) {
+        use crate::db::RowExt as _;
+        let anchor = s.opt_f64("started_at").filter(|t| *t > 0.0).or_else(|| s.opt_f64("created_at")).unwrap_or(now);
+        let rest = s.opt_f64("expires_at").map(|e| (e - now).max(0.0)).unwrap_or(3600.0);
+        let ungebucht = ((now - anchor).max(0.0) - s.f64("billed_seconds")).max(0.0);
+        let rate = s.opt_f64("price_per_hour").unwrap_or(0.0);
+        let storage = s.f64("storage_per_hour") * s.opt_f64("snap_disk_gb").unwrap_or(0.0);
+        total += (rate + storage) * (rest + ungebucht) / 3600.0;
+    }
+    total
+}
+
+/// Geschätzte Kosten der noch nicht abgerechneten Video-Jobs und generischen Medien-Jobs
+/// (`genmedia_jobs`, falls die Tabelle schon existiert – vor der ersten Migration leer).
 fn open_videos_cost(uid: i64) -> f64 {
-    db::q1(
+    let vids = db::q1(
         "SELECT COALESCE(SUM(est_cost),0) c FROM videos WHERE user_id=? AND booked=0 AND status NOT IN ('failed','cancelled','expired')",
         &[&uid],
     )
-    .map_or(0.0, |r| r.f64("c"))
+    .map_or(0.0, |r| r.f64("c"));
+    // Generische Medien-Jobs zählen wie offene Video-Jobs mit (Betreiber zahlt nie mehr
+    // als gebucht). Tabelle fehlt vor der Migration der Erweiterung → 0.
+    let gen_cost = crate::ext::genmedia::store::open_jobs_cost(uid);
+    vids + gen_cost
 }
 
 pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<ReserveGuard>) {
@@ -147,7 +185,7 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
             return (true, String::new(), eph_guard.map(ReserveGuard::Eph));
         };
         let uid = user.i64("id");
-        let used = core::key_usage(key).f64("cost") + open_videos_cost(uid);
+        let used = core::key_usage(key).f64("cost") + open_videos_cost(uid) + open_compute_cost(uid);
         return match core::limits::try_media_reserve_full(uid, true, est_cost, None, None, &[], &[], |media_in, chat_in| {
             if used + media_in + chat_in + est_cost.max(0.0) > lc {
                 return Err(format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"));
@@ -159,7 +197,7 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
         };
     }
     let uid = user.i64("id");
-    let pend = open_videos_cost(uid);
+    let pend = open_videos_cost(uid) + open_compute_cost(uid);
     let mcl = user.f64("monthly_cost_limit");
     let mu_cost = if mcl != 0.0 { core::month_usage(uid, None).f64("cost") } else { 0.0 };
     let lc = key.f64("limit_cost");

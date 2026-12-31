@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://llmrouter.example.org/config.schema.json",
+  "title": "LLM Router declarative configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"const": 1},
+    "prune": {"type": "boolean", "default": false},
+    "settings": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "null"]}},
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "base_url"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "label": {"type": "string"},
+          "type": {"type": "string", "default": "openai"},
+          "base_url": {"type": "string", "format": "uri"},
+          "enabled": {"type": "boolean", "default": true},
+          "api_key": {"type": "string", "description": "Only as ${ENV} or file:<path> – never plaintext."}
+        }
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string", "minLength": 1},
+          "name": {"type": "string"},
+          "enabled": {"type": "boolean", "default": true}
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "provider", "upstream_model"],
+        "properties": {
+          "model": {"type": "string"},
+          "provider": {"type": "string"},
+          "upstream_model": {"type": "string"},
+          "price_in": {"type": "number", "minimum": 0},
+          "price_out": {"type": "number", "minimum": 0},
+          "enabled": {"type": "boolean", "default": true},
+          "media": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["capabilities"],
+            "description": "For image, video, audio and 3D models. Token prices are not needed then.",
+            "properties": {
+              "capabilities": {"type": "object", "required": ["kind"], "description": "Same schema as shown under Admin → Media: kind, modes, params, inputs, endpoint, max_outputs."},
+              "price": {
+                "type": "object",
+                "required": ["amount", "per"],
+                "properties": {"amount": {"type": "number", "exclusiveMinimum": 0}, "per": {"enum": ["request", "second", "image", "predict_second"]}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "teams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string"},
+          "name": {"type": "string"},
+          "monthly_cost_limit": {"type": ["number", "null"]},
+          "monthly_token_limit": {"type": ["integer", "null"]}
+        }
+      }
+    },
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string"},
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "host": {"type": "string"},
+          "geo": {"type": "string"},
+          "models_allow": {"type": "array", "items": {"type": "string"}},
+          "models_block": {"type": "array", "items": {"type": "string"}},
+          "providers_only": {"type": "array", "items": {"type": "string"}},
+          "providers_ignore": {"type": "array", "items": {"type": "string"}},
+          "sort": {"type": "string", "enum": ["", "price", "throughput", "latency", "priority"]},
+          "zdr": {"type": "boolean"},
+          "enabled": {"type": "boolean"},
+          "public": {"type": "boolean"},
+          "position": {"type": "integer"}
+        }
+      }
+    },
+    "mcp_servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "url"],
+        "properties": {
+          "name": {"type": "string"},
+          "label": {"type": "string"},
+          "url": {"type": "string", "format": "uri"},
+          "enabled": {"type": "boolean"},
+          "allow_all": {"type": "boolean"},
+          "auth_header": {"type": "string", "description": "Only as ${ENV} or file:<path>."}
+        }
+      }
+    },
+    "guardrails": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["engine"],
+        "properties": {
+          "engine": {"enum": ["webhook", "presidio", "lakera", "azure_content_safety", "azure_prompt_shields", "bedrock_guardrail", "model_armor"]},
+          "url": {"type": "string"},
+          "secret": {"type": "string", "description": "Only as ${ENV} or file:<path>."},
+          "on_error": {"enum": ["block", "allow"], "default": "block"},
+          "enabled": {"type": "boolean"},
+          "geo": {"type": "string"},
+          "zdr": {"type": "boolean"},
+          "language": {"type": "string"},
+          "direction": {"enum": ["input", "output"], "default": "input"},
+          "action": {"enum": ["block", "mask", "report"], "default": "block"},
+          "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 30000},
+          "threshold": {"type": "number"},
+          "config": {"type": "object"},
+          "extra": {"type": "object"}
+        }
+      }
+    },
+    "alerts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["channel", "url"],
+        "properties": {
+          "channel": {"enum": ["webhook", "slack", "discord", "teams", "pagerduty"]},
+          "url": {"type": "string", "format": "uri"},
+          "secret": {"type": "string", "description": "Only as ${ENV} or file:<path>."},
+          "event_filter": {"type": "string"},
+          "enabled": {"type": "boolean"},
+          "name": {"type": "string"},
+          "min_severity": {"enum": ["", "info", "low", "warning", "high", "error", "critical"]},
+          "link_url": {"type": "string", "format": "uri"},
+          "throttle_seconds": {"type": "integer", "minimum": 0},
+          "repeat_seconds": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

@@ -132,12 +132,12 @@ fn rcache_put_rejects_oversized_entries() {
     let data = json!({"id": "gen-big", "usage": {"prompt_tokens": 1, "completion_tokens": 2, "cost": 0.1}, "choices": [{"message": {"content": big}}]});
     let (k, scope, _) = rcache::keys(424242, "openai", &json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]}));
     db::ex("DELETE FROM response_cache WHERE k=?", &[&k]);
-    rcache::put(rcache::Entry { k: &k, scope: &scope, user_id: 424242, slug: "m", in_fmt: "openai", ttl: 3600, emb: None, route_geo: None }, &data);
+    rcache::put(rcache::Entry { k: &k, scope: &scope, user_id: 424242, slug: "m", in_fmt: "openai", ttl: 3600, emb: None, route_geo: None, namespace: "" }, &data);
     let r = db::q1("SELECT COUNT(*) n FROM response_cache WHERE k=?", &[&k]);
     assert_eq!(r.map(|x| x.i64("n")).unwrap_or(-1), 0, "übergroßer Eintrag darf nicht gespeichert werden");
     // kleiner Eintrag geht
     let small = json!({"id": "gen-small", "usage": {"prompt_tokens": 1, "completion_tokens": 2, "cost": 0.1}, "choices": [{"message": {"content": "ok"}}]});
-    rcache::put(rcache::Entry { k: &k, scope: &scope, user_id: 424242, slug: "m", in_fmt: "openai", ttl: 3600, emb: None, route_geo: None }, &small);
+    rcache::put(rcache::Entry { k: &k, scope: &scope, user_id: 424242, slug: "m", in_fmt: "openai", ttl: 3600, emb: None, route_geo: None, namespace: "" }, &small);
     let r = db::q1("SELECT COUNT(*) n FROM response_cache WHERE k=?", &[&k]);
     assert_eq!(r.map(|x| x.i64("n")).unwrap_or(-1), 1);
     db::ex("DELETE FROM response_cache WHERE k=?", &[&k]);

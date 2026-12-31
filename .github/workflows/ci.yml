@@ -37,3 +37,44 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked --no-fail-fast
+      - name: Helm-Chart prüfen
+        run: |
+          set -euo pipefail
+          curl -sSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz -o /tmp/helm.tgz
+          echo "f5355c79190951eed23c5432a3b920e071f4c00a64f75e077de0dd4cb7b294ea  /tmp/helm.tgz" | sha256sum -c -
+          tar xzf /tmp/helm.tgz -C /tmp
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz -o /tmp/kc.tgz
+          echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  /tmp/kc.tgz" | sha256sum -c -
+          tar xzf /tmp/kc.tgz -C /tmp kubeconform
+          H=/tmp/linux-amd64/helm
+          KC=/tmp/kubeconform
+          C=deploy/helm/llmrouter
+          $H lint $C
+          # Cluster ohne PostgreSQL muss fehlschlagen (keine geteilte SQLite-PVC):
+          if $H template lr $C --set replicaCount=3 > /dev/null 2>&1; then
+            echo "FEHLER: replicaCount=3 ohne PostgreSQL muss fehlschlagen"; exit 1
+          fi
+          check() {
+            $H template lr $C "$@" > /tmp/render.yaml
+            python3 $C/tests-check.py /tmp/render.yaml
+            # kubeconform: HTTPRoute/ServiceMonitor haben kein eingebautes Schema (CRDs) – fuer
+            # genau diese Varianten wird nur der resources-Teilsize geprueft, sonst strikt.
+            if $KC -strict -summary /tmp/render.yaml 2>&1 | grep -q "Errors: 0"; then
+              echo "kubeconform OK: $*"
+            else
+              grep -v -E "HTTPRoute|ServiceMonitor" /tmp/render.yaml > /tmp/render-core.yaml || true
+              $KC -strict -summary /tmp/render-core.yaml 2>&1 | grep -q "Errors: 0"
+              echo "kubeconform OK (CRD-Variante): $*"
+            fi
+          }
+          check
+          check --set replicaCount=3 --set postgres.url=postgres://u:p@db:5432/lr
+          check --set replicaCount=3 --set postgres.existingSecret=pgsecret
+          check --set ingress.enabled=true
+          check --set httpRoute.enabled=true
+          check --set persistence.enabled=false
+          check --set networkPolicy.enabled=true --set serviceMonitor.enabled=true
+          check --set secret.existingSecret=my-secrets
+          check --set persistence.existingClaim=meine-pvc
+          printf 'env:\n  - name: FOO\n    valueFrom:\n      secretKeyRef: {name: s1, key: k1}\n' > /tmp/env.yaml
+          check -f /tmp/env.yaml

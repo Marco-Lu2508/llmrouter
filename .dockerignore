@@ -11,6 +11,8 @@ tests/
 deploy/
 design-system/
 docs/
+integrations/
+tools/
 *.md
 *.log
 .build*

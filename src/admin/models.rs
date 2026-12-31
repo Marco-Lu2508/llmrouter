@@ -182,6 +182,9 @@ pub async fn update(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response
         Ok(x) => x,
         Err(e) => return e,
     };
+    if let Some(m) = crate::ext::v3::declarative::locked_id("model", mid) {
+        return err_go(&format!("/admin/models/{mid}"), &m);
+    }
     let here = format!("/admin/models/{mid}");
     let slug = core::models::clean_slug(fget(&f, "slug"));
     let Some(slug) = slug else {
@@ -234,6 +237,9 @@ pub async fn delete(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response
         Ok(x) => x,
         Err(e) => return e,
     };
+    if let Some(m) = crate::ext::v3::declarative::locked_id("model", mid) {
+        return err_go("/admin/models", &m);
+    }
     db::ex("DELETE FROM models WHERE id=?", &[&mid]);
     ok_go("/admin/models", "Modell gelöscht")
 }
@@ -246,6 +252,10 @@ pub async fn bulk(req: ReqInfo, body: Bytes) -> Response {
         Err(e) => return e,
     };
     let ids: Vec<i64> = fall(&f, "sel").into_iter().filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit())).filter_map(|v| v.parse().ok()).collect();
+    let locked_ids: Vec<i64> = ids.iter().copied().filter(|i| crate::ext::v3::declarative::is_managed_id("model", *i)).collect();
+    if !locked_ids.is_empty() {
+        return err_go("/admin/models", &crate::ext::v3::declarative::managed_msg("model", &locked_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
+    }
     let action = fstr(&f, "action");
     if ids.is_empty() {
         return err_go("/admin/models", "Nichts ausgewählt");
@@ -276,6 +286,9 @@ pub async fn merge(req: ReqInfo, Path(mid): Path<i64>, body: Bytes) -> Response 
     };
     let into = fstr(&f, "into");
     let here = format!("/admin/models/{mid}");
+    if let Some(m) = crate::ext::v3::declarative::locked_id("model", mid) {
+        return err_go(&here, &m);
+    }
     let Some(dst) = db::q1("SELECT * FROM models WHERE slug=?", &[&into.trim()]) else {
         return err_go(&here, "Ziel-Modell nicht gefunden – genauen Slug angeben");
     };
@@ -341,6 +354,14 @@ pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
     let Some(r) = db::q1("SELECT * FROM routes WHERE id=?", &[&rid]) else {
         return err_go("/admin/models", "Route nicht gefunden");
     };
+    {
+        let mk = db::q1("SELECT slug FROM models WHERE id=?", &[&r.i64("model_id")]).map(|x| x.str("slug").to_string()).unwrap_or_default();
+        let pk = db::q1("SELECT name FROM providers WHERE id=?", &[&r.i64("provider_id")]).map(|x| x.str("name").to_string()).unwrap_or_default();
+        let rkey = format!("{mk}|{pk}|{}", r.str("upstream_model"));
+        if let Some(m) = crate::ext::v3::declarative::locked("route", &rkey) {
+            return err_go(&format!("/admin/models/{}", r.i64("model_id")), &m);
+        }
+    }
     let mid = r.i64("model_id");
     let here = format!("/admin/models/{mid}");
     // Preise validieren, BEVOR irgendetwas geschrieben wird (halbe Updates vermeiden).
@@ -414,6 +435,12 @@ pub async fn route_delete(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
         Ok(x) => x,
         Err(e) => return e,
     };
+    if let Some(r0) = db::q1("SELECT r.upstream_model AS up, m.slug AS ms, p.name AS pn FROM routes r JOIN models m ON m.id=r.model_id JOIN providers p ON p.id=r.provider_id WHERE r.id=?", &[&rid]) {
+        let rkey = format!("{}|{}|{}", r0.str("ms"), r0.str("pn"), r0.str("up"));
+        if let Some(m) = crate::ext::v3::declarative::locked("route", &rkey) {
+            return err_go("/admin/models", &m);
+        }
+    }
     let r = db::q1("SELECT model_id FROM routes WHERE id=?", &[&rid]);
     db::ex("DELETE FROM routes WHERE id=?", &[&rid]);
     let url = match r {

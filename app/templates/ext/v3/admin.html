@@ -224,6 +224,8 @@
         <select id="ent-rmode" name="routing_mode">
           <option value="default"{% if not cfg.routing_mode or cfg.routing_mode == 'default' %} selected{% endif %}>{{ tr('Standard (Preis/Priorität)', 'Default (price/priority)') }}</option>
           <option value="adaptive"{% if cfg.routing_mode == 'adaptive' %} selected{% endif %}>{{ tr('Adaptiv (Health + EWMA-TTFT)', 'Adaptive (health + EWMA TTFT)') }}</option>
+          <option value="keys"{% if cfg.routing_mode == 'keys' %} selected{% endif %}>{{ tr('Adaptiv nur Schlüssel', 'Adaptive keys only') }}</option>
+          <option value="both"{% if cfg.routing_mode == 'both' %} selected{% endif %}>{{ tr('Adaptiv Routen + Schlüssel', 'Adaptive routes + keys') }}</option>
         </select>
       </div>
       <div class="set-f col-full">
@@ -300,6 +302,7 @@
     <a class="btn" href="/auth/saml/metadata">{{ tr('SAML SP-Metadata', 'SAML SP metadata') }}</a>
     <a class="btn" href="/api/v1/admin/export/usage?days=30">{{ tr('Usage-JSONL exportieren', 'Export usage JSONL') }}</a>
     <a class="btn" href="/.well-known/jwks.json">JWKS</a>
+    <a class="btn" href="/admin/routing">{{ tr('Adaptive Gewichte', 'Adaptive weights') }}</a>
     <span class="savebar-gap"></span>
     <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') }}</button>
   </div>

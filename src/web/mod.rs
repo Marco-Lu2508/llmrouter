@@ -18,12 +18,13 @@ use crate::ui::{self, ReqInfo};
 pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
 media-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
 frame-ancestors 'none'; manifest-src 'self'";
-pub const API_PREFIXES: [&str; 12] = [
+pub const API_PREFIXES: [&str; 13] = [
     "/v1",
     "/v1beta/",
     "/api/v1",
     "/anthropic",
     "/health",
+    "/mcp",
     "/mcp/",
     "/passthrough/",
     "/a2a/",
@@ -380,7 +381,11 @@ fn apply_headers(resp: &mut Response, path: &str) {
     set_default(h, "referrer-policy", "same-origin");
     set_default(h, "x-frame-options", "DENY");
     set_default(h, "cross-origin-opener-policy", "same-origin");
-    set_default(h, "permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+    // Mikrofon nur dort, wo Sprache aufgenommen wird (Chat und Studio).
+    let mic = if matches!(path, "/chat" | "/playground") { "(self)" } else { "()" };
+    if let Ok(v) = HeaderValue::from_str(&format!("camera=(), microphone={mic}, geolocation=(), payment=(), usb=()")) {
+        h.entry("permissions-policy").or_insert(v);
+    }
     if config::get().secure_cookies {
         set_default(h, "strict-transport-security", "max-age=31536000");
     }

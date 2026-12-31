@@ -654,6 +654,8 @@ pub async fn sync_prices_via(client: &reqwest::Client, map: UrlMap<'_>) -> Value
     res
 }
 
+pub mod sigv4;
+
 #[cfg(test)]
 mod tests {
     use super::strip_geo;

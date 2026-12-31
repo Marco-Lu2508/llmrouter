@@ -1,0 +1,21 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ tr('Studio', 'Studio') }}{% endblock %}
+{% block admincontent %}
+<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{{ tr('Chat-Studio: freiwilliger Gesprächs-Abgleich, Aufbewahrung und Kosten-Schwellen. Der Abgleich ist je Nutzer opt-in und bleibt standardmäßig aus.', 'Chat studio: optional conversation sync, retention and cost thresholds. Sync is opt-in per user and off by default.') }}</p></div>
+
+<h2>{{ tr('Einstellungen', 'Settings') }}</h2>
+<form method="post" action="/admin/studio/settings" class="u-maxw-560">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="chk"><input type="checkbox" name="sync_global" value="1" {{ 'checked' if sync_global == '1' }}> {{ tr('Abgleich global erlauben (Nutzer schalten ihn zusätzlich selbst ein)', 'Allow sync globally (users also opt in themselves)') }}</label>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="st-sync-ret">{{ tr('Abgleich-Aufbewahrung (Tage, leer = Log-Aufbewahrung)', 'Sync retention (days, empty = log retention)') }}</label><input id="st-sync-ret" name="sync_retention_days" value="{{ sync_retention }}"></div>
+    <div><label for="st-run-ret">{{ tr('Lauf-Aufbewahrung (Tage, Standard 30)', 'Run retention (days, default 30)') }}</label><input id="st-run-ret" name="run_retention_days" value="{{ run_retention }}"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="st-confirm">{{ tr('Freigabe-Schwelle Medien im Chat (USD, Standard 0.50)', 'Media approval threshold in chat (USD, default 0.50)') }}</label><input id="st-confirm" name="confirm_usd" value="{{ confirm_usd }}"></div>
+    <div><label for="st-maxrun">{{ tr('Höchste Laufkosten ohne Obergrenze im Aufruf (USD, leer = keine)', 'Maximum run cost without a per-call cap (USD, empty = none)') }}</label><input id="st-maxrun" name="max_run_cost_usd" value="{{ max_run_cost }}"></div>
+  </div>
+  <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+</form>
+<p class="xs mut mt-8">{{ tr('Inhalte des Abgleichs und Lauf-Verläufe liegen verschlüsselt in der Datenbank. Gelöschte Nutzerkonten entfernen alle Studio-Daten sofort.', 'Sync contents and run histories are stored encrypted in the database. Deleted user accounts remove all studio data immediately.') }}</p>
+{% endblock %}

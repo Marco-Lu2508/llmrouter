@@ -51,10 +51,10 @@ pub fn tool_allowed(patterns: &[String], server: &str, tool: &str) -> bool {
             continue;
         }
         if let Some(neg) = p.strip_prefix('!') {
-            if glob_match(neg.trim(), &fq) || glob_match(neg.trim(), tool) {
+            if glob_match(neg.trim(), &fq) || glob_match(neg.trim(), tool) || glob_match(neg.trim(), &format!("{server}__{tool}")) {
                 return false;
             }
-        } else if glob_match(p, &fq) || glob_match(p, tool) {
+        } else if glob_match(p, &fq) || glob_match(p, tool) || glob_match(p, &format!("{server}__{tool}")) {
             allowed = true;
         }
     }

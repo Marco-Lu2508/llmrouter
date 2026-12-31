@@ -45,6 +45,9 @@ async fn settings_save(req: ReqInfo, Path(tid): Path<i64>, body: Bytes) -> Respo
     if !manage {
         return go(&back, None, Some("Nur Owner und Admins des Teams können das Budget ändern"));
     }
+    if let Some(m) = crate::ext::v3::declarative::locked("team", t.str("slug")) {
+        return go(&back, None, Some(&m));
+    }
     let name: String = {
         let n: String = fstr(&f, "name").trim().chars().take(60).collect();
         if n.is_empty() { t.str("name").to_string() } else { n }
@@ -70,6 +73,9 @@ async fn delete(req: ReqInfo, Path(tid): Path<i64>, body: Bytes) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    if let Some(m) = crate::ext::v3::declarative::locked("team", t.str("slug")) {
+        return go("/settings/teams", None, Some(&m));
+    }
     if !is_owner(&u, &role) {
         return go(&format!("/settings/teams/{tid}"), None, Some("Nur Owner können das Team löschen"));
     }

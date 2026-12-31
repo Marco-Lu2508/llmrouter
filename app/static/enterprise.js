@@ -59,6 +59,29 @@
     });
   });
 
+  D.querySelectorAll("button[data-ent-test]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = btn.dataset.entTest;
+      btn.disabled = true;
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "x-csrf-token": csrf() },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showMsg(errText(data, res), true);
+        } else {
+          showMsg(window.LR_TR ? window.LR_TR("Test erfolgreich", "Test successful") : "Test erfolgreich", false);
+        }
+      } catch (err) {
+        showMsg(String(err || "Network error"), true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   D.querySelectorAll("button[data-ent-del]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const url = btn.dataset.entDel;

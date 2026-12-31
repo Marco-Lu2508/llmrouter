@@ -1,0 +1,30 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ tr('Colab-Preise', 'Colab prices') }}{% endblock %}
+{% block admincontent %}
+<div class="tbl-card tbl mt-16" id="sw-colab">
+<h2>{{ tr('Colab Compute Units', 'Colab compute units') }}</h2>
+<p class="mut small">{{ tr('Der Colab-MCP-Server meldet keine Stundenpreise. Hinterlege hier CU je Stunde je Beschleuniger/Form und den Kurs USD je CU. Eigenes Konto (oauth_user/byot): nur Verfolgung, 0 $. Gemeinsames Konto (oauth_org): ohne Kurs wird create_runtime vor dem Aufruf abgelehnt.', 'The Colab MCP server reports no hourly prices. Store CU per hour per accelerator/form and the USD-per-CU rate here. Own account (oauth_user/byot): tracking only, 0 USD. Shared account (oauth_org): without a rate, create_runtime is rejected before the call.') }}</p>
+{% if rates %}
+<table><thead><tr><th>{{ tr('Beschleuniger', 'Accelerator') }}</th><th>{{ tr('Form', 'Form') }}</th><th>CU/{{ tr('Stunde', 'hour') }}</th><th></th></tr></thead><tbody>
+{% for r in rates %}<tr><td>{{ r.accelerator }}</td><td>{{ r.form }}</td><td>{{ r.units_per_hour }}</td><td class="r nowrap">
+<form class="inline" method="post" action="/admin/compute/colab/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="rate_id" value="{{ r.id }}"><input name="accelerator" value="{{ r.accelerator }}" maxlength="60"><input name="form" value="{{ r.form }}" maxlength="60"><input name="units_per_hour" value="{{ r.units_per_hour }}" inputmode="decimal" size="8"><button class="btn sm" type="submit">{{ tr('Speichern', 'Save') }}</button></form>
+<form class="inline" method="post" action="/admin/compute/colab/delete" data-confirm="{% if is_en %}Delete rate “{{ r.accelerator }} / {{ r.form }}”?{% else %}Rate „{{ r.accelerator }} / {{ r.form }}“ löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="rate_id" value="{{ r.id }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
+</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p class="mut">{{ tr('Noch keine Raten hinterlegt.', 'No rates stored yet.') }}</p>{% endif %}
+<form class="frm mt-16" method="post" action="/admin/compute/colab/save">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="u-cols-1fr-1fr fields">
+<div><label for="colab-acc">{{ tr('Beschleuniger', 'Accelerator') }}</label><input id="colab-acc" name="accelerator" maxlength="60" placeholder="T4"></div>
+<div><label for="colab-form">{{ tr('Form', 'Form') }}</label><input id="colab-form" name="form" maxlength="60" placeholder="SHAPE_STANDARD"></div>
+</div>
+<div class="u-cols-1fr-1fr fields mt-10">
+<div><label for="colab-units">CU/{{ tr('Stunde', 'hour') }}</label><input id="colab-units" name="units_per_hour" inputmode="decimal"></div>
+<div><label for="colab-usd">USD/CU</label><input id="colab-usd" name="usd_per_unit" value="{{ usd_per_unit }}" inputmode="decimal"></div>
+</div>
+<label class="mt-10" for="colab-idle">{{ tr('Leerlauf bis Stopp (Sekunden)', 'Idle before stop (seconds)') }}</label>
+<input id="colab-idle" name="idle_seconds" value="{{ idle_seconds }}" inputmode="numeric">
+<button class="btn pri mt-12" type="submit">{{ tr('Speichern / Rate hinzufügen', 'Save / add rate') }}</button>
+</form>
+</div>
+{% endblock %}

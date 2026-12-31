@@ -30,6 +30,7 @@
         <a class="ep-name" href="/admin/endpoints/{{ e.id }}">{{ e.name }}</a>
         {% if e.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}
         {% if not e.public %}<span class="pill" title="{{ tr('Nicht in Doku und auf der Key-Seite', 'Not in docs or on the keys page') }}">{{ tr('versteckt', 'hidden') }}</span>{% endif %}
+        {% if e.managed %}<span class="pill" title="{{ tr('Wird über LR_CONFIG_FILE verwaltet', 'Managed via LR_CONFIG_FILE') }}">{{ tr('deklarativ verwaltet', 'declaratively managed') }}</span>{% endif %}
       </div>
       {% if e.description %}<p class="ep-desc">{{ e.description }}</p>{% endif %}
       <div class="ep-urls">

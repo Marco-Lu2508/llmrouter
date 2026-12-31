@@ -88,6 +88,25 @@ fn swrr_pick<T>(items: &[T], weights: &[i64], cnt: i64) -> usize {
     items.len().saturating_sub(1)
 }
 
+/// Adaptive Schlüssel-Gewichte (nur wenn `routing_mode` Schlüssel umfasst; sonst None =
+/// heutige Gewichte unverändert). Der Faktor kommt aus `core::adaptive` (Fehler, 429, Kälte).
+fn adaptive_factors(provider_id: i64, candidates: &[(i64, String, i64)]) -> Option<Vec<i64>> {
+    if !crate::core::adaptive::global_mode().keys() {
+        return None;
+    }
+    let p = crate::core::adaptive::params();
+    let now = crate::db::now();
+    Some(
+        candidates
+            .iter()
+            .map(|(id, _, base)| {
+                let (w, _) = crate::core::adaptive::key_weight(provider_id, *id, now, &p);
+                ((*base).max(1) as f64 * w * 100.0).round().max(1.0) as i64
+            })
+            .collect(),
+    )
+}
+
 /// Gewichtungs-Zähler der Routen-Verteilung zurücksetzen (Tests).
 pub fn clear_weight_counters() {
     WEIGHT_COUNTER.clear();
@@ -198,12 +217,16 @@ pub fn pick_key_for(provider_id: i64, primary_plain: Option<&str>, conv: &str) -
     Some(picked).filter(|p| !p.plain.is_empty())
 }
 
-fn pick_from_candidates(_provider_id: i64, candidates: &[(i64, String, i64)], cnt: i64) -> Option<PickedKey> {
+fn pick_from_candidates(provider_id: i64, candidates: &[(i64, String, i64)], cnt: i64) -> Option<PickedKey> {
     if candidates.is_empty() {
         return None;
     }
-    let weights: Vec<i64> = candidates.iter().map(|c| c.2).collect();
-    let idx = swrr_pick(candidates, &weights, cnt);
+    // Adaptive Schlüssel-Verteilung ist reines Multiplizieren der Basis-Gewichte (aus = wie heute).
+    let idx = match adaptive_factors(provider_id, candidates) {
+        // Feine Gewichte (×100): gestreut wählen, sonst gingen hunderte Anfragen am Stück an denselben Schlüssel.
+        Some(w) => crate::core::adaptive::index_at(w.iter().map(|x| *x as f64), crate::core::adaptive::spread(cnt as u64)),
+        None => swrr_pick(candidates, &candidates.iter().map(|c| c.2).collect::<Vec<_>>(), cnt),
+    };
     let (id, enc, _) = &candidates[idx];
     let plain = security::decrypt(Some(enc));
     if plain.is_empty() {
@@ -261,6 +284,17 @@ pub fn report_key_error(key_id: i64, status: u16, msg: &str) {
     if key_id <= 0 {
         return;
     }
+    report_key_error_retry(key_id, status, msg, None);
+}
+
+/// Wie [`report_key_error`], zusätzlich mit der `Retry-After`-Sekundenzahl des Anbieters (429).
+pub fn report_key_error_retry(key_id: i64, status: u16, msg: &str, retry_after_s: Option<f64>) {
+    if key_id <= 0 {
+        return;
+    }
+    if let Some(pid) = db::q1("SELECT provider_id FROM provider_keys WHERE id=?", &[&key_id]).map(|r| r.i64("provider_id")) {
+        crate::core::adaptive::record_key(pid, key_id, false, status, retry_after_s);
+    }
     let cur = db::q1("SELECT fail_count, enabled FROM provider_keys WHERE id=?", &[&key_id]);
     let Some(cur) = cur else { return };
     let fails = cur.i64("fail_count") + 1;
@@ -304,6 +338,9 @@ static OK_LAST: LazyLock<crate::bounded::Bounded<i64, ()>> = LazyLock::new(|| cr
 pub fn report_key_ok(key_id: i64) {
     if key_id <= 0 {
         return;
+    }
+    if let Some(pid) = db::q1("SELECT provider_id FROM provider_keys WHERE id=?", &[&key_id]).map(|r| r.i64("provider_id")) {
+        crate::core::adaptive::record_key(pid, key_id, true, 200, None);
     }
     let now = db::now();
     if !OK_LAST.once_per(key_id, 60.0, now) {

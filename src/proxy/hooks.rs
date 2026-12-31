@@ -24,10 +24,10 @@ pub struct GuardError {
 
 /// gw_guard.check_input: Guardrails (PII maskieren/blocken, Wortlisten, Moderation + externe v3-Guardrails) auf einen Request anwenden.
 pub async fn check_input(st: &AppState, user: &Row, key: &Row, body: Value, in_fmt: &str, endpoint: &str) -> (Value, Option<GuardError>) {
-    let (out, ge) = crate::ext::gw_guard::check_input(st, Some(user), Some(key), body, in_fmt, endpoint).await;
+    let (mut out, ge) = crate::ext::gw_guard::check_input(st, Some(user), Some(key), body, in_fmt, endpoint).await;
     if ge.is_some() {
         return (out, ge);
     }
-    let blocked = crate::ext::v3::ext_guardrails::check_all(user, key, &out).await.err();
+    let blocked = crate::ext::v3::ext_guardrails::check_all(user, key, &mut out).await.err();
     (out, blocked)
 }

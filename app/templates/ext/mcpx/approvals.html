@@ -1,0 +1,19 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}{{ tr('MCP-Freigaben', 'MCP approvals') }}{% endblock %}
+{% block settings %}
+<h1>{{ tr('MCP-Freigaben', 'MCP approvals') }}</h1>
+<p class="lead">{% if is_en %}Sensitive tool calls are waiting for your approval here. Each approval works once, for exactly these arguments, for 10 minutes. You see the server, the estimated cost and the arguments before you decide.{% else %}Heikle Werkzeug-Aufrufe warten hier auf deine Freigabe. Jede Freigabe gilt einmal, genau für diese Argumente, 10 Minuten lang. Du siehst Server, geschätzte Kosten und Argumente, bevor du entscheidest.{% endif %}</p>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Zeit', 'Time') }}</th><th>{{ tr('Server / Werkzeug', 'Server / tool') }}</th><th>{{ tr('Kosten (geschätzt)', 'Cost (est.)') }}</th><th>{{ tr('Argumente', 'Arguments') }}</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td class="small">{{ r.created_at|ts }}</td><td class="small"><b>{{ r.server }}</b><div class="mono small">{{ r.tool }}</div></td>
+  <td class="r small">{% if r.est_usd %}{{ r.est_usd }} $ {% else %}–{% endif %}</td>
+  <td class="small mono u-wb-break-all">{{ r.args }}</td>
+  <td><span class="pill">{{ r.status }}</span></td>
+  <td class="r nowrap">
+    <form class="inline" method="post" action="/settings/mcp/approvals/{{ r.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="decision" value="allow"><button class="btn sm pri" type="submit">{{ tr('Freigeben', 'Approve') }}</button></form>
+    <form class="inline" method="post" action="/settings/mcp/approvals/{{ r.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="decision" value="deny"><button class="btn sm danger" type="submit">{{ tr('Ablehnen', 'Deny') }}</button></form>
+  </td></tr>
+{% else %}<tr><td colspan="6" class="mut">{{ tr('Keine offenen Freigaben.', 'No open approvals.') }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="small mut mt-12"><a class="link" href="/settings/mcp">{{ tr('Zu deinen MCP-Servern', 'To your MCP servers') }}</a></p>
+{% endblock %}

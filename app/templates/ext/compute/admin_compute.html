@@ -1,0 +1,106 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ tr('GPU-Compute', 'GPU compute') }}{% endblock %}
+{% macro tplform(r=None) %}
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="cmp-name-{{ r.id if r else 'new' }}">{{ tr('Name', 'Name') }}</label><input id="cmp-name-{{ r.id if r else 'new' }}" name="name" value="{{ r.name if r else '' }}" placeholder="{{ tr('z. B. vllm-4090', 'e.g. vllm-4090') }}" pattern="[A-Za-z0-9._-]{1,64}" required></div>
+    <div><label for="cmp-label-{{ r.id if r else 'new' }}">{{ tr('Anzeigename', 'Display name') }}</label><input id="cmp-label-{{ r.id if r else 'new' }}" name="label" value="{{ r.label or '' if r else '' }}"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="cmp-provider-{{ r.id if r else 'new' }}">{% if is_en %}Provider{% else %}Anbieter{% endif %}</label>
+      <select id="cmp-provider-{{ r.id if r else 'new' }}" name="provider">
+        {% for p in providers %}<option value="{{ p }}" {{ 'selected' if r and r.provider == p }}>{{ p }}</option>{% endfor %}
+      </select></div>
+    <div><label for="cmp-gpu-{{ r.id if r else 'new' }}">GPU</label><input id="cmp-gpu-{{ r.id if r else 'new' }}" name="gpu" value="{{ r.gpu if r else '' }}" placeholder="{{ tr('z. B. NVIDIA GeForce RTX 4090-1-GPU', 'e.g. NVIDIA GeForce RTX 4090-1-GPU') }}" required></div>
+  </div>
+  <label class="mt-10" for="cmp-image-{{ r.id if r else 'new' }}">Image</label><input id="cmp-image-{{ r.id if r else 'new' }}" name="image" value="{{ r.image if r else '' }}" placeholder="{{ tr('z. B. vllm/vllm-openai:latest', 'e.g. vllm/vllm-openai:latest') }}" required>
+  <label class="mt-10" for="cmp-command-{{ r.id if r else 'new' }}">{{ tr('Startbefehl (optional)', 'Start command (optional)') }}</label><input id="cmp-command-{{ r.id if r else 'new' }}" name="command" value="{{ r.command if r else '' }}" placeholder="--model meta-llama/Llama-3.1-8B-Instruct">
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="cmp-ports-{{ r.id if r else 'new' }}">{{ tr('Ports (Komma-getrennt)', 'Ports (comma-separated)') }}</label><input id="cmp-ports-{{ r.id if r else 'new' }}" name="ports" value="{% if r and r.ports_list %}{{ r.ports_list|join(', ') }}{% endif %}" placeholder="8000"></div>
+    <div><label for="cmp-health-{{ r.id if r else 'new' }}">{{ tr('Health-Pfad', 'Health path') }}</label><input id="cmp-health-{{ r.id if r else 'new' }}" name="health_path" value="{{ r.health_path if r else '' }}" placeholder="/health"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="cmp-disk-{{ r.id if r else 'new' }}">{{ tr('Platte (GB)', 'Disk (GB)') }}</label><input id="cmp-disk-{{ r.id if r else 'new' }}" name="disk_gb" type="number" min="1" step="1" value="{{ r.disk_gb if r else '20' }}"></div>
+    <div><label for="cmp-region-{{ r.id if r else 'new' }}">{{ tr('Standort (optional)', 'Location (optional)') }}</label><input id="cmp-region-{{ r.id if r else 'new' }}" name="region" value="{{ r.region if r else '' }}" placeholder="{{ tr('Regionsname / Data-Center-ID', 'Region name / data center ID') }}"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="cmp-maxprice-{{ r.id if r else 'new' }}">{{ tr('Höchstpreis je Stunde (USD, 0 = keine Obergrenze)', 'Max price per hour (USD, 0 = no cap)') }}</label><input id="cmp-maxprice-{{ r.id if r else 'new' }}" name="max_price_per_hour" type="number" min="0" step="any" value="{{ r.max_price_per_hour if r else '0' }}"></div>
+    <div><label for="cmp-maxsec-{{ r.id if r else 'new' }}">{{ tr('Höchstdauer (Sekunden, 0 = nur Leerlauf/Budget)', 'Max duration (seconds, 0 = idle/budget only)') }}</label><input id="cmp-maxsec-{{ r.id if r else 'new' }}" name="max_seconds" type="number" min="0" step="1" value="{{ r.max_seconds if r else '3600' }}"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="cmp-idle-{{ r.id if r else 'new' }}">{{ tr('Leerlauf bis Stopp (Sekunden, 0 = aus)', 'Idle before stop (seconds, 0 = off)') }}</label><input id="cmp-idle-{{ r.id if r else 'new' }}" name="idle_seconds" type="number" min="0" step="1" value="{{ r.idle_seconds if r else '900' }}"></div>
+    <div><label for="cmp-geo-{{ r.id if r else 'new' }}">{{ tr('Datenresidenz (Geo)', 'Data residency (geo)') }}</label>
+      <select id="cmp-geo-{{ r.id if r else 'new' }}" name="geo">
+        {% for gv in ['global','eu','us','apac','uk','ch','ca','au','jp','in','br','me','local'] %}<option value="{{ gv }}" {{ 'selected' if r and r.geo == gv }}>{{ gv }}</option>{% endfor %}
+      </select></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label class="chk"><input type="checkbox" name="zdr" value="1" {{ 'checked' if r and r.zdr }}> {{ tr('Zero Data Retention (ZDR) versprechen', 'Promise zero data retention (ZDR)') }}</label></div>
+    <div><label for="cmp-model-{{ r.id if r else 'new' }}">{{ tr('Katalog-Modell (optional, als Route eintragen)', 'Catalog model (optional, register as route)') }}</label><input id="cmp-model-{{ r.id if r else 'new' }}" name="model" value="{{ r.model if r else '' }}" placeholder="{{ tr('z. B. mein/modell', 'e.g. my/model') }}"></div>
+  </div>
+  <label class="mt-10" for="cmp-env-{{ r.id if r else 'new' }}">{{ tr('Umgebung (JSON-Objekt)', 'Environment (JSON object)') }}</label><input id="cmp-env-{{ r.id if r else 'new' }}" name="environment" value='{{ r.environment if r else "{}" }}' placeholder='{"HF_TOKEN": "…"}'>
+  <label class="mt-10" for="cmp-extra-{{ r.id if r else 'new' }}">{{ tr('Zusatzfelder (JSON-Objekt)', 'Extra fields (JSON object)') }}</label><input id="cmp-extra-{{ r.id if r else 'new' }}" name="extra" value='{{ r.extra if r else "{}" }}' placeholder='{"workspace_id": "…"}'>
+  <label class="mt-10" for="cmp-apikey-{{ r.id if r else 'new' }}">{{ tr('Anbieter-API-Key (leer = behalten)', 'Provider API key (empty = keep)') }}</label><input id="cmp-apikey-{{ r.id if r else 'new' }}" type="password" name="api_key" autocomplete="off" placeholder="{{ tr('wird verschlüsselt gespeichert', 'stored encrypted') }}">
+  <details class="mt-8" {{ 'open' if r and r.allowed_users }}><summary class="small">{{ tr('Nur bestimmte Nutzer', 'Only specific users') }}{% if r and r.allowed_users %} <span class="pill">{{ r.allowed_users|length }}</span>{% endif %}</summary>
+    <div class="u-maxh-180 u-of-auto u-b-1-solid-line u-br-6 u-p-6 u-mt-6">
+    {% for x in users %}<label class="u-d-flex chk small"><input type="checkbox" name="allowed_user_ids" value="{{ x.id }}" {{ 'checked' if r and x.id in r.allowed_users }}> {{ x.email }}{% if x.role == 'admin' %} <span class="xs mut">{{ tr('(Admin – hat immer Zugriff)', '(Admin – always has access)') }}</span>{% endif %}</label>{% endfor %}
+    </div></details>
+  <details class="mt-8" {{ 'open' if r and r.allowed_teams }}><summary class="small">{{ tr('Nur bestimmte Teams', 'Only specific teams') }}{% if r and r.allowed_teams %} <span class="pill">{{ r.allowed_teams|length }}</span>{% endif %}</summary>
+    <div class="u-mt-6 small mut">{% if is_en %}Enter team IDs separated by commas in the field below (teams are managed under Teams).{% else %}Team-IDs (durch Komma getrennt) im Feld unten eintragen (Teams werden unter Teams verwaltet).{% endif %}</div>
+    <input name="allowed_team_ids_text" value="{% if r and r.allowed_teams %}{{ r.allowed_teams|join(', ') }}{% endif %}" placeholder="1, 2">
+  </details>
+{% endmacro %}
+{% block admincontent %}
+<p class="mut small"><a href="/admin/compute/colab">{{ tr('Colab-CU-Preise', 'Colab CU prices') }}</a></p>
+<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{% if is_en %}On-demand GPU sessions from admin templates: users start only these templates, billing runs per second, and a background job stops sessions on idle, max duration, budget end or failed health checks.{% else %}GPU-Sitzungen auf Abruf aus Admin-Vorlagen: Nutzer starten nur diese Vorlagen, abgerechnet wird pro Sekunde, und ein Hintergrund-Job stoppt Sitzungen bei Leerlauf, Höchstdauer, Budget-Ende oder fehlgeschlagenem Health-Check.{% endif %}</p>
+  <button class="btn pri" type="button" data-open-dialog="cmp-new">{% if is_en %}{{ icon('plus','s14') }} Create template{% else %}{{ icon('plus','s14') }} Vorlage anlegen{% endif %}</button></div>
+
+<h2>{{ tr('Anbieter-Schlüssel', 'Provider keys') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{% if is_en %}Provider{% else %}Anbieter{% endif %}</th><th>API-Key</th></tr></thead><tbody>
+{% for k in keys_set %}<tr><td class="mono">{{ k.provider }}</td><td>{% if k.set %}<span class="pill ok">{{ tr('gesetzt', 'set') }}</span>{% else %}<span class="pill">{{ tr('fehlt', 'missing') }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="small mut mt-8">{% if is_en %}Keys are stored encrypted and only sent to the provider. Set or replace a key in a template form below.{% else %}Schlüssel werden verschlüsselt gespeichert und nur an den Anbieter geschickt. Setzen oder ersetzen kannst du sie im Vorlagen-Formular unten.{% endif %}</p>
+
+<h2>{{ tr('Vorlagen', 'Templates') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{% if is_en %}Provider{% else %}Anbieter{% endif %}</th><th>GPU</th><th class="r">{{ tr('Höchstpreis/h', 'Max price/h') }}</th><th class="r">{{ tr('Dauer max.', 'Max duration') }}</th><th>Geo/ZDR</th><th></th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><b>{{ r.label or r.name }}</b><div class="xs mut mono">{{ r.provider }} · {{ r.name }}</div></td>
+  <td class="small mono">{{ r.gpu }}<div class="xs mut">{{ r.image }}</div></td>
+  <td class="num r">{{ r.max_price_per_hour if r.max_price_per_hour else '—' }}</td>
+  <td class="num r">{{ r.max_seconds }} s</td>
+  <td class="small">{{ r.geo }}{% if r.zdr %} · ZDR{% endif %}</td>
+  <td class="r nowrap">
+    <button class="btn sm" type="button" data-open-dialog="cmp{{ r.id }}">{{ tr('Bearbeiten', 'Edit') }}</button>
+    <form class="inline" method="post" action="/admin/compute/{{ r.id }}/delete" data-confirm="{% if is_en %}Delete template “{{ r.name }}”?{% else %}Vorlage „{{ r.name }}“ löschen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
+    <dialog id="cmp{{ r.id }}" class="u-w-min-560-94vw u-ta-left dlg">
+      <form method="post" action="/admin/compute/save">
+        <div class="dlg-h"><b>{% if is_en %}Edit {{ r.label or r.name }}{% else %}{{ r.label or r.name }} bearbeiten{% endif %}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+        {{ tplform(r) }}
+        <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="6" class="empty">{% if is_en %}<b class="fg2">No templates yet.</b> Use <b>Create template</b> at the top right.{% else %}<b class="fg2">Noch keine Vorlagen.</b> Über <b>Vorlage anlegen</b> oben rechts.{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+
+<dialog id="cmp-new" class="u-w-min-560-94vw u-ta-left dlg">
+  <form method="post" action="/admin/compute/save">
+    <div class="dlg-h"><b>{% if is_en %}Create template{% else %}Vorlage anlegen{% endif %}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ tplform() }}
+    <button class="btn pri mt-12" type="submit">{{ tr('Anlegen', 'Create') }}</button>
+  </form></dialog>
+
+<h2>{{ tr('Laufende Sitzungen (alle)', 'Running sessions (all)') }}</h2>
+<div class="row between wrap"><p class="small mut u-m-0">{% if is_en %}Emergency stop stops every running session; billing ends only when the provider confirms.{% else %}Der Not-Aus stoppt jede laufende Sitzung; die Abrechnung endet erst mit der Bestätigung des Anbieters.{% endif %}</p>
+  <form class="inline" method="post" action="/admin/compute/killall" data-confirm="{% if is_en %}Stop ALL running sessions?{% else %}ALLE laufenden Sitzungen stoppen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger" type="submit">{{ tr('Not-Aus: alle stoppen', 'Emergency stop: stop all') }}</button></form></div>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{% if is_en %}Session{% else %}Sitzung{% endif %}</th><th>{% if is_en %}Provider{% else %}Anbieter{% endif %}</th><th>Status</th><th class="r">{{ tr('Kosten (USD)', 'Cost (USD)') }}</th><th>{{ tr('Nutzer', 'User') }}</th><th></th></tr></thead><tbody>
+{% for s in sessions %}
+<tr><td class="mono small">{{ s.id }}<div class="xs mut">{{ s.gpu }}</div></td>
+  <td class="mono">{{ s.provider }}</td>
+  <td><span class="pill {{ 'ok' if s.status == 'running' else 'bad' if s.status == 'failed' else '' }}">{{ s.status }}</span>{% if s.stop_reason %}<div class="xs mut">{{ s.stop_reason }}</div>{% endif %}</td>
+  <td class="num r">{{ '%.6f'|format(s.cost_usd) }}</td>
+  <td class="small">{{ s.owner_email or s.user_id }}</td>
+  <td class="r nowrap">{% if s.status in ['starting','running'] %}<form class="inline" method="post" action="/admin/compute/sessions/{{ s.id }}/stop" data-confirm="{% if is_en %}Stop this session?{% else %}Diese Sitzung stoppen?{% endif %}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Stoppen', 'Stop') }}</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">{% if is_en %}No sessions yet.{% else %}Noch keine Sitzungen.{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

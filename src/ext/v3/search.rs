@@ -68,6 +68,18 @@ impl Bill {
         }
     }
 
+    /// Gebuchte Kosten + gen_id (für interne Aufrufer, z. B. MCP web_search).
+    fn booked(&self) -> (String, f64) {
+        match &self.0 {
+            Some(kw) => {
+                let g = kw.get("gen_id").and_then(Value::as_str).unwrap_or("").to_string();
+                let c = kw.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+                (g, c)
+            }
+            None => (String::new(), 0.0),
+        }
+    }
+
     /// Der Anbieter hat nichts geliefert: nichts berechnen.
     fn cancel(&mut self) {
         self.0 = None;
@@ -80,6 +92,10 @@ impl Drop for Bill {
             core::record_usage(kw);
         }
     }
+}
+
+fn fail_inner(status: u16, msg: &str) -> (u16, Value, f64) {
+    (status, json!({"error": {"message": msg}}), 0.0)
 }
 
 fn fail(status: u16, msg: &str) -> Response {
@@ -104,30 +120,44 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         Ok(v) if v.is_object() => v,
         _ => return fail(400, "Ungültiges JSON"),
     };
+    let (status, out, _cost) = run_search_inner(&st, &key, &user, &parts.headers, v).await;
+    let sc = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+    (sc, Json(out)).into_response()
+}
+
+/// Innere Suche (HTTP und MCP identisch): nimmt Key/Nutzer direkt, gibt
+/// (Status, Antwort-JSON, gebuchte Kosten) zurück — kein Header-Auth nötig.
+pub async fn run_search_inner(
+    st: &AppState,
+    key: &Row,
+    user: &Row,
+    headers: &axum::http::HeaderMap,
+    v: Value,
+) -> (u16, Value, f64) {
     let query_raw = v.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if query_raw.is_empty() || query_raw.len() > 2000 {
-        return fail(400, "query muss 1..=2000 Zeichen lang sein");
+        return fail_inner(400, "query muss 1..=2000 Zeichen lang sein");
     }
     let max_results = v.get("max_results").and_then(Value::as_u64).unwrap_or(5).clamp(1, 20);
 
     // Datenresidenz prüfen: US-Such-APIs bei local/eu-Pflicht blocken!
-    let host = proxy::prepare::request_host_of(&parts.headers);
-    let wish = proxy::prepare::geo_wish_of(&parts.headers);
-    let duties = proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
+    let host = proxy::prepare::request_host_of(headers);
+    let wish = proxy::prepare::geo_wish_of(headers);
+    let duties = proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
     if let Err((status, why)) = super::residency::check(super::residency::Service::Search, &duties) {
-        return fail(status, why);
+        return fail_inner(status, why);
     }
 
     let provider = db::get_setting("search_provider");
     let raw_key_stored = security::decrypt(Some(&db::get_setting("search_api_key_enc")));
     if provider.is_empty() || raw_key_stored.is_empty() {
-        return fail(503, "Kein Search-Provider konfiguriert (Admin → Enterprise)");
+        return fail_inner(503, "Kein Search-Provider konfiguriert (Admin → Enterprise)");
     }
     // Name in erlaubten Modellen, Access Groups, Projekten, Modell-Budgets und CEL-Regeln
     let model = format!("search/{provider}");
-    let (ok, status, why) = crate::core::key_state(&key, Some(&model), false);
+    let (ok, status, why) = crate::core::key_state(key, Some(&model), false);
     if !ok {
-        return fail(status, &crate::brand::msg(&why));
+        return fail_inner(status, &crate::brand::msg(&why));
     }
     let base_url = db::get_setting("search_base_url");
     let target = match provider.as_str() {
@@ -139,30 +169,31 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
             let base = Some(base_url.trim().trim_end_matches('/')).filter(|b| !b.is_empty()).unwrap_or("https://api.firecrawl.dev");
             format!("{base}/v1/search")
         }
-        _ => return fail(400, "Unbekannter Search-Provider"),
+        _ => return fail_inner(400, "Unbekannter Search-Provider"),
     };
     let Ok(parsed) = url::Url::parse(&target) else {
-        return fail(400, "Ungültige Search-URL");
+        return fail_inner(400, "Ungültige Search-URL");
     };
     if net::public::check_url(&parsed).is_err() {
-        return fail(403, "Search-Ziel durch SSRF-Schutz blockiert");
+        return fail_inner(403, "Search-Ziel durch SSRF-Schutz blockiert");
     }
     let est = search_estimate(&provider, max_results, &query_raw);
-    if let Err((status, why)) = super::enforce_media_policies(&user, &key, &parts.headers, &v, &model, est) {
-        return fail(status, &crate::brand::msg(&why));
+    if let Err((status, why)) = super::enforce_media_policies(user, key, headers, &v, &model, est) {
+        return fail_inner(status, &crate::brand::msg(&why));
     }
     // Zählt parallele Suchen mit, auch gegen das Kostenlimit eines Sub-Keys; gilt bis zur Buchung.
-    let (ok, why, _guard) = crate::media_api::reserve(&user, &key, est);
+    let (ok, why, _guard) = crate::media_api::reserve(user, key, est);
     if !ok {
-        return fail(429, &crate::brand::msg(&why));
+        return fail_inner(429, &crate::brand::msg(&why));
     }
     let raw_key = match super::secrets::resolve_optional(&raw_key_stored).await {
         Ok(k) if !k.is_empty() => k,
-        Ok(_) => return fail(503, "Kein Search-Provider konfiguriert (Admin → Enterprise)"),
-        Err(e) => return fail(502, &format!("Vault-Secret-Fehler: {e}")),
+        Ok(_) => return fail_inner(503, "Kein Search-Provider konfiguriert (Admin → Enterprise)"),
+        Err(e) => return fail_inner(502, &format!("Vault-Secret-Fehler: {e}")),
     };
-    if let Err(e) = admit(&key, &user, "openai") {
-        return e.into_response();
+    if let Err(e) = admit(key, user, "openai") {
+        let st_code = e.status();
+        return (st_code, json!({"error": {"message": "Request-Limit erreicht"}}), 0.0);
     }
 
     // Guardrail-Prüfung auf query — den MASKIERTEN Output weiterverwenden!
@@ -170,9 +201,9 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     if let Some(w) = &wish {
         probe["_lr_geo_wish"] = json!(w);
     }
-    let (checked, ge) = proxy::hooks::check_input(&st, &user, &key, probe, "openai", "search").await;
+    let (checked, ge) = proxy::hooks::check_input(st, user, key, probe, "openai", "search").await;
     if let Some(ge) = ge {
-        return fail(u16::try_from(ge.status).unwrap_or(400), &ge.message);
+        return fail_inner(u16::try_from(ge.status).unwrap_or(400), &ge.message);
     }
     let query = checked.get("input").and_then(Value::as_str).unwrap_or(&query_raw).to_string();
 
@@ -189,14 +220,14 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         _ => client.post(&target).bearer_auth(&raw_key).json(&json!({"model": "sonar", "messages": [{"role": "user", "content": query}]})),
     };
     // Steht nach `_guard`, wird also vor dessen Freigabe gebucht.
-    let mut bill = Bill::new(&user, &key, &provider, &model, est);
+    let mut bill = Bill::new(user, key, &provider, &model, est);
     let r = match call.timeout(std::time::Duration::from_secs(20)).send().await {
         Ok(r) => r,
         Err(e) => {
             if e.is_connect() || e.is_builder() {
                 bill.cancel(); // nie angekommen
             }
-            return fail(502, "Search-Upstream nicht erreichbar");
+            return fail_inner(502, "Search-Upstream nicht erreichbar");
         }
     };
     let st_code = r.status().as_u16();
@@ -205,7 +236,7 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     }
     bill.set("status", json!(i64::from(st_code)));
     let Ok(raw_body) = read_limited(r, MAX_SEARCH_RESP).await else {
-        return fail(502, "Search-Antwort zu groß oder fehlerhaft");
+        return fail_inner(502, "Search-Antwort zu groß oder fehlerhaft");
     };
     let mut parsed_body: Value = match serde_json::from_slice(&raw_body) {
         Ok(b) => {
@@ -214,12 +245,17 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
         }
         Err(_) => json!({}), // unlesbar: Es bleibt bei der Schätzung
     };
+    let (_gen_id_b, booked_before_guard) = bill.booked();
     drop(bill);
     // Feld für Feld statt im JSON-Text: Eine Maske in einer Zahl machte das JSON kaputt, und das Ergebnis ging ungeprüft raus.
-    if let Err(reason) = super::output_guard::check_json(&mut parsed_body, &super::output_guard::terms(&user, &key)) {
-        return fail(502, &format!("Suchergebnis durch Output-Guardrail blockiert ({reason})"));
+    if let Err(reason) = super::output_guard::check_json(&mut parsed_body, &super::output_guard::terms(user, key)) {
+        return fail_inner(502, &format!("Suchergebnis durch Output-Guardrail blockiert ({reason})"));
     }
-    (StatusCode::from_u16(st_code).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"provider": provider, "results": parsed_body}))).into_response()
+    // Externe Ausgabe-Guardrails auch auf Suchergebnisse (async, JSON-Body vorhanden).
+    if let Err(ge) = super::ext_guardrails::check_output(user, key, &mut parsed_body).await {
+        return fail_inner(u16::try_from(ge.status).unwrap_or(400), &format!("Suchergebnis durch Output-Guardrail blockiert ({})", ge.message));
+    }
+    (st_code, json!({"provider": provider, "results": parsed_body}), booked_before_guard)
 }
 
 #[cfg(test)]

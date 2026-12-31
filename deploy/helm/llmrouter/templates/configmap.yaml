@@ -1,0 +1,11 @@
+{{- if and .Values.configFile.enabled .Values.configFile.content }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-config" (include "llmrouter.fullname" .) }}
+  labels:
+    {{- include "llmrouter.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- .Values.configFile.content | nindent 4 }}
+{{- end }}

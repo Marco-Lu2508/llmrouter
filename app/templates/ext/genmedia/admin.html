@@ -1,0 +1,98 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ tr('Medien-Erzeugung', 'Media generation') }}{% endblock %}
+{% macro provform(r=None) %}
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="gm-name-{{ r.id if r else 'new' }}">{{ tr('Name', 'Name') }}</label><input id="gm-name-{{ r.id if r else 'new' }}" name="name" value="{{ r.name if r else '' }}" placeholder="{{ tr('z. B. higgsfield-eu', 'e.g. higgsfield-eu') }}" required></div>
+    <div><label for="gm-label-{{ r.id if r else 'new' }}">{{ tr('Anzeigename', 'Display name') }}</label><input id="gm-label-{{ r.id if r else 'new' }}" name="label" value="{{ r.label or '' if r else '' }}"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="gm-type-{{ r.id if r else 'new' }}">{{ tr('Treiber-Typ', 'Driver type') }}</label>
+      <select id="gm-type-{{ r.id if r else 'new' }}" name="type">
+      {% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if r and r.type == d.id }}>{{ d.id }}</option>{% endfor %}
+      </select></div>
+    <div><label for="gm-region-{{ r.id if r else 'new' }}">{{ tr('Standort / Geo', 'Region / geo') }}</label><input id="gm-region-{{ r.id if r else 'new' }}" name="region" value="{{ r.region or '' if r else '' }}" placeholder="eu"></div>
+  </div>
+  <label class="mt-10" for="gm-base-{{ r.id if r else 'new' }}">{{ tr('Basis-URL', 'Base URL') }}</label>
+  <input id="gm-base-{{ r.id if r else 'new' }}" name="base_url" value="{{ r.base_url if r else '' }}" placeholder="https://api.example.com" required>
+  <label class="mt-10" for="gm-key-{{ r.id if r else 'new' }}">{{ tr('API-Schlüssel', 'API key') }} {% if r and r.has_key %}<span class="pill ok">{{ tr('gesetzt', 'set') }}</span>{% endif %}</label>
+  <input id="gm-key-{{ r.id if r else 'new' }}" type="password" name="api_key" autocomplete="off" placeholder="{{ tr('leer = behalten', 'leave empty to keep') if r and r.has_key else '***' }}">
+  {% if r and r.has_key %}<label class="chk small mt-6"><input type="checkbox" name="clear_key" value="1"> {{ tr('Schlüssel entfernen', 'Remove key') }}</label>{% endif %}
+  <label class="mt-10" for="gm-wh-{{ r.id if r else 'new' }}">{{ tr('Webhook-Secret (whsec_…)', 'Webhook secret (whsec_…)') }} {% if r and r.has_webhook_secret %}<span class="pill ok">{{ tr('gesetzt', 'set') }}</span>{% endif %}</label>
+  <input id="gm-wh-{{ r.id if r else 'new' }}" type="password" name="webhook_secret" autocomplete="off" placeholder="{{ tr('leer = behalten', 'leave empty to keep') if r and r.has_webhook_secret else 'whsec_…' }}">
+  {% if r and r.has_webhook_secret %}<label class="chk small mt-6"><input type="checkbox" name="clear_webhook_secret" value="1"> {{ tr('Secret entfernen', 'Remove secret') }}</label>{% endif %}
+  <label class="mt-10" for="gm-fee-{{ r.id if r else 'new' }}">{{ tr('Gebühr % (leer = 5,5)', 'Fee % (empty = 5.5)') }}</label>
+  <input id="gm-fee-{{ r.id if r else 'new' }}" name="fee_pct" value="{{ r.fee_pct if r and r.fee_pct is not none else '' }}" placeholder="5.5">
+  <label class="chk mt-10"><input type="checkbox" name="zdr" value="1" {{ 'checked' if r and r.zdr }}> {{ tr('ZDR (keine Datenaufbewahrung)', 'ZDR (no data retention)') }}</label>
+  <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if not r or r.enabled }}> {{ tr('Aktiv', 'Active') }}</label>
+{% endmacro %}
+{% block admincontent %}
+<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{{ tr('Medien-Erzeugung über beliebige Anbieter: Anbieter anlegen, Katalog übernehmen, Preise und Fähigkeiten je Route pflegen. Aufträge laufen asynchron; Ergebnisse werden vor Ablauf in den eigenen Speicher kopiert.', 'Media generation via any provider: create providers, import the catalog, maintain prices and capabilities per route. Jobs run asynchronously; results are copied to your own storage before they expire.') }}</p>
+<button class="btn pri" type="button" data-open-dialog="gm-new">{{ tr('Anbieter anlegen', 'Create provider') }}</button></div>
+
+<h2>{{ tr('Anbieter', 'Providers') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Name', 'Name') }}</th><th>{{ tr('Treiber / Basis', 'Driver / base') }}</th><th>{{ tr('Standort', 'Region') }}</th><th>{{ tr('Schlüssel', 'Key') }}</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in providers %}
+<tr><td><b>{{ r.label or r.name }}</b><div class="xs mut mono">{{ r.name }}</div></td>
+  <td class="small mono">{{ r.type }}<div class="u-wb-break-all">{{ r.base_url }}</div></td>
+  <td class="small">{{ r.region or '–' }}{% if r.zdr %} · <span class="pill ok">ZDR</span>{% endif %}</td>
+  <td>{% if r.has_key %}<span class="pill ok">{{ tr('gesetzt', 'set') }}</span>{% else %}<span class="pill bad">{{ tr('fehlt', 'missing') }}</span>{% endif %}</td>
+  <td>{% if r.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</td>
+  <td class="r nowrap">
+    <form class="inline" method="post" action="/admin/genmedia/provider/{{ r.id }}/import"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">{{ tr('Katalog übernehmen', 'Import catalog') }}</button></form>
+    <button class="btn sm" type="button" data-open-dialog="gm{{ r.id }}">{{ tr('Bearbeiten', 'Edit') }}</button>
+    <form class="inline" method="post" action="/admin/genmedia/provider/{{ r.id }}/delete" data-confirm="{{ tr('Anbieter löschen? Routen werden deaktiviert.', 'Delete provider? Routes are disabled.') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>
+    <dialog id="gm{{ r.id }}" class="u-w-min-560-94vw u-ta-left dlg">
+      <form method="post" action="/admin/genmedia/provider/save">
+        <div class="dlg-h"><b>{{ r.label or r.name }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+        {{ provform(r) }}
+        <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="6" class="empty">{{ tr('Noch keine Anbieter.', 'No providers yet.') }}</td></tr>{% endfor %}
+</tbody></table></div>
+
+<dialog id="gm-new" class="u-w-min-560-94vw dlg">
+  <form method="post" action="/admin/genmedia/provider/save">
+    <div class="dlg-h"><b>{{ tr('Anbieter anlegen', 'Create provider') }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ provform() }}
+    <button class="btn pri mt-12" type="submit">{{ tr('Anlegen', 'Create') }}</button>
+  </form></dialog>
+
+<h2>{{ tr('Modelle & Routen', 'Models & routes') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Modell', 'Model') }}</th><th>Upstream</th><th>{{ tr('Fähigkeiten (JSON)', 'Capabilities (JSON)') }}</th><th>{{ tr('Preisregel (JSON)', 'Price rule (JSON)') }}</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in routes %}
+<tr><td><b>{{ r.model_name or r.model_slug }}</b><div class="xs mut mono">{{ r.model_slug }}</div></td>
+  <td class="small mono u-wb-break-all">{{ r.upstream_model }}</td>
+  <td class="small mono"><div class="u-maxw-320 u-wb-break-all">{{ r.gen_caps_text or '–' }}</div></td>
+  <td class="small mono">{{ r.gen_price_text or '–' }}</td>
+  <td>{% if r.enabled %}<span class="pill ok">{{ tr('aktiv', 'active') }}</span>{% else %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</td>
+  <td class="r nowrap"><button class="btn sm" type="button" data-open-dialog="gmr{{ r.id }}">{{ tr('Bearbeiten', 'Edit') }}</button>
+    <dialog id="gmr{{ r.id }}" class="u-w-min-560-94vw u-ta-left dlg">
+      <form method="post" action="/admin/genmedia/route/{{ r.id }}/caps">
+        <div class="dlg-h"><b>{{ r.model_slug }}</b><button type="button" class="btn sm ghost" data-close-dialog aria-label="{{ tr('Schließen', 'Close') }}">✕</button></div>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label for="gmr-caps-{{ r.id }}">{{ tr('Fähigkeiten (JSON)', 'Capabilities (JSON)') }}</label>
+        <textarea id="gmr-caps-{{ r.id }}" name="gen_caps" rows="8">{{ r.gen_caps_text }}</textarea>
+        <label class="mt-10" for="gmr-price-{{ r.id }}">{{ tr('Preisregel (JSON)', 'Price rule (JSON)') }}</label>
+        <input id="gmr-price-{{ r.id }}" name="gen_price" value="{{ r.gen_price_text }}" placeholder='{"amount": 0.05, "per": "second"}'>
+        <p class="xs mut">{{ tr('per: request · second · image · predict_second (Replicate-Laufzeit in Sekunden).', 'per: request · second · image · predict_second (Replicate runtime in seconds).') }}</p>
+        <label class="chk"><input type="checkbox" name="enabled" value="1" {{ 'checked' if r.enabled }}> {{ tr('Aktiv', 'Active') }}</label>
+        <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+      </form></dialog>
+  </td></tr>
+{% else %}<tr><td colspan="6" class="empty">{{ tr('Noch keine Medien-Routen. Katalog übernehmen, dann hier Preise und Fähigkeiten eintragen.', 'No media routes yet. Import a catalog, then set prices and capabilities here.') }}</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2>{{ tr('Speicher', 'Storage') }}</h2>
+<form method="post" action="/admin/genmedia/settings" class="u-maxw-560">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="gm-storage-mb">{{ tr('Grenze je Nutzer (MB, 0 = unbegrenzt)', 'Limit per user (MB, 0 = unlimited)') }}</label><input id="gm-storage-mb" name="storage_mb" value="{{ storage_mb }}"></div>
+    <div><label for="gm-retention">{{ tr('Aufbewahrung (Tage, 0 = unbegrenzt)', 'Retention (days, 0 = unlimited)') }}</label><input id="gm-retention" name="retention_days" value="{{ retention_days }}"></div>
+  </div>
+  <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+</form>
+<p class="xs mut mt-8">{{ tr('Ergebnisse werden in ein Verzeichnis neben der Datenbank kopiert und spätestens nach Ablauf der Aufbewahrung gelöscht – mit dem Nutzerkonto immer sofort.', 'Results are copied into a directory next to the database and deleted at the latest after the retention period – with the user account immediately.') }}</p>
+{% endblock %}

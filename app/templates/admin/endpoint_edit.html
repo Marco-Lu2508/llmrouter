@@ -4,6 +4,7 @@
 {% set sort_names = {'price': tr('Günstigster zuerst', 'Cheapest first'), 'throughput': tr('Schnellster (tok/s) zuerst', 'Fastest (tok/s) first'), 'latency': tr('Niedrigste Latenz zuerst', 'Lowest latency first'), 'priority': tr('Nur nach Prio', 'Priority only')} %}
 <p class="ep-back"><a class="link" href="/admin/endpoints">← {{ tr('Alle Endpoints', 'All endpoints') }}</a></p>
 {% if form_err %}<div class="flash bad" role="alert">{{ form_err|tmsg }}</div>{% endif %}
+{% if ep and ep.managed %}<div class="flash bad" role="alert">{{ tr('Dieser Endpoint wird von der deklarativen Konfiguration (LR_CONFIG_FILE) verwaltet und kann hier nicht geändert werden.', 'This endpoint is managed by the declarative configuration (LR_CONFIG_FILE) and cannot be changed here.') }}</div>{% endif %}
 <form id="epform" method="post" action="/admin/endpoints{{ '/' ~ ep_id if ep_id }}" data-pb="{{ pb }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="ep-form-grid">
@@ -62,6 +63,21 @@
           {% for p in providers %}
           <label class="ep-prov{{ ' dim' if not p.enabled }}"><input type="checkbox" name="providers" value="{{ p.id }}" {{ 'checked' if p.id in f.providers }}><span class="ep-prov-name">{{ p.label }}</span>{% if p.geo %}<span class="pill">{{ p.geo|upper }}</span>{% endif %}{% if p.zdr %}<span class="pill">ZDR</span>{% endif %}{% if not p.enabled %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</label>
           {% else %}<p class="set-note">{{ tr('Noch keine Anbieter angelegt.', 'No providers yet.') }}</p>{% endfor %}
+        </div>
+      </section>
+
+      <section class="set-sec card" aria-labelledby="h-mcp">
+        <header class="set-head"><h2 id="h-mcp">{{ tr('MCP-Server', 'MCP servers') }}</h2>
+          <p>{{ tr('Welche MCP-Server über diesen Endpoint erreichbar sind (wie Anbieter oben).', 'Which MCP servers are reachable via this endpoint (like providers above).') }}</p></header>
+        <div class="opt-cards" role="radiogroup" aria-label="{{ tr('MCP-Server-Auswahl', 'MCP server selection') }}">
+          <label class="opt-card"><input type="radio" name="mcp_mode" value="all" {{ 'checked' if f.mcp_mode not in ['only', 'ignore'] }}><span class="opt-body"><b>{{ tr('Alle', 'All') }}</b><span>{{ tr('Wie über die Standard-Adresse.', 'Like via the default address.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="mcp_mode" value="only" {{ 'checked' if f.mcp_mode == 'only' }}><span class="opt-body"><b>{{ tr('Nur ausgewählte', 'Only selected') }}</b><span>{{ tr('Alles andere ist gesperrt.', 'Everything else is blocked.') }}</span></span></label>
+          <label class="opt-card"><input type="radio" name="mcp_mode" value="ignore" {{ 'checked' if f.mcp_mode == 'ignore' }}><span class="opt-body"><b>{{ tr('Alle außer ausgewählte', 'All except selected') }}</b><span>{{ tr('Die ausgewählten fallen weg.', 'The selected ones are left out.') }}</span></span></label>
+        </div>
+        <div class="ep-provs" id="ep-mcp-provs">
+          {% for p in mcp_servers %}
+          <label class="ep-prov{{ ' dim' if not p.enabled }}"><input type="checkbox" name="mcp_servers" value="{{ p.id }}" {{ 'checked' if p.id in f.mcp_servers }}><span class="ep-prov-name">{{ p.label }}</span>{% if not p.enabled %}<span class="pill">{{ tr('aus', 'off') }}</span>{% endif %}</label>
+          {% else %}<p class="set-note">{{ tr('Noch keine MCP-Server angelegt.', 'No MCP servers yet.') }}</p>{% endfor %}
         </div>
       </section>
 

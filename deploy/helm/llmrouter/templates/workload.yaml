@@ -1,0 +1,177 @@
+{{- /* IMMER StatefulSet: jeder Pod bekommt seine eigene PVC (volumeClaimTemplates) und
+       seine eigene SQLite-Datei. Niemals eine PVC/Datei zwischen Pods teilen.
+       replicaCount > 1 braucht LR_PG_URL (PostgreSQL-Cluster-Bus) und schlaegt sonst fehl. */ -}}
+{{- $replicas := int .Values.replicaCount -}}
+{{- if and (gt $replicas 1) (.Values.persistence.existingClaim) -}}
+{{- fail "persistence.existingClaim teilt EINE PVC zwischen allen Pods – mit replicaCount > 1 wuerde das die SQLite-Datei zerstoeren. existingClaim ist nur fuer replicaCount = 1 erlaubt; sonst volumeClaimTemplates nutzen (Standard)." -}}
+{{- end -}}
+{{- if and (gt $replicas 1) (not .Values.postgres.existingSecret) (not .Values.postgres.url) -}}
+{{- fail "replicaCount > 1 braucht PostgreSQL fuer LR_PG_URL: postgres.url setzen ODER postgres.existingSecret+postgres.secretKey referenzieren. Die SQLite-Dateien der Pods werden NICHT synchronisiert (s. README)." -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "llmrouter.fullname" . }}
+  labels:
+    {{- include "llmrouter.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "llmrouter.fullname" . }}
+  replicas: {{ $replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "llmrouter.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+      labels:
+        {{- include "llmrouter.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: llmrouter
+          image: {{ include "llmrouter.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: LR_PORT
+              value: "8000"
+            - name: LR_DB_PATH
+              value: "/data/llmrouter.db"
+            - name: LR_BIND
+              value: "0.0.0.0"
+            {{- if or .Values.secret.existingSecret .Values.secret.enabled }}
+            - name: LR_SECRET_KEY_FILE
+              value: /etc/llmrouter-secrets/LR_SECRET_KEY
+            {{- if not .Values.secret.existingSecret }}
+            {{- if .Values.secret.values.LR_SECRET_KEY_PREVIOUS }}
+            - name: LR_SECRET_KEY_PREVIOUS_FILE
+              value: /etc/llmrouter-secrets/LR_SECRET_KEY_PREVIOUS
+            {{- end }}
+            {{- if .Values.secret.values.LR_PROXY_SECRET }}
+            - name: LR_PROXY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-secrets" (include "llmrouter.fullname" .) }}
+                  key: LR_PROXY_SECRET
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.postgres.existingSecret }}
+            - name: LR_PG_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.existingSecret }}
+                  key: {{ .Values.postgres.secretKey }}
+            {{- else if .Values.postgres.url }}
+            - name: LR_PG_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "llmrouter.fullname" . }}-postgres
+                  key: pg-url
+            {{- else if gt $replicas 1 }}
+            # (unerreichbar: fail oben)
+            {{- end }}
+            {{- if .Values.configFile.enabled }}
+            - name: LR_CONFIG_FILE
+              value: /etc/llmrouter-config/config.yaml
+            {{- end }}
+            {{- range .Values.env }}
+            - {{- toYaml . | nindent 14 | trimPrefix "- " }}
+            {{- end }}
+          volumeMounts:
+            {{- if or .Values.secret.enabled .Values.secret.existingSecret }}
+            - name: secrets
+              mountPath: /etc/llmrouter-secrets
+              readOnly: true
+            {{- end }}
+            {{- if .Values.configFile.enabled }}
+            - name: config-file
+              mountPath: /etc/llmrouter-config
+              readOnly: true
+            {{- end }}
+            - name: data
+              mountPath: /data
+          {{- range .Values.volumeMountsExtra }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        {{- if or .Values.secret.enabled .Values.secret.existingSecret }}
+        - name: secrets
+          secret:
+            secretName: {{ .Values.secret.existingSecret | default (printf "%s-secrets" (include "llmrouter.fullname" .)) }}
+        {{- end }}
+        {{- if .Values.configFile.enabled }}
+        - name: config-file
+          configMap:
+            name: {{ .Values.configFile.existingConfigMap | default (printf "%s-config" (include "llmrouter.fullname" .)) }}
+        {{- end }}
+        {{- range .Values.volumesExtra }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if not .Values.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- else if .Values.persistence.existingClaim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim }}
+        {{- end }}
+        {{- /* persistence.enabled ohne existingClaim: PVC kommt aus volumeClaimTemplates unten (je Pod eine). */}}
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "llmrouter.labels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- range .Values.persistence.accessModes }}
+          - {{ . }}
+          {{- end }}
+        {{- if .Values.persistence.storageClass }}
+        storageClassName: {{ .Values.persistence.storageClass }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+{{- end }}

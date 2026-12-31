@@ -1,0 +1,38 @@
+# Blender-Extension „llmrouter-blender": lokale KI-Erzeugung, MCP-Server und Handy-Kamera.
+# Format nach https://docs.blender.org/manual/en/latest/advanced/extensions/getting_started.html
+schema_version = "1.0.0"
+id = "llmrouter_blender"
+version = "0.2.0"
+name = "LLM Router Media"
+tagline = "Generate media in Blender; local MCP + phone tracking"
+short_desc = "Generate media via an LLM Router instance, drive Blender over a local MCP server, and track a camera with your phone."
+long_desc = """
+Connect Blender to a self-hosted LLM Router instance: generate images,
+video and 3D objects from the 3D Viewport sidebar, import generated
+.glb files at the 3D cursor, and browse your media library.
+
+A local MCP server (127.0.0.1 only, token protected) exposes fixed,
+parameter-checked tools instead of free-form Python: clay blocking from
+a scene description, camera moves (dolly, orbit, crane, rail), check
+renders, playblasts, depth/normal passes, imports and scene info.
+Every change is a regular Blender undo step.
+
+Phone camera tracking opens a LAN page with a one-time token; device
+orientation is streamed over WebSocket, smoothed, zeroed, and recorded
+as keyframes. The link is active only while you keep it open.
+"""
+
+author = "LLM Router contributors"
+maintainer = "LLM Router contributors"
+type = "add-on"
+
+# Ehrlich: Der Code laeuft gegen echtes Blender 5.2.6 LTS (geprueft);
+# die genutzten APIs (Annotation-Props, media_type-Weiche, View-Layer-
+# Paesse) sind ab 4.2 LTS stabil, die Compositor-Multi-Part-EXR-
+# Auswertung haengt nicht an einer 5.x-Eigentuemlichkeit. Minimum 4.2.
+blender_version_min = "4.2.0"
+license = ["SPDX:Apache-2.0"]
+copyright = ["2026 LLM Router contributors"]
+tags = ["3D View", "Animation", "Import-Export", "System"]
+
+# Keine Fremdabhängigkeiten: nur, was Blender mitbringt (Standardbibliothek).

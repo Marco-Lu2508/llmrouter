@@ -61,6 +61,9 @@ pub struct Endpoint {
     pub models_block: Vec<String>,
     pub providers_only: Vec<i64>,
     pub providers_ignore: Vec<i64>,
+    /// MCP-Server dieses Endpoints (IDs, wie `providers_only`/`providers_ignore`).
+    pub mcp_only: Vec<i64>,
+    pub mcp_ignore: Vec<i64>,
     /// Routing-Vorgabe (`price`, `throughput`, `latency`, `priority`) oder leer.
     pub sort: String,
     /// Nur Anbieter mit Zero-Data-Retention-Zusage.
@@ -98,6 +101,8 @@ impl Endpoint {
             models_block: json_strs(r.str("models_block")),
             providers_only: json_ids(r.str("providers_only")),
             providers_ignore: json_ids(r.str("providers_ignore")),
+            mcp_only: json_ids(r.str("mcp_only")),
+            mcp_ignore: json_ids(r.str("mcp_ignore")),
             sort: r.str("sort").to_string(),
             zdr: r.i64("zdr") != 0,
             enabled: r.i64("enabled") != 0,
@@ -142,6 +147,14 @@ impl Endpoint {
             return Err(format!("nicht über den Endpoint {} (keine Zero Data Retention)", self.name));
         }
         Ok(())
+    }
+
+    /// Darf ein MCP-Server über diesen Endpoint laufen? (wie `provider_ok`, nur IDs)
+    pub fn mcp_ok(&self, srv_id: i64) -> bool {
+        if !self.mcp_only.is_empty() && !self.mcp_only.contains(&srv_id) {
+            return false;
+        }
+        !self.mcp_ignore.contains(&srv_id)
     }
 
     /// Schränkt der Endpoint die Anbieter ein (nur/ohne/ZDR)?
@@ -203,6 +216,8 @@ impl Endpoint {
             "models_block": self.models_block,
             "providers_only": self.providers_only,
             "providers_ignore": self.providers_ignore,
+            "mcp_only": self.mcp_only,
+            "mcp_ignore": self.mcp_ignore,
             "providers_only_l": names(&self.providers_only),
             "providers_ignore_l": names(&self.providers_ignore),
             "sort": self.sort,
@@ -524,6 +539,8 @@ pub struct Input {
     pub models_block: String,
     pub providers_mode: String,
     pub providers: Vec<i64>,
+    pub mcp_mode: String,
+    pub mcp_servers: Vec<i64>,
     pub sort: String,
     pub zdr: bool,
     pub enabled: bool,
@@ -542,6 +559,8 @@ pub struct Clean {
     pub models_block: Vec<String>,
     pub providers_only: Vec<i64>,
     pub providers_ignore: Vec<i64>,
+    pub mcp_only: Vec<i64>,
+    pub mcp_ignore: Vec<i64>,
     pub sort: String,
     pub zdr: bool,
     pub enabled: bool,
@@ -641,6 +660,16 @@ pub fn validate(inp: &Input, id: Option<i64>) -> Result<Clean, String> {
         "ignore" => (Vec::new(), provs),
         _ => (Vec::new(), Vec::new()),
     };
+    let known_mcp: BTreeSet<i64> = db::q("SELECT id FROM mcp_servers", &[]).iter().map(|r| r.i64("id")).collect();
+    let mut mcps: Vec<i64> = inp.mcp_servers.iter().copied().filter(|p| known_mcp.contains(p)).collect();
+    mcps.sort_unstable();
+    mcps.dedup();
+    let (mcp_only, mcp_ignore) = match inp.mcp_mode.as_str() {
+        "only" if mcps.is_empty() => return Err("Bei „Nur ausgewählte“ mindestens einen MCP-Server auswählen".into()),
+        "only" => (mcps, Vec::new()),
+        "ignore" => (Vec::new(), mcps),
+        _ => (Vec::new(), Vec::new()),
+    };
     let sort = match inp.sort.trim() {
         "" => String::new(),
         s if SORTS.contains(&s) => s.to_string(),
@@ -667,6 +696,8 @@ pub fn validate(inp: &Input, id: Option<i64>) -> Result<Clean, String> {
         models_block,
         providers_only,
         providers_ignore,
+        mcp_only,
+        mcp_ignore,
         sort,
         zdr: inp.zdr,
         enabled: inp.enabled,
@@ -681,6 +712,8 @@ pub fn save(c: &Clean, id: Option<i64>) -> i64 {
     let mb = json!(c.models_block).to_string();
     let po = json!(c.providers_only).to_string();
     let pi = json!(c.providers_ignore).to_string();
+    let mo = json!(c.mcp_only).to_string();
+    let mi = json!(c.mcp_ignore).to_string();
     let zdr = i64::from(c.zdr);
     let en = i64::from(c.enabled);
     let pu = i64::from(c.public);
@@ -688,8 +721,8 @@ pub fn save(c: &Clean, id: Option<i64>) -> i64 {
         Some(id) => {
             db::ex(
                 "UPDATE endpoints SET slug=?, name=?, description=?, host=?, geo=?, models_allow=?, models_block=?, providers_only=?, \
-                 providers_ignore=?, sort=?, zdr=?, enabled=?, public=?, updated_at=? WHERE id=?",
-                &[&c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &c.sort, &zdr, &en, &pu, &now, &id],
+                 providers_ignore=?, mcp_only=?, mcp_ignore=?, sort=?, zdr=?, enabled=?, public=?, updated_at=? WHERE id=?",
+                &[&c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &mo, &mi, &c.sort, &zdr, &en, &pu, &now, &id],
             );
             id
         }
@@ -698,8 +731,8 @@ pub fn save(c: &Clean, id: Option<i64>) -> i64 {
             let new_id = db::conn().ok().and_then(|c| db::ids::next(&c, db::ids::Kind::Endpoint).ok());
             db::ex(
                 "INSERT INTO endpoints(id, slug, name, description, host, geo, models_allow, models_block, providers_only, providers_ignore, \
-                 sort, zdr, enabled, public, position, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                &[&new_id, &c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &c.sort, &zdr, &en, &pu, &pos, &now, &now],
+                 mcp_only, mcp_ignore, sort, zdr, enabled, public, position, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                &[&new_id, &c.slug, &c.name, &c.description, &c.host, &c.geo, &ma, &mb, &po, &pi, &mo, &mi, &c.sort, &zdr, &en, &pu, &pos, &now, &now],
             )
         }
     };

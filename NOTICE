@@ -10,5 +10,7 @@ This product bundles third-party components under their own licenses:
   only to identify the respective providers (nominative use).
 - IBM Plex Sans / IBM Plex Mono fonts (SIL Open Font License 1.1, Copyright IBM Corp.),
   see app/static/fonts/OFL-IBM-Plex.txt.
+- three.js 0.188.0 (MIT License, Copyright (c) three.js authors), bundled in app/static/vendor/viewer3d.js,
+  see app/static/vendor/LICENSE-three.txt.
 - Rust crates listed in Cargo.lock, each under its own license (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0,
   Unicode-3.0 or compatible permissive licenses).

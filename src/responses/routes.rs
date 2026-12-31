@@ -418,6 +418,48 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
     // Eigen-Fall (Ownership + gleiches Konto oben, native Route erzwungen) wird der
     // native Call hier direkt gebaut: Payload aus native_payload + `conversation`
     // einsetzen, Abrechnung wie finish_json (Tokens + Hosted-Gebühren aus der Antwort).
+    // Skill (`skill: {slug|id, variables?, version?}` oder reiner Slug): Anweisungen
+    // in `instructions` voranstellen (vor der Guardrail-Prüfung weiter unten im
+    // Pfad). Rechte werden in `resolve` geschnitten; ohne `skill` unverändert.
+    if let Some(spec) = b.get("skill").cloned() {
+        let (slug_s, vars, version) = match &spec {
+            serde_json::Value::String(s) => (s.clone(), serde_json::Map::new(), None),
+            serde_json::Value::Object(o) => {
+                let slug_s = o.get("slug").and_then(Value::as_str).or_else(|| o.get("id").and_then(Value::as_str)).unwrap_or("").to_string();
+                let vars = o.get("variables").and_then(Value::as_object).cloned().unwrap_or_default();
+                let version = o.get("version").and_then(Value::as_i64).filter(|x| *x > 0);
+                (slug_s, vars, version)
+            }
+            _ => (String::new(), serde_json::Map::new(), None),
+        };
+        if slug_s.trim().is_empty() {
+            return bad(400, "skill braucht einen Slug ({slug, variables?})");
+        }
+        let wanted_tools: Vec<String> = b
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|t| t.get("name").and_then(Value::as_str).or_else(|| t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str)).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut rctx = crate::ext::skills::registry::ResolveCtx::new(key.clone(), user.clone());
+        rctx.wanted_tools = wanted_tools;
+        rctx.version = version;
+        rctx.endpoint_allows = crate::core::endpoints::current().map(|ep| std::sync::Arc::new(move |m: &str| ep.allows_model(m)) as std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
+        match crate::ext::skills::registry::resolve(&rctx, &slug_s, &vars) {
+            Ok(resolved) => {
+                if let Some(o) = b.as_object_mut() {
+                    o.remove("skill");
+                    let cur = o.get("instructions").and_then(Value::as_str).unwrap_or("").to_string();
+                    let merged = if cur.is_empty() { resolved.instructions.clone() } else { format!("{}\n\n{}", resolved.instructions, cur) };
+                    o.insert("instructions".into(), serde_json::json!(merged));
+                }
+            }
+            Err(msg) => return bad(400, &msg),
+        }
+    }
     // v3: Canary-Token in `instructions` injizieren (nur wenn canary_firewall_on=1).
     let canary_tok = if db::get_setting("canary_firewall_on") == "1" {
         let t = crate::ext::v3::canary::new_token();
@@ -451,9 +493,17 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
     };
     // v3: Output-Guardrails + Canary-Firewall für alle HTTP-Responses-Pfade (nativ, conversation & Chat-Fallback).
     let guard_on = crate::ext::v3::output_guard::enabled() || canary_tok.is_some();
+    let ext = crate::ext::v3::ext_output::OutCheck::new(user, key, &b);
+    let ext_on = ext.is_some();
     let terms = crate::ext::v3::output_guard::terms(user, key);
     match resp {
-        Rsp::Json(ref mut rep) if rep.status < 400 && guard_on => {
+        Rsp::Json(ref mut rep) if rep.status < 400 && (guard_on || ext_on) => {
+            if let Some(chk) = &ext
+                && let Err(reason) = chk.json(&mut rep.body).await
+            {
+                    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("responses output blocked (external): {reason}"));
+                    return err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+            }
             if let Err(reason) = crate::ext::v3::output_guard::check_responses_body(
                 &mut rep.body,
                 canary_tok.as_deref(),
@@ -470,7 +520,7 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                 return err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
             }
         }
-        Rsp::Stream(sresp) if sresp.status().is_success() && (guard_on || eph_guard.is_some()) => {
+        Rsp::Stream(sresp) if sresp.status().is_success() && (guard_on || ext_on || eph_guard.is_some()) => {
             let (sparts, sbody) = sresp.into_parts();
             let eph_stream_guard = eph_guard.take();
             let mut win = crate::ext::v3::output_guard::ResponsesGuard::new(canary_tok.clone(), terms.clone());
@@ -555,7 +605,12 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                     yield Ok::<_, axum::Error>(axum::body::Bytes::from(held));
                 }
             };
-            resp = Rsp::Stream(axum::response::Response::from_parts(sparts, Body::from_stream(wrapped)));
+            // Externe Regeln über der lokalen Prüfung.
+            let sbody = match ext {
+                Some(chk) => Body::from_stream(crate::ext::v3::ext_output::guard(wrapped, chk, "responses")),
+                None => Body::from_stream(wrapped),
+            };
+            resp = Rsp::Stream(axum::response::Response::from_parts(sparts, sbody));
         }
         _ => {}
     }
@@ -986,18 +1041,31 @@ fn check_later(user: &Row, key: &Row, check: impl FnOnce(crate::ext::gw_guard::T
 }
 
 /// `json_response` mit Output-Guardrails.
-fn later_json(user: &Row, key: &Row, status: u16, mut v: Value) -> Response {
+async fn later_json(user: &Row, key: &Row, status: u16, mut v: Value) -> Response {
     use crate::ext::v3::output_guard;
+    // Gespeichert wurde nach den Regeln von damals – hier gelten die von heute.
+    if let Err(ge) = crate::ext::v3::ext_guardrails::check_output(user, key, &mut v).await
+    {
+        crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stored response blocked (external): {}", ge.message));
+        return err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({})", ge.message), Some("content_filter")).into_response();
+    }
     let blocked = check_later(user, key, |t| output_guard::check_responses_body(&mut v, None, &t, true, output_guard::block_pii()));
     blocked.unwrap_or_else(|| json_response(status, &v, &[]))
 }
 
-/// Gesammelter Stream einer gespeicherten Antwort; `Some` = gesperrt.
-fn check_later_sse(user: &Row, key: &Row, sse: &[u8]) -> Option<Response> {
-    check_later(user, key, |t| {
+/// Gesammelten Stream einer gespeicherten Antwort prüfen; Ok = was der Client bekommt (maskiert), Err = Sperre.
+async fn check_later_sse(user: &Row, key: &Row, sse: Vec<u8>) -> Result<Vec<u8>, Response> {
+    let sse = match crate::ext::v3::ext_output::OutCheck::new(user, key, &Value::Null) {
+        Some(chk) => chk.sse(&sse).await.map_err(|why| {
+            crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("stored stream blocked (external): {why}"));
+            err("openai", 400, &format!("Antwort durch Output-Guardrail blockiert ({why})"), Some("content_filter")).into_response()
+        })?,
+        None => sse,
+    };
+    let blocked = check_later(user, key, |t| {
         let mut guard = crate::ext::v3::output_guard::ResponsesGuard::new(None, t);
         let mut parser = crate::translate::SseParser::new();
-        let mut events = match parser.push(sse) {
+        let mut events = match parser.push(&sse) {
             Ok(evs) => evs,
             Err(_) => return Err("stream event too large".to_string()),
         };
@@ -1010,7 +1078,8 @@ fn check_later_sse(user: &Row, key: &Row, sse: &[u8]) -> Option<Response> {
             }
         }
         guard.end(None)
-    })
+    });
+    blocked.map_or(Ok(sse), Err)
 }
 
 /// `_stored`: gespeicherte OpenAI-Antwort abrufen/löschen (nur eigene, nur native IDs).
@@ -1047,7 +1116,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             if let Some(m) = out.get_mut("model") {
                 *m = json!(j.str("slug").to_string());
             }
-            return later_json(&user, &key, 200, out);
+            return later_json(&user, &key, 200, out).await;
         }
         // Route weg / Upstream nicht erreichbar: 404 (Job bleibt fuer Poller offen, nie still 0).
         return bad(404, "Response nicht gefunden").into_response();
@@ -1074,7 +1143,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             if let Some(m) = out.get_mut("model") {
                 *m = json!(j.str("slug").to_string());
             }
-            return later_json(&user, &key, 200, out);
+            return later_json(&user, &key, 200, out).await;
         }
         return bad(404, "Response nicht gefunden").into_response();
     }
@@ -1102,9 +1171,10 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
             Ok(b) => b,
             Err(_) => return err("openai", 502, "Upstream-SSE zu groß oder abgebrochen", None).into_response(),
         };
-        if let Some(blocked) = check_later_sse(&user, &key, &bytes) {
-            return blocked;
-        }
+        let bytes = match check_later_sse(&user, &key, bytes.to_vec()).await {
+            Ok(b) => b,
+            Err(blocked) => return blocked,
+        };
         let mut b = axum::response::Response::builder()
             .status(status)
             .header("content-type", "text/event-stream; charset=utf-8")
@@ -1114,7 +1184,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
     }
     match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(j) => later_json(&user, &key, status, j),
+            Ok(j) => later_json(&user, &key, status, j).await,
             Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
         },
         Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
@@ -1159,9 +1229,10 @@ async fn resume_sse(st: &AppState, user: &Row, key: &Row, rid: &str, rq: &Rq) ->
                     let _ = background::book_terminal(&job, &f);
                 }
             }
-            if let Some(blocked) = check_later_sse(user, key, &bytes) {
-                return blocked;
-            }
+            let bytes = match check_later_sse(user, key, bytes.to_vec()).await {
+                Ok(b) => b,
+                Err(blocked) => return blocked,
+            };
             axum::response::Response::builder()
                 .status(status)
                 .header("content-type", "text/event-stream; charset=utf-8")
@@ -1201,7 +1272,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
                 Ok(j) => {
                     // Terminal (cancelled) buchen – einmalig über Job-Claim.
                     let _ = background::book_terminal(&job, &j);
-                    later_json(&user, &key, status, j)
+                    later_json(&user, &key, status, j).await
                 }
                 Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
             },
@@ -1226,7 +1297,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
     let status = r.status().as_u16();
     match crate::proxy::util::read_limited(r, 64 * 1024 * 1024).await {
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(j) => later_json(&user, &key, status, j),
+            Ok(j) => later_json(&user, &key, status, j).await,
             Err(_) => err("openai", 502, "Upstream lieferte kein JSON", None).into_response(),
         },
         Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),

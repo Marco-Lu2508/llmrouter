@@ -25,6 +25,7 @@
     <a href="#responses">{{ icon('code') }} {{ tr('Responses-API', 'Responses API') }}</a>
     <a href="#caching">{{ icon('dollar') }} {{ tr('Caching & Preise', 'Caching & Pricing') }}</a>
     <a href="#media">{{ icon('image') }} {{ tr('Bild, Video, Audio', 'Image, Video, Audio') }}</a>
+    <a href="#mcp">{{ icon('plug') }} {{ tr('MCP & Medien-Aufträge', 'MCP & media jobs') }}</a>
     <a href="#routing">{{ icon('route') }} {{ tr('Provider-Routing', 'Provider Routing') }}</a>
     <a href="#residency">{{ icon('lock') }} {{ tr('Datenresidenz', 'Data Residency') }}</a>
     <a href="#fallback">{{ icon('retry') }} {{ tr('Fallback, Presets, Auto', 'Fallback, Presets, Auto') }}</a>{% if me and me.role == 'admin' %}
@@ -260,6 +261,9 @@ env_key = "{{ key_env() }}"</code></pre></div>
         <tr><td><b>{{ tr('Modelle & Katalog', 'Models & catalog') }}</b></td><td class="mono small">GET /v1/models<br>GET /api/v1/models<br>GET /v1/models/{id}</td><td>{{ tr('Preise, Kontext, Capabilities, Modalitäten, Service-Tiers, Reasoning-Efforts', 'Prices, context, capabilities, modalities, service tiers, reasoning efforts') }}</td></tr>
         <tr><td><b>{{ tr('Medien, Embeddings & Rerank', 'Media, embeddings & rerank') }}</b></td><td class="mono small">POST /v1/embeddings<br>POST /v1/images/generations<br>POST /v1/audio/{speech,transcriptions}<br>POST /v1/videos · POST /v1/rerank</td><td>{{ tr('Transparente Stück-/Sekunden-/Token-Abrechnung über alle angebundenen Anbieter', 'Transparent per-unit / per-second / per-token billing across all connected providers') }}</td></tr>
         <tr><td><b>{{ tr('Dateien, Batches & State', 'Files, batches & state') }}</b></td><td class="mono small">POST/GET/DELETE /v1/files<br>POST/GET /v1/batches<br>/v1/vector_stores · /v1/containers<br>/v1/conversations</td><td>{{ tr('Strikte Nutzer-Ownership (fremde IDs → 404), Datei-Brücke mit OpenAI & Anthropic Files, GB-Tage-Speicherabrechnung', 'Strict user ownership (other users\' IDs → 404), file bridge with OpenAI & Anthropic Files, GB-day storage billing') }}</td></tr>
+        <tr><td><b>{{ tr('Medien-Aufträge & 3D', 'Media jobs & 3D') }}</b></td><td class="mono small">GET /v1/media/models<br>POST /v1/media/estimate<br>POST /v1/media/generations<br>GET /v1/media/generations/{id}[/events]<br>POST /v1/media/{compile,pipelines}</td><td>{{ tr('Bild, Video, Audio und 3D als Hintergrund-Auftrag mit Kostenschätzung, Abbruch und eigenen Ergebnis-Adressen', 'Image, video, audio and 3D as background jobs with cost estimate, cancellation and result URLs of your own') }}</td></tr>
+        <tr><td><b>MCP</b></td><td class="mono small">/mcp · /mcp/router · /mcp/{name}</td><td>{{ tr('Alle freigegebenen MCP-Server an einer Adresse, dazu die Werkzeuge des Routers', 'All MCP servers you may use at one address, plus the tools of the router') }}</td></tr>
+        <tr><td><b>Skills · {{ tr('GPU auf Abruf', 'GPU on demand') }}</b></td><td class="mono small">/v1/skills<br>/v1/compute/{templates,sessions}</td><td>{{ tr('Anleitungen mit Modellrollen und Werkzeugen; GPU-Sitzungen aus Vorlagen des Admins', 'Instructions with model roles and tools; GPU sessions from templates of the admin') }}</td></tr>
         <tr><td><b>Realtime WebSocket</b></td><td class="mono small">GET /v1/realtime (WebSocket)</td><td>{{ tr('Echtzeit-Audio/Speech mit serverseitiger Minuten- und Token-Abrechnung', 'Real-time audio/speech with server-side per-minute and token billing') }}</td></tr>
         <tr><td><b>{{ tr('Account & Sicherheit', 'Account & security') }}</b></td><td class="mono small">/settings/keys · /settings/account<br>/settings/credits · /settings/activity</td><td>{{ tr('TOTP 2FA + 8 Backup-Codes, aktive Session-/Geräteverwaltung, API-Key IP-Allowlist (IPv4/IPv6 + CIDR), Gutschein-Codes (nur Privatmodus)', 'TOTP 2FA + 8 backup codes, active session/device management, API key IP allowlist (IPv4/IPv6 + CIDR), voucher codes (private mode only)') }}</td></tr>
       </tbody></table></div>
@@ -383,6 +387,18 @@ print(text.text)</code></pre></div>
         <li>{% if is_en %}<b>Google (Gemini-TTS):</b> delivers WAV or PCM (24 kHz), no MP3; style via <code>instructions</code>. Images 1 per request, reference images as a <code>data:</code> URL.{% else %}<b>Google (Gemini-TTS):</b> liefert WAV bzw. PCM (24 kHz), kein MP3; Stil per <code>instructions</code>. Bilder 1 pro Request, Referenzbilder als <code>data:</code>-URL.{% endif %}</li>
         <li>{% if is_en %}<b>Audio in chat</b> (<code>openai/gpt-audio</code> …): <code>modalities: ["text", "audio"]</code> + <code>audio: {"voice", "format"}</code> or <code>input_audio</code> in the messages – only via <code>/v1/chat/completions</code> and only with providers whose billing covers audio tokens.{% else %}<b>Audio im Chat</b> (<code>openai/gpt-audio</code> …): <code>modalities: ["text", "audio"]</code> + <code>audio: {"voice", "format"}</code> bzw. <code>input_audio</code> in den Nachrichten – nur über <code>/v1/chat/completions</code> und nur bei Anbietern, deren Abrechnung Audio-Tokens abdeckt.{% endif %}</li>
       </ul>
+    </section>
+
+    <section class="msec" id="mcp"><h2>{{ tr('MCP & Medien-Aufträge', 'MCP & media jobs') }}</h2>
+      <p class="fg2 small">{% if is_en %}Add <code>{{ base_url }}/mcp</code> to your MCP client as a streamable HTTP server and send your API key as a bearer token. Tools are named <code>alias__tool</code>. Sign in to services such as GitHub or Notion under <a class="link" href="/settings/connections">Connections</a>, or pass your own token per request in <code>x-mcp-&lt;alias&gt;-authorization</code>. Calls that need approval return an <code>approval_id</code>.{% else %}Trage <code>{{ base_url }}/mcp</code> in deinem MCP-Client als Streamable-HTTP-Server ein und schicke deinen API-Key als Bearer-Token mit. Werkzeuge heißen <code>alias__werkzeug</code>. Bei Diensten wie GitHub oder Notion meldest du dich unter <a class="link" href="/settings/connections">Verbindungen</a> an oder schickst dein eigenes Token je Anfrage in <code>x-mcp-&lt;alias&gt;-authorization</code>. Aufrufe mit Freigabepflicht liefern eine <code>approval_id</code>.{% endif %}</p>
+      <p class="fg2 small">{{ tr('Medien-Modelle beschreiben ihre Optionen selbst (GET /v1/media/models). Erst schätzen, dann starten, dann den Stand abfragen:', 'Media models describe their options themselves (GET /v1/media/models). Estimate first, then start, then poll:') }}</p>
+      <div class="codebox"><button type="button" class="cp" data-copy>{{ tr('Kopieren', 'Copy') }}</button><pre><code>curl {{ base_url }}/v1/media/generations \
+  -H "Authorization: Bearer $LLMROUTER_API_KEY" -H "Content-Type: application/json" -d '{
+  "model": "vendor/model",
+  "prompt": "A fox walks through snow",
+  "params": {"duration": 5},
+  "inputs": [{"role": "start_frame", "url": "https://example.com/start.png"}]
+}'</code></pre></div>
     </section>
 
     <section class="msec" id="routing"><h2>{{ tr('Provider-Routing', 'Provider routing') }}</h2>

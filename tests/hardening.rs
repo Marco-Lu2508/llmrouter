@@ -447,7 +447,10 @@ fn templates_use_existing_classes_instead_of_inline_styles() {
         for e in std::fs::read_dir(d).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
-                dirs.push(p);
+                // Fremdbibliotheken laufen nur in der abgeschotteten Vorschau mit eigener CSP.
+                if !p.ends_with("static/vendor") {
+                    dirs.push(p);
+                }
             } else if p.extension().is_some_and(|x| x == "html" || x == "js") {
                 let s = std::fs::read_to_string(&p).unwrap();
                 assert!(!s.contains(" style=\"") && !s.contains(" style='"), "style-Attribut in {}", p.display());

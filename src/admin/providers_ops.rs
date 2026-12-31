@@ -159,6 +159,9 @@ pub async fn toggle(req: ReqInfo, Path(pid): Path<i64>, body: Bytes) -> Response
         Ok(x) => x,
         Err(e) => return e,
     };
+    if let Some(m) = db::q1("SELECT name FROM providers WHERE id=?", &[&pid]).and_then(|r| crate::ext::v3::declarative::locked("provider", r.str("name"))) {
+        return err_go("/admin/providers", &m);
+    }
     db::ex("UPDATE providers SET enabled=1-enabled WHERE id=?", &[&pid]);
     db::audit("provider_toggle", json!({"id": pid}), Some(u.i64("id")));
     ok_go("/admin/providers", "Provider umgeschaltet")
@@ -174,6 +177,9 @@ pub async fn delete(req: ReqInfo, Path(pid): Path<i64>, body: Bytes) -> Response
     let Some(p) = db::q1("SELECT name, label FROM providers WHERE id=?", &[&pid]) else {
         return err_go("/admin/providers", "Provider nicht gefunden");
     };
+    if let Some(m) = crate::ext::v3::declarative::locked("provider", p.str("name")) {
+        return err_go("/admin/providers", &m);
+    }
     for ch in db::q("SELECT id FROM providers WHERE via_id=?", &[&pid]) {
         db::ex("DELETE FROM routes WHERE provider_id=?", &[&ch.i64("id")]);
         db::ex("DELETE FROM providers WHERE id=?", &[&ch.i64("id")]);

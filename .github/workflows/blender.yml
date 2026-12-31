@@ -1,0 +1,29 @@
+name: blender
+
+# Laeuft nur bei Aenderungen am Blender-Add-on: fuehrt die reinen Tests aus
+# und baut die Extension-ZIP als Artefakt (nie im Repo versionieren).
+on:
+  push:
+    paths: ["integrations/blender/**"]
+  pull_request:
+    paths: ["integrations/blender/**"]
+
+jobs:
+  blender:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests (ohne bpy)
+        working-directory: integrations/blender
+        run: python -m unittest discover -s tests -v
+      - name: ZIP bauen
+        working-directory: integrations/blender
+        run: python scripts/build_zip.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llmrouter-blender-extension
+          path: integrations/blender/dist/llmrouter_blender.zip
+          if-no-files-found: error

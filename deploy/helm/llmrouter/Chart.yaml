@@ -1,0 +1,14 @@
+apiVersion: v2
+name: llmrouter
+description: LLM Router – self-hosted, OpenAI-compatible LLM gateway (single binary, SQLite by default)
+type: application
+version: 2.9.44
+appVersion: "2.9.44"
+home: https://github.com/Marco-Lu2508/llmrouter
+license: Apache-2.0
+maintainers:
+  - name: LLM Router contributors
+keywords:
+  - llm
+  - gateway
+  - openai-compatible

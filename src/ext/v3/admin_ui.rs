@@ -64,12 +64,20 @@ fn ctx_for() -> Map<String, Value> {
             "mcp_logs": cnt("mcp_tool_logs"),
         }),
     );
+    let alerts_rows = {
+        let mut rows = db::q("SELECT id, channel, url, COALESCE(url_enc,'') AS url_enc, event_filter, enabled, min_severity, link_url, throttle_seconds, repeat_seconds, managed, name FROM alert_rules ORDER BY id DESC LIMIT 50", &[]);
+        for r in rows.iter_mut() {
+            let eff = super::declarative::alert_url_of(r.str("url"), r.str("url_enc"));
+            r.insert("url".into(), serde_json::json!(super::declarative::redact_value(&eff)));
+        }
+        rows
+    };
     ctx.insert(
         "rows".into(),
         json!({
             "cel": db::q("SELECT id, name, expr, action, priority, enabled FROM cel_rules ORDER BY priority ASC, id ASC LIMIT 50", &[]),
             "shadow": db::q("SELECT id, source_model, target_model, target_geo, sample_pct, max_daily_cost, enabled FROM shadow_rules ORDER BY id DESC LIMIT 50", &[]),
-            "alerts": db::q("SELECT id, channel, url, event_filter, enabled FROM alert_rules ORDER BY id DESC LIMIT 50", &[]),
+            "alerts": alerts_rows,
             "access_groups": db::q("SELECT name, models_json, mcp_json, agents_json FROM access_groups ORDER BY name ASC LIMIT 50", &[]),
             "group_assignments": super::access_groups::assignments().into_iter().take(50).map(|(t, g)| json!({"target": t, "group": g})).collect::<Vec<_>>(),
             "subscriptions": db::q("SELECT user_id, plan_name, quota_usd, used_usd, reset_at FROM user_subscriptions ORDER BY user_id ASC LIMIT 50", &[]),
@@ -78,7 +86,7 @@ fn ctx_for() -> Map<String, Value> {
             "model_budgets": db::q("SELECT key_id, model_slug, max_daily_cost FROM model_budgets ORDER BY key_id ASC, model_slug ASC LIMIT 50", &[]),
             "boosts": db::q("SELECT id, scope, extra_cost, expires_at, note FROM temp_budget_boosts ORDER BY id DESC LIMIT 50", &[]),
             "user_groups": db::q("SELECT name, ratio, description FROM user_groups ORDER BY name ASC LIMIT 50", &[]),
-            "ext_guardrails": db::q("SELECT id, engine, url, on_error, enabled, geo, zdr, language FROM external_guardrails ORDER BY id DESC LIMIT 50", &[]),
+            "ext_guardrails": db::q("SELECT id, engine, url, on_error, enabled, geo, zdr, language, direction, managed, threshold, timeout_ms FROM external_guardrails ORDER BY id DESC LIMIT 50", &[]),
             "a2a_agents": db::q("SELECT id, slug, name, endpoint_url, enabled FROM a2a_agents ORDER BY slug ASC LIMIT 50", &[]),
             "a2a_grants": db::q("SELECT agent_id, key_id FROM a2a_grants ORDER BY agent_id ASC, key_id ASC LIMIT 50", &[]),
             "shadow_results": db::q("SELECT id, ts, primary_model, shadow_model, primary_ms, shadow_ms, primary_cost, shadow_cost, shadow_status FROM shadow_results ORDER BY ts DESC LIMIT 20", &[]),
@@ -244,6 +252,23 @@ pub async fn save(req: Request) -> Response {
     if u.str("role") != "admin" {
         return (StatusCode::FORBIDDEN, "Admin erforderlich").into_response();
     }
+    // Deklarativ verwaltete Einstellungen/Geheimnisse sind gesperrt (409 = Konflikt mit der Datei).
+    {
+        let mut gesperrt: Vec<String> = Vec::new();
+        for (field, key) in SECRET_FIELDS {
+            if pairs.contains_key(field) && super::declarative::is_managed("setting", key) {
+                gesperrt.push(key.to_string());
+            }
+        }
+        for k in ["wasm_max_fuel", "cascade_models", "sepa_eur_to_usd_rate", "loop_breaker_on", "output_guardrails_on", "canary_firewall_on", "pii_vault_on", "pii_vault_terms", "pii_vault_kinds", "log_retention_days", "lan_allowlist", "oauth_allowed_hosts", "saml_idp_cert", "saml_idp_pubkey_der_b64"] {
+            if pairs.contains_key(k) && super::declarative::is_managed("setting", k) {
+                gesperrt.push(k.to_string());
+            }
+        }
+        if !gesperrt.is_empty() {
+            return refuse(&info, &u, &s, &super::declarative::managed_msg("setting", &gesperrt.join(", ")));
+        }
+    }
     // URL-Felder vor dem Speichern strikt validieren (Fail-Closed).
     let url_keys = ["saml_acs_url", "saml_idp_sso_url", "webauthn_origin", "vault_addr", "mail_api_url", "search_base_url", "idp_jwt_jwks_url"];
     let lan = pairs.get("lan_allowlist").cloned().unwrap_or_else(|| db::get_setting("lan_allowlist"));
@@ -359,7 +384,7 @@ pub async fn save(req: Request) -> Response {
         }
     }
     if let Some(rm) = pairs.get("routing_mode").map(|x| x.trim())
-        && matches!(rm, "" | "default" | "adaptive")
+        && matches!(rm, "" | "default" | "off" | "adaptive" | "keys" | "both")
     {
         db::set_setting("routing_mode", rm);
     }
@@ -535,6 +560,11 @@ pub async fn create_alert_rule(AdminJson(admin, v): AdminJson) -> Response {
     let url_s = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let event_filter = v.get("event_filter").and_then(Value::as_str).unwrap_or("").trim();
     let secret = v.get("secret").and_then(Value::as_str).unwrap_or("").trim();
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let min_severity = v.get("min_severity").and_then(Value::as_str).unwrap_or("").trim();
+    let link_url = v.get("link_url").and_then(Value::as_str).unwrap_or("").trim();
+    let throttle = v.get("throttle_seconds").and_then(Value::as_i64).unwrap_or(0).clamp(0, 86_400);
+    let repeat = v.get("repeat_seconds").and_then(Value::as_i64).unwrap_or(0).clamp(0, 86_400);
     if url_s.is_empty() {
         return bad("url required");
     }
@@ -544,19 +574,43 @@ pub async fn create_alert_rule(AdminJson(admin, v): AdminJson) -> Response {
     if channel == "pagerduty" && secret.is_empty() {
         return bad("pagerduty needs the integration routing key in 'secret'");
     }
+    if !min_severity.is_empty() && !matches!(min_severity, "info" | "low" | "warning" | "high" | "error" | "critical") {
+        return bad("min_severity must be info, low, warning, high, error or critical");
+    }
+    if !link_url.is_empty()
+        && let Err(m) = validate_setting_url("alert_link_url", link_url)
+    {
+        return bad(m);
+    }
     if let Err(m) = validate_setting_url("alert_url", url_s) {
         return bad(m);
     }
+    let enabled = i64::from(!matches!(v.get("enabled"), Some(Value::Bool(false))));
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
+    // Webhook-URL ist selbst ein Geheimnis: nur verschlüsselt speichern (url bleibt leer,
+    // Env-Aufruf nutzt alert_url_of). Anzeige in der Oberfläche kürzt auf Host.
+    let url_enc = crate::security::encrypt(url_s);
     let id = match written(db::try_ex(
-        "INSERT INTO alert_rules(channel, url, event_filter, secret_enc, enabled, created_at) VALUES(?,?,?,?,1,?)",
-        &[&channel, &url_s, &event_filter, &sec_enc, &db::now()],
+        "INSERT INTO alert_rules(channel, url, url_enc, secret_enc, event_filter, enabled, created_at, min_severity, link_url, throttle_seconds, repeat_seconds, managed, name) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?)",
+        &[&channel, &url_s, &url_enc, &sec_enc, &event_filter, &enabled, &db::now(), &min_severity, &link_url, &throttle, &repeat, &name],
     ), "alert rule conflict") {
         Ok(i) => i,
         Err(r) => return r,
     };
-    db::audit("alert_rule_create", json!({"id": id, "channel": channel}), Some(admin.i64("id")));
+    db::audit("alert_rule_create", json!({"id": id, "channel": channel, "name": name, "min_severity": min_severity}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
+}
+
+/// POST /api/v1/admin/enterprise/alert-rules/{id}/test — Testnachricht an genau diese Regel.
+pub async fn test_alert_rule(axum::extract::Path(id): axum::extract::Path<i64>, Admin(admin): Admin) -> Response {
+    let Some(r) = db::q1("SELECT id, channel, url, COALESCE(url_enc,'') AS url_enc, secret_enc, link_url FROM alert_rules WHERE id=?", &[&id]) else {
+        return not_found("not found");
+    };
+    let channel = r.str("channel").to_string();
+    let link = r.str("link_url").to_string();
+    super::alerts::deliver_test(id, &channel, &super::declarative::alert_url_of(r.str("url"), r.str("url_enc")), r.opt_str("secret_enc"), &link);
+    db::audit("alert_rule_test", json!({"id": id, "channel": channel}), Some(admin.i64("id")));
+    (StatusCode::OK, axum::Json(json!({"ok": true, "id": id, "queued": true}))).into_response()
 }
 
 /// POST /api/v1/admin/enterprise/shadow-rules — legt eine Shadow-Traffic-Regel an.
@@ -619,6 +673,9 @@ pub async fn delete_cel_rule(axum::extract::Path(id): axum::extract::Path<i64>, 
 
 /// DELETE /api/v1/admin/enterprise/alert-rules/{id}
 pub async fn delete_alert_rule(axum::extract::Path(id): axum::extract::Path<i64>, Admin(admin): Admin) -> Response {
+    if db::q1("SELECT managed FROM alert_rules WHERE id=?", &[&id]).is_some_and(|r| r.i64("managed") != 0) {
+        return bad("Diese Regel wird von der deklarativen Konfiguration verwaltet und kann hier nicht gelöscht werden");
+    }
     let n = db::ex_count("DELETE FROM alert_rules WHERE id=?", &[&id]);
     if n == 0 {
         return not_found("not found");
@@ -767,11 +824,22 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
     let url_s = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let on_err = v.get("on_error").and_then(Value::as_str).unwrap_or("block").trim();
     let secret = v.get("secret").and_then(Value::as_str).unwrap_or("").trim();
-    if !matches!(engine, "webhook" | "presidio" | "lakera" | "azure_content_safety") {
-        return bad("engine must be webhook, presidio, lakera or azure_content_safety");
+    if !super::ext_guardrails::engine_ok(engine) {
+        return bad(format!("engine must be one of {}", super::ext_guardrails::ENGINES.join(", ")));
     }
     if url_s.is_empty() || !matches!(on_err, "block" | "allow") {
         return bad("url and valid on_error required");
+    }
+    let direction = v.get("direction").and_then(Value::as_str).unwrap_or("input").trim();
+    if !matches!(direction, "input" | "output") {
+        return bad("direction must be input or output");
+    }
+    let action = v.get("action").and_then(Value::as_str).unwrap_or("block").trim();
+    if !matches!(action, "block" | "mask" | "report") {
+        return bad("action must be block, mask or report");
+    }
+    if action == "mask" && !matches!(engine, "presidio" | "bedrock_guardrail") {
+        return bad("action 'mask' is only possible for presidio/bedrock_guardrail (they return replacement text)");
     }
     let geo = v.get("geo").and_then(Value::as_str).filter(|g| !g.trim().is_empty()).unwrap_or("global");
     let Some(geo) = crate::core::geo::norm(geo) else {
@@ -783,19 +851,73 @@ pub async fn create_ext_guardrail(AdminJson(admin, v): AdminJson) -> Response {
         return bad("language must be a comma-separated list of two-letter codes, e.g. de,en");
     };
     let languages = languages.join(",");
-    if let Err(m) = validate_setting_url("guardrail_url", url_s) {
+    // URL je Engine gegen SSRF prüfen; Bedrock/Model Armor dürfen eine Basis ohne vollen Pfad sein
+    // (die Kennungen stehen in `config`), deshalb für sie nur die Basis prüfen, wenn sie nicht leer ist.
+    let check_url = match engine {
+        "bedrock_guardrail" | "model_armor" if !url_s.contains("/guardrail/") && !url_s.contains(":sanitize") => {
+            url_s.to_string()
+        }
+        _ => url_s.to_string(),
+    };
+    if let Err(m) = validate_setting_url("guardrail_url", &check_url) {
         return bad(m);
     }
+    let timeout_ms = v.get("timeout_ms").and_then(Value::as_i64).unwrap_or(5000).clamp(100, 30_000);
+    let threshold = v.get("threshold").and_then(Value::as_f64).filter(|t| t.is_finite());
+    let mut config = v.get("config").cloned().unwrap_or(json!({}));
+    if !config.is_object() {
+        return bad("config must be an object");
+    }
+    if let Some(o) = config.as_object_mut() {
+        o.insert("action".into(), json!(action));
+        if let Some(t) = threshold {
+            o.entry("threshold").or_insert(json!(t));
+        }
+    }
+    let extra = v.get("extra").cloned().unwrap_or(json!({}));
+    if !extra.is_object() {
+        return bad("extra must be an object");
+    }
+    let enabled = i64::from(!matches!(v.get("enabled"), Some(Value::Bool(false))));
     let sec_enc = if secret.is_empty() { String::new() } else { crate::security::encrypt(secret) };
-    let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled, geo, zdr, language) VALUES(NULL,?,?,?,?,1,?,?,?)", &[&engine, &url_s, &sec_enc, &on_err, &geo, &zdr, &languages]), "guardrail conflict") {
+    // Bedrock-/SA-Zugangsdaten aus config verschlüsselt herauslösen (nie Klartext in config).
+    let (config_clean, config_enc) = {
+        let mut o = config.as_object().cloned().unwrap_or_default();
+        let mut encs = serde_json::Map::new();
+        for plain in ["access_key", "secret_key", "session_token", "service_account"] {
+            if let Some(val) = o.remove(plain).and_then(|x| x.as_str().map(str::to_string)).filter(|x| !x.is_empty()) {
+                encs.insert(format!("{plain}_enc"), json!(crate::security::encrypt(&val)));
+            }
+        }
+        (Value::Object(o), Value::Object(encs))
+    };
+    let id = match written(db::try_ex("INSERT INTO external_guardrails(user_id, engine, url, secret_enc, on_error, enabled, geo, zdr, language, config, config_enc, direction, timeout_ms, threshold, extra) VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", &[&engine, &url_s, &sec_enc, &on_err, &enabled, &geo, &zdr, &languages, &config_clean.to_string(), &config_enc.to_string(), &direction, &timeout_ms, &threshold, &extra.to_string()]), "guardrail conflict") {
         Ok(i) => i,
         Err(r) => return r,
     };
-    db::audit("ext_guardrail_create", json!({"id": id, "engine": engine, "geo": geo, "zdr": zdr == 1}), Some(admin.i64("id")));
+    db::audit("ext_guardrail_create", json!({"id": id, "engine": engine, "geo": geo, "zdr": zdr == 1, "direction": direction, "action": action}), Some(admin.i64("id")));
     (StatusCode::CREATED, axum::Json(json!({"ok": true, "id": id}))).into_response()
 }
 
+/// POST /api/v1/admin/enterprise/external-guardrails/{id}/test — Verbindungstest ohne Nutzdaten.
+pub async fn test_ext_guardrail(axum::extract::Path(id): axum::extract::Path<i64>, Admin(admin): Admin) -> Response {
+    let Some(r) = db::q1("SELECT * FROM external_guardrails WHERE id=?", &[&id]) else {
+        return not_found("not found");
+    };
+    let cfg = super::guardrail_adapters::cfg_of(&r);
+    match super::guardrail_adapters::ping(&cfg, r.str("language")).await {
+        Ok(()) => {
+            db::audit("ext_guardrail_test", json!({"id": id, "ok": true}), Some(admin.i64("id")));
+            (StatusCode::OK, axum::Json(json!({"ok": true, "id": id}))).into_response()
+        }
+        Err(why) => (StatusCode::BAD_GATEWAY, axum::Json(json!({"ok": false, "id": id, "error": why}))).into_response(),
+    }
+}
+
 pub async fn delete_ext_guardrail(axum::extract::Path(id): axum::extract::Path<i64>, Admin(admin): Admin) -> Response {
+    if db::q1("SELECT managed FROM external_guardrails WHERE id=?", &[&id]).is_some_and(|r| r.i64("managed") != 0) {
+        return bad("Dieser Eintrag wird von der deklarativen Konfiguration verwaltet und kann hier nicht gelöscht werden");
+    }
     if db::ex_count("DELETE FROM external_guardrails WHERE id=?", &[&id]) == 0 {
         return not_found("not found");
     }

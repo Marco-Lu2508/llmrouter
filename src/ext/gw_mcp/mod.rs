@@ -118,9 +118,21 @@ impl Drop for McpConnGuard {
     }
 }
 
-/// Upstream-Header: Nur MCP-Header aus dem Request, dann der hinterlegte Auth-Header (überschreibt gleichnamige).
-/// Die Session-ID kommt nur durch, wenn sie zu diesem Nutzer/Server gehört (`sid`).
+/// Upstream-Header: Nur MCP-Header aus dem Request, dann die Zugangsdaten des Servers
+/// (über `credentials::headers_for` im Aufrufer aufgelöst). Die Session-ID kommt nur
+/// durch, wenn sie zu diesem Nutzer/Server gehört (`sid`).
+#[allow(dead_code)]
 pub(crate) fn upstream_headers(srv: &Row, req: Option<&HeaderMap>, sid: Option<&str>) -> Vec<(String, String)> {
+    upstream_headers_with_creds(srv, req, sid, &[] as &[(String, String)])
+}
+
+/// Wie `upstream_headers`, aber mit bereits aufgelösten Zugangsdaten (OAuth/BYOT).
+pub(crate) fn upstream_headers_with_creds(
+    srv: &Row,
+    req: Option<&HeaderMap>,
+    sid: Option<&str>,
+    creds: &[(String, String)],
+) -> Vec<(String, String)> {
     let mut h = vec![("accept-encoding".to_string(), "identity".to_string())];
     if let Some(rh) = req {
         for &k in FWD_REQ {
@@ -135,10 +147,34 @@ pub(crate) fn upstream_headers(srv: &Row, req: Option<&HeaderMap>, sid: Option<&
     if let Some(sid) = sid {
         set_header(&mut h, "mcp-session-id", sid);
     }
-    if let Some((n, v)) = auth_header(srv) {
-        set_header(&mut h, &n, &v);
+    // Zugangsdaten des Servers schlagen gleichnamige Request-Header.
+    if creds.is_empty() {
+        if let Some((n, v)) = auth_header(srv) {
+            set_header(&mut h, &n, &v);
+        }
+    } else {
+        for (n, v) in creds {
+            set_header(&mut h, n, v);
+        }
     }
     h
+}
+
+/// Zugangsdaten-Header asynchron auflösen (für den Durchreicher und `test_server`).
+/// `Err` = (Status, Meldung) – `NeedsLogin` führt zur Anmeldeseite statt zum Upstream.
+pub(crate) async fn resolve_headers(
+    st: &crate::state::AppState,
+    srv: &Row,
+    user: &Row,
+    req: Option<&HeaderMap>,
+) -> Result<Vec<(String, String)>, (u16, String)> {
+    crate::ext::mcpx::credentials::headers_for(st, srv, user, req)
+        .await
+        .map_err(|e| match e {
+            crate::ext::mcpx::credentials::CredError::NeedsLogin { url } => (401, format!("Anmeldung nötig: {url}")),
+            crate::ext::mcpx::credentials::CredError::Denied(m) => (403, m),
+            crate::ext::mcpx::credentials::CredError::Unavailable(m) => (502, m),
+        })
 }
 
 /// JSON-RPC-Methode für das Log (bei tools/call + Tool-Name, bei Batches die ersten drei) – keine Inhalte.
@@ -209,6 +245,82 @@ fn group_allows(key: &Row, user: &Row, server: &str) -> bool {
     (user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(key)) || crate::ext::v3::access_groups::allows_mcp(key.i64("id"), user.i64("id"), server)
 }
 
+/// Endpoint-Filter und Geo/ZDR dieses Servers (mcpx) für den Durchreicher.
+static MCPX_CACHE: std::sync::LazyLock<std::sync::Arc<crate::ext::mcpx::catalog::Cache>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(crate::ext::mcpx::catalog::Cache::default()));
+fn mcpx_cache() -> std::sync::Arc<crate::ext::mcpx::catalog::Cache> {
+    MCPX_CACHE.clone()
+}
+
+/// Ergebnis je JSON-RPC-`id` aus einem Body (Einzeln oder Batch) – für die Abrechnung
+/// je Aufruf: Erfolg und `result` gehören zur Anfrage mit derselben `id`, nicht zum Batch als Ganzen.
+fn result_by_id(raw: &[u8]) -> std::collections::HashMap<String, Value> {
+    let mut out: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let Ok(v) = serde_json::from_slice::<Value>(raw) else { return out };
+    fn one(x: &Value, out: &mut std::collections::HashMap<String, Value>) {
+        if let Some(id) = x.get("id") {
+            out.insert(id_key(id), x.clone());
+        }
+    }
+    match &v {
+        Value::Array(a) => {
+            for i in a {
+                one(i, &mut out);
+            }
+        }
+        one_v => one(one_v, &mut out),
+    }
+    out
+}
+
+fn id_key(id: &Value) -> String {
+    match id {
+        Value::Number(n) => format!("n:{n}"),
+        Value::String(s) => format!("s:{s}"),
+        _ => "null".into(),
+    }
+}
+
+/// JSON-RPC-Antworten aus einem SSE-Puffer (vollständige `data:`-Zeilen) – für die
+/// SSE-Abrechnung: das Ergebnis wird erkannt, sobald es im Strom steht.
+fn sse_answers(buf: &[u8]) -> Vec<Value> {
+    let text = String::from_utf8_lossy(buf);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("data:")
+            && let Ok(v) = serde_json::from_str::<Value>(rest.trim())
+        {
+            match v {
+                Value::Array(a) => out.extend(a),
+                one => out.push(one),
+            }
+        }
+    }
+    out
+}
+
+/// Erstes `id` aus einem rohen Body (für Fehlerantworten ohne geparste Nachrichten).
+fn items_first_id(raw: &[u8]) -> Value {
+    match serde_json::from_slice::<Value>(raw) {
+        Ok(Value::Array(a)) => a.first().and_then(|i| i.get("id")).cloned().unwrap_or(Value::Null),
+        Ok(one) => one.get("id").cloned().unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
+fn mcpx_ok(srv: &Row, key: &Row, user: &Row, parts: &axum::http::request::Parts) -> Result<(), Response> {
+    if !crate::ext::mcpx::catalog::endpoint_allows(srv) {
+        return Err(rpc_err(403, "MCP-Server durch Endpoint gesperrt"));
+    }
+    let host = crate::proxy::prepare::request_host_of(&parts.headers);
+    let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
+    let duties = crate::proxy::prepare::effective_with_host_duties(Some(user), Some(key), wish.as_deref(), &host);
+    if let Err((status, why)) = crate::ext::mcpx::aggregate::check_geo_zdr(srv, &duties) {
+        return Err(rpc_err(status, &why));
+    }
+    Ok(())
+}
+
 /// Gilt alles noch, was beim Öffnen des Streams galt? `ip` stammt vom Öffnen: Der Request-Kontext endet mit dem Handler,
 /// ohne ihn bliebe die IP-Allowlist des Keys ungeprüft.
 fn still_allowed(raw: &str, server: &str, ip: Option<&str>) -> bool {
@@ -253,6 +365,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         log(uid, &name, method.as_str(), 403, t0);
         return rpc_err(403, "MCP-Server für deinen Account nicht freigegeben");
     }
+    if let Err(e) = mcpx_ok(&srv, &key, &user, &parts) {
+        return e;
+    }
     // R4-9: Session-ID des Clients nur weiterreichen, wenn die Session diesem Nutzer/Server gehört
     let srv_id = srv.i64("id");
     let kh = crate::db::RowExt::str(&key, "key_hash");
@@ -271,6 +386,11 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     // POST: Body begrenzen und JSON-RPC-Methode für das Log bestimmen
     let mut raw: Vec<u8> = Vec::new();
     let mut log_method = method.as_str().to_owned();
+    // Werkzeug-Preise und Freigaben (mcpx) je Aufruf – vor dem Weiterreichen prüfen.
+    // Struktur: (tool, args, rpc_id) – die id ordnet das Ergebnis später dem Preis zu.
+    let mut mcpx_calls: Vec<(String, serde_json::Value, serde_json::Value)> = Vec::new();
+    let mut mcpx_guards: Vec<crate::media_api::bill::ReserveGuard> = Vec::new();
+    let mut mcpx_prices: std::collections::HashMap<String, crate::ext::mcpx::billing::Price> = std::collections::HashMap::new();
     // Datenresidenz- & ZDR-Prüfung analog a2a.rs für ALLE Methoden (GET SSE, POST, DELETE — Fail-Closed!).
     {
         let host = crate::proxy::prepare::request_host_of(&parts.headers);
@@ -333,11 +453,95 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                     && let Some(tool) = item.pointer("/params/name").and_then(serde_json::Value::as_str)
                 {
                     called_tools.push(tool.to_string());
+                    let args = item.pointer("/params/arguments").cloned().unwrap_or(serde_json::Value::Null);
+                    let rid = item.get("id").cloned().unwrap_or(Value::Null);
+                    mcpx_calls.push((tool.to_string(), args, rid));
                 }
                 params.extend(obj.get("params").cloned());
             }
             if let Err(e) = admit(&key, &user) {
                 return e;
+            }
+            // mcpx: EIN Tor für beide Wege – Liste, Freigabe (mit Einstellung am Server und
+            // Vorschlag aus der Definition, wenn der Cache sie kennt), Preis, Reservierung,
+            // admit und Rechte/Geo/ZDR in `aggregate::gate_call`. Eine erteilte Freigabe wird
+            // über params._lr_approval eingelöst (vorher: immer neue ID, nie eingelöst).
+            for (tool, args, rid) in &mcpx_calls {
+                let fq = format!("{name}__{tool}");
+                if !crate::ext::mcpx::rules::allowed(&srv, tool, &fq) {
+                    return rpc_err(403, "Werkzeug durch Server-Regeln gesperrt");
+                }
+                let price = crate::ext::mcpx::billing::price_for(&srv, tool);
+                let Some(p) = price else {
+                    return rpc_err(402, &format!("Kein Preis für Werkzeug {tool} hinterlegt"));
+                };
+                mcpx_prices.insert(id_key(rid), p.clone());
+                let approval_id = items.iter().find(|i| i.get("id") == Some(rid)).and_then(|i| i.pointer("/params/_lr_approval").and_then(serde_json::Value::as_str)).map(str::to_string);
+                // Definition für den Vorschlag: aus dem Katalog-Cache (tools/list); bei
+                // Einstellung „suggested“ und Cache-Miss einmalig vom Server holen und cachen.
+                let mut def = mcpx_cache()
+                    .get(uid, srv_id, kh)
+                    .and_then(|(defs, _)| defs.iter().find(|d| d.get("name").and_then(Value::as_str) == Some(tool.as_str())).cloned())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if def == serde_json::json!({}) && crate::ext::mcpx::rules::approval_mode(&srv) == "suggested" {
+                    let lst = crate::ext::mcpx::aggregate::bundle(&crate::ext::mcpx::catalog::Ctx {
+                        st: st.clone(),
+                        key: key.clone(),
+                        user: user.clone(),
+                        headers: Some(parts.headers.clone()),
+                        host: host.clone(),
+                        wish: wish.clone(),
+                        endpoint: String::new(),
+                        approval_id: None,
+                        cache: mcpx_cache(),
+                    }).await;
+                    if let Some(t) = lst.tools.iter().find(|t| t.srv_id == srv_id && t.name == *tool) {
+                        def = t.def.clone();
+                    }
+                }
+                let ctx = crate::ext::mcpx::catalog::Ctx {
+                    st: st.clone(),
+                    key: key.clone(),
+                    user: user.clone(),
+                    headers: Some(parts.headers.clone()),
+                    host: host.clone(),
+                    wish: wish.clone(),
+                    endpoint: String::new(),
+                    approval_id,
+                    cache: mcpx_cache(),
+                };
+                match crate::ext::mcpx::aggregate::gate_call(&ctx, &srv, tool, &def, args).await {
+                    Ok((p2, guard)) => {
+                        if let Some(g) = guard {
+                            mcpx_guards.push(g);
+                        }
+                        mcpx_prices.insert(id_key(rid), p2);
+                    }
+                    Err(crate::ext::mcpx::catalog::ToolOutcome::NeedsApproval { approval_id, .. }) => {
+                        return (StatusCode::OK, Json(json!({"jsonrpc": "2.0", "id": rid.clone(), "result": {"content": [{"type": "text", "text": format!("Freigabe nötig: Der Mensch muss den Aufruf unter /settings/mcp/approvals freigeben (approval_id={approval_id}). Danach denselben Aufruf mit dieser approval_id wiederholen.")}], "isError": true, "approval_id": approval_id, "tool": fq, "approval_url": "/settings/mcp/approvals"}}))).into_response();
+                    }
+                    Err(crate::ext::mcpx::catalog::ToolOutcome::NeedsLogin { url }) => {
+                        return (StatusCode::UNAUTHORIZED, Json(json!({"jsonrpc": "2.0", "id": rid.clone(), "error": {"code": -32002, "message": format!("Anmeldung nötig: {url}"), "data": {"needs_login": url}}}))).into_response();
+                    }
+                    Err(o) => {
+                        let (msg, st2) = match o {
+                            crate::ext::mcpx::catalog::ToolOutcome::Err { message, status } => (message, status),
+                            _ => ("abgelehnt".to_string(), 403),
+                        };
+                        return rpc_err(st2, &msg);
+                    }
+                }
+            }
+            // Colab: EIN Tor (Kurs/Besitz/Reservierung); Wächter lebt in mcpx_guards
+            // bis nach dem Eintragen (on_success im Antwortzweig).
+            if crate::ext::mcpx_builtin::colab::is_colab_server(&srv) {
+                for (tool, a2, _rid) in &mcpx_calls {
+                    match crate::ext::mcpx_builtin::colab::admit(&srv, &user, &key, tool, a2) {
+                        Ok(Some(g)) => mcpx_guards.push(g),
+                        Ok(None) => {}
+                        Err((status2, why2)) => return rpc_err(status2, &why2),
+                    }
+                }
             }
             if !params.is_empty() {
                 let mut probe = serde_json::json!({"input": {"_wrap": params}, "_lr_host": host});
@@ -354,6 +558,16 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                 let slots = items.iter_mut().filter_map(|i| i.get_mut("params"));
                 for (slot, new) in slots.zip(done) {
                     *slot = new;
+                }
+                if crate::ext::mcpx_builtin::colab::is_colab_server(&srv) {
+                    for item in items.iter_mut() {
+                        let (rid, tool) = (item.get("id").cloned().unwrap_or(Value::Null), item.pointer("/params/name").and_then(Value::as_str).unwrap_or("").to_string());
+                        let Some(args) = item.pointer_mut("/params/arguments") else { continue };
+                        crate::ext::mcpx_builtin::colab::prepare_args(&srv, &user, &tool, args);
+                        if let Some(c) = mcpx_calls.iter_mut().find(|c| c.2 == rid) {
+                            c.1 = args.clone();
+                        }
+                    }
                 }
                 raw = j.to_string().into_bytes();
             }
@@ -372,8 +586,19 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
 
     // SSRF- & DNS-Rebinding-Schutz: öffentliche Ziele über GuardResolver (blockiert Link-Local/Metadata/Private-IPs außer LR_FETCH_ALLOW_HOSTS).
     let mcp_client = crate::net::public::client();
+    // Zugangsdaten über die echte Schnittstelle (fester Header / BYOT / OAuth) – kein eigener Pfad.
+    let creds = match resolve_headers(&st, &srv, &user, Some(&parts.headers)).await {
+        Ok(v) => v,
+        Err((status, why)) => {
+            if why.starts_with("Anmeldung nötig") {
+                let url = why.trim_start_matches("Anmeldung nötig: ").to_string();
+                return (StatusCode::UNAUTHORIZED, Json(json!({"jsonrpc": "2.0", "id": items_first_id(&raw), "error": {"code": -32002, "message": why, "data": {"needs_login": url}}}))).into_response();
+            }
+            return rpc_err(status, &why);
+        }
+    };
     let mut rb = mcp_client.request(method.clone(), parsed_url.as_str());
-    for (k, v) in upstream_headers(&srv, Some(&parts.headers), fwd_sid.as_deref()) {
+    for (k, v) in upstream_headers_with_creds(&srv, Some(&parts.headers), fwd_sid.as_deref(), &creds) {
         rb = rb.header(k.as_str(), v.as_str());
     }
     if method == Method::POST {
@@ -384,6 +609,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         other => {
             log(uid, &name, &log_method, 502, t0);
             let why = other.map_or("TimeoutException", |r| r.err().map_or("RequestError", |e| err_name(&e)));
+            for (tool, args, _) in &mcpx_calls {
+                crate::ext::mcpx_builtin::colab::on_failure(&srv, &user, &key, tool, args, why);
+            }
             return rpc_err(502, &format!("MCP-Server nicht erreichbar ({why})"));
         }
     };
@@ -406,30 +634,88 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|c| c.contains("text/event-stream"));
+    if is_sse && mcpx_calls.iter().any(|c| c.0 == "list_runtimes") && crate::ext::mcpx_builtin::colab::is_colab_server(&srv) && crate::ext::mcpx_builtin::colab::shared_mode(&srv) {
+        // Im Strom lässt sich nicht zuverlässig nach Besitzer filtern, die Antwort enthält aber Tokens anderer Nutzer.
+        return rpc_err(502, "list_runtimes ist beim gemeinsamen Konto nur über /mcp möglich");
+    }
     if is_sse {
         hdrs.entry("cache-control").or_insert(HeaderValue::from_static("no-cache"));
         hdrs.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     }
+    // Externe Ausgabe-Regeln mit den Pflichten dieser Anfrage; jede Nachricht wird als Ganzes geprüft.
+    let ext_out = crate::ext::v3::ext_output::OutCheck::new(&user, &key, &duty_probe(&parts.headers));
     let only_tools = sub_patterns.map(|p| guard::ToolFilter { patterns: p, server: name.clone() });
     let mut checker = (output_guard::enabled() || only_tools.is_some()).then(|| guard::McpGuard::new(output_guard::terms(&user, &key), only_tools));
+    // SSE-Abrechnung: der Guard liest jeden Chunk schon – wir erkennen das Ergebnis im
+    // Strom (je `id`) und buchen beim Eintreffen, auch wenn der Client vorher auflegt.
+    type SseBookPending = Vec<(String, String, crate::ext::mcpx::billing::Price)>;
+    let sse_book: Option<(crate::db::Row, crate::db::Row, String, SseBookPending)> = if is_sse && !mcpx_calls.is_empty() {
+        let v: SseBookPending = mcpx_calls.iter().filter_map(|(tool, _a, rid)| mcpx_prices.get(&id_key(rid)).map(|p| (id_key(rid), tool.clone(), p.clone()))).collect();
+        Some((user.clone(), key.clone(), name.clone(), v))
+    } else {
+        None
+    };
     let body = if is_sse {
         let server = name.clone();
         let ip = crate::ext::security_ext::current_ip();
-        Body::from_stream(async_stream::stream! {
+        // Bei einer Sperre bekommt der wartende Aufruf eine Fehlerantwort, sonst hinge der Client.
+        let first_id = mcpx_calls.first().map_or(Value::Null, |c| c.2.clone());
+        let ext_out2 = ext_out.clone();
+        let local = async_stream::stream! {
             use futures::StreamExt;
             let _guard = _conn_guard;
             let mut s = up.bytes_stream();
+            let mut booked: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut pending_buf: Vec<u8> = Vec::new();
+            let booker = sse_book;
             let every = Duration::from_millis(RECHECK_MS.load(Ordering::Relaxed).max(10));
             let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
             loop {
                 tokio::select! {
                     chunk = s.next() => match (chunk, &mut checker) {
-                        (Some(Ok(c)), Some(g)) => match g.push(&c) {
-                            Some(out) if out.is_empty() => {}
-                            Some(out) => yield Ok(axum::body::Bytes::from(out)),
-                            None => break,
+                        (Some(Ok(c)), checker_opt) => {
+                            // Ergebnis im Chunk erkennen und buchen (Guard hat ihn schon geprüft).
+                            if let Some((bu, bk, alias, pending)) = &booker {
+                                pending_buf.extend_from_slice(&c);
+                                if pending_buf.len() > 8 * 1024 * 1024 {
+                                    pending_buf.drain(..pending_buf.len() - 1024 * 1024);
+                                }
+                                for ans in sse_answers(&pending_buf) {
+                                    let Some(aid) = ans.get("id") else { continue };
+                                    let k = id_key(aid);
+                                    if booked.contains(&k) { continue; }
+                                    if let Some((tool, p)) = pending.iter().find(|(idk, _, _)| *idk == k).map(|(_, t, p)| (t.clone(), p.clone())) {
+                                        booked.insert(k.clone());
+                                        if ans.get("error").is_none() {
+                                            let res = ans.get("result");
+                                            let ok = res.is_none_or(|r| r.get("isError") != Some(&Value::Bool(true)));
+                                            if ok {
+                                                let cost = crate::ext::mcpx::billing::final_cost(&p, res);
+                                                crate::ext::mcpx::billing::book(bu, bk, alias, &tool, cost, 200);
+                                                // Colab-Beobachtung (Direktweg, SSE).
+                                                if let Some(srv_row) = db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&alias])
+                                                    && crate::ext::mcpx_builtin::colab::is_colab_server(&srv_row) {
+                                                        let a2 = mcpx_calls.iter().find(|(_, _, r2)| id_key(r2) == k).map(|(_, a3, _)| a3.clone()).unwrap_or(Value::Null);
+                                                        crate::ext::mcpx_builtin::colab::on_success(&srv_row, bu, bk, &tool, &a2, &res.cloned().unwrap_or(Value::Null));
+                                                    }
+                                            }
+                                        }
+                                        if ans.get("error").is_some() || ans.pointer("/result/isError") == Some(&Value::Bool(true)) {
+                                            let a2 = mcpx_calls.iter().find(|(_, _, r2)| id_key(r2) == k).map(|(_, a3, _)| a3.clone()).unwrap_or(Value::Null);
+                                            crate::ext::mcpx_builtin::colab::on_failure(&srv, bu, bk, &tool, &a2, &ans.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                            match checker_opt {
+                                Some(g) => match g.push(&c) {
+                                    Some(out) if out.is_empty() => {}
+                                    Some(out) => yield Ok(axum::body::Bytes::from(out)),
+                                    None => break,
+                                },
+                                None => yield Ok(c),
+                            }
                         },
-                        (Some(Ok(c)), None) => yield Ok(c),
                         (Some(Err(e)), _) => {
                             yield Err(e);
                             break;
@@ -448,19 +734,79 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                     },
                 }
             }
-        })
+        };
+        match ext_out2 {
+            Some(chk) => Body::from_stream(guard_events(local, chk, first_id)),
+            None => Body::from_stream(local),
+        }
     } else {
         let read = crate::proxy::util::read_limited(up, guard::MAX_MESSAGE);
-        let Ok(Ok(raw)) = tokio::time::timeout(REPLY_TIMEOUT, read).await else {
+        let Ok(Ok(mut raw)) = tokio::time::timeout(REPLY_TIMEOUT, read).await else {
+            for (tool, args, _) in &mcpx_calls {
+                crate::ext::mcpx_builtin::colab::on_failure(&srv, &user, &key, tool, args, "Antwort unvollständig");
+            }
             return rpc_err(502, "Antwort des MCP-Servers unvollständig oder zu groß");
         };
-        match &mut checker {
+        // Zuerst abrechnen, dann prüfen: Der Anbieter hat gearbeitet, auch wenn die Antwort gleich gesperrt wird.
+        if status < 400 {
+            let by_id = result_by_id(&raw);
+            // Colab-Beobachtung (Direktweg): erfolgreiche Aufrufe verfolgen.
+            if crate::ext::mcpx_builtin::colab::is_colab_server(&srv) {
+                for (tool, a2, rid) in &mcpx_calls {
+                    let ans = by_id.get(&id_key(rid)).cloned().unwrap_or(Value::Null);
+                    let res = ans.get("result").cloned().unwrap_or(Value::Null);
+                    if ans.get("result").is_none() || res.get("isError") == Some(&Value::Bool(true)) {
+                        crate::ext::mcpx_builtin::colab::on_failure(&srv, &user, &key, tool, a2, &ans.to_string());
+                        continue;
+                    }
+                    crate::ext::mcpx_builtin::colab::on_success(&srv, &user, &key, tool, a2, &res);
+                }
+                if mcpx_calls.iter().any(|c| c.0 == "list_runtimes")
+                    && let Ok(mut v) = serde_json::from_slice::<Value>(&raw)
+                {
+                    let answers: &mut [Value] = match &mut v {
+                        Value::Array(a) => a,
+                        one => std::slice::from_mut(one),
+                    };
+                    for a in answers {
+                        let listed = mcpx_calls.iter().any(|c| c.0 == "list_runtimes" && a.get("id") == Some(&c.2));
+                        if listed && let Some(r) = a.get_mut("result") {
+                            crate::ext::mcpx_builtin::colab::filter_result(&srv, &user, "list_runtimes", r);
+                        }
+                    }
+                    raw = v.to_string().into_bytes();
+                }
+            }
+            for (tool, _args, rid) in &mcpx_calls {
+                let Some(p) = mcpx_prices.get(&id_key(rid)) else { continue };
+                let Some(ans) = by_id.get(&id_key(rid)).filter(|a| a.get("error").is_none()) else { continue };
+                let res = ans.get("result");
+                if res.is_none_or(|r| r.get("isError") != Some(&Value::Bool(true))) {
+                    let cost = crate::ext::mcpx::billing::final_cost(p, res);
+                    crate::ext::mcpx::billing::book(&user, &key, &name, tool, cost, i64::from(status));
+                }
+            }
+        }
+        // Externe Ausgabe-Guardrails auf die vollständige (nicht gestreamte) Antwort.
+        let raw = match &ext_out {
+            Some(chk) if !raw.is_empty() => {
+                let Ok(mut v) = serde_json::from_slice::<Value>(&raw) else {
+                    return rpc_err(502, "Antwort des MCP-Servers ist kein JSON und kann nicht geprüft werden");
+                };
+                if let Err(why) = chk.json(&mut v).await {
+                    return rpc_err(400, &format!("Antwort durch Output-Guardrail blockiert ({why})"));
+                }
+                v.to_string().into_bytes()
+            }
+            _ => raw,
+        };
+        Body::from(match &mut checker {
             Some(g) => match g.whole(raw) {
-                Some(b) => Body::from(b),
+                Some(b) => b,
                 None => return rpc_err(502, "Antwort durch Output-Guardrail blockiert"),
             },
-            None => Body::from(raw),
-        }
+            None => raw,
+        })
     };
     let mut resp = Response::new(body);
     *resp.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -472,6 +818,9 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, &tool, &args_s, i64::from(status), ms);
         }
     }
+    // JSON-Antworten werden oben im else-Zweig je id abgerechnet (rohe Antwort);
+    // SSE-Antworten beim Eintreffen im Strom. Hier bleibt nur das Freigeben der Reservierung.
+    drop(mcpx_guards);
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {
         if let Some(sid) = &fwd_sid {
@@ -483,6 +832,52 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         return rpc_err(502, "MCP-Session-ID-Konflikt mit einem anderen Nutzer");
     }
     resp
+}
+
+/// Host und Geo-Wunsch der Anfrage in der Form, die `body_duties` liest.
+pub(crate) fn duty_probe(h: &HeaderMap) -> Value {
+    let mut v = json!({"_lr_host": crate::proxy::prepare::request_host_of(h)});
+    if let Some(w) = crate::proxy::prepare::geo_wish_of(h) {
+        v["_lr_geo_wish"] = json!(w);
+    }
+    v
+}
+
+/// MCP-Strom durch die externen Ausgabe-Regeln. Der Strom kann lange offen und still sein, deshalb ohne eigene Kommentare.
+fn guard_events<S, E>(inner: S, chk: crate::ext::v3::ext_output::OutCheck, id: Value) -> impl futures::Stream<Item = Result<axum::body::Bytes, E>> + Send
+where
+    S: futures::Stream<Item = Result<axum::body::Bytes, E>> + Send + 'static,
+    E: Send + 'static,
+{
+    async_stream::stream! {
+        use futures::StreamExt as _;
+        futures::pin_mut!(inner);
+        let mut g = crate::ext::v3::ext_output::OutStream::new(chk);
+        let mut open = true;
+        while open {
+            let step = match inner.next().await {
+                Some(Ok(b)) => g.push(&b).await,
+                Some(Err(e)) => {
+                    yield Err(e);
+                    return;
+                }
+                None => {
+                    open = false;
+                    g.finish().await
+                }
+            };
+            match step {
+                Ok(out) if out.is_empty() => {}
+                Ok(out) => yield Ok(axum::body::Bytes::from(out)),
+                Err(why) => {
+                    crate::ext::v3::alerts::emit("guardrail_block".into(), "high".into(), format!("mcp stream blocked (external): {why}"));
+                    let m = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("Antwort durch Output-Guardrail blockiert ({why})")}});
+                    yield Ok(axum::body::Bytes::from(format!("event: message\ndata: {m}\n\n")));
+                    return;
+                }
+            }
+        }
+    }
 }
 
 pub fn router() -> Router<AppState> {

@@ -1,0 +1,47 @@
+{% extends "admin/_layout.html" %}
+{% block atitle %}{{ tr('ComfyUI-Workflows', 'ComfyUI workflows') }}{% endblock %}
+{% block admincontent %}
+<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{{ tr('Workflow-JSON (API-Format) hochladen, Felder zuordnen (Knoten + Feld → Parameter, Rolle oder Ausgabe) und als normales Modell mit Route und Preis veröffentlichen. Nutzende setzen nur zugeordnete Felder. Jede Änderung wird eine neue Fassung; laufende Aufträge behalten ihre Fassung.', 'Upload workflow JSON (API format), map fields (node + field → parameter, role or output) and publish as a normal model with route and price. Users only set mapped fields. Every change creates a new version; running jobs keep their version.') }}</p></div>
+
+<h2>{{ tr('Workflow anlegen / neue Fassung', 'Create workflow / new version') }}</h2>
+<form method="post" action="/admin/genmedia/workflows/save">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="u-cols-1fr-1fr fields">
+    <div><label for="wf-slug">{{ tr('Kurzname (slug)', 'Slug') }}</label><input id="wf-slug" name="slug" required placeholder="txt2img"></div>
+    <div><label for="wf-name">{{ tr('Name', 'Name') }}</label><input id="wf-name" name="name" required></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="wf-kind">{{ tr('Art', 'Kind') }}</label>
+      <select id="wf-kind" name="kind">
+        <option value="image">image</option><option value="video">video</option><option value="audio">audio</option><option value="3d">3d</option>
+      </select></div>
+    <div><label for="wf-title">{{ tr('Titel', 'Title') }}</label><input id="wf-title" name="title"></div>
+  </div>
+  <label class="mt-10" for="wf-graph">{{ tr('Workflow-JSON (API-Format)', 'Workflow JSON (API format)') }}</label>
+  <textarea id="wf-graph" name="graph" rows="10" required></textarea>
+  <label class="mt-10" for="wf-mappings">{{ tr('Zuordnung (JSON-Liste)', 'Mapping (JSON list)') }}</label>
+  <textarea id="wf-mappings" name="mappings" rows="6">[{"kind":"param","node":"6","field":"text","param":"prompt"},{"kind":"output","node":"9","field":""}]</textarea>
+  <p class="xs mut">{{ tr('kind: param (Feld → Parameter; param "prompt" = generischer Prompt) · input (Feld → Rolle) · output (erwarteter Ausgabe-Knoten).', 'kind: param (field → parameter; param “prompt” = generic prompt) · input (field → role) · output (expected output node).') }}</p>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="wf-provider">{{ tr('Anbieter (Route anlegen)', 'Provider (create route)') }}</label>
+      <select id="wf-provider" name="provider_id"><option value="">–</option>{% for p in providers %}<option value="{{ p.id }}">{{ p.name }} ({{ p.type }})</option>{% endfor %}</select></div>
+    <div><label for="wf-price">{{ tr('Preisregel (JSON)', 'Price rule (JSON)') }}</label><input id="wf-price" name="gen_price" placeholder='{"amount": 0.05, "per": "request"}'></div>
+  </div>
+  <label class="chk mt-10"><input type="checkbox" name="route_enabled" value="1"> {{ tr('Route aktiv', 'Route enabled') }}</label>
+  <button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+</form>
+
+<h2 class="mt-24">{{ tr('Workflows', 'Workflows') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Name', 'Name') }}</th><th>Slug</th><th>{{ tr('Art', 'Kind') }}</th><th>{{ tr('Fassung', 'Version') }}</th></tr></thead><tbody>
+{% for w in workflows %}
+<tr><td><b>{{ w.name }}</b><div class="xs mut">{{ w.title }}</div></td><td class="small mono">{{ w.slug }}</td><td class="small">{{ w.kind }}</td><td class="small">v{{ w.version }}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">{{ tr('Noch keine Workflows.', 'No workflows yet.') }}</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2 class="mt-24">{{ tr('Zuordnungs-Vorlagen', 'Mapping templates') }}</h2>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Aufgabe', 'Task') }}</th><th>{{ tr('Quelle', 'Source') }}</th><th>{{ tr('Knoten', 'Nodes') }}</th><th>{{ tr('Modelle', 'Models') }}</th><th>{{ tr('Hinweis', 'Note') }}</th></tr></thead><tbody>
+{% for tp in templates %}
+<tr><td><b>{{ tp.title_de }}</b><div class="xs mut">{{ tp.title_en }}</div></td><td class="small mono u-wb-break-all">{{ tp.source }}</td><td class="small mono">{{ tp.nodes }}</td><td class="small">{{ tp.models }}</td><td class="small">{{ tp.hint_de }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endblock %}

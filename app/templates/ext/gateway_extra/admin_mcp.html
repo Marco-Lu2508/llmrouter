@@ -1,5 +1,6 @@
 {% extends "admin/_layout.html" %}
 {% block atitle %}{{ tr('MCP-Server', 'MCP servers') }}{% endblock %}
+{% import "ext/mcpx/admin_form.html" as mcpxf %}
 {% macro srvform(r=None) %}
   <div class="u-cols-1fr-1fr fields">
     <div><label for="admin-mcp-name-{{ r.id if r else 'new' }}">{{ tr('Name (in der URL)', 'Name (in the URL)') }}</label><input id="admin-mcp-name-{{ r.id if r else 'new' }}" name="name" value="{{ r.name if r else '' }}" placeholder="{{ tr('z. B. github', 'e.g. github') }}" pattern="[a-z0-9][a-z0-9_-]{0,47}" required></div>
@@ -11,6 +12,22 @@
   {% if r and r.auth_hint %}<label class="chk small mt-6"><input type="checkbox" name="clear_auth" value="1"> {{ tr('Auth-Header entfernen', 'Remove auth header') }}</label>{% endif %}
   <div class="u-mt-3 xs mut">{% if is_en %}Stored encrypted and only sent to the upstream. Users' API key for {{ site }} never goes to the MCP server.{% else %}Wird verschlüsselt gespeichert und nur an den Upstream geschickt. Der API-Key für {{ site }} der Nutzer geht nie an den MCP-Server.{% endif %}</div>
   <label class="chk mt-10"><input type="checkbox" name="enabled" value="1" {{ 'checked' if not r or r.enabled }}> {{ tr('Aktiv', 'Active') }}</label>
+  <div class="mt-10"><label>{{ tr('Freigabe-Vorschläge des Servers', 'Server approval suggestions') }}</label>
+    <select name="approval_suggest">
+      <option value="off" {{ 'selected' if r and r.approval_suggest == 'off' }}>{{ tr('Aus (nie fragen)', 'Off (never ask)') }}</option>
+      <option value="admin" {{ 'selected' if not r or r.approval_suggest == 'admin' or r.approval_suggest == '' }}>{{ tr('Nur Admin-Regeln', 'Admin rules only') }}</option>
+      <option value="suggested" {{ 'selected' if r and r.approval_suggest == 'suggested' }}>{{ tr('Auch Vorschläge (destruktiv/offene Welt)', 'Also suggestions (destructive/open world)') }}</option>
+    </select>
+    <div class="xs mut">{{ tr('Bestehende Server: „Nur Admin-Regeln“ (Verhalten bleibt). Neue Server: „Auch Vorschläge“. Admin-Regeln schlagen Vorschläge immer.', 'Existing servers: “Admin rules only” (behaviour unchanged). New servers: “Also suggestions”. Admin rules always beat suggestions.') }}</div></div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label>{{ tr('Datenresidenz (leer = Standard)', 'Data residency (empty = default)') }}</label><input name="mcp_geo" value="{{ r.mcp_geo if r else '' }}" placeholder="{{ tr('z. B. eu, local, global', 'e.g. eu, local, global') }}"></div>
+    <div><label>{{ tr('Zero Data Retention', 'Zero data retention') }}</label><select name="mcp_zdr"><option value="">{{ tr('Standard', 'Default') }}</option><option value="1" {{ 'selected' if r and r.mcp_zdr == 1 }}>{{ tr('Nur ZDR-Server', 'ZDR only') }}</option><option value="0" {{ 'selected' if r and r.mcp_zdr == 0 }}>{{ tr('Keine ZDR-Zusage', 'No ZDR commitment') }}</option></select></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label>{{ tr('Werkzeuge erlaubt (Globs, je Zeile)', 'Tools allowed (globs, one per line)') }}</label><textarea name="tool_allow" rows="3" class="mono" placeholder="read_*">{{ r.tool_allow if r else '' }}</textarea></div>
+    <div><label>{{ tr('Werkzeuge gesperrt (Globs, Sperre gewinnt)', 'Tools blocked (globs, block wins)') }}</label><textarea name="tool_deny" rows="3" class="mono" placeholder="*delete*">{{ r.tool_deny if r else '' }}</textarea></div>
+  </div>
+  {{ mcpxf.mcpx_admin_form(r, presets) }}
   <label class="chk"><input type="checkbox" name="allow_all" value="1" {{ 'checked' if r and r.allow_all }}> {{ tr('Für alle Nutzer freigeben', 'Allow all users') }}</label>
   <details class="mt-8" {{ 'open' if r and r.allowed }}><summary class="small">{{ tr('Nur bestimmte Nutzer', 'Only specific users') }}{% if r and r.allowed %} <span class="pill">{{ r.allowed|length }}</span>{% endif %}</summary>
     <div class="u-maxh-180 u-of-auto u-b-1-solid-line u-br-6 u-p-6 u-mt-6">
@@ -18,12 +35,26 @@
     </div></details>
 {% endmacro %}
 {% block admincontent %}
-<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{% if is_en %}Store MCP servers centrally: users connect their tools (Claude Code, OpenCode, Cursor …) with <code>{{ base }}/mcp/&lt;name&gt;</code> and their API key for {{ site }}. The server's auth header stays with you. Costs nothing – tool calls don't go through billing.{% else %}MCP-Server zentral hinterlegen: Nutzer verbinden ihre Tools (Claude Code, OpenCode, Cursor …) mit <code>{{ base }}/mcp/&lt;name&gt;</code> und ihrem API-Key für {{ site }}. Der Auth-Header des Servers bleibt bei dir. Kostet nichts – Tool-Aufrufe laufen nicht über die Abrechnung.{% endif %}</p>
+<div class="row between wrap"><p class="u-m-0 u-maxw-720 lead">{% if is_en %}Store MCP servers centrally: users connect their tools (Claude Code, OpenCode, Cursor …) with <code>{{ base }}/mcp/&lt;name&gt;</code> and their API key for {{ site }}. The server's auth header stays with you. Paid tool calls are billed per the price rules below.{% else %}MCP-Server zentral hinterlegen: Nutzer verbinden ihre Tools (Claude Code, OpenCode, Cursor …) mit <code>{{ base }}/mcp/&lt;name&gt;</code> und ihrem API-Key für {{ site }}. Der Auth-Header des Servers bleibt bei dir. Kostenpflichtige Werkzeug-Aufrufe werden nach den Preisregeln unten abgerechnet.{% endif %}</p>
   <button class="btn pri" type="button" data-open-dialog="mcp-new">{% if is_en %}{{ icon('plus','s14') }} Create server{% else %}{{ icon('plus','s14') }} Server anlegen{% endif %}</button></div>
 
+<div class="tbl-card tbl mt-16" id="sw-builtin">
+<h2>{{ tr('Eingebaute MCP-Server', 'Built-in MCP servers') }}</h2>
+<p class="mut small">{{ tr('/mcp/router (alle Modelle, Medien, Suche) und /mcp/admin (nur Admins mit eigenem Key-Schalter).', '/mcp/router (all models, media, search) and /mcp/admin (admins with their own key switch only).') }}</p>
+<form method="post" action="/admin/mcp/builtin">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="u-cols-1fr-1fr fields">
+  <label class="chk"><input type="checkbox" name="mcp_admin_on" value="1" {{ 'checked' if builtin_mcp_admin_on }}> {{ tr('Admin-MCP global einschalten', 'Enable admin MCP globally') }}</label>
+  <label class="chk"><input type="checkbox" name="mcp_admin_auto_approve" value="1" {{ 'checked' if builtin_mcp_admin_auto }}> {{ tr('Admin-Schreiben ohne Freigabe (nicht empfohlen)', 'Admin writes without approval (not recommended)') }}</label>
+</div>
+<label class="mt-10" for="builtin-confirm">{{ tr('Freigabe-Schwelle für teure Router-Aufrufe (USD, leer = aus)', 'Approval threshold for expensive router calls (USD, empty = off)') }}</label>
+<input id="builtin-confirm" name="mcp_router_confirm_usd" value="{{ builtin_confirm_usd }}" inputmode="decimal">
+<button class="btn pri mt-12" type="submit">{{ tr('Speichern', 'Save') }}</button>
+</form>
+</div>
 <div class="tbl-card tbl mt-16"><table><thead><tr><th>Name</th><th>Upstream</th><th>{{ tr('Zugriff', 'Access') }}</th><th class="r">{{ tr('Aufrufe 7 T.', 'Calls 7d.') }}</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in rows %}
-<tr><td><b>{{ r.label or r.name }}</b><div class="xs mut mono">/mcp/{{ r.name }}</div></td>
+<tr><td><b>{{ r.label or r.name }}</b><div class="xs mut mono">/mcp/{{ r.name }}</div>{% if r.mcp_geo %}<div class="xs mut">{{ r.mcp_geo }}{% if r.mcp_zdr %} · ZDR{% endif %}</div>{% endif %}</td>
   <td class="u-wb-break-all small mono">{{ r.url }}{% if r.auth_hint %}<div class="xs mut">{{ r.auth_hint }}</div>{% endif %}</td>
   <td class="small">{% if r.allow_all %}{{ tr('alle Nutzer', 'all users') }}{% elif r.allowed %}{{ r.allowed|length }} {{ tr('Nutzer', 'users') }}{% else %}{{ tr('nur Admins', 'admins only') }}{% endif %}</td>
   <td class="num r">{{ r.calls }}</td>
@@ -59,4 +90,29 @@
 {% else %}<tr><td colspan="6" class="mut">{{ tr('Noch keine Aufrufe.', 'No calls yet.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 <p class="xs mut mt-8">{% if is_en %}Only the JSON-RPC method (with tool name for <code>tools/call</code>), status, and duration are logged – no content.{% else %}Protokolliert werden nur JSON-RPC-Methode (bei <code>tools/call</code> mit Tool-Name), Status und Dauer – keine Inhalte.{% endif %}</p>
+
+<h2>{{ tr('Preise und Freigaben je Werkzeug', 'Prices and approvals per tool') }}</h2>
+<p class="small mut">{% if is_en %}Fixed price or reported by the server (with a cap reserved beforehand). Unknown price = rejected, never free. Approvals: 0 = never ask, 1 = ask when the server suggests it (annotations), 2 = always ask. The newest rule wins.{% else %}Fixpreis oder vom Server gemeldet (mit vorher reservierter Obergrenze). Unbekannter Preis = abgelehnt, nie kostenlos. Freigaben: 0 = nie fragen, 1 = fragen, wenn der Server es vorschlägt (Annotations), 2 = immer fragen. Die jüngste Regel gewinnt.{% endif %}</p>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Server', 'Server') }}</th><th>{{ tr('Muster', 'Pattern') }}</th><th>{{ tr('Preis', 'Price') }}</th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td class="small"><b>{{ r.name }}</b>
+  <div class="small mt-6">
+    <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/price"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="pattern" placeholder="*" size="10">
+      <select name="kind"><option value="free">{{ tr('kostenlos', 'free') }}</option><option value="fixed">{{ tr('Fixpreis', 'fixed') }}</option><option value="reported">{{ tr('gemeldet', 'reported') }}</option></select>
+      <input name="usd" placeholder="0.01" size="7">
+      <input name="cost_path" placeholder="/structuredContent/cost_usd" size="18">
+      <button class="btn sm" type="submit">{{ tr('Preis setzen', 'Set price') }}</button></form>
+  </div>
+  <div class="small mt-6">
+    <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/rule"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="pattern" placeholder="rm_*" size="10">
+      <select name="level"><option value="0">{{ tr('nie fragen', 'never') }}</option><option value="1">{{ tr('nach Vorschlag', 'as suggested') }}</option><option value="2">{{ tr('immer fragen', 'always') }}</option></select>
+      <button class="btn sm" type="submit">{{ tr('Regel setzen', 'Set rule') }}</button></form>
+  </div>
+  {% if r.prices %}<div class="xs mut mt-6">{% for p in r.prices %}{{ p.pattern }}: {{ p.kind }}{% if p.usd %} {{ p.usd }}{% endif %}{{ ' @ ' ~ p.cost_path if p.cost_path }}<br>{% endfor %}</div>{% endif %}
+  {% if r.rules %}<div class="xs mut mt-6">{% for x in r.rules %}{{ x.pattern }}: {{ x.level }}<br>{% endfor %}</div>{% endif %}
+</td></tr>
+{% endfor %}
+</tbody></table></div>
 {% endblock %}

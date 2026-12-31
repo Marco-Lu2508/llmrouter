@@ -1,0 +1,45 @@
+{% extends "settings/_layout.html" %}
+{% block stitle %}{{ tr('Verbindungen', 'Connections') }}{% endblock %}
+{% block settings %}
+<h1>{{ tr('Verbindungen', 'Connections') }}</h1>
+<p class="lead">{% if is_en %}Connect MCP servers that sign in with OAuth. Each user connects their own account; the organization connection is held by an admin.{% else %}Verbinde MCP-Server, die sich per OAuth anmelden. Jeder Nutzer verbindet sein eigenes Konto; die gemeinsame Verbindung hält ein Admin.{% endif %}</p>
+{% for r in rows %}
+<h2>{{ r.label or r.name }} <span class="xs mut mono">{{ r.name }}</span> <span class="pill ok">{{ r.mode }}</span></h2>
+<div class="card pad mb-12">
+  {% if r.mode == 'header' %}
+    <p class="small mut u-m-0">{% if is_en %}The admin has stored a fixed header for this server.{% else %}Der Admin hat einen festen Header für diesen Server hinterlegt.{% endif %}</p>
+  {% elif r.mode == 'none' %}
+    <p class="small mut u-m-0">{% if is_en %}This server needs no sign-in.{% else %}Dieser Server braucht keine Anmeldung.{% endif %}</p>
+  {% elif r.mode == 'byot' %}
+    <p class="small mut u-m-0">{% if is_en %}Send your own token with each call in the header <code>x-mcp-{{ r.name|upper }}-AUTHORIZATION</code> (allowed names are set by the admin).{% else %}Schicke dein eigenes Token je Aufruf im Header <code>x-mcp-{{ r.name|upper }}-AUTHORIZATION</code> (erlaubte Namen setzt der Admin).{% endif %}</p>
+  {% elif r.conn.status == 'connected' %}
+    <p class="small u-m-0"><span class="pill ok">{{ tr('verbunden', 'connected') }}</span>
+      <span class="mut">{{ tr('Ablauf', 'Expires') }}: {{ r.conn.access_expires_at|ts }}</span>
+      {% if r.conn.scopes %}<span class="mono xs">· {{ r.conn.scopes }}</span>{% endif %}</p>
+    <form class="inline mt-8" method="post" action="{{ r.disconnect_url }}" data-confirm="{% if is_en %}Disconnect {{ r.name }} and revoke the token at the provider?{% else %}{{ r.name }} trennen und das Token beim Anbieter widerrufen?{% endif %}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn sm danger" type="submit">{{ tr('Trennen', 'Disconnect') }}</button>
+    </form>
+  {% elif r.conn.status == 'needs_login' %}
+    <p class="small u-m-0"><span class="pill warn">{{ tr('neu anmelden', 'sign in again') }}</span> <span class="mut">{% if is_en %}The refresh token no longer works.{% else %}Das Refresh-Token gilt nicht mehr.{% endif %}</span></p>
+    <p class="mt-8"><a class="btn pri sm" href="{{ r.start_url }}">{{ tr('Erneut verbinden', 'Reconnect') }}</a></p>
+  {% else %}
+    <p class="small mut u-m-0">{% if is_en %}Not connected yet.{% else %}Noch nicht verbunden.{% endif %}</p>
+    <p class="mt-8"><a class="btn pri sm" href="{{ r.start_url }}">{{ tr('Verbinden', 'Connect') }}</a></p>
+  {% endif %}
+</div>
+{% else %}
+<div class="card pad mt-16"><b>{% if is_en %}No MCP servers have been approved for you yet.{% else %}Noch keine MCP-Server für dich freigegeben.{% endif %}</b></div>
+{% endfor %}
+{% if presets %}
+<h2>{{ tr('Bekannte Dienste', 'Known services') }}</h2>
+<div class="tbl-card tbl"><table><thead><tr><th>{{ tr('Dienst', 'Service') }}</th><th>URL</th><th>Scopes</th><th>{{ tr('Eigene Daten', 'Own data') }}</th></tr></thead><tbody>
+{% for p in presets %}<tr>
+  <td><b>{{ p.label }}</b>{% if p.note %}<div class="xs mut">{{ p.note }}</div>{% endif %}</td>
+  <td class="mono small">{{ p.url }}</td>
+  <td class="mono small">{{ p.scopes or '–' }}</td>
+  <td class="small">{{ '✓' if p.needs_client else '–' }}{{ ' · CIMD' if p.cimd else '' }}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endblock %}

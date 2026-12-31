@@ -185,6 +185,15 @@ pub fn headline(mp: &Row) -> (Option<f64>, String) {
 
 fn headline_de(mp: &Row) -> (Option<f64>, String) {
     let kind = mp.get("kind").and_then(Value::as_str).unwrap_or("");
+    // Medien-Aufträge haben eine einfache Preisregel statt einer Postenliste.
+    if let Some(a) = mp.get("gen_price").and_then(|g| g.get("amount")).and_then(Value::as_f64) {
+        let unit = match mp["gen_price"].get("per").and_then(Value::as_str) {
+            Some("second" | "predict_second") => "Sekunde",
+            Some("image") => "Bild",
+            _ => "Aufruf",
+        };
+        return (Some(a), unit.into());
+    }
     match kind {
         "image" => {
             let outs: Vec<&Value> = mp

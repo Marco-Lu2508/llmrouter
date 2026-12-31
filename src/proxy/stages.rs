@@ -1,7 +1,7 @@
 //! Stufen der Chat-Pipeline zwischen `prepare` (Routenliste) und der fertigen Antwort: Regeln und Budgets, Reihenfolge der
 //! Routen, SLA-Grenzen, Schutz des Prompts und der Antwort. `handle_body` ruft sie der Reihe nach auf; jede Stufe kennt
 //! nur, was sie braucht. Slot und Budget-Reservierungen geben sich über ihre Wächter selbst frei.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use axum::body::{Body, Bytes};
 use axum::response::Response;
@@ -58,12 +58,26 @@ pub fn rank_routes(rq: &Rq, user: &Row, pr: &mut Prepared) {
     if pr.routes.iter().any(|r| !channel_health::is_auto_disabled(r.route_id, t)) {
         pr.routes.retain(|r| !channel_health::is_auto_disabled(r.route_id, t));
     }
-    if rq.header("x-lr-routing").eq_ignore_ascii_case("adaptive") || db::get_setting("routing_mode") == "adaptive" {
-        // Bewertung einmal je Route lesen: Während des Sortierens ändert sie sich durch andere Requests.
-        let score: HashMap<i64, f64> = pr.routes.iter().map(|r| (r.route_id, channel_tools::route_score(r.route_id))).collect();
-        // Nur innerhalb eines Endpoints: Die Reihenfolge des Keys geht vor.
-        for part in pr.routes.chunk_by_mut(|a, b| a.ep_tier == b.ep_tier) {
-            part.sort_by(|a, b| score[&b.route_id].total_cmp(&score[&a.route_id]));
+    // Adaptive Verteilung (core::adaptive): nur innerhalb der ersten Gruppe (gleiche
+    // Endpoint-Stufe, gleiche Abo-/Only-Lage, Preis innerhalb der Toleranz). Geo/ZDR/Pins/
+    // no_fallback/Preisgrenzen hat `prepare`/`order_routes` schon entschieden; die warme
+    // Cache-Route und der Sticky-Pin unten gehen weiter vor. Aus = ein Setting-Lookup.
+    // Nur wenn allein der Preis entschieden hat: provider.order/sort, Abo zuerst, Probelauf, warmer Cache und
+    // signierte Denkspur (andere Anbieter lehnen sie mit 400 ab) sind bewusste Entscheidungen.
+    {
+        let slug = pr.model.str("slug").to_string();
+        let mode = core::adaptive::mode_for(Some(rq.header("x-lr-routing")), &slug);
+        if mode.routes() && pr.routes.len() > 1 && pr.decision.why == "price" {
+            // decision.est trägt Option (fehlende Schätzung = kein Preisvergleich möglich).
+            let costs: std::collections::HashMap<i64, f64> = pr.decision.est.iter().filter_map(|(k, v)| v.map(|x| (*k, x))).collect();
+            let pst = core::adaptive::params();
+            let now_s = now();
+            if let Some((neu, why, _exploring)) = core::adaptive::reorder(&pr.routes, &costs, &pst, now_s) {
+                pr.routes = neu;
+                // Erklärbar: route_why/route_note für Usage und Admin-Ansicht.
+                pr.decision.why = "adaptive".into();
+                pr.decision.note = why;
+            }
         }
     }
     let sticky = Some(rq.header("x-lr-session")).filter(|s| !s.is_empty()).unwrap_or_else(|| rq.header("x-lr-conv-id"));
@@ -97,12 +111,15 @@ pub struct Shield {
     user_id: i64,
     /// Gesperrte Begriffe für die Antwort
     terms: gw_guard::Terms,
+    /// Externe Ausgabe-Regeln samt Pflichten dieser Anfrage (`None` = keine Regel aktiv)
+    ext: Option<v3::ext_output::OutCheck>,
 }
 
 impl Shield {
     /// Verändert `pr.body` – Kopien für Kaskade und Shadow müssen vorher gezogen sein.
     pub fn apply(rq: &Rq, in_fmt: &str, endpoint: &str, user: &Row, key: &Row, pr: &mut Prepared) -> Result<Shield, String> {
         let mut s = Shield { user_id: user.i64("id"), terms: output_guard::terms(user, key), ..Default::default() };
+        s.ext = v3::ext_output::OutCheck::new(user, key, &pr.body);
         if endpoint != "chat" {
             return Ok(s);
         }
@@ -173,34 +190,42 @@ impl Shield {
         Ok(())
     }
 
+    /// Externe Ausgabe-Guardrails (nur nicht gestreamte Antworten; asynchron, daher getrennt von `check_json`).
+    pub async fn check_ext_output(&self, body: &mut Value) -> Result<(), String> {
+        match &self.ext {
+            Some(chk) => chk.json(body).await,
+            None => Ok(()),
+        }
+    }
+
     /// Stream prüfen und zurückübersetzen. `keep` (Reservierung des Sub-Keys) lebt bis zum letzten Byte oder Abbruch.
+    /// Zuerst der lokale Filter samt Rest am Ende, danach die externen Ausgabe-Regeln (`ext_output`).
     pub fn wrap_stream(&self, resp: Response, in_fmt: &str, keep: Option<ephemeral::EphGuard>) -> Response {
         use futures::StreamExt;
-        let mut filter = StreamFilter::new(self, in_fmt == "anthropic");
-        if filter.is_none() && keep.is_none() {
+        let anthropic = in_fmt == "anthropic";
+        let mut filter = StreamFilter::new(self, anthropic);
+        if filter.is_none() && keep.is_none() && self.ext.is_none() {
             return resp;
         }
         let (parts, body) = resp.into_parts();
-        let out = async_stream::stream! {
+        let local = async_stream::stream! {
             let _keep = keep;
             let mut chunks = body.into_data_stream();
             while let Some(item) = chunks.next().await {
-                let step = match (item, &mut filter) {
-                    (Ok(b), None) => Ok(b),
+                match (item, &mut filter) {
+                    (Ok(b), None) => yield Ok(b),
                     (Ok(b), Some(f)) => match f.push(&b) {
-                        Ok(s) if s.is_empty() => continue,
-                        Ok(s) => Ok(Bytes::from(s)),
+                        Ok(s) if s.is_empty() => {}
+                        Ok(s) => yield Ok(Bytes::from(s)),
                         Err(why) => {
                             yield Ok(Bytes::from(f.error_frame(why)));
                             return;
                         }
                     },
-                    (Err(e), _) => Err(std::io::Error::other(e.to_string())),
-                };
-                let failed = step.is_err();
-                yield step;
-                if failed {
-                    return;
+                    (Err(e), _) => {
+                        yield Err(std::io::Error::other(e.to_string()));
+                        return;
+                    }
                 }
             }
             if let Some(f) = &mut filter {
@@ -211,7 +236,11 @@ impl Shield {
                 }
             }
         };
-        Response::from_parts(parts, Body::from_stream(out))
+        let body = match self.ext.clone() {
+            Some(chk) => Body::from_stream(v3::ext_output::guard(local, chk, if anthropic { "anthropic" } else { "openai" })),
+            None => Body::from_stream(local),
+        };
+        Response::from_parts(parts, body)
     }
 }
 

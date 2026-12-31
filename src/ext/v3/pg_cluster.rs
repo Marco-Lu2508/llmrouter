@@ -249,6 +249,12 @@ async fn receive(client: &Client, node_id: &str, st: &mut Session) -> Result<(),
         match ev.kind.as_str() {
             "settings_changed" | "cache_clear" | "provider_changed" => invalidate = true,
             "hits" => apply_hits(&ev.payload, ev.ts),
+            // Adaptive Verteilung: seltener, zusammengefasster Schnappschuss eines Knotens.
+            "adaptive_stats" => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.payload) {
+                    crate::core::adaptive::apply_remote(&v, crate::db::now(), &crate::core::adaptive::params());
+                }
+            }
             "route_down" => {
                 if let Ok(rid) = ev.payload.parse() {
                     super::channel_health::disable_until(rid, ev.ts + 60.0, crate::db::now());

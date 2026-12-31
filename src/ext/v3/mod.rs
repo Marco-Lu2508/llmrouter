@@ -21,13 +21,16 @@ pub mod cli_skill;
 pub mod cloud_export;
 pub mod cluster;
 pub mod dashboard_ai;
+pub mod declarative;
 pub mod decisions;
+pub mod guardrail_adapters;
 pub mod edge_daemon;
 pub mod edge_profile;
 pub mod email_brand;
 pub mod ephemeral;
 pub mod ext_auth_guards;
 pub mod ext_guardrails;
+pub mod ext_output;
 pub mod finops;
 pub mod gemini_in;
 pub mod grpc_a2a;
@@ -196,7 +199,20 @@ CREATE TABLE IF NOT EXISTS alert_rules(
   secret_enc TEXT NOT NULL DEFAULT '',
   event_filter TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1,
-  created_at REAL
+  created_at REAL,
+  min_severity TEXT NOT NULL DEFAULT '',
+  link_url TEXT NOT NULL DEFAULT '',
+  throttle_seconds INTEGER NOT NULL DEFAULT 0,
+  repeat_seconds INTEGER NOT NULL DEFAULT 0,
+  managed INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '',
+  url_enc TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS declarative_managed(
+  kind TEXT NOT NULL,
+  natkey TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  PRIMARY KEY(kind, natkey)
 );
 CREATE TABLE IF NOT EXISTS key_rotations(
   id INTEGER PRIMARY KEY,
@@ -255,7 +271,15 @@ CREATE TABLE IF NOT EXISTS external_guardrails(
   enabled INTEGER NOT NULL DEFAULT 1,
   geo TEXT NOT NULL DEFAULT 'global',
   zdr INTEGER NOT NULL DEFAULT 0,
-  language TEXT NOT NULL DEFAULT 'de'
+  language TEXT NOT NULL DEFAULT 'de',
+  config TEXT NOT NULL DEFAULT '{}',
+  direction TEXT NOT NULL DEFAULT 'input',
+  managed INTEGER NOT NULL DEFAULT 0,
+  timeout_ms INTEGER NOT NULL DEFAULT 5000,
+  threshold REAL,
+  extra TEXT NOT NULL DEFAULT '{}',
+  config_enc TEXT NOT NULL DEFAULT '',
+  extra_enc TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS team_provider_keys(
   team_id INTEGER NOT NULL,
@@ -343,6 +367,21 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("external_guardrails", "geo", "TEXT NOT NULL DEFAULT 'global'"),
     ("external_guardrails", "zdr", "INTEGER NOT NULL DEFAULT 0"),
     ("external_guardrails", "language", "TEXT NOT NULL DEFAULT 'de'"), // bis v2.9.40 fest eingebaut
+    ("external_guardrails", "config", "TEXT NOT NULL DEFAULT '{}'"),
+    ("external_guardrails", "direction", "TEXT NOT NULL DEFAULT 'input'"),
+    ("external_guardrails", "managed", "INTEGER NOT NULL DEFAULT 0"),
+    ("external_guardrails", "timeout_ms", "INTEGER NOT NULL DEFAULT 5000"),
+    ("external_guardrails", "threshold", "REAL"),
+    ("external_guardrails", "extra", "TEXT NOT NULL DEFAULT '{}'"),
+    ("alert_rules", "min_severity", "TEXT NOT NULL DEFAULT ''"),
+    ("alert_rules", "link_url", "TEXT NOT NULL DEFAULT ''"),
+    ("alert_rules", "throttle_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ("alert_rules", "repeat_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ("alert_rules", "managed", "INTEGER NOT NULL DEFAULT 0"),
+    ("alert_rules", "name", "TEXT NOT NULL DEFAULT ''"),
+    ("alert_rules", "url_enc", "TEXT NOT NULL DEFAULT ''"),
+    ("external_guardrails", "config_enc", "TEXT NOT NULL DEFAULT ''"),
+    ("external_guardrails", "extra_enc", "TEXT NOT NULL DEFAULT '{}'"),
     ("live_sessions", "sub_key_hash", "TEXT NOT NULL DEFAULT ''"),     // Sub-Key, der die Sitzung angelegt hat
 ];
 
@@ -350,6 +389,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(receipts::jwks_handler))
         .route("/admin/enterprise", get(admin_ui::page).post(admin_ui::save))
+        .route("/admin/routing", get(route_controls::page).post(route_controls::save))
         .route("/v1/keys/ephemeral", post(ephemeral::create_handler))
         .route("/v1/keys/ephemeral/{id}", delete(ephemeral::revoke_handler))
         .route("/v1/simulate", post(simulate::simulate_handler))
@@ -382,6 +422,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/enterprise/team-keys", post(admin_ui::put_team_key_api))
         .route("/api/v1/admin/enterprise/team-keys/{team_id}/{*provider}", delete(admin_ui::delete_team_key_api))
         .route("/api/v1/admin/enterprise/alert-rules", post(admin_ui::create_alert_rule))
+        .route("/api/v1/admin/enterprise/alert-rules/{id}/test", post(admin_ui::test_alert_rule))
         .route("/api/v1/admin/enterprise/alert-rules/{id}", delete(admin_ui::delete_alert_rule))
         .route("/api/v1/admin/enterprise/shadow-rules", post(admin_ui::create_shadow_rule))
         .route("/api/v1/admin/enterprise/shadow-rules/{id}", delete(admin_ui::delete_shadow_rule))
@@ -397,6 +438,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/enterprise/user-groups/{*name}", delete(admin_ui::delete_user_group))
         .route("/api/v1/admin/enterprise/external-guardrails", post(admin_ui::create_ext_guardrail))
         .route("/api/v1/admin/enterprise/external-guardrails/{id}", delete(admin_ui::delete_ext_guardrail))
+        .route("/api/v1/admin/enterprise/external-guardrails/{id}/test", post(admin_ui::test_ext_guardrail))
         .route("/api/v1/admin/enterprise/a2a-agents", post(admin_ui::create_a2a_agent))
         .route("/api/v1/admin/enterprise/a2a-agents/{id}", delete(admin_ui::delete_a2a_agent))
         .route("/api/v1/admin/enterprise/a2a-grants", post(admin_ui::create_a2a_grant))
@@ -684,6 +726,11 @@ pub fn on_usage(kw: &serde_json::Value) {
             pg_cluster::broadcast_event("route_down", &rid.to_string()); // andere Knoten müssen nicht selbst dreimal scheitern
         }
         channel_tools::record_route_stat(rid, st < 500, ttft);
+        // Adaptive Verteilung lernen (aus = nur Zähler, kein Gewicht); TTFT/Durchsatz aus usage.
+        let tps = kw.get("tps").and_then(serde_json::Value::as_f64);
+        // TTFT fehlt bei Nicht-Streams: Gesamtlatenz ist dort die Antwortzeit.
+        let ttft_eff = ttft.or_else(|| kw.get("latency_ms").and_then(serde_json::Value::as_f64));
+        crate::core::adaptive::record_route(rid, st < 500, st as u16, ttft_eff, tps);
     }
     let cost = kw.get("cost").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
     if !cost.is_finite() || cost <= 0.0 {

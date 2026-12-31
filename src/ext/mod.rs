@@ -2,16 +2,22 @@
 //!
 //! Reihenfolge: api_extra, observe, teams, idp, org, gateway_extra (org migriert Spalten von teams/users/usage).
 pub mod api_extra;
+pub mod compute;
 pub mod gateway_extra;
+pub mod genmedia;
 pub mod gw_guard;
 pub mod gw_guard_ui;
 pub mod gw_mcp;
 pub mod gw_pass;
 pub mod gw_realtime;
 pub mod idp;
+pub mod mcpx;
+pub mod mcpx_builtin;
 pub mod observe;
 pub mod org;
 pub mod security_ext;
+pub mod skills;
+pub mod studio;
 pub mod teams;
 pub mod v3;
 
@@ -21,7 +27,7 @@ type Migrations = &'static [(&'static str, &'static str, &'static str)];
 type Docs = &'static [(&'static str, &'static str, &'static str, &'static str)];
 
 /// (Schema, Migrationen) je Modul in MODULES-Reihenfolge.
-fn schemas() -> [(&'static str, Migrations); 9] {
+fn schemas() -> [(&'static str, Migrations); 15] {
     [
         (api_extra::SCHEMA, api_extra::MIGRATIONS),
         (observe::SCHEMA, observe::MIGRATIONS),
@@ -32,6 +38,13 @@ fn schemas() -> [(&'static str, Migrations); 9] {
         (v3::SCHEMA, v3::MIGRATIONS),
         (v3::once::SCHEMA, &[]),
         (gw_mcp::sessions::SCHEMA, gw_mcp::sessions::MIGRATIONS),
+        (mcpx::SCHEMA, mcpx::MIGRATIONS),
+        (genmedia::SCHEMA, genmedia::MIGRATIONS),
+        (compute::SCHEMA, compute::MIGRATIONS),
+        // mcpx_builtin nach compute: mcpx_colab_sessions verweist auf compute_sessions.
+        (mcpx_builtin::SCHEMA, mcpx_builtin::MIGRATIONS),
+        (skills::SCHEMA, skills::MIGRATIONS),
+        (studio::SCHEMA, studio::MIGRATIONS),
     ]
 }
 
@@ -62,9 +75,19 @@ pub fn routers() -> Vec<axum::Router<crate::state::AppState>> {
         teams::router(),
         idp::router(),
         org::router(),
+        // Eingebaute MCP-Server (/mcp/router, /mcp/admin) + Colab-Beobachtung.
+        // Vor gw_mcp (gateway_extra): /mcp/router und /mcp/admin müssen VOR dem
+        // Durchreicher /mcp/{name} greifen, sonst schluckt er sie als Namen.
+        mcpx_builtin::router(),
+        mcpx_builtin::pages::router(),
         gateway_extra::router(),
         security_ext::router(),
         v3::router(),
+        mcpx::router(),
+        genmedia::router(),
+        compute::router(),
+        skills::router(),
+        studio::router(),
     ]
 }
 
@@ -85,6 +108,9 @@ pub fn admin_links() -> Vec<(&'static str, &'static str, &'static str)> {
     }
     out.extend_from_slice(gateway_extra::ADMIN_LINKS);
     out.extend_from_slice(v3::ADMIN_LINKS);
+    for l in [mcpx::ADMIN_LINKS, genmedia::ADMIN_LINKS, compute::ADMIN_LINKS, skills::ADMIN_LINKS, studio::ADMIN_LINKS] {
+        out.extend_from_slice(l);
+    }
     out
 }
 
@@ -104,6 +130,9 @@ pub fn settings_links() -> Vec<(&'static str, &'static str, &'static str)> {
         out.extend_from_slice(org::SETTINGS_LINKS);
     }
     out.extend_from_slice(gateway_extra::SETTINGS_LINKS);
+    for l in [mcpx::SETTINGS_LINKS, genmedia::SETTINGS_LINKS, compute::SETTINGS_LINKS, skills::SETTINGS_LINKS, studio::SETTINGS_LINKS] {
+        out.extend_from_slice(l);
+    }
     out
 }
 
@@ -129,11 +158,19 @@ pub fn on_usage(kw: &serde_json::Value) {
     for f in [observe::on_usage as fn(&serde_json::Value), teams::on_usage, org::on_usage, v3::on_usage] {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(kw)));
     }
+    // Compute: Nutzung ueber das Katalog-Modell zaehlt als Aktivitaet der Sitzung (Anbieter compute-<sid>).
+    compute::on_usage_activity(kw);
 }
 
 /// ext.startup(client): Hintergrund-Start der Module (nicht mit LR_NO_BACKGROUND).
 pub async fn startup(state: crate::state::AppState) {
     observe::startup();
     idp::startup(state.clone()).await;
-    v3::startup(state).await;
+    v3::startup(state.clone()).await;
+    mcpx::startup(state.clone()).await;
+    mcpx_builtin::startup(state.clone()).await;
+    genmedia::startup(state.clone()).await;
+    compute::startup(state.clone()).await;
+    skills::startup(state.clone()).await;
+    studio::startup(state).await;
 }

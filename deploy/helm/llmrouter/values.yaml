@@ -1,0 +1,157 @@
+# LLM Router – Helm-Werte.
+# Standard: ein Pod mit SQLite auf PVC (StatefulSet, 1 Replica).
+# Skalierung: IMMER StatefulSet – jeder Pod bekommt seine EIGENE PVC/SQLite-Datei
+# (volumeClaimTemplates). `replicaCount > 1` braucht zusaetzlich PostgreSQL fuer
+# `LR_PG_URL` (Cluster-Bus, s. README) und schlaegt sonst beim Rendern fehl.
+image:
+  repository: ghcr.io/marco-lu2508/llmrouter
+  pullPolicy: IfNotPresent
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+# Externes PostgreSQL fuer den Cluster-Bus (`LR_PG_URL`) – Pflicht ab replicaCount > 1.
+# Entweder `url` (Chart legt ein Secret an) ODER `existingSecret`+`secretKey` referenzieren.
+# Beides leer + replicaCount > 1 = Renderfehler (fail). Bei replicaCount = 1 unbenutzt.
+postgres:
+  existingSecret: ""
+  secretKey: pg-url
+  url: ""
+
+service:
+  type: ClusterIP
+  port: 8000
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: llmrouter.example.org
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: llmrouter-tls
+      hosts:
+        - llmrouter.example.org
+
+# Gateway-API-HTTPRoute (optional, statt Ingress).
+httpRoute:
+  enabled: false
+  parentRefs:
+    - name: my-gateway
+      sectionName: https
+  hostnames:
+    - llmrouter.example.org
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+  requests:
+    cpu: 250m
+    memory: 512Mi
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  # Vorhandene PVC (leer = neue anlegen, nur im SQLite-Modus).
+  existingClaim: ""
+
+# Geheimnisse: vorhandenes Secret referenzieren ODER Chart-Secret erzeugen lassen.
+# Ohne `existingSecret` und ohne `LR_SECRET_KEY` in `values` erzeugt das Chart einen
+# Schluessel und behaelt ihn per `lookup` + `helm.sh/resource-policy: keep` ueber Upgrades.
+# Erlaubte `values`-Keys (werden als Dateien unter /etc/llmrouter-secrets gemountet):
+#   LR_SECRET_KEY (Master-Key), LR_PROXY_SECRET, LR_SECRET_KEY_PREVIOUS (kommagetrennt).
+secret:
+  enabled: true
+  existingSecret: ""
+  # Explizit true: Chart erzeugt einen LR_SECRET_KEY und behaelt ihn ueber Upgrades.
+  # Ohne eigenen Schluessel, ohne vorhandenes Secret und ohne generate bricht das Rendern ab
+  # (sonst erzeugte jeder helm-template-Abgleich einen neuen Schluessel – Datenverlust).
+  generate: false
+  values: {}
+
+# Zusaetzliche Umgebungsvariablen als Liste (Wert ODER valueFrom, z. B. secretKeyRef/configMapKeyRef/fieldRef):
+# env:
+#   - name: FOO
+#     value: bar
+#   - name: BAR
+#     valueFrom:
+#       secretKeyRef: {name: mein-secret, key: bar}
+env: []
+
+# Deklarative Konfiguration (LR_CONFIG_FILE): YAML/JSON als ConfigMap einhängen.
+# Geheimnisse in der Datei nur als ${ENV} oder file:<pfad> (siehe config.schema.json).
+configFile:
+  enabled: false
+  # Rohinhalt (wird als ConfigMap llmrouter-config.yaml gemountet).
+  content: ""
+  # Sekunde ConfigMap-Name für eine externe Datei (leer = aus `content`).
+  existingConfigMap: ""
+
+probes:
+  liveness:
+    initialDelaySeconds: 20
+    periodSeconds: 20
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+# /data ist das einzige schreibbare Verzeichnis (emptyDir, wenn kein PVC).
+volumeMountsExtra: []
+volumesExtra: []
+
+networkPolicy:
+  enabled: false
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+
+serviceMonitor:
+  enabled: false
+  namespace: ""
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Pod-Anmerkungen/Labels (zusätzlich zu den Chart-Labels).
+podAnnotations: {}
+podLabels: {}

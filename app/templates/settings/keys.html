@@ -46,6 +46,10 @@
   <label class="u-d-flex u-mt-10 u-gap-6 u-ai-flex-start chk small"><input type="checkbox" name="is_mgmt" value="1">
     <span>{{ tr('Management-Key (nur Key-Verwaltung per API, keine Modell-Requests)', 'Management key (key management via API only, no model requests)') }}</span></label>
   {% endif %}
+  {% if me and me.role == 'admin' %}
+  <label class="u-d-flex u-mt-10 u-gap-6 u-ai-flex-start chk small"><input type="checkbox" name="mcp_admin" value="1" {{ 'checked' if k and k.mcp_admin }}>
+    <span>{{ tr('Admin-MCP für diesen Key aktivieren (nur /mcp/admin, menschliche Freigabe für Schreibzugriffe)', 'Enable admin MCP for this key (only /mcp/admin, human approval for writes)') }}</span></label>
+  {% endif %}
 {% endmacro %}
 {% block settings %}
 <div class="row between wrap"><div><h1>{{ tr('API-Keys', 'API Keys') }}</h1><p class="lead">{% if is_en %}One key works with both the OpenAI <em>and</em> Anthropic APIs. Set expiry, spend limits, rate limits, data residency, and no-failover rules per key.{% else %}Ein Key funktioniert für die OpenAI- <em>und</em> die Anthropic-API. Pro Key kannst du Ablauf, Ausgabenlimit, Rate-Limit und erlaubte Modelle festlegen.{% endif %}{% if eff_geo %} {{ tr('Wirksame Datenresidenz-Pflicht:', 'Active data residency requirement:') }} <b>{{ eff_geo|upper }}</b>.{% endif %}</p></div>

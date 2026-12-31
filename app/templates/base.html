@@ -98,8 +98,7 @@
     <div class="sb-scroll">
       <div class="sb-sec">
         <div class="sb-grp">{{ tr('Chat & Test', 'Chat & Test') }}</div>
-        <a href="/chat" class="{{ 'on' if path.startswith('/chat') }}" title="Chat">{{ icon('chat','s16') }}<span>Chat</span></a>
-        <a href="/playground" class="{{ 'on' if path.startswith('/playground') }}" title="Playground">{{ icon('flask','s16') }}<span>Playground</span></a>
+        <a href="/chat" class="{{ 'on' if path in ('/chat', '/playground') }}" title="Chat & Studio">{{ icon('chat','s16') }}<span>Chat & Studio</span></a>
       </div>
 
       <div class="sb-sec">
@@ -166,7 +165,7 @@
 {% if not show_shell %}
 <footer class="foot"><div class="in">
   <span class="u-gap-10 row">{% include "_logo.html" %}<span>{{ site }} · {{ tr('Selbst gehostetes KI-Gateway', 'Self-hosted AI Gateway') }}</span></span>
-  <span class="u-gap-18 row wrap"><a href="/models">{{ tr('Modelle', 'Models') }}</a><a href="/rankings">Rankings</a><a href="/docs">{{ tr('Doku', 'Docs') }}</a><a href="/chat">Chat</a><a href="/playground">Playground</a><button class="linkbtn" type="button" data-theme-toggle aria-pressed="false">{{ icon('moon','s14') }} {{ tr('Hell/Dunkel', 'Light/Dark') }}</button></span>
+  <span class="u-gap-18 row wrap"><a href="/models">{{ tr('Modelle', 'Models') }}</a><a href="/rankings">Rankings</a><a href="/docs">{{ tr('Doku', 'Docs') }}</a><a href="/chat">Chat & Studio</a><button class="linkbtn" type="button" data-theme-toggle aria-pressed="false">{{ icon('moon','s14') }} {{ tr('Hell/Dunkel', 'Light/Dark') }}</button></span>
 </div></footer>
 {% endif %}
 {% endblock %}

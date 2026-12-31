@@ -5,46 +5,9 @@
 //! mit `read_limited` übertragen — null zusätzliche SDK-Crates nötig.
 
 use chrono::Utc;
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest, Sha256};
 
 use crate::net;
 use crate::proxy::util::read_limited;
-
-type HmacSha256 = Hmac<Sha256>;
-
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = HmacSha256::new_from_slice(key).expect("hmac key");
-    mac.update(data);
-    mac.finalize().into_bytes().into()
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(data);
-    hex::encode(h.finalize())
-}
-
-fn sigv4_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-fn canonical_query_string(u: &url::Url) -> String {
-    let mut pairs: Vec<(String, String)> = u
-        .query_pairs()
-        .map(|(k, v)| (sigv4_encode(&k), sigv4_encode(&v)))
-        .collect();
-    pairs.sort();
-    pairs.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
-}
 
 /// Berechnet die vollständigen AWS-SigV4-Header (`Authorization`, `x-amz-date`, `x-amz-content-sha256`)
 /// für einen `PUT`-Upload zu S3 / R2 / MinIO.
@@ -56,46 +19,7 @@ pub fn s3_sigv4_headers(
     payload: &[u8],
     now: chrono::DateTime<Utc>,
 ) -> Result<Vec<(String, String)>, String> {
-    let u = url::Url::parse(endpoint_url).map_err(|_| "Ungültige S3-URL".to_string())?;
-    let host = u.host_str().ok_or("S3-Host fehlt")?;
-    let host_hdr = match u.port() {
-        Some(p) => format!("{host}:{p}"),
-        None => host.to_string(),
-    };
-    let canonical_uri = if u.path().is_empty() {
-        "/".to_string()
-    } else {
-        u.path()
-            .split('/')
-            .map(|seg| {
-                // Bestehendes %XX nicht doppelt kodieren: erst dekodieren, dann RFC 3986 kodieren.
-                let dec = percent_encoding::percent_decode_str(seg).decode_utf8_lossy();
-                sigv4_encode(&dec)
-            })
-            .collect::<Vec<_>>()
-            .join("/")
-    };
-    let canonical_query = canonical_query_string(&u);
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date_stamp = now.format("%Y%m%d").to_string();
-    let payload_hash = sha256_hex(payload);
-    let canonical_headers = format!("host:{host_hdr}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n");
-    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
-    let canonical_request = format!("PUT\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
-    let scope = format!("{date_stamp}/{region}/s3/aws4_request");
-    let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}", sha256_hex(canonical_request.as_bytes()));
-
-    let k_date = hmac_sha256(format!("AWS4{secret_key}").as_bytes(), date_stamp.as_bytes());
-    let k_region = hmac_sha256(&k_date, region.as_bytes());
-    let k_service = hmac_sha256(&k_region, b"s3");
-    let k_signing = hmac_sha256(&k_service, b"aws4_request");
-    let sig = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes()));
-    let auth = format!("AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={sig}");
-    Ok(vec![
-        ("authorization".into(), auth),
-        ("x-amz-date".into(), amz_date),
-        ("x-amz-content-sha256".into(), payload_hash),
-    ])
+    crate::bedrock::sigv4::sigv4_headers("PUT", endpoint_url, region, "s3", access_key, secret_key, None, None, payload, now)
 }
 
 fn build_client() -> Result<reqwest::Client, String> {

@@ -1,0 +1,32 @@
+{% macro mcpx_admin_form(r=None, presets=[]) %}
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="admin-mcpx-mode-{{ r.id if r else 'new' }}">{{ tr('Anmeldemodus', 'Sign-in mode') }}</label>
+      <select id="admin-mcpx-mode-{{ r.id if r else 'new' }}" name="mcpx_mode">
+        <option value="header" {{ 'selected' if not r or r.mcpx_mode == 'header' }}>{{ tr('Fester Header (Standard)', 'Fixed header (default)') }}</option>
+        <option value="none" {{ 'selected' if r and r.mcpx_mode == 'none' }}>{{ tr('Keine Anmeldung', 'No sign-in') }}</option>
+        <option value="oauth_org" {{ 'selected' if r and r.mcpx_mode == 'oauth_org' }}>{{ tr('OAuth – eine Verbindung für alle', 'OAuth – one connection for everyone') }}</option>
+        <option value="oauth_user" {{ 'selected' if r and r.mcpx_mode == 'oauth_user' }}>{{ tr('OAuth – je Nutzer eigene Verbindung', 'OAuth – separate connection per user') }}</option>
+        <option value="byot" {{ 'selected' if r and r.mcpx_mode == 'byot' }}>{{ tr('Eigenes Token je Aufruf (BYOT)', 'Own token per call (BYOT)') }}</option>
+      </select>
+    </div>
+    <div><label for="admin-mcpx-preset-{{ r.id if r else 'new' }}">{{ tr('Vorlage (bekannte Dienste)', 'Template (known services)') }}</label>
+      <select id="admin-mcpx-preset-{{ r.id if r else 'new' }}" name="mcpx_preset">
+        <option value="">–</option>
+        {% for p in presets %}<option value="{{ p.slug }}" {{ 'selected' if r and r.mcpx_preset == p.slug }}>{{ p.label }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="admin-mcpx-scopes-{{ r.id if r else 'new' }}">{{ tr('OAuth-Scopes (leer = Erkennung)', 'OAuth scopes (empty = discovery)') }}</label>
+      <input id="admin-mcpx-scopes-{{ r.id if r else 'new' }}" name="mcpx_scopes" value="{{ r.mcpx_scopes or '' if r else '' }}"></div>
+    <div><label for="admin-mcpx-byot-{{ r.id if r else 'new' }}">{{ tr('BYOT-Header erlauben (kommagetrennt)', 'BYOT headers allowed (comma-separated)') }}</label>
+      <input id="admin-mcpx-byot-{{ r.id if r else 'new' }}" name="mcpx_byot_headers" value="{{ r.mcpx_byot_headers or '' if r else '' }}" placeholder="Authorization"></div>
+  </div>
+  <div class="u-cols-1fr-1fr fields mt-10">
+    <div><label for="admin-mcpx-cid-{{ r.id if r else 'new' }}">{{ tr('Eigene Client-ID (optional)', 'Own client ID (optional)') }}</label>
+      <input id="admin-mcpx-cid-{{ r.id if r else 'new' }}" name="mcpx_client_id" value="{{ r.mcpx_client_id or '' if r else '' }}" autocomplete="off"></div>
+    <div><label for="admin-mcpx-csec-{{ r.id if r else 'new' }}">{{ tr('Eigenes Client-Geheimnis', 'Own client secret') }}{% if r and r.mcpx_secret_hint %}<span class="pill ok"> {{ r.mcpx_secret_hint }}</span>{% endif %}</label>
+      <input id="admin-mcpx-csec-{{ r.id if r else 'new' }}" type="password" name="mcpx_client_secret" autocomplete="off" placeholder="{{ tr('leer = behalten', 'empty = keep') if r and r.mcpx_secret_hint else '' }}"></div>
+  </div>
+  <div class="u-mt-2 xs mut">{% if is_en %}Without your own client data we first use the client ID metadata document at our public URL (needs <code>public_url</code>), then dynamic registration where offered.{% else %}Ohne eigene Client-Daten nutzen wir zuerst das Client-ID-Metadatendokument an unserer öffentlichen URL (braucht <code>public_url</code>), danach dynamische Registrierung, wo angeboten.{% endif %}</div>
+{% endmacro %}

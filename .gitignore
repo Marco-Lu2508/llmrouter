@@ -16,3 +16,6 @@ __pycache__/
 .clippy.log
 .test-*.log
 .loop15.*
+
+# Blender-Paket wird als CI-Artefakt gebaut, nicht versioniert
+integrations/blender/dist/

@@ -42,6 +42,51 @@ pub struct Opts {
     pub threshold: f64,
     pub read: bool,
     pub write: bool,
+    /// Eigener Bereich (Namespace) je Anfrage; leer = Standardbereich des Nutzers.
+    /// Wird in den Policy-Fingerprint des Schlüssels gemischt und im Eintrag mitgespeichert.
+    pub namespace: String,
+}
+
+/// Namespace säubern: nur `[A-Za-z0-9_-]`, höchstens 64 Zeichen, sonst leer (Standardbereich).
+pub fn clean_namespace(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(64)
+        .collect();
+    cleaned
+}
+
+/// Admin-Grenzen für die Cache-Steuerung je Anfrage (schärfer als der Wunsch, nie lockerer).
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub max_ttl: i64,
+    pub min_threshold: f64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { max_ttl: MAX_TTL, min_threshold: 0.8 }
+    }
+}
+
+/// Grenzen aus den Einstellungen lesen (`rcache_max_ttl_s`, `rcache_min_threshold`).
+pub fn limits() -> Limits {
+    let max_ttl = db::get_setting("rcache_max_ttl_s")
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|v| *v >= 10)
+        .unwrap_or(MAX_TTL)
+        .min(MAX_TTL);
+    let min_threshold = db::get_setting("rcache_min_threshold")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 0.9999)
+        .unwrap_or(0.8);
+    Limits { max_ttl, min_threshold: min_threshold.max(0.8) }
 }
 
 /// Python `str(v).strip().lower() in ("1","true","yes","on")` für beliebige JSON-Werte.
@@ -83,6 +128,12 @@ fn float_of(v: &Value) -> Option<f64> {
 
 /// Cache-Optionen oder None (Python `wanted`). `mode` = Einstellung `response_cache` (off|optin|on).
 pub fn wanted_with(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str) -> Option<Opts> {
+    wanted_with_limits(mode, headers, body, endpoint, &Limits::default())
+}
+
+/// Wie [`wanted_with`], zusätzlich mit Admin-Grenzen (TTL-Deckel, Schwellen-Untergrenze).
+/// Der Nutzer darf die Grenzen nie lockern; geschärft werden sie still angewendet.
+pub fn wanted_with_limits(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str, lim: &Limits) -> Option<Opts> {
     if endpoint != "chat" {
         return None;
     }
@@ -99,6 +150,9 @@ pub fn wanted_with(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str
             !opt.get("no-cache").is_some_and(truthy) || !opt.get("no-store").is_some_and(truthy)
         }
         Some(v) => truthy_str(v),
+        // Header `no-store` schaltet nur das Schreiben ab (Lesen bleibt); `no-cache`
+        // bleibt wie bisher komplett aus (Parität zum Python-Verhalten, siehe Fixtures).
+        None if h == "no-store" => true,
         None if !h.is_empty() => !matches!(h.as_str(), "no-cache" | "0" | "false" | "off" | "no"),
         None => mode == "on",
     };
@@ -122,12 +176,53 @@ pub fn wanted_with(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str
         .filter(|t| t.is_finite()) // "NaN" ließe sich nicht begrenzen und schaltete den semantischen Cache still ab
         .unwrap_or(0.95);
     let semantic = opt.get("semantic").is_some_and(truthy) || truthy_str(&Value::String(header(headers, "x-llmrouter-cache-semantic")));
+    // Explizite read/write-Schalter (Body oder Header) schärfer als no-cache/no-store:
+    // `cache: {read: false}` = nur schreiben, `{write: false}` = nur lesen.
+    let bool_opt = |names: &[&str], hdr: &str| -> Option<bool> {
+        for n in names {
+            if let Some(v) = opt.get(*n) {
+                return Some(truthy(v));
+            }
+        }
+        let hv = header(headers, hdr);
+        if hv.is_empty() {
+            None
+        } else {
+            Some(truthy_str(&Value::String(hv)))
+        }
+    };
+    // Reihenfolge der Schalter: explizites `read`/`write` im Body gewinnt, dann
+    // `no-cache`/`no-store` im Body, dann die Header read/write, dann `x-llmrouter-cache`.
+    let read = if let Some(v) = opt.get("read") {
+        truthy(v)
+    } else if opt.get("no-cache").is_some_and(truthy) {
+        false
+    } else {
+        bool_opt(&[], "x-llmrouter-cache-read").unwrap_or(true)
+    };
+    let write = if let Some(v) = opt.get("write") {
+        truthy(v)
+    } else if opt.get("no-store").is_some_and(truthy) || h == "no-store" {
+        false
+    } else {
+        bool_opt(&[], "x-llmrouter-cache-write").unwrap_or(true)
+    };
+    let ns_raw = opt
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            let hv = header(headers, "x-llmrouter-cache-namespace");
+            (!hv.is_empty()).then_some(hv)
+        })
+        .unwrap_or_default();
     Some(Opts {
-        ttl: ttl.clamp(10, MAX_TTL),
+        ttl: ttl.clamp(10, lim.max_ttl.min(MAX_TTL)),
         semantic,
-        threshold: thr.clamp(0.8, 0.9999),
-        read: !opt.get("no-cache").is_some_and(truthy),
-        write: !opt.get("no-store").is_some_and(truthy),
+        threshold: thr.clamp(lim.min_threshold, 0.9999),
+        read,
+        write,
+        namespace: clean_namespace(&ns_raw),
     })
 }
 
@@ -135,7 +230,7 @@ pub fn wanted_with(mode: &str, headers: &HeaderMap, body: &Value, endpoint: &str
 pub fn wanted(headers: &HeaderMap, body: &Value, endpoint: &str) -> Option<Opts> {
     let mode = db::get_setting("response_cache");
     let mode = if mode.is_empty() { "optin".to_string() } else { mode };
-    wanted_with(&mode, headers, body, endpoint)
+    wanted_with_limits(&mode, headers, body, endpoint, &limits())
 }
 /// Body ohne Felder, die nicht zum Schlüssel zählen (Python `_norm`).
 fn norm(body: &Value) -> Value {
@@ -306,10 +401,12 @@ pub struct Entry<'a> {
     pub ttl: i64,
     pub emb: Option<&'a [f64]>,
     pub route_geo: Option<&'a str>,
+    /// Namespace der Anfrage; leerer Bereich speichert kein Feld (Alt-Einträge bleiben lesbar).
+    pub namespace: &'a str,
 }
 
 pub fn put(e: Entry<'_>, data: &Value) {
-    let Entry { k, scope, user_id, slug, in_fmt, ttl, emb, route_geo } = e;
+    let Entry { k, scope, user_id, slug, in_fmt, ttl, emb, route_geo, namespace } = e;
     let empty = Value::Object(Map::new());
     let u = get(data, "usage").filter(|v| truthy(v)).unwrap_or(&empty);
     let pt = num_i(pick(u, "prompt_tokens", "input_tokens"));
@@ -323,6 +420,12 @@ pub fn put(e: Entry<'_>, data: &Value) {
         match route_geo {
             Some(g) => { o.insert("_lr_geo".into(), Value::String(g.to_string())); }
             None => { o.remove("_lr_geo"); }
+        }
+        // Namespace im Eintrag festhalten (wie Geo): ein Treffer gilt nur im selben Bereich.
+        if namespace.is_empty() {
+            o.remove("_lr_ns");
+        } else {
+            o.insert("_lr_ns".into(), Value::String(namespace.to_string()));
         }
     }
     let resp = dumps_opts(&stored, false, false);
@@ -366,6 +469,7 @@ pub fn fresh_ids(data: &Value, in_fmt: &str) -> Value {
     if let Some(o) = d.as_object_mut() {
         o.remove("_lr_geo");
         o.remove("_lr_geo_also");
+        o.remove("_lr_ns");
     }
     let prefix = if in_fmt == "anthropic" { "msg_" } else { "gen-" };
     let hex = uuid::Uuid::new_v4().simple().to_string();

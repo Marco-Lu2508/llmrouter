@@ -150,6 +150,19 @@ fn init_db_schema_identical_to_python() {
         "live_sessions", "user_subscriptions", "user_passkeys", "project_spend",
         "key_carry", "usage_archive_monthly", "saml_seen_assertions", "saml_pending_requests",
         "model_budget_carry", "once_tokens", "mcp_sessions", "pending_idp_sync",
+        // genmedia (Medien-Erzeugung): eigene Tabellen wie die übrigen ext-Module.
+        "genmedia_jobs", "genmedia_outputs", "genmedia_webhook_events",
+        "mcp_approvals", "mcp_tool_rules", "mcp_prices", "mcpx_server_auth", "mcpx_connections", "mcpx_server_meta", "mcpx_oauth_flows",
+        // compute-Modul (GPU auf Abruf): eigene Tabellen/Indizes, additiv wie die Enterprise-Module oben.
+        "compute_templates", "compute_sessions", "compute_orphans", "compute_install",
+        "model_budget_carry", "once_tokens", "mcp_sessions", "pending_idp_sync", "declarative_managed",
+        "genmedia_jobs", "genmedia_outputs", "genmedia_webhook_events", "genmedia_workflows", "genmedia_workflow_versions",
+        // studio-Modul (Chat/Studio): eigene Tabellen + users.studio_sync_on (additiv unten).
+        "studio_runs", "studio_run_events", "studio_assets", "studio_attachments", "studio_conversations", "studio_messages", "studio_cast", "studio_shots", "studio_snapshots", "studio_storyboards", "studio_looks", "studio_artifacts",
+        // mcpx_builtin (eingebaute MCP-Server + Colab-Beobachtung).
+        "mcpx_colab_rates", "mcpx_colab_sessions",
+        // skills (Registry/Pipelines): eigene Tabellen wie die übrigen ext-Module.
+        "skills", "skill_versions", "skill_pipelines",
     ];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden
@@ -162,12 +175,29 @@ fn init_db_schema_identical_to_python() {
         .collect();
     // feat-routing: routes.weight kommt per EXTRA_MIGRATIONS (die älteren EXTRA-Einträge stehen schon im Python-SQL).
     added.push(("routes".into(), ", weight INTEGER NOT NULL DEFAULT 1".into()));
+    // studio-Modul: users.studio_sync_on per MIGRATIONS additiv (Python-Stand ohne diese Spalte).
+    added.push(("users".into(), ", studio_sync_on INTEGER NOT NULL DEFAULT 0".into()));
     // a8-money: geplanter Schreibpreis (price_cache_write_next) – additiv, Python-Stand ohne diese Spalte.
     added.push(("routes".into(), ", price_cache_write_next REAL".into()));
+    added.push(("mcp_servers".into(), ", mcp_geo TEXT NOT NULL DEFAULT ''".into()));
+    added.push(("mcp_servers".into(), ", mcp_zdr INTEGER".into()));
+    added.push(("mcp_servers".into(), ", tool_allow TEXT NOT NULL DEFAULT ''".into()));
+    added.push(("mcp_servers".into(), ", tool_deny TEXT NOT NULL DEFAULT ''".into()));
+    added.push(("mcp_servers".into(), ", approval_suggest TEXT NOT NULL DEFAULT 'admin'".into()));
+    added.push(("mcp_approvals".into(), ", args_enc TEXT NOT NULL DEFAULT ''".into()));
+    added.push(("mcp_approvals".into(), ", est_usd REAL NOT NULL DEFAULT 0".into()));
+    added.push(("mcp_sessions".into(), ", key_id INTEGER NOT NULL DEFAULT 0".into()));
+    added.push(("api_keys".into(), ", mcp_meta_tools TEXT".into()));
+    added.push(("api_keys".into(), ", mcp_admin INTEGER NOT NULL DEFAULT 0".into()));
+    added.push(("endpoints".into(), ", mcp_only TEXT NOT NULL DEFAULT '[]'".into()));
+    added.push(("endpoints".into(), ", mcp_ignore TEXT NOT NULL DEFAULT '[]'".into()));
+    added.push(("mcpx_connections".into(), ", refresh_wait_until REAL".into()));
     added.push(("batches".into(), ", lr_no_fallback INTEGER NOT NULL DEFAULT 0".into()));
     added.push(("providers".into(), ", cache_key TEXT".into()));
     added.push(("batches".into(), ", lr_tags TEXT NOT NULL DEFAULT ''".into()));
     added.push(("batches".into(), ", lr_project INTEGER NOT NULL DEFAULT 0".into()));
+    // Adaptive Verteilung (core::adaptive): models.adaptive_mode per EXTRA_MIGRATIONS.
+    added.push(("models".into(), ", adaptive_mode TEXT".into()));
     let got: BTreeSet<(String, String, String)> = db::q("SELECT type, name, COALESCE(sql, '') sql, tbl_name FROM sqlite_master", &[])
         .iter()
         .filter(|r| !r.str("name").starts_with("h_t") && !r.str("name").starts_with("mig_t")) // Probe-Tabellen anderer Tests

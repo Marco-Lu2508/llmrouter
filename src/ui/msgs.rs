@@ -325,3 +325,18 @@ pub fn json_to_en(v: &mut Value) -> bool {
 pub fn catalog_size() -> (usize, usize) {
     (CAT.exact.len(), CAT.pats.len())
 }
+
+#[cfg(test)]
+mod file_tests {
+    /// Beim Zusammenführen entstand einmal eine zweite Liste; JSON nimmt dann stillschweigend nur die letzte.
+    #[test]
+    fn messages_file_has_one_list_without_duplicates() {
+        let raw = include_str!("messages_en.json");
+        assert_eq!(raw.matches("\"messages\":").count(), 1);
+        let v: serde_json::Value = serde_json::from_str(raw).expect("JSON");
+        let mut seen = std::collections::HashSet::new();
+        for m in v["messages"].as_array().expect("Liste") {
+            assert!(seen.insert(m[0].as_str().expect("Text")), "doppelt: {}", m[0]);
+        }
+    }
+}

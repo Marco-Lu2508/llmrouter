@@ -19,6 +19,8 @@ pub struct Config {
     pub egress_relays: HashMap<String, (String, u16)>,
     pub tz: String,
     pub port: u16,
+    /// Deklarative Konfiguration (`LR_CONFIG_FILE`, YAML oder JSON) – Leer = aus.
+    pub config_file: String,
 }
 
 /// Format `host=ip:port,host2=ip:port` wie proxy._relays().
@@ -143,6 +145,7 @@ impl Config {
             egress_relays: parse_relays(&std::env::var("LR_EGRESS_RELAYS").unwrap_or_default()),
             tz,
             port: std::env::var("LR_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8000),
+            config_file: std::env::var("LR_CONFIG_FILE").ok().map(|v| v.trim().to_string()).unwrap_or_default(),
         })
     }
 }

@@ -93,10 +93,10 @@ pub fn edge_path_ok(raw_path: &str) -> bool {
 
 /// Erstes Segment hinter `/v1` bzw. `/api/v1`. Bewusst eine Positivliste: Neue Verwaltungs-Routen sind damit von selbst
 /// gesperrt. Nicht dabei sind u. a. Admin, Keys, Prompts, Projekte, Berichte, Sandbox und Webhooks.
-const CLIENT_PATHS: [&str; 29] = [
-    "audio", "batches", "chat", "cli", "clients", "completions", "containers", "conversations", "credits", "decisions", "edge", "embeddings", "files",
-    "fim", "generation", "hub", "images", "key", "live", "messages", "models", "moderations", "realtime", "rerank", "responses", "search",
-    "simulate", "vector_stores", "videos",
+const CLIENT_PATHS: [&str; 32] = [
+    "audio", "batches", "chat", "cli", "clients", "completions", "compute", "containers", "conversations", "credits", "decisions", "edge", "embeddings", "files",
+    "fim", "generation", "hub", "images", "key", "live", "media", "messages", "models", "moderations", "realtime", "rerank", "responses", "search",
+    "simulate", "skills", "vector_stores", "videos",
 ];
 
 fn allowed(p: &str) -> bool {
@@ -110,7 +110,11 @@ fn allowed(p: &str) -> bool {
     }
     // `/a2a.v1.AgentService/{method}` ist die gRPC-Form
     let segs: Vec<&str> = p.split('/').skip(1).collect();
-    p == "/health" || p.starts_with("/v1beta/models/") || matches!(segs[..], ["mcp", _] | ["a2a", _, "rpc"] | ["a2a.v1.AgentService", _])
+    // Verwaltung gehört nicht auf den Edge-Daemon, der jedem lokalen Programm denselben Key leiht.
+    if let ["mcp", name] = segs[..] {
+        return !name.eq_ignore_ascii_case("admin");
+    }
+    p == "/health" || p.starts_with("/v1beta/models/") || matches!(segs[..], ["mcp"] | ["a2a", _, "rpc"] | ["a2a.v1.AgentService", _])
 }
 
 /// Begrenzt ein gestreamtes Body-Stream auf `MAX_EDGE_BODY` (Fehler danach statt endlosem Puffer).
@@ -283,10 +287,10 @@ mod tests {
 
     #[test]
     fn edge_paths_allowlist() {
-        for ok in ["/v1/chat/completions", "/v1beta/models/x:generateContent", "/api/v1/hub", "/anthropic/v1/messages", "/mcp/github", "/a2a/agent/rpc", "/a2a.v1.AgentService/Invoke", "/health", "/v1/models"] {
+        for ok in ["/v1/chat/completions", "/v1beta/models/x:generateContent", "/api/v1/hub", "/anthropic/v1/messages", "/mcp/github", "/mcp", "/mcp/router", "/v1/media/generations", "/v1/skills", "/v1/compute/sessions", "/a2a/agent/rpc", "/a2a.v1.AgentService/Invoke", "/health", "/v1/models"] {
             assert!(edge_path_ok(ok), "{ok}");
         }
-        for bad in [
+        for bad in ["/mcp/admin", "/mcp/Admin", 
             "/api/v1/admin/enterprise", "/admin", "/admin/keys", "/passthrough/openai/chat", "/internal/cluster/x", "/scim/v2/t/Users",
             "/metrics", "/v1/keys/ephemeral", "/v1/keys", "/v1/../admin", "/%61dmin", "/api/%76%31/admin/x",
             "/v1/%2e%2e/admin", "/api/v1/%2e%2e/admin", "/unknown", "/", "/v1x/chat",

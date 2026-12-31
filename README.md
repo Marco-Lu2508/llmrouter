@@ -115,11 +115,10 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   stacked cost/call charts over `24h` / `7d` / `30d`), a **Model Square** card grid with
   1-click slug copy, `/1M` ↔ `/1K` pricing toggle, and uptime bars, plus filtered **Usage Logs**
   with live KPI summaries, cache indicators, and CSV export.
-- **Chat, playground, and media:** multi-model chat in the browser (up to four models side by side,
-  Markdown with code copy, collapsible reasoning, edit and regenerate, image attachments, reasoning
-  and service-tier controls, per-chat cost, Markdown export; chats stay in the browser's local
-  storage), plus a media playground for images, video, speech (TTS/STT), embeddings, and reranking
-  through the same endpoints as OpenRouter.
+- **Chat & Studio:** multi-model chat in the browser (up to four models side by side, Markdown with
+  code copy, collapsible reasoning, edit and regenerate, attachments, reasoning and service-tier
+  controls, per-chat cost, Markdown export), with tools, media generation, a private library, a cast
+  and storyboards on the same page. See [Chat & Studio](#chat--studio).
 - **Model catalog and rankings:** all enabled models with prices, context, benchmarks
   (Intelligence Index), and throughput; machine-readable via `GET /api/v1/models`.
 - **Presets and auto-router:** model + fallbacks + provider preferences under one name
@@ -252,6 +251,74 @@ Completely optional — each block below is its own switch under *Admin → Sett
 Step by step for admins: the **`/docs/admin`** page in the running app (visible to admins
 only; non-admins receive `404`).
 
+### Chat & Studio
+
+- **One bar for everything:** text, images, PDF and code files, microphone input, read-aloud, and the commands `/image`, `/video`, `/3d` and `/skill:…`.
+- **Tools in the chat:** switch on MCP servers and the built-in router tools per chat. The agent loop runs on the server and survives a closed tab. Every step shows its status and cost; writing or expensive calls wait for your approval, and a run can carry its own cost limit.
+- **Media inline:** images, video, audio and 3D models appear in the conversation. One click turns a result into the start frame, end frame or reference of the next one. Controls are built from the capabilities of the model, plus camera, lens, motion and light, which can be saved as looks.
+- **Variants:** up to four at once, each with its own progress.
+- **Library, cast and storyboard:** results and uploads are private to the user. Characters, props and places are inserted with `@name`. A storyboard renders several shots in one go, optionally continuing each shot from the last frame of the previous one.
+- **Preview:** HTML, SVG and Mermaid run next to the chat in a sandbox without network access.
+- **Sync:** chats stay in the browser by default. If the administrator allows it, each user can opt in to encrypted sync between devices.
+
+### MCP platform
+
+- **One endpoint for all servers.** `/mcp` bundles every MCP server the caller may use; tools are named `alias__tool`. `/mcp/<name>` still reaches a single server. Above a configurable number of tools (40) the list is replaced by the meta tools `search_tools`, `describe_tool`, `call_tool` and `run_plan`, so large servers do not flood the context.
+- **Sign-in per server**: a fixed header (default), none, one OAuth connection for everybody, one per user (*Settings → Connections*), or the caller's own token per request in `x-mcp-<alias>-<header>`. OAuth 2.1 with PKCE, discovery, client ID metadata documents or dynamic registration, encrypted tokens and automatic refresh. Templates for Higgsfield, GitHub, Linear, Atlassian, Notion, Google Colab and Google Drive.
+- **Rules**: region and zero data retention per server, allow and deny lists for tools, `mcp_only` / `mcp_ignore` per endpoint, and human approval for writing or expensive tools (valid once, for ten minutes, for exactly these arguments).
+- **Billing** per server or tool: free, fixed price, or the price reported by the server with a reserved maximum. Only successful calls are charged; unknown prices are rejected.
+- **Built-in servers:** `/mcp/router` offers the router itself as tools (images, video, audio, 3D, transcription, web search, prompts, credits, WASM). `/mcp/admin` manages keys, teams, budgets, providers, prices and logs. It is off by default, works only with administrator keys that were enabled for it, and every change needs approval.
+- **Google Colab:** runtimes started through the Colab MCP server are tracked, billed in compute units with a shared account, and stopped on idle, maximum duration or exhausted budget.
+
+### Media, 3D and ComfyUI
+
+- `GET /v1/media/models` describes every model: modes, input roles (start frame, end frame, reference, video, audio, mask), parameters with allowed values, aspect ratios, lengths, audio and camera control. Requests are checked against it before anything is charged.
+- `POST /v1/media/estimate` quotes a request, `POST /v1/media/generations` starts it. Jobs can be polled, followed over SSE (`/events`), listed and cancelled. Results are copied to the router and served from `/content/{n}`; provider URLs never reach clients.
+- The estimate is reserved up front and charged once on completion. A cancellation is refunded only when the provider confirms it.
+- Drivers: Higgsfield, fal.ai, Replicate, Runware, Runway, Kling, Luma, MiniMax, Meshy, Tripo3D, Rodin and ComfyUI (local and cloud). ComfyUI workflows are uploaded in API format, mapped to parameters and published as normal catalog models. Where a provider documents no price in USD, the route needs a price rule.
+- **Skills** (`/v1/skills`, `/skills`) bundle instructions, references, model roles and allowed tools, versioned and importable as a `SKILL.md` ZIP. A skill never grants more than the key allows. `POST /v1/media/compile` turns a structured shot (camera, lens, light, timing, negatives) into the prompt format of the target model family.
+- **Draft, check, final** (`POST /v1/media/pipelines`): render a cheap draft, let a vision model check the actual file against a checklist, then run the expensive final render, optionally with the approved draft as start frame. The checker must be able to see what it checks: video drafts need a model with video input.
+
+### Blender add-on
+
+[`integrations/blender`](integrations/blender/README.md) connects Blender 4.2 or newer to the router: scene blocking, import of generated models at the cursor, viewport to image, playblast to video, a local MCP server with fixed routines instead of free Python, and camera moves recorded with a phone in the local network.
+
+### On-demand GPU compute
+
+Administrators define templates (provider, GPU, image, ports, health path, maximum price and duration, idle timeout, allowed users and teams, region). Users start sessions only from these templates with `POST /v1/compute/sessions` and reach them through `/v1/compute/sessions/{id}/proxy/…`. GPU seconds, storage and traffic are billed in small steps against the usual budgets. A background job stops sessions on idle, maximum duration, exhausted budget, lockout or failed health checks and keeps retrying until the provider confirms the stop.
+
+Providers: Runpod (pods and serverless), Vast.ai, Lambda, Modal and Google Cloud Run. Modal has no API to start apps, so its app must already be deployed.
+
+### Adaptive routing and cache control
+
+Off by default. With `routing_mode` set to `adaptive`, `keys` or `both`, routes and provider keys are weighted by observed latency, throughput, errors and 429 responses, with a small share for exploration; nodes of a cluster exchange their measurements. Region, endpoint rules, explicit provider order, price limits and conversation affinity always win. `X-LR-Routing` overrides the mode per request. The response cache accepts a TTL, bypass, read-only or write-only mode, similarity threshold and namespace per request, within limits set by the administrator.
+
+### Guardrail presets, alerts, Helm and configuration file
+
+- External guardrails on input and output: Presidio, AWS Bedrock Guardrails, Azure AI Content Safety and Google Model Armor. Actions are `block`, `mask` (Presidio and Bedrock) and `report`. Streams are checked in sections: text is released only after it has been checked.
+- Alerts to Slack and Microsoft Teams (workflow webhooks) with minimum severity and throttling.
+- Helm chart in `deploy/helm/llmrouter`: one replica with SQLite, or several with PostgreSQL.
+- `LR_CONFIG_FILE` points to a YAML or JSON file with providers, models, routes, teams, endpoints, MCP servers, guardrails and settings. It is validated and applied in one transaction at startup; secrets are `${ENV}` or `file:` references. `llmrouter config validate|diff|export` helps in CI. Media models are described on their route:
+
+  ```yaml
+  version: 1
+  providers:
+    - {name: fal, type: fal, base_url: "https://queue.fal.run", api_key: "${FAL_KEY}"}
+  models:
+    - {slug: example/film}
+  routes:
+    - model: example/film
+      provider: fal
+      upstream_model: fal-ai/example/image-to-video
+      media:
+        capabilities:
+          kind: video
+          modes: [text-to-video, image-to-video]
+          inputs: [{role: start_frame, max: 1, field: image_url}]
+          params: [{name: duration, type: enum, values: [5, 10], default: 5}]
+        price: {amount: 0.1, per: second}
+  ```
+
 ## Upstream providers
 
 The admin creates providers under *Admin → Providers* (main key encrypted, never shown again):
@@ -354,6 +421,9 @@ a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.
 | `LLMROUTER_EDGE_ALLOW_NON_LOOPBACK` | empty | `1` allows the edge daemon to bind a non-loopback address (LAN mode). |
 | `LLMROUTER_EDGE_TOKEN` | empty | **Required in LAN mode:** token clients send as their API key; the daemon refuses to start without it. |
 | `LLMROUTER_EDGE_HOSTS` | empty | Host names accepted in LAN mode (comma-separated, in addition to any IP host). |
+| `LR_CONFIG_FILE` | empty | YAML or JSON configuration file, validated and applied at startup (see above). |
+| `LR_GENMEDIA_DIR` | `genmedia` next to the database | Folder for generated media. |
+| `LR_STUDIO_DIR` | `studio` next to the database | Folder for library uploads and thumbnails. |
 | `TZ` | `Europe/Berlin` | Time zone for month boundaries and displays. |
 
 **Footnote on `LR_MAX_PARALLEL`:** the active parallel value comes from the admin setting

@@ -359,6 +359,21 @@ pub async fn delete(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
     // fix-files: offene Upstream-Dateien (Datei-Brücke) kosten ebenfalls weiter
     // Speicher beim Anbieter → gleiche Sperre mit Hinweis an den Admin.
     let open_files = crate::oai_store::filebridge::open_upstream_files(uid);
+    // Compute: laufende GPU-Sitzungen erst stoppen (ON DELETE CASCADE wuerde die Sitzung wegwerfen,
+    // die Maschine laeuft beim Anbieter weiter und kostet Geld).
+    let open_compute = crate::ext::compute::store::open_sessions_of_user(uid);
+    if open_compute > 0 {
+        // Stopps ausloesen (Reaper bestaetigt; danach ist die Loeschung moeglich).
+        crate::ext::compute::sessions::request_stop_user(uid, "user_deleted");
+        crate::oai_store::common::mark_user_cleanup(uid);
+        return err_go(
+            &format!("/admin/users/{uid}"),
+            &format!(
+                "Der Nutzer hat noch {open_compute} laufende GPU-Sitzung(en). Sie werden jetzt gestoppt \
+                 (Abrechnung endet mit der Anbieter-Bestaetigung) – danach lässt sich der Nutzer löschen."
+            ),
+        );
+    }
     if open > 0 || open_files > 0 {
         crate::oai_store::common::mark_user_cleanup(uid);
         return err_go(
@@ -369,6 +384,11 @@ pub async fn delete(req: ReqInfo, Path(uid): Path<i64>, body: Bytes) -> Response
             ),
         );
     }
+    // Genmedia-Dateien des Nutzers physisch löschen, bevor die Zeilen per Cascade fallen.
+    crate::ext::genmedia::store::delete_user_copies(uid);
+    crate::ext::studio::library::delete_user_files(uid);
+    // MCP-Verbindungen des Nutzers widerrufen und entfernen (Tokens liegen nicht in users, daher nicht per CASCADE).
+    crate::ext::mcpx::credentials::disconnect_user(uid).await;
     db::ex("DELETE FROM users WHERE id=?", &[&uid]);
     db::audit("user_delete", json!({"id": uid}), Some(u.i64("id")));
     ok_go("/admin/users", "Nutzer gelöscht")

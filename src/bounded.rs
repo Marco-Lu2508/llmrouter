@@ -92,6 +92,16 @@ impl<K: Eq + Hash + Clone, V: Clone> Bounded<K, V> {
         self.len() == 0
     }
 
+    /// Alle Schlüssel (für Schnappschüsse der adaptiven Verteilung).
+    pub fn keys(&self) -> Vec<K> {
+        self.map.lock().keys().cloned().collect()
+    }
+
+    /// Alle Einträge (für Schnappschüsse der adaptiven Verteilung).
+    pub fn entries(&self) -> Vec<(K, V)> {
+        self.map.lock().iter().map(|(k, (_, v))| (k.clone(), v.clone())).collect()
+    }
+
     /// Bei voller Karte das älteste Achtel verwerfen – so kostet das Aufräumen pro Eintrag im Schnitt fast nichts.
     fn make_room(&self, m: &mut HashMap<K, (f64, V)>, k: &K) {
         if m.len() < self.cap || m.contains_key(k) {

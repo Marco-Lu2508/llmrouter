@@ -257,9 +257,11 @@ pub fn register(env: &mut Environment<'static>) {
         list([Value::from(ok), Value::from(txt)])
     });
     env.add_function("month_usage", |uid: i64, month: Option<String>| from_row(core::month_usage(uid, month.as_deref())));
-    env.add_function("ext_links", |kind: String| {
+    env.add_function("ext_links", |state: &minijinja::State, kind: String| {
+        let en = is_en_state(state);
+        let name = |a: &str| en.then(|| crate::ui::msgs::to_en(a)).flatten().unwrap_or_else(|| a.to_string());
         let l = if kind == "admin" { ext::admin_links() } else { ext::settings_links() };
-        list(l.into_iter().map(|(a, b, c)| list([Value::from(a), Value::from(b), Value::from(c)])))
+        list(l.into_iter().map(|(a, b, c)| list([Value::from(name(a)), Value::from(b), Value::from(c)])))
     });
     env.add_function("ext_docs", || {
         list(ext::docs().into_iter().map(|(a, b, c, d)| list([Value::from(a), Value::from(b), Value::from(c), Value::from(d)])))

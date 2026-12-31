@@ -285,10 +285,19 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             let msg = redact_cut(&msg, 1000);
             // Multi-Key-Pooling: Fehler an den verwendeten Pool-Key melden (Cooldown/Auto-Disable).
             let failed_key = used_key.get(&route.route_id).cloned();
-            if let Some(fk) = &failed_key
-                && fk.id > 0
-            {
-                crate::provider_keys::report_key_error(fk.id, status, &format!("HTTP {status}: {msg}"));
+            // Adaptive Schlüssel-Lernwerte: Retry-After (Sekunden) bei 429 mitgeben.
+            let ra_s: Option<f64> = if status == 429 {
+                retry_after.as_deref().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0).or_else(|| azure_hdrs.get("retry-after-ms").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<f64>().ok()).map(|ms| ms / 1000.0))
+            } else {
+                None
+            };
+            if let Some(fk) = &failed_key {
+                if fk.id > 0 {
+                    crate::provider_keys::report_key_error_retry(fk.id, status, &format!("HTTP {status}: {msg}"), ra_s);
+                } else if crate::core::adaptive::global_mode().keys() {
+                    // Primärer Key (id 0) lernt adaptiv mit, ohne Pool-Cooldown zu verändern.
+                    crate::core::adaptive::record_key(route.provider_id, 0, false, status, ra_s);
+                }
             }
             if !via_resp && status == 404 && endpoint == "chat" && route.ptype == "openai" && responses_only(&msg) {
                 RESP_ONLY.lock().insert(route.route_id);
@@ -449,10 +458,12 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             upstream_seen = pk.seen_event;
         }
         // Multi-Key-Pooling: Erfolg → Fehlerzähler des verwendeten Pool-Keys zurücksetzen.
-        if let Some(pk) = used_key.get(&route.route_id)
-            && pk.id > 0
-        {
-            crate::provider_keys::report_key_ok(pk.id);
+        if let Some(pk) = used_key.get(&route.route_id) {
+            if pk.id > 0 {
+                crate::provider_keys::report_key_ok(pk.id);
+            } else if crate::core::adaptive::global_mode().keys() {
+                crate::core::adaptive::record_key(route.provider_id, 0, true, status, None);
+            }
         }
         core::sticky::sticky_set(ck, route.route_id); // dieser Provider hat jetzt den warmen Cache
         core::sticky::note_use(Some(user.i64("id")), Some(&slug), route.route_id);

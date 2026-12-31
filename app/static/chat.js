@@ -16,6 +16,7 @@ const usd = (v) => (window.lrFmt ? lrFmt.usd(v) : '$' + (+v).toFixed(5));
 const int = (v) => (window.lrFmt ? lrFmt.int(v) : String(Math.round(v || 0)));
 const isMac = /Mac|iPhone|iPad|iPod/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
 const MOD = isMac ? '⌘' : T('Strg', 'Ctrl');
+const S = window.LRS; // Studio-Kern (studio.js): Medien-Aufträge, Eingaben, Dateien
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 
@@ -32,6 +33,17 @@ function readStore() {
 }
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : typeof v === 'number' && isFinite(v) ? String(v) : '');
 const SLUG_RE = /^[\w.:@+~-]+(?:\/[\w.:@+~-]+)+$/, MAX_COLS_KEPT = 12;
+const names = (a, n) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && /^[\w.-]{1,64}$/.test(x)).slice(0, n) : []);
+const vars = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => /^[\w-]{1,64}$/.test(k) && typeof v === 'string').slice(0, 30).map(([k, v]) => [k, v.slice(0, 4000)])) : {});
+const ID = (p) => new RegExp('^' + p + '_[\\w-]{4,80}$');
+const JOB = ID('gen'), ATT = ID('att'), RUN = ID('run'), APPR = /^[\w-]{4,80}$/;
+const okUrl = (u) => typeof u === 'string' && /^\/api\/studio\/[\w./-]+$/.test(u) && !u.includes('..');
+const MK = ['image', 'video', 'audio', '3d', 'speech'];
+const jobsOf = (a) => (Array.isArray(a) ? a.filter((j) => j && (JOB.test(j.id) || typeof j.error === 'string') && MK.includes(j.kind)).slice(0, 8).map((j) => ({ id: JOB.test(j.id) ? j.id : '', kind: j.kind, model: str(j.model, 200), ...(num(j.est) != null ? { est: j.est } : {}), ...(num(j.cost) != null ? { cost: j.cost } : {}), ...(j.error ? { error: str(j.error, 500) } : {}) })) : []);
+const mediaOf = (a) => (Array.isArray(a) ? a.filter((x) => x && MK.includes(x.kind) && okUrl(x.url)).slice(0, 8).map((x) => ({ kind: x.kind, url: x.url, ref: str(x.ref, 200) })) : []);
+// Schritte einer Antwort mit Werkzeugen: Text und Aufrufe in ihrer Reihenfolge
+const blocksOf = (a) => (Array.isArray(a) ? a.filter((b) => b && (b.t === 'text' || b.t === 'tool')).slice(0, 200).map((b) => (b.t === 'text' ? { t: 'text', text: str(b.text, 500000) }
+  : { t: 'tool', id: str(b.id, 120), title: str(b.title, 200), server: str(b.server, 80), args: str(b.args, 4000), status: str(b.status, 24), msg: str(b.msg, 500), text: str(b.text, 4000), err: !!b.err, ...(num(b.est) != null ? { est: b.est } : {}), ...(num(b.cost) != null ? { cost: b.cost } : {}), ...(typeof b.appr === 'string' && APPR.test(b.appr) ? { appr: b.appr } : {}), ...(typeof b.login === 'string' && /^\/[\w?=&%./-]*$/.test(b.login) && !b.login.startsWith('//') ? { login: b.login } : {}), jobs: jobsOf(b.jobs), media: mediaOf(b.media) })) : []);
 function sanitizeRoom(r) {
   if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) return null;
   const title = str(r.title, 120);
@@ -40,7 +52,8 @@ function sanitizeRoom(r) {
     created: num(r.created) || Date.now(), updated: num(r.updated) || num(r.created) || Date.now(),
     models: [...new Set((Array.isArray(r.models) ? r.models : []).filter((m) => typeof m === 'string' && INFO[m]))].slice(0, MAX_MODELS),
     msgs: {}, system: str(r.system, 20000), temperature: str(r.temperature, 8), max_tokens: str(r.max_tokens, 9),
-    reasoning: str(r.reasoning, 12), tier: str(r.tier, 12), turn: 0,
+    reasoning: str(r.reasoning, 12), tier: str(r.tier, 12), turn: 0, max_usd: str(r.max_usd, 8),
+    tools: names(r.tools, 40), skill: str(r.skill, 80), skill_vars: vars(r.skill_vars), rev: Number.isInteger(r.rev) ? r.rev : 0,
   };
   const src = r.msgs && typeof r.msgs === 'object' ? r.msgs : {};
   // Nur Spalten mit plausibler Modell-ID behalten (Müll/Fremdschlüssel fliegen raus); aktive Modelle zuerst, Rest gedeckelt
@@ -58,8 +71,11 @@ function sanitizeRoom(r) {
       if (!x || typeof x !== 'object' || (x.role !== 'user' && x.role !== 'assistant')) continue;
       if (x.role === 'user') k = Number.isInteger(x.tid) ? x.tid : k + 1;
       const y = { role: x.role, content: str(x.content, 500000), tid: Number.isInteger(x.tid) ? x.tid : Math.max(0, k) };
-      if (x.role === 'user') { const n = Array.isArray(x.images) ? x.images.length : +x.imgcount || 0; if (n) y.imgcount = Math.min(n, 16); }
+      if (x.role === 'user') { const n = Array.isArray(x.images) ? x.images.length : +x.imgcount || 0; if (n) y.imgcount = Math.min(n, 16);
+        const at = (Array.isArray(x.atts) ? x.atts : []).filter((a) => a && ATT.test(a.id)).slice(0, 10).map((a) => ({ id: a.id, kind: str(a.kind, 12), name: str(a.name, 200) })); if (at.length) y.atts = at; }
       else {
+        const jb = jobsOf(x.jobs), bl = blocksOf(x.blocks); if (jb.length) y.jobs = jb; if (bl.length) y.blocks = bl;
+        if (typeof x.run === 'string' && RUN.test(x.run)) { y.run = x.run; if (x.live) y.live = true; }
         if (typeof x.reasoning === 'string' && x.reasoning) y.reasoning = x.reasoning.slice(0, 500000);
         if (typeof x.error === 'string' && x.error) y.error = x.error.slice(0, 2000);
         if (x.err && !y.error) { y.error = y.content.replace(/^⚠\s*/, ''); y.content = ''; }
@@ -84,7 +100,7 @@ function sanitizeRoom(r) {
 function serialize(list) {
   return list.slice(0, MAX_ROOMS).map((r) => ({ ...r, msgs: Object.fromEntries(Object.entries(r.msgs).map(([m, a]) => [m, a.map((x) => {
     const y = { ...x }; delete y.thinkOpen; delete y._st;
-    if (y.streaming) { delete y.streaming; y.aborted = true; }
+    if (y.streaming) { delete y.streaming; if (y.run) y.live = true; else y.aborted = true; } // Läufe mit Werkzeugen gehen auf dem Server weiter
     if (y.images) { y.imgcount = y.images.length; delete y.images; }
     return y;
   })])) }));
@@ -120,7 +136,8 @@ function save() {
     }
   }
   try { localStorage.setItem(KEY_CUR, curId || ''); } catch { /* egal */ }
-  for (const id of [...dirty]) if (!busy.has(id)) dirty.delete(id);
+  for (const id of gone) syncLater(id);
+  for (const id of [...dirty]) if (!busy.has(id)) { dirty.delete(id); syncLater(id); }
   gone.clear();
 }
 addEventListener('storage', (e) => {
@@ -195,10 +212,11 @@ function safeLogo(raw) {
     return `<span class="${esc(cls)}" aria-hidden="true">${esc((n.textContent || '').slice(0, 4))}</span>`;
   } catch { return ''; }
 }
+const PREV = { html: 'html', svg: 'svg', mermaid: 'mermaid' };
 function codeBlock(lang, code) {
   const safeLang = esc(lang || 'code');
   const clsLang = (lang || '').toLowerCase().replace(/\+\+/g, 'pp').replace(/#/g, 'sharp').replace(/[^a-z0-9_-]/g, '');
-  return `<div class="codeblk"><div class="codeh"><span>${safeLang}</span><button type="button" class="cbtn" data-copycode>${IC.copy || ''} ${T('Kopieren', 'Copy')}</button></div><pre><code${clsLang ? ` class="lang-${clsLang}"` : ''}>${code}</code></pre></div>`;
+  return `<div class="codeblk"><div class="codeh"><span>${safeLang}</span><button type="button" class="cbtn" data-copycode>${IC.copy || ''} ${T('Kopieren', 'Copy')}</button>${PREV[clsLang] || code.split('\n').length > 14 ? `<button type="button" class="cbtn" data-preview="${PREV[clsLang] || 'code'}">${S.IC.code || ''} ${PREV[clsLang] ? T('Vorschau', 'Preview') : T('Daneben öffnen', 'Open beside')}</button>` : ''}</div><pre><code${clsLang ? ` class="lang-${clsLang}"` : ''}>${code}</code></pre></div>`;
 }
 function cells(l) {
   return l.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '\u0002').split('|').map((c) => c.replace(/\u0002/g, '|').trim());
@@ -290,7 +308,7 @@ const commonTiers = (r) => TIER_ORDER.filter((t) => r.models.length && r.models.
 const effTier = (r) => (commonTiers(r).includes(r.tier) ? r.tier : '');
 function temperatureOf(r) { const v = parseFloat(String(r.temperature).replace(',', '.')); return isFinite(v) ? Math.min(2, Math.max(0, v)) : null; }
 function maxTokensOf(r) { const v = parseInt(r.max_tokens, 10); return v >= 1 ? Math.min(v, 1e7) : null; }
-const customSettings = (r) => !!((r.system || '').trim() || temperatureOf(r) != null || maxTokensOf(r) != null || effReasoning(r) || effTier(r));
+const customSettings = (r) => !!((r.system || '').trim() || temperatureOf(r) != null || maxTokensOf(r) != null || effReasoning(r) || effTier(r) || +r.max_usd);
 
 // ---- Laufende Anfragen je Raum ----
 const busy = new Map(); // roomId → Set<AbortController>
@@ -302,12 +320,13 @@ function newRoom(models) {
   const base = cur();
   const r = { id: Math.random().toString(36).slice(2, 12) + Date.now().toString(36), title: '', created: Date.now(), updated: Date.now(),
     models: (models || (base && base.models) || MODELS.slice(0, 1)).filter((m) => INFO[m]).slice(0, MAX_MODELS),
-    msgs: {}, system: '', temperature: '', max_tokens: '', reasoning: '', tier: '', turn: 0 };
+    msgs: {}, system: '', temperature: '', max_tokens: '', reasoning: '', tier: '', turn: 0, max_usd: '', tools: (base && base.tools || []).slice(), skill: '', skill_vars: {}, rev: 0 };
   rooms.unshift(r); curId = r.id; dirty.add(r.id); save(); drawAll();
   return r;
 }
 const roomEmpty = (r) => !Object.values(r.msgs).some((a) => a.length);
-const roomCost = (r) => Object.values(r.msgs).flat().reduce((s, x) => s + (x.meta && num(x.meta.cost) ? x.meta.cost : 0), 0);
+const roomCost = (r) => Object.values(r.msgs).flat().reduce((s, x) => s + (x.meta && num(x.meta.cost) ? x.meta.cost : 0), 0)
+  + [...new Map(Object.values(r.msgs).flat().flatMap((x) => x.jobs || []).filter((j) => j.id).map((j) => [j.id, j.cost || 0])).values()].reduce((a, b) => a + b, 0); // ein Medien-Auftrag steht in jeder Spalte, zählt aber einmal
 const titleOf = (r) => r.title || T('Neuer Chat', 'New chat');
 function autoTitle(text, nimg) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -384,7 +403,7 @@ function toast(text) { const el = $('undo'); el.hidden = false; el.innerHTML = `
 function drawBar() {
   const r = cur();
   $('chips').innerHTML = r.models.map((m) => `<span class="mchip">${safeLogo(INFO[m].logo)}<a href="/${esc(m.replace(/^[\/\\]+/, ''))}" class="small" target="_blank" rel="noopener" title="${esc(m)}">${esc(INFO[m].name)}</a><button type="button" aria-label="${T('Entfernen', 'Remove')}: ${esc(INFO[m].name)}" title="${T('Entfernen', 'Remove')}" data-rm="${esc(m)}">${IC.x || '✕'}</button></span>`).join('');
-  $('sys').value = r.system || ''; $('temp').value = r.temperature || ''; $('maxt').value = r.max_tokens || '';
+  $('sys').value = r.system || ''; $('temp').value = r.temperature || ''; $('maxt').value = r.max_tokens || ''; $('maxusd').value = r.max_usd || ''; drawTools();
   const ro = reasoningOpts(r), sel = $('reff');
   sel.innerHTML = (ro.length ? ro : [['', T('kein Reasoning', 'no reasoning')]]).map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
   sel.disabled = ro.length < 2; sel.value = effReasoning(r);
@@ -408,7 +427,7 @@ document.querySelectorAll('[data-setting]').forEach((el) => {
 // Zahlenfelder beim Verlassen auf gültige Werte bringen (Temperatur 0–2, Max. Tokens ≥ 1)
 $('temp').addEventListener('change', () => { const r = cur(), v = temperatureOf({ temperature: $('temp').value }); r.temperature = v == null ? '' : String(v); $('temp').value = r.temperature; touch(r); save(); drawBar(); });
 $('maxt').addEventListener('change', () => { const r = cur(), v = maxTokensOf({ max_tokens: $('maxt').value }); r.max_tokens = v == null ? '' : String(v); $('maxt').value = r.max_tokens; touch(r); save(); drawBar(); });
-$('resetset').addEventListener('click', () => { const r = cur(); Object.assign(r, { system: '', temperature: '', max_tokens: '', reasoning: '', tier: '' }); touch(r); save(); drawBar(); });
+$('resetset').addEventListener('click', () => { const r = cur(); Object.assign(r, { system: '', temperature: '', max_tokens: '', reasoning: '', tier: '', max_usd: '' }); touch(r); save(); drawBar(); });
 
 // ---- Startseite eines leeren Chats ----
 const PROMPTS = [
@@ -477,15 +496,15 @@ function msgHtml(r, m, x, i, lastA) {
     if (editing && editing.room === r && editing.m === m && editing.i === i) {
       return `<div class="msg user editing" data-i="${i}">${imgsHtml(x, m)}<textarea class="editbox" aria-label="${T('Nachricht bearbeiten', 'Edit message')}">${esc(x.content)}</textarea><div class="editbar"><span class="xs mut grow">${T('Ersetzt diese und alle folgenden Nachrichten in allen Spalten.', 'Replaces this and all later messages in every column.')}</span><button type="button" class="btn ghost sm" data-act="cancel-edit">${T('Abbrechen', 'Cancel')}</button><button type="button" class="btn pri sm" data-act="save-edit" data-i="${i}">${T('Senden', 'Send')}</button></div></div>`;
     }
-    return `<div class="msg user" data-i="${i}">${imgsHtml(x, m)}<div class="utext">${esc(x.content)}</div><div class="macts">${lock ? '' : `<button type="button" data-act="edit" data-i="${i}" title="${T('Bearbeiten', 'Edit')}" aria-label="${T('Bearbeiten', 'Edit')}">${IC.edit || ''}</button>`}<button type="button" data-act="copy" data-i="${i}" title="${T('Kopieren', 'Copy')}" aria-label="${T('Kopieren', 'Copy')}">${IC.copy || ''}</button></div></div>`;
+    return `<div class="msg user" data-i="${i}">${imgsHtml(x, m)}${attsHtml(x)}<div class="utext">${esc(x.content)}</div><div class="macts">${lock ? '' : `<button type="button" data-act="edit" data-i="${i}" title="${T('Bearbeiten', 'Edit')}" aria-label="${T('Bearbeiten', 'Edit')}">${IC.edit || ''}</button>`}<button type="button" data-act="copy" data-i="${i}" title="${T('Kopieren', 'Copy')}" aria-label="${T('Kopieren', 'Copy')}">${IC.copy || ''}</button></div></div>`;
   }
   const thinking = x.streaming && !x.content;
   const open = x.thinkOpen != null ? x.thinkOpen : thinking;
   const think = x.reasoning ? `<details class="think" data-i="${i}"${open ? ' open' : ''}><summary>${IC.brain || ''} ${T('Denkprozess', 'Reasoning')}${thinking ? ' …' : ''}</summary><div class="thinkbody mdx">${md(x.reasoning)}</div></details>` : '';
-  const typing = x.streaming && !x.content && !x.reasoning ? '<span class="typing" aria-label="…"><i></i><i></i><i></i></span>' : '';
-  const body = x.content ? `<div class="mdx">${md(x.content)}</div>` : (!x.streaming && !x.error && !x.reasoning && !x.aborted ? `<div class="mdx mut"><i>${T('(leere Antwort)', '(empty answer)')}</i></div>` : '');
+  const typing = x.streaming && !x.content && !x.reasoning && !(x.blocks || []).length ? '<span class="typing" aria-label="…"><i></i><i></i><i></i></span>' : '';
+  const body = x.blocks ? x.blocks.map((b, k) => (b.t === 'text' ? `<div class="mdx">${md(b.text)}</div>` : toolHtml(b, x, i, k))).join('') : x.jobs ? `<div class="st-batch n${x.jobs.length > 1 ? (x.jobs.length > 2 ? 4 : 2) : 1}">${jobsHtml(x.jobs, i)}</div>` : x.content ? `<div class="mdx">${md(x.content)}</div>` : (!x.streaming && !x.error && !x.reasoning && !x.aborted ? `<div class="mdx mut"><i>${T('(leere Antwort)', '(empty answer)')}</i></div>` : '');
   const err = x.error ? `<div class="merr" role="alert">${IC.alert || '⚠'} <span>${esc(x.error)}</span></div>` : '';
-  const acts = x.streaming ? '' : `<div class="macts">${metaHtml(x)}<span class="grow"></span>${x.content ? `<button type="button" data-act="copy" data-i="${i}" title="${T('Kopieren', 'Copy')}" aria-label="${T('Antwort kopieren', 'Copy answer')}">${IC.copy || ''}</button>` : ''}${lastA && !lock ? `<button type="button" data-act="retry" title="${T('Neu generieren', 'Regenerate')}" aria-label="${T('Neu generieren', 'Regenerate')}">${IC.retry || ''}</button>` : ''}</div>`;
+  const acts = x.streaming ? '' : `<div class="macts">${metaHtml(x)}<span class="grow"></span>${x.content ? `<button type="button" data-act="copy" data-i="${i}" title="${T('Kopieren', 'Copy')}" aria-label="${T('Antwort kopieren', 'Copy answer')}">${IC.copy || ''}</button>${speech && !x.jobs ? `<button type="button" data-act="say" data-i="${i}" title="${T('Vorlesen', 'Read aloud')}" aria-label="${T('Antwort vorlesen', 'Read answer aloud')}">${S.IC.audio || ''}</button>` : ''}` : ''}${lastA && !x.jobs && !lock ? `<button type="button" data-act="retry" title="${T('Neu generieren', 'Regenerate')}" aria-label="${T('Neu generieren', 'Regenerate')}">${IC.retry || ''}</button>` : ''}</div>`;
   return `<div class="msg assistant${x.error ? ' err' : ''}" data-i="${i}"${x.streaming ? ' aria-busy="true"' : ''}>${think}${typing}${body}${err}${acts}</div>`;
 }
 const colSel = (m) => `.chatcol[data-m="${CSS.escape(m)}"]`;
@@ -510,6 +529,7 @@ function drawCols() {
   cols.className = 'chatcols' + (r.models.length === 1 ? ' one' : '');
   if (!r.models.length) { cols.innerHTML = `<div class="empty-chat"><p class="mut">${T('Keine Modelle in diesem Chat – füge oben eins hinzu.', 'No models in this chat – add one above.')}</p></div>`; return; }
   cols.innerHTML = r.models.map((m) => `<div class="chatcol" data-m="${esc(m)}"><div class="colh">${safeLogo(INFO[m].logo)}<b class="ell">${esc(INFO[m].name)}</b><span class="grow"></span><span class="livechip" data-live></span></div><div data-msgs>${colInner(r, m)}</div></div>`).join('');
+  hydrate(cols);
   cols.querySelectorAll('.chatcol').forEach((c) => {
     const p = prev.get(c.dataset.m), force = pin === true || (pin && pin.has(c.dataset.m));
     c.scrollTop = !force && same && p && !p.bottom ? p.top : c.scrollHeight;
@@ -536,6 +556,7 @@ function paintMsg(r, m, i) {
   const tb = old && old.querySelector('.thinkbody'), tNear = tb ? tb.scrollHeight - tb.scrollTop - tb.clientHeight < 30 : true;
   if (!old || !x.streaming) { box.innerHTML = colInner(r, m); }
   else { const t = document.createElement('div'); t.innerHTML = msgHtml(r, m, x, i, false); old.replaceWith(t.firstElementChild); }
+  hydrate(box);
   const nb = box.querySelector(`:scope > .msg[data-i="${i}"] .thinkbody`); if (nb && tNear) nb.scrollTop = nb.scrollHeight;
   if (near) col.scrollTop = col.scrollHeight;
   liveChip(r, m);
@@ -572,6 +593,8 @@ $('cols').addEventListener('click', async (e) => {
   }
   const cc = e.target.closest('[data-copycode]');
   if (cc) { const ok = await copyText(cc.closest('.codeblk').querySelector('code').textContent); flash(cc, `${ok ? IC.check || '' : IC.alert || ''} ${ok ? T('Kopiert', 'Copied') : T('Kopieren fehlgeschlagen', 'Copy failed')}`); return; }
+  const pv = e.target.closest('[data-preview]');
+  if (pv) { openArtifact(pv.dataset.preview, pv.closest('.codeblk').querySelector('code').textContent, pv); return; }
   const card = e.target.closest('[data-pick]');
   if (card) { const r = cur(); let p = []; try { p = JSON.parse(card.dataset.pick); } catch { p = []; } p = p.filter((m) => INFO[m]); if (p.length) { r.models = p.slice(0, MAX_MODELS); touch(r); save(); drawAll(); inp.focus(); } return; }
   const pr = e.target.closest('[data-p]');
@@ -579,6 +602,8 @@ $('cols').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const r = cur(), col = b.closest('.chatcol'), m = col && col.dataset.m; if (!m) return;
   const arr = r.msgs[m] || [], i = +b.dataset.i, act = b.dataset.act;
+  if (act === 'approve' || act === 'deny') { decide(b, arr[i], act); return; }
+  if (act === 'say') { say(b, arr[i]); return; }
   if (act === 'copy') { const ok = await copyText((arr[i] && arr[i].content) || ''); flash(b, ok ? IC.check || '✓' : IC.alert || '!'); return; }
   if (isBusy(r)) return;
   if (act === 'retry') { // letzte Antwort dieses Modells verwerfen und neu holen (nur diese Spalte)
@@ -602,11 +627,11 @@ function submitEdit(r, m, i, text) {
   const x = (r.msgs[m] || [])[i]; editing = null;
   if (!x || x.role !== 'user') { drawCols(); return; }
   text = String(text || '').trim();
-  const imgs = x.images ? x.images.slice() : [];
-  if (!text && !imgs.length) { drawCols(); return; }
+  const imgs = x.images ? x.images.slice() : [], atts = x.atts ? x.atts.slice() : [];
+  if (!text && !imgs.length && !atts.length) { drawCols(); return; }
   const tid = x.tid;
   for (const k of Object.keys(r.msgs)) { const a = r.msgs[k], cut = a.findIndex((y) => y.tid >= tid); if (cut >= 0) a.splice(cut); }
-  sendTurn(r, text, imgs);
+  sendTurn(r, text, imgs, atts);
 }
 
 // ---- Modell-Auswahl ----
@@ -655,12 +680,12 @@ $('pclose').addEventListener('click', closePicker);
 $('addmodel').addEventListener('click', openPicker);
 
 // ---- Bilder anhängen (Datei, Drag & Drop, Einfügen) – große Bilder werden verkleinert ----
-let attach = [], loading = 0;
+let attach = [], docs = [], loading = 0;
 function drawAttach() {
-  $('attachs').innerHTML = attach.map((u, i) => `<span class="att"><img src="${esc(u)}" alt=""><button type="button" data-ri="${i}" aria-label="${T('Bild entfernen', 'Remove image')}">${IC.x || '✕'}</button></span>`).join('') + (loading ? '<span class="att load"><span class="typing"><i></i><i></i><i></i></span></span>' : '');
+  $('attachs').innerHTML = attach.map((u, i) => `<span class="att"><img src="${esc(u)}" alt=""><button type="button" data-ri="${i}" aria-label="${T('Bild entfernen', 'Remove image')}">${IC.x || '✕'}</button></span>`).join('') + docs.map((a, i) => `<span class="att st-doc">${S.IC[a.kind === 'video' ? 'video' : a.kind === 'audio' ? 'audio' : 'file'] || ''}<span class="ell">${esc(a.name)}</span><button type="button" data-rd="${i}" aria-label="${T('Datei entfernen', 'Remove file')}">${IC.x || '✕'}</button></span>`).join('') + (loading ? '<span class="att load"><span class="typing"><i></i><i></i><i></i></span></span>' : '');
   upd();
 }
-$('attachs').addEventListener('click', (e) => { const b = e.target.closest('[data-ri]'); if (b) { attach.splice(+b.dataset.ri, 1); drawAttach(); } });
+$('attachs').addEventListener('click', (e) => { const b = e.target.closest('[data-ri]'); if (b) { attach.splice(+b.dataset.ri, 1); drawAttach(); } const d = e.target.closest('[data-rd]'); if (d) { docs.splice(+d.dataset.rd, 1); drawAttach(); } });
 const readURL = (blob) => new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => rej(rd.error); rd.readAsDataURL(blob); });
 // Echtes Format aus den Magic Bytes: Anbieter prüfen den Medientyp (PNG-Endung mit JPEG-Inhalt → 400)
 async function sniff(f) {
@@ -709,6 +734,13 @@ async function prepImage(f) {
 }
 async function addFiles(files) {
   for (const f of [...files]) {
+    const img = /^image\/(png|jpeg|webp|gif)$/.test(f.type) || !!(await sniff(f));
+    if (!img || gen) { // Dokumente und Eingaben für die Medien-Erzeugung liegen auf dem Server
+      if (docs.length >= 10) { hint(T('max. 10 Dateien pro Nachricht', 'max. 10 files per message')); break; }
+      loading++; drawAttach();
+      try { const a = await S.upload(f); if (gen) S.setRef(a.kind === 'image' ? 'reference' : a.kind, a); else docs.push({ id: a.id, kind: a.kind, name: a.name || f.name }); } catch (err) { hint(`${f.name}: ${err.message}`); }
+      loading--; drawAttach(); continue;
+    }
     if (attach.length + loading >= MAX_IMG) { hint(T(`max. ${MAX_IMG} Bilder pro Nachricht`, `max. ${MAX_IMG} images per message`)); break; }
     loading++; drawAttach();
     try { attach.push(await prepImage(f)); } catch (err) { hint((f.name ? f.name + ': ' : '') + (err && err.message ? err.message : T('Bild nicht lesbar', 'Unreadable image'))); }
@@ -736,7 +768,7 @@ function fit(ta, max) { ta.style.height = 'auto'; ta.style.height = Math.min(max
 function upd() {
   const r = cur(); if (!r) return;
   const run = isBusy(r);
-  sendBtn.disabled = !run && (loading > 0 || (!inp.value.trim() && !attach.length) || !r.models.length);
+  sendBtn.disabled = !run && (loading > 0 || (gen ? !gen.model : (!inp.value.trim() && !attach.length && !docs.length) || !r.models.length));
   sendBtn.innerHTML = run ? IC.stop || '■' : IC.send || '↑';
   sendBtn.classList.toggle('stop', run);
   sendBtn.setAttribute('aria-label', run ? T('Stoppen (Esc)', 'Stop (Esc)') : T('Senden', 'Send'));
@@ -746,27 +778,30 @@ function upd() {
   if (hintMsg) { h.textContent = hintMsg; h.className = 'xs chint warn'; return; }
   if (noimg.length) { h.textContent = `${T('Kann keine Bilder – bekommt nur den Text', 'Cannot read images – gets the text only')}: ${noimg.map((m) => INFO[m].name).join(', ')}`; h.className = 'xs chint warn'; return; }
   h.className = 'xs mut chint';
+  if (gen) { h.textContent = gen.note || ''; if (gen.note && gen.est == null) h.className = 'xs chint warn'; return; }
   h.textContent = !r.models.length ? T('Erst ein Modell hinzufügen', 'Add a model first') : r.models.length > 1 ? `${T('an', 'to')} ${r.models.length} ${T('Modelle', 'models')}` : '';
 }
-inp.addEventListener('input', () => { fit(inp, 240); upd(); });
-inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('f').requestSubmit(); } });
+inp.addEventListener('input', () => { fit(inp, 240); upd(); drawSlash(); if (gen) quote(); });
+inp.addEventListener('keydown', (e) => { if (slashKey(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('f').requestSubmit(); } });
 $('f').addEventListener('submit', (e) => {
   e.preventDefault();
   const r = cur(); if (!r) return;
   if (isBusy(r)) { stopRoom(r); return; }
   const text = inp.value.trim();
-  if ((!text && !attach.length) || loading) return;
+  if (loading) return;
+  if (gen) { genTurn(r, text); return; }
+  if (!text && !attach.length && !docs.length) return;
   if (!r.models.length) { openPicker(); return; }
-  const imgs = attach.slice(); attach = []; drawAttach();
-  inp.value = ''; fit(inp, 240);
-  sendTurn(r, text, imgs);
+  const imgs = attach.slice(), atts = docs.slice(); attach = []; docs = []; drawAttach();
+  inp.value = ''; fit(inp, 240); closeSlash();
+  sendTurn(r, text, imgs, atts);
 });
 
 // ---- Senden: neue Nachricht an alle Modelle des Chats, parallel ----
-function sendTurn(r, text, imgs) {
+function sendTurn(r, text, imgs, atts = []) {
   const tid = r.turn++;
-  for (const m of r.models) (r.msgs[m] ||= []).push({ role: 'user', content: text, tid, ...(imgs.length ? { images: imgs } : {}) });
-  if (!r.title) r.title = autoTitle(text, imgs.length);
+  for (const m of r.models) (r.msgs[m] ||= []).push({ role: 'user', content: text, tid, ...(imgs.length ? { images: imgs } : {}), ...(atts.length ? { atts } : {}) });
+  if (!r.title) r.title = autoTitle(text, imgs.length) || (atts[0] && atts[0].name) || '';
   pinBottom = true; // eigene neue Nachricht immer zeigen, auch wenn vorher hochgescrollt
   touch(r); save(); drawAll();
   runModels(r, r.models.slice());
@@ -783,6 +818,8 @@ async function runModels(r, models) {
 }
 function apiUser(x, m) {
   const text = x.content || '';
+  if (x.atts && x.atts.length)
+    return { role: 'user', content: [...(text ? [{ type: 'text', text }] : []), ...x.atts.map((a) => ({ type: 'attachment', id: a.id })), ...((x.images && INFO[m] && INFO[m].img ? x.images : []).map((u) => ({ type: 'image_url', image_url: { url: u } })))] };
   if (x.images && x.images.length && INFO[m] && INFO[m].img)
     return { role: 'user', content: [...(text ? [{ type: 'text', text }] : []), ...x.images.map((u) => ({ type: 'image_url', image_url: { url: u } }))] };
   return { role: 'user', content: text || ((x.images && x.images.length) || x.imgcount ? `[${T('Bild', 'Image')}]` : '') };
@@ -856,6 +893,7 @@ function applyChunk(out, j) {
 async function runOne(r, m) {
   const arr = r.msgs[m] || (r.msgs[m] = []);
   const last = arr[arr.length - 1]; if (!last || last.role !== 'user') return;
+  if (await needsRun(r, m)) return runAgent(r, m, arr, last);
   const body = bodyFor(r, m);
   const out = { role: 'assistant', content: '', reasoning: '', tid: last.tid, streaming: true, _st: { t0: performance.now(), first: 0, chars: 0 } };
   arr.push(out); const idx = arr.length - 1;
@@ -953,18 +991,355 @@ $('export').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 });
 
+// ---- Antworten mit Werkzeugen: Der Lauf passiert auf dem Server und übersteht Neuladen und Verbindungsabbrüche ----
+const running = new Map(); // Lauf-ID → Nachricht, damit ein Lauf nie doppelt verfolgt wird
+async function needsRun(r, m) {
+  if (r.tools.length || r.skill || (r.msgs[m] || []).some((x) => x.atts && x.atts.length)) return true;
+  const last = [...(r.msgs[m] || [])].reverse().find((x) => x.role === 'user'), at = ((last && last.content) || '').match(/@[\p{L}\p{N}_-]+/gu);
+  if (!at) return false;
+  try { const c = new Set((await S.cast()).map((x) => '@' + x.name.toLowerCase())); return at.some((x) => c.has(x.toLowerCase())); } catch { return false; }
+}
+async function runAgent(r, m, arr, last) {
+  const b = bodyFor(r, m), body = { model: m, messages: b.messages, max_steps: 20 };
+  for (const k of ['temperature', 'max_tokens', 'reasoning', 'service_tier']) if (b[k] != null) body[k] = b[k];
+  if (r.tools.length) body.tools_enabled = r.tools;
+  if (+r.max_usd > 0) body.max_cost_usd = +r.max_usd;
+  if (r.skill) { body.skill = r.skill; body.skill_vars = r.skill_vars || {}; }
+  const out = { role: 'assistant', content: '', reasoning: '', tid: last.tid, streaming: true, blocks: [], _st: { t0: performance.now(), first: 0, chars: 0, seq: -1 } };
+  arr.push(out);
+  await followRun(r, m, out, (sig, on) => S.sse('chat', { method: 'POST', body, signal: sig }, on));
+}
+// Ereignisse lesen; reißt die Verbindung ab, ab der letzten Nummer weiterlesen
+async function followRun(r, m, out, first) {
+  if (!busy.has(r.id)) busy.set(r.id, new Set());
+  const ctrl = new AbortController(), net = new AbortController(); busy.get(r.id).add(ctrl);
+  const idx = () => (r.msgs[m] || []).indexOf(out), paint = () => { const i = idx(); if (i >= 0) schedule(r, m, i); };
+  let ended = false, stopping = false;
+  const stop = () => { // Stoppen heißt: Lauf auf dem Server beenden, nicht nur wegsehen
+    stopping = true; if (!out.run) return;
+    S.api(`runs/${encodeURIComponent(out.run)}/cancel`, { body: {} }).catch(() => {}); setTimeout(() => net.abort(), 4000);
+  };
+  ctrl.signal.addEventListener('abort', () => { stop(); if (!out.run) setTimeout(() => net.abort(), 4000); });
+  const on = (_, e) => {
+    if (!e || !Number.isInteger(e.seq) || e.seq <= out._st.seq) return; out._st.seq = e.seq;
+    if (e.kind === 'run') { out.run = str(e.payload.run_id, 90); running.set(out.run, out); touch(r); save(); if (stopping) stop(); }
+    if (e.kind === 'done') ended = true;
+    runEvent(out, e.kind, e.payload || {}); paint();
+  };
+  paint(); const tick = setInterval(() => { if (r === cur()) liveChip(r, m); }, 500);
+  let err = null;
+  try {
+    let go = first, tries = 0;
+    while (!ended && !net.signal.aborted) {
+      const at = out._st.seq;
+      try { await (go ? go(net.signal, on) : S.sse(`runs/${encodeURIComponent(out.run)}/events?after=${out._st.seq}`, { signal: net.signal }, on)); }
+      catch (e) { if (e.name === 'AbortError') break; if (!out.run || (e.status && e.status < 500 && e.status !== 429)) { err = e; break; } }
+      go = null; if (out._st.seq > at) tries = 0;
+      if (ended) break;
+      if (!out.run) { err = new Error(T('Der Server hat den Lauf nicht gestartet', 'The server did not start the run')); break; }
+      if (++tries > 8) { err = new Error(T('Verbindung verloren – Seite neu laden, um den Lauf weiter anzusehen', 'Connection lost – reload to keep watching this run')); break; }
+      await sleep(Math.min(8000, 400 * 2 ** tries));
+    }
+  } finally {
+    clearInterval(tick); running.delete(out.run);
+    if (err) out.error = err.message; if (stopping && !ended) out.aborted = true;
+    if (ended || !err) delete out.live; else if (out.run && !err.status) out.live = true;
+    const st = out._st; out.meta = { ...(out.meta || {}), ...(st.first ? { ttft: st.first - st.t0 } : {}) };
+    delete out._st; delete out.streaming; if (!out.reasoning) delete out.reasoning;
+    const s = busy.get(r.id); if (s) { s.delete(ctrl); }
+    touch(r); const i = idx(); if (r === cur() && i >= 0) paintMsg(r, m, i);
+  }
+}
+function runEvent(out, kind, p) {
+  const st = out._st, tool = (id) => out.blocks.find((b) => b.t === 'tool' && b.id === id);
+  if (kind === 'delta' && p.text) {
+    if (!st.first) st.first = performance.now(); st.chars += p.text.length; out.content += p.text;
+    const l = out.blocks[out.blocks.length - 1]; if (l && l.t === 'text') l.text += p.text; else out.blocks.push({ t: 'text', text: p.text });
+  } else if (kind === 'reasoning') { if (!st.first) st.first = performance.now(); st.chars += (p.text || '').length; out.reasoning = (out.reasoning || '') + (p.text || ''); }
+  else if (kind === 'tool_call') { if (out.content && !/\n$/.test(out.content)) out.content += '\n\n'; if (!tool(p.call_id)) out.blocks.push({ t: 'tool', id: p.call_id, title: p.title || p.tool || p.name, server: p.server || '', args: Object.keys(p.arguments || {}).length ? JSON.stringify(p.arguments, null, 2).slice(0, 4000) : '', est: num(p.est_usd) ?? undefined, status: 'running', jobs: [], media: [] }); }
+  else if (kind === 'tool_status') { const b = tool(p.call_id); if (b) { b.status = p.status; b.msg = p.message || ''; if (p.login_url) b.login = p.login_url; if (p.status !== 'waiting_approval') delete b.appr; } }
+  else if (kind === 'approval_required') { const b = tool(p.call_id); if (b) { b.status = 'waiting_approval'; b.appr = p.approval_id; if (num(p.est_usd) != null) b.est = p.est_usd; } }
+  else if (kind === 'media_job') { const b = tool(p.call_id); if (b && !b.jobs.some((j) => j.id === p.job_id)) b.jobs.push({ id: p.job_id, kind: p.media_kind, model: p.model }); }
+  else if (kind === 'tool_result') { const b = tool(p.call_id); if (b) { b.text = String(p.text || '').slice(0, 4000); b.err = !!p.is_error; b.cost = num(p.cost_usd) ?? undefined; if (!['denied', 'canceled', 'over_budget', 'needs_login'].includes(b.status)) b.status = p.is_error ? 'error' : 'done'; if (!b.jobs.length) b.media = mediaOf(p.media); } }
+  else if (kind === 'cost') out.meta = { ...(out.meta || {}), cost: num(p.spent_usd) ?? 0 };
+  else if (kind === 'notice') out.blocks.push({ t: 'text', text: `*${p.message || p.code}*` });
+  else if (kind === 'done') { out.meta = { ...(out.meta || {}), cost: num(p.spent_usd) ?? 0 }; if (p.status === 'canceled') out.aborted = true; else if (p.status !== 'done') out.error = (p.error && p.error.message) || T('Der Lauf wurde unterbrochen', 'The run was interrupted'); }
+}
+// Nach dem Neuladen: laufende Antworten von vorn nachspielen und weiterverfolgen
+function resumeRuns() {
+  for (const r of rooms) for (const [m, a] of Object.entries(r.msgs)) for (const x of a) {
+    if (!x.live || !x.run || running.has(x.run) || x.streaming) continue;
+    delete x.error; delete x.aborted; Object.assign(x, { content: '', reasoning: '', blocks: [], streaming: true, _st: { t0: performance.now(), first: 0, chars: 0, seq: -1 } });
+    running.set(x.run, x);
+    followRun(r, m, x, null).finally(() => { if (busy.get(r.id) && !busy.get(r.id).size) busy.delete(r.id); touch(r); save(); if (r === cur()) { drawCols(); upd(); } drawRooms(); });
+  }
+  drawRooms(); upd();
+}
+const TS = { running: T('läuft', 'running'), waiting_approval: T('wartet auf dich', 'waiting for you'), approved: T('erlaubt, läuft', 'approved, running'), denied: T('abgelehnt', 'denied'), needs_login: T('Anmeldung nötig', 'sign-in needed'), done: T('fertig', 'done'), error: T('Fehler', 'error'), canceled: T('abgebrochen', 'canceled'), over_budget: T('über dem Limit', 'over budget') };
+const TC = { done: 'ok', error: 'bad', denied: 'warn', needs_login: 'warn', waiting_approval: 'warn', over_budget: 'bad' };
+function toolHtml(b, x, i, k) {
+  const wait = b.status === 'waiting_approval' && b.appr && x.run && x.streaming, run = ['running', 'approved'].includes(b.status);
+  const more = b.args || b.text ? `<details class="st-more"><summary>${T('Einzelheiten', 'Details')}</summary>${b.args ? `<pre>${esc(b.args)}</pre>` : ''}${b.text ? `<pre>${esc(b.text)}</pre>` : ''}</details>` : '';
+  return `<div class="st-tool${wait ? ' wait' : ''}" data-k="${k}"><div class="row wrap">${run && x.streaming ? '<span class="dot live" aria-hidden="true"></span>' : S.IC.plug || ''}<b class="ell">${esc(b.title)}</b>${b.server ? `<span class="xs mut">${esc(b.server)}</span>` : ''}<span class="grow"></span>${b.cost ? `<span class="xs mut">${usd(b.cost)}</span>` : b.est && !['done', 'error', 'denied'].includes(b.status) ? `<span class="xs mut">~${usd(b.est)}</span>` : ''}<span class="pill ${TC[b.status] || ''}">${esc(TS[b.status] || b.status)}</span></div>
+    ${b.msg ? `<div class="xs mut">${esc(b.msg)}</div>` : ''}
+    ${wait ? `<div class="st-ask-row"><span class="small">${b.est ? `${T('Darf das ausgeführt werden? Voraussichtlich', 'Allow this? Estimated')} ${usd(b.est)}` : T('Darf das ausgeführt werden?', 'Allow this?')}</span>${b.args ? `<pre>${esc(b.args)}</pre>` : ''}<span class="row"><button type="button" class="btn pri sm" data-act="approve" data-i="${i}" data-appr="${esc(b.appr)}">${T('Erlauben', 'Allow')}</button><button type="button" class="btn sm" data-act="deny" data-i="${i}" data-appr="${esc(b.appr)}">${T('Ablehnen', 'Deny')}</button></span></div>` : ''}
+    ${b.status === 'needs_login' ? `<a class="btn sm" href="${esc(b.login || '/settings/connections')}" target="_blank" rel="noopener">${T('Jetzt anmelden', 'Sign in now')}</a>` : ''}
+    ${b.jobs && b.jobs.length ? `<div class="st-batch n${b.jobs.length > 1 ? 2 : 1}">${jobsHtml(b.jobs, i)}</div>` : (b.media || []).map(S.mediaHtml).join('')}${wait ? '' : more}</div>`;
+}
+async function decide(b, x, act) {
+  if (!x || !x.run) return; const row = b.closest('.st-ask-row'); row.querySelectorAll('button').forEach((q) => { q.disabled = true; });
+  try { await S.api(`runs/${encodeURIComponent(x.run)}/${act}`, { body: { approval_id: b.dataset.appr } }); }
+  catch (e) { S.fail(e); if (e.status !== 409) row.querySelectorAll('button').forEach((q) => { q.disabled = false; }); }
+}
+const attsHtml = (x) => (x.atts || []).map((a) => `<a class="st-doc small" href="/api/studio/attachments/${esc(a.id)}/content" target="_blank" rel="noopener">${S.IC.file || ''}<span class="ell">${esc(a.name || a.kind)}</span></a>`).join('');
+
+// ---- Medien-Karten: Platzhalter durch lebende Karten ersetzen, damit Player beim Neuzeichnen nicht neu laden ----
+const cards = new Map();
+const jobsHtml = (js, i) => js.map((j, k) => (j.id ? `<div data-jobslot="${esc(j.id)}" data-i="${i}" data-kind="${esc(j.kind)}" data-model="${esc(j.model || '')}"${num(j.est) != null ? ` data-est="${j.est}"` : ''}></div>` : `<div class="st-skel off bad" data-k="${k}">${esc(j.error || T('Nicht gestartet', 'Not started'))}</div>`)).join('');
+function hydrate(root) {
+  root.querySelectorAll('[data-jobslot]').forEach((s) => {
+    const col = s.closest('.chatcol'), m = col ? col.dataset.m : '', id = s.dataset.jobslot, key = curId + '|' + m + '|' + id;
+    let el = cards.get(key);
+    if (!el || el._live === false) {
+      el = document.createElement('div'); const r = cur(); cards.set(key, el); if (cards.size > 300) cards.delete(cards.keys().next().value);
+      s.replaceWith(el);
+      S.jobCard(el, id, { kind: s.dataset.kind, model: s.dataset.model, est: s.dataset.est != null ? +s.dataset.est : null }, (j) => {
+        let hit = false; for (const a of Object.values(r.msgs)) for (const x of a) for (const q of [...(x.jobs || []), ...(x.blocks || []).flatMap((b) => b.jobs || [])]) if (q.id === id && q.cost !== +j.cost && num(+j.cost) != null) { q.cost = +j.cost; hit = true; }
+        if (hit) { touch(r); save(); if (r === cur()) drawRooms(); }
+      });
+    } else s.replaceWith(el);
+  });
+}
+
+// ---- Medien im Chat erzeugen: /image, /video, /3d, /audio ----
+let gen = null, genT, genAc; // {kind, model, form, n, est, note}
+async function setGen(kind) {
+  if (!kind) { gen = null; $('genbar').hidden = true; $('genbar').innerHTML = ''; upd(); inp.focus(); return; }
+  let list; try { list = (await S.models()).filter((m) => m.kind === kind && m.caps); } catch (e) { S.fail(e); return; }
+  if (!list.length) { hint(T('Für diese Art gibt es gerade kein Modell', 'No model available for this type')); return; }
+  let pre = ''; try { pre = localStorage.getItem('lr-gen:' + kind) || ''; } catch { /* egal */ }
+  gen = { kind, n: 1, est: null, model: list.find((m) => m.slug === pre) || list[0], list };
+  const g = $('genbar'); g.hidden = false;
+  g.innerHTML = `<div class="row wrap"><b class="small">${esc(S.KINDS[kind])}</b><label class="sr" for="genm">${T('Modell', 'Model')}</label><select id="genm">${list.map((m) => `<option value="${esc(m.slug)}"${m === gen.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+    <span class="seg" role="group" aria-label="${T('Varianten', 'Variants')}">${[1, 2, 4].map((n) => `<button type="button" data-gn="${n}" class="${n === 1 ? 'on' : ''}" aria-pressed="${n === 1}">${n === 4 ? '2×2' : n + '×'}</button>`).join('')}</span><span class="grow"></span><button type="button" class="btn ghost icon sm" data-gx aria-label="${T('Zurück zum Text', 'Back to text')}">${IC.x || '✕'}</button></div>
+    <details class="st-more"><summary>${S.IC.settings || ''} ${T('Einstellungen', 'Settings')}</summary><div id="genopts"></div></details>`;
+  gen.form = S.optionForm($('genopts'), quote); await gen.form.set(gen.model, null); quote(); upd(); inp.focus();
+}
+$('genbar').addEventListener('change', async (e) => { if (e.target.id !== 'genm') return; gen.model = gen.list.find((m) => m.slug === e.target.value); try { localStorage.setItem('lr-gen:' + gen.kind, gen.model.slug); } catch { /* egal */ } await gen.form.set(gen.model); quote(); });
+$('genbar').addEventListener('click', (e) => {
+  if (e.target.closest('[data-gx]')) { setGen(null); return; }
+  const n = e.target.closest('[data-gn]'); if (!n) return; gen.n = +n.dataset.gn;
+  $('genbar').querySelectorAll('[data-gn]').forEach((b) => { b.classList.toggle('on', b === n); b.setAttribute('aria-pressed', String(b === n)); }); quote();
+});
+function quote() {
+  clearTimeout(genT); if (genAc) genAc.abort(); if (!gen) return; gen.est = null; gen.note = '';
+  genT = setTimeout(async () => {
+    const g = gen; if (!g) return; let b;
+    try { b = S.request(g.model, inp.value.trim() || '…', g.form.read()); } catch (e) { g.note = e.message; upd(); return; }
+    genAc = new AbortController();
+    try { const v = await S.estimate(b, genAc.signal); g.est = v.estimated_cost; g.note = `~${usd(v.estimated_cost * g.n)}`; } catch (e) { if (e.name === 'AbortError') return; g.note = e.message; }
+    if (gen === g) upd();
+  }, 450);
+}
+S.traySubs.add(() => { if (gen) quote(); });
+// Bild als Start-/Endbild abgelegt: gleich zu einer Art wechseln, die es annimmt (Referenz → Bild, sonst Video)
+const takes = (m, role) => ((m && m.caps && m.caps.inputs) || []).some((i) => i.role === role);
+addEventListener('lrs-ref', (e) => { if (!$('chatmain').hidden) e.wait.push(fitModel(e.detail)); });
+async function fitModel(role) {
+  if (gen && takes(gen.model, role)) return true;
+  const kind = role === 'reference' && !gen ? 'image' : 'video'; await setGen(kind);
+  const m = gen && !takes(gen.model, role) && gen.list.find((x) => takes(x, role)); if (m) { $('genm').value = m.slug; $('genm').dispatchEvent(new Event('change', { bubbles: true })); }
+  return !!m || !!(gen && takes(gen.model, role));
+}
+async function genTurn(r, text) {
+  const g = gen, needs = !(g.model.caps.inputs || []).some((i) => i.min > 0); if (g.sending) return;
+  if (!text && needs) { hint(T('Beschreibe, was entstehen soll', 'Describe what to create')); return; }
+  let b; try { b = S.request(g.model, text, g.form.read()); } catch (e) { hint(e.message); return; }
+  if (!r.models.length && MODELS.length) r.models = [MODELS[0]];
+  if (!r.models.length) { S.fail(new Error(T('Ohne Text-Modell bitte „Erzeugen“ verwenden', 'Without a text model please use “Create”'))); return; }
+  g.sending = true; sendBtn.disabled = true;
+  try {
+    const est = g.est, js = (await S.start(g.model, b, g.n)).map((t) => ({ id: t.job_id || '', kind: g.kind, model: t.model, ...(num(t.est) != null || num(est) != null ? { est: num(t.est) ?? est } : {}), ...(t.error ? { error: t.error } : {}) }));
+    const tid = r.turn++, note = `[${S.KINDS[g.kind]} ${T('erzeugt', 'generated')}: ${text}]`;
+    for (const m of r.models) (r.msgs[m] ||= []).push({ role: 'user', content: text, tid }, { role: 'assistant', content: note, tid, jobs: js.map((j) => ({ ...j })) });
+    if (!r.title) r.title = autoTitle(text, 1);
+    inp.value = ''; fit(inp, 240); S.tray.splice(0); S.traySubs.forEach((f) => f()); pinBottom = true; touch(r); save(); drawAll();
+  } catch (e) { S.fail(e); } finally { g.sending = false; upd(); }
+}
+
+// ---- Befehle: „/“ am Anfang, „@“ für die Besetzung ----
+let slash = [], sIdx = 0, sReq = 0;
+const CMDS = [['image', T('Bild erzeugen', 'Create an image'), 'image'], ['video', T('Video erzeugen', 'Create a video'), 'video'], ['3d', T('3D-Modell erzeugen', 'Create a 3D model'), 'cube'], ['audio', T('Audio erzeugen', 'Create audio'), 'audio']];
+const skillList = async () => (await S.load('skills', 'skills')).data || [];
+function closeSlash() { slash = []; $('slash').hidden = true; inp.removeAttribute('aria-activedescendant'); }
+async function drawSlash() {
+  const no = ++sReq, v = inp.value.slice(0, inp.selectionStart), c = !gen && /^\/([\w:.-]*)$/.exec(v), a = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(v);
+  if (!c && !a) { closeSlash(); return; }
+  let l = [];
+  if (c) {
+    const q = c[1].toLowerCase(); l = CMDS.map(([k, d, i]) => ({ k: '/' + k, d, i, run: () => { inp.value = ''; fit(inp, 240); setGen(k); } }));
+    try { l = l.concat((await skillList()).map((s) => ({ k: '/skill:' + s.slug, d: s.name + (s.description ? ' – ' + s.description : ''), i: 'zap', run: () => { inp.value = ''; fit(inp, 240); pickSkill(s); } }))); } catch { /* ohne Skills */ }
+    l = l.filter((x) => x.k.slice(1).toLowerCase().includes(q));
+  } else {
+    try { l = (await S.cast()).filter((x) => x.name.toLowerCase().startsWith(a[1].toLowerCase())).map((x) => ({ k: '@' + x.name, d: x.description, i: 'user', run: () => { const p = inp.selectionStart, s = p - a[1].length - 1; inp.setRangeText('@' + x.name + ' ', s, p, 'end'); inp.focus(); upd(); if (gen) quote(); } })); } catch { l = []; }
+  }
+  if (no !== sReq) return; if (!l.length) { closeSlash(); return; }
+  slash = l.slice(0, 12); sIdx = Math.min(sIdx, slash.length - 1); paintSlash();
+}
+function paintSlash() {
+  $('slash').hidden = false; inp.setAttribute('aria-activedescendant', 'sl' + sIdx);
+  $('slash').innerHTML = slash.map((x, i) => `<div role="option" id="sl${i}" class="${i === sIdx ? 'on' : ''}" aria-selected="${i === sIdx}" data-si="${i}">${S.IC[x.i] || ''}<b>${esc(x.k)}</b><span class="mut small ell">${esc(x.d || '')}</span></div>`).join('');
+  const on = $('slash').querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+}
+function slashKey(e) {
+  if (!slash.length || e.isComposing) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { sIdx = (sIdx + (e.key === 'ArrowDown' ? 1 : slash.length - 1)) % slash.length; paintSlash(); }
+  else if (e.key === 'Enter' || e.key === 'Tab') { const x = slash[sIdx]; closeSlash(); sIdx = 0; x.run(); }
+  else if (e.key === 'Escape') { e.stopPropagation(); closeSlash(); } else return false;
+  e.preventDefault(); return true;
+}
+$('slash').addEventListener('mousedown', (e) => { const d = e.target.closest('[data-si]'); if (!d) return; e.preventDefault(); const x = slash[+d.dataset.si]; closeSlash(); x.run(); });
+inp.addEventListener('blur', () => setTimeout(closeSlash, 150));
+
+// ---- Werkzeuge: MCP-Server und Skill für diesen Chat ----
+let conns = null;
+function drawTools() {
+  const r = cur(); if (!r) return; const n = r.tools.length + (r.skill ? 1 : 0);
+  $('toolcnt').textContent = n ? String(n) : T('Werkzeuge', 'Tools'); $('toolbtn').classList.toggle('on', n > 0);
+}
+function closeTools() { $('toolbox').hidden = true; $('toolbtn').setAttribute('aria-expanded', 'false'); }
+$('toolbtn').addEventListener('click', async () => {
+  if (!$('toolbox').hidden) { closeTools(); return; }
+  $('toolbox').hidden = false; $('toolbtn').setAttribute('aria-expanded', 'true'); paintTools();
+  try { conns = (await S.api('connectors')).data || []; } catch (e) { conns = conns || []; S.fail(e); }
+  let sk = []; try { sk = await skillList(); } catch { /* ohne Skills */ } paintTools(sk);
+});
+document.addEventListener('mousedown', (e) => { if (!$('toolbox').hidden && !e.target.closest('#toolbox,#toolbtn')) closeTools(); });
+function paintTools(sk) {
+  const r = cur(), box = $('toolbox');
+  if (!conns) { box.innerHTML = `<div class="mut small">${T('Lädt…', 'Loading…')}</div>`; return; }
+  box.innerHTML = `<b class="small">${T('Werkzeuge für diesen Chat', 'Tools for this chat')}</b>` + (conns.map((c) => {
+    const n = (c.tools || []).length, ask = (c.tools || []).filter((t) => t.needs_approval).length;
+    return `<label class="st-conn"><input type="checkbox" data-conn="${esc(c.name)}"${r.tools.includes(c.name) ? ' checked' : ''}${c.state === 'ready' ? '' : ' disabled'}><span class="grow"><b>${esc(c.label || c.name)}</b><span class="xs mut">${c.state === 'ready' ? `${n} ${T('Werkzeuge', 'tools')}${ask ? ` · ${ask} ${T('mit Rückfrage', 'ask first')}` : ''}` : c.state === 'needs_login' ? T('Anmeldung nötig', 'Sign-in needed') : T('Nicht erreichbar', 'Unavailable')}</span></span>${c.state === 'needs_login' ? `<a class="btn sm" href="${esc(/^\/(?!\/)/.test(c.login_url || '') ? c.login_url : '/settings/connections')}">${T('Anmelden', 'Sign in')}</a>` : ''}</label>`;
+  }).join('') || `<div class="mut small">${T('Noch keine Dienste freigegeben', 'No services available yet')}</div>`)
+    + (sk && sk.length ? `<label class="small" for="skillsel">Skill</label><select id="skillsel"><option value="">${T('Keiner', 'None')}</option>${sk.map((s) => `<option value="${esc(s.slug)}"${s.slug === r.skill ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : '')
+    + `<div class="xs mut">${T('Schreibende und teure Aufrufe fragen vorher nach.', 'Writing and expensive calls ask first.')}</div>`;
+}
+$('toolbox').addEventListener('change', async (e) => {
+  const r = cur(), c = e.target.dataset.conn;
+  if (c) { r.tools = e.target.checked ? [...new Set([...r.tools, c])] : r.tools.filter((x) => x !== c); touch(r); save(); drawTools(); }
+  if (e.target.id === 'skillsel') { const s = (await skillList()).find((x) => x.slug === e.target.value); if (s) pickSkill(s); else { r.skill = ''; r.skill_vars = {}; touch(r); save(); drawTools(); } }
+});
+async function pickSkill(s) {
+  const r = cur(), vs = s.variables || []; let v = {};
+  if (vs.length) {
+    v = await new Promise((res) => {
+      const d = document.createElement('dialog'); d.className = 'st-form';
+      d.innerHTML = `<form method="dialog" class="stack"><b>${esc(s.name)}</b>${vs.map((x, i) => `<div class="mfield"><label for="sv${i}">${esc(x.description || x.name)}</label><input id="sv${i}" data-v="${esc(x.name)}" value="${esc((r.skill === s.slug && r.skill_vars[x.name]) || x.default || '')}" maxlength="4000"${x.required ? ' required' : ''}></div>`).join('')}<div class="row u-jc-flex-end"><button type="button" class="btn ghost" data-no>${T('Abbrechen', 'Cancel')}</button><button class="btn pri">${T('Verwenden', 'Use')}</button></div></form>`;
+      const end = (o) => { d.close(); d.remove(); res(o); };
+      d.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); end(Object.fromEntries([...d.querySelectorAll('[data-v]')].map((x) => [x.dataset.v, x.value]))); });
+      d.querySelector('[data-no]').addEventListener('click', () => end(null)); d.addEventListener('cancel', (e) => { e.preventDefault(); end(null); }); document.body.append(d); d.showModal();
+    });
+    if (!v) { paintTools(await skillList().catch(() => [])); return; }
+  }
+  r.skill = s.slug; r.skill_vars = v; touch(r); save(); drawTools(); hint(`${T('Skill aktiv', 'Skill active')}: ${s.name}`); inp.focus();
+}
+
+// ---- Vorschau neben dem Chat: läuft abgeschottet in einem eigenen Rahmen ohne Netz und ohne Zugriff auf die Seite ----
+function closeArtifact() { $('art').hidden = true; $('art').innerHTML = ''; cw.classList.remove('st-split'); }
+async function openArtifact(kind, code, b) {
+  if (b) b.disabled = true;
+  try {
+    const a = await S.api('artifacts', { body: { kind, title: titleOf(cur()).slice(0, 80), content: code } }), u = `/api/studio/artifact/${encodeURIComponent(a.id)}`;
+    const el = $('art'); el.hidden = false; cw.classList.add('st-split');
+    el.innerHTML = `<div class="row st-arth"><b class="small grow">${T('Vorschau', 'Preview')} · ${esc(kind.toUpperCase())}</b><a class="btn ghost icon sm" href="${u}" target="_blank" rel="noopener" aria-label="${T('In neuem Tab öffnen', 'Open in new tab')}" title="${T('In neuem Tab öffnen', 'Open in new tab')}">${S.IC.chevr || '↗'}</a><button type="button" class="btn ghost icon sm" data-artx aria-label="${T('Schließen', 'Close')}">${IC.x || '✕'}</button></div><iframe sandbox="allow-scripts" src="${u}" title="${T('Vorschau', 'Preview')}"></iframe>`;
+  } catch (e) { S.fail(e); } finally { if (b) b.disabled = false; }
+}
+$('art').addEventListener('click', (e) => { if (e.target.closest('[data-artx]')) closeArtifact(); });
+
+// ---- Sprache: aufnehmen und vorlesen ----
+let speech = false, rec = null, player = null;
+S.settings().then((s) => {
+  speech = !!s.speech_model; if (speech && cur()) drawCols();
+  $('mic').hidden = !(s.transcription_model && navigator.mediaDevices && window.MediaRecorder);
+}, () => {});
+$('mic').addEventListener('click', async () => {
+  if (rec) { rec.stop(); return; }
+  let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { hint(T('Mikrofon nicht freigegeben', 'Microphone not allowed')); return; }
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t)), parts = [];
+  rec = new MediaRecorder(st, type ? { mimeType: type } : {}); const mic = $('mic'); mic.classList.add('rec'); mic.innerHTML = S.IC.stop || '■'; mic.setAttribute('aria-label', T('Aufnahme beenden', 'Stop recording'));
+  const max = setTimeout(() => rec && rec.stop(), 5 * 60e3);
+  rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+  rec.onstop = async () => {
+    clearTimeout(max); st.getTracks().forEach((t) => t.stop()); const mt = (rec.mimeType || 'audio/webm').split(';')[0]; rec = null;
+    mic.classList.remove('rec'); mic.innerHTML = S.IC.mic || ''; mic.setAttribute('aria-label', T('Sprache aufnehmen', 'Record speech'));
+    if (!parts.length) return; mic.disabled = true; hint(T('Wird in Text umgewandelt…', 'Transcribing…'));
+    try { const f = new FormData(); f.append('file', new File(parts, 'aufnahme.' + (mt.includes('mp4') ? 'm4a' : 'webm'), { type: mt })); const j = await S.api('transcribe', { body: f }); if (j.text) { inp.setRangeText((inp.value && !/\s$/.test(inp.value) ? ' ' : '') + j.text.trim(), inp.selectionStart, inp.selectionEnd, 'end'); fit(inp, 240); } hintMsg = ''; upd(); inp.focus(); }
+    catch (e) { S.fail(e); } mic.disabled = false;
+  };
+  rec.start();
+});
+async function say(b, x) {
+  if (player) { const same = player.btn === b; player.a.pause(); URL.revokeObjectURL(player.a.src); player = null; if (same) return; }
+  const t = String((x && x.content) || '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>|]/g, '').trim().slice(0, 4000); if (!t) return;
+  b.disabled = true;
+  try { const r = await S.api('speech', { body: { input: t }, raw: true }); const a = new Audio(URL.createObjectURL(await r.blob())); player = { a, btn: b }; a.onended = () => { URL.revokeObjectURL(a.src); player = null; }; await a.play(); }
+  catch (e) { S.fail(e); } b.disabled = false;
+}
+
+// ---- Abgleich zwischen Geräten (nur wenn der Betreiber ihn erlaubt und der Nutzer ihn einschaltet) ----
+let syncOn = false, syncT = 0; const syncQ = new Set();
+function syncLater(id) { if (!syncOn) return; syncQ.add(id); clearTimeout(syncT); syncT = setTimeout(pushSync, 1500); }
+async function pushSync() {
+  for (const id of [...syncQ]) {
+    syncQ.delete(id); const r = rooms.find((x) => x.id === id);
+    try {
+      if (!r) { if (!cur() || cur().id !== id) await S.api(`conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }); continue; }
+      if (roomEmpty(r)) continue;
+      const c = await S.api('conversations', { body: { id, title: titleOf(r), rev: r.rev || undefined, messages: [], data: serialize([r])[0] } }); r.rev = c.rev;
+    } catch (e) {
+      if (e.status === 409 && e.body && e.body.data) { const n = sanitizeRoom(e.body.data); if (n) { n.id = id; n.rev = e.body.rev; if (r.updated > n.updated) { r.rev = n.rev; syncQ.add(id); syncT = setTimeout(pushSync, 1500); } else adopt(n); } }
+      else if (!e.status || e.status >= 500) { syncQ.add(id); syncT = setTimeout(pushSync, 15000); return; }
+      else if (e.status !== 404) console.warn('Abgleich', e.message);
+    }
+  }
+  storeRevs();
+}
+const storeRevs = () => { try { localStorage.setItem(KEY, JSON.stringify(serialize(rooms))); } catch { /* voll: beim nächsten Speichern gekürzt */ } };
+function adopt(n) { const i = rooms.findIndex((x) => x.id === n.id); if (i >= 0) { if (busy.has(n.id)) return; rooms[i] = n; } else rooms.push(n); if (n.id === curId) drawAll(); else drawRooms(); }
+async function pullSync() {
+  const l = (await S.api('conversations')).data || [], have = new Map(l.map((c) => [c.id, c]));
+  for (const c of l) { const r = rooms.find((x) => x.id === c.id); if (r && (r.rev || 0) >= c.rev) continue; const d = await S.api(`conversations/${encodeURIComponent(c.id)}`), n = sanitizeRoom(d.data); if (n) { n.id = c.id; n.rev = d.rev; if (r && r.updated > n.updated) { r.rev = d.rev; syncLater(r.id); } else adopt(n); } }
+  if (l.length < 500) for (const r of rooms.slice()) if (r.rev && !have.has(r.id) && !busy.has(r.id)) rooms.splice(rooms.indexOf(r), 1); // anderswo gelöscht
+  for (const r of rooms) if (!r.rev) syncLater(r.id);
+  storeRevs(); if (!cur()) curId = rooms[0] && rooms[0].id; drawAll(); resumeRuns();
+}
+async function startSync() {
+  let s; try { s = (await S.settings()).sync; } catch { return; }
+  if (!s || !s.global) return;
+  const note = () => { $('synconoff').checked = syncOn; $('localnote').textContent = syncOn ? T('Chats werden verschlüsselt auf dem Server gespeichert.', 'Chats are stored encrypted on the server.') : T('Chats bleiben nur in diesem Browser.', 'Chats stay in this browser only.'); };
+  $('syncbox').hidden = false; syncOn = !!s.on; note(); if (syncOn) pullSync().catch(S.fail);
+  $('synconoff').addEventListener('change', async (e) => {
+    try {
+      if (e.target.checked) { await S.api('sync', { body: { on: true } }); syncOn = true; await pullSync(); }
+      else if (await lrConfirm(T('Abgleich ausschalten und alle Chats auf dem Server löschen? In diesem Browser bleiben sie.', 'Turn off sync and delete all chats on the server? They stay in this browser.'), { danger: true })) { await S.api('conversations/purge', { body: {} }); syncOn = false; rooms.forEach((r) => { r.rev = 0; }); storeRevs(); }
+    } catch (err) { S.fail(err); } note();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && syncOn) pullSync().catch(() => {}); });
+}
+
 // ---- Seitenleiste, Tastatur, Start ----
 const cw = $('cw');
 function setSide(open) { cw.classList.toggle('side-open', open); $('openside').setAttribute('aria-expanded', String(open)); }
 $('hideside').addEventListener('click', () => { if (innerWidth <= 980) setSide(false); else { cw.classList.add('collapsed'); $('openside').setAttribute('aria-expanded', 'false'); } });
 $('openside').addEventListener('click', () => { if (innerWidth <= 980) setSide(!cw.classList.contains('side-open')); else { cw.classList.remove('collapsed'); $('openside').setAttribute('aria-expanded', 'true'); } });
-cw.addEventListener('click', (e) => { if (cw.classList.contains('side-open') && !e.target.closest('.chatside') && !e.target.closest('#openside')) setSide(false); });
+cw.addEventListener('click', (e) => { if (e.target.closest('[data-side]')) { setSide(true); return; } if (cw.classList.contains('side-open') && !e.target.closest('.chatside') && !e.target.closest('#openside')) setSide(false); });
 $('newroom').addEventListener('click', () => { const r = cur(); if (r && roomEmpty(r) && !r.title) { inp.focus(); if (innerWidth <= 980) setSide(false); return; } newRoom(); inp.focus(); if (innerWidth <= 980) setSide(false); });
 $('rsearch').addEventListener('input', drawRooms);
 $('clearrooms').addEventListener('click', async () => {
   if (!rooms.some((r) => !roomEmpty(r))) return;
   if (!await lrConfirm(T('Alle Chats in diesem Browser löschen?', 'Delete all chats in this browser?'), { danger: true })) return;
-  rooms.forEach(stopRoom); rooms.forEach((r) => gone.add(r.id)); rooms = []; dirty.clear(); curId = null; save(); newRoom();
+  rooms.forEach(stopRoom); rooms.forEach((r) => { gone.add(r.id); }); rooms = []; dirty.clear(); curId = null; save(); newRoom();
 });
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
@@ -972,6 +1347,9 @@ document.addEventListener('keydown', (e) => {
   if (mod && !e.altKey && e.key === '/') { e.preventDefault(); $('newroom').click(); return; }
   if (e.key !== 'Escape' || e.defaultPrevented) return;
   if ($('picker').classList.contains('open')) { closePicker(); return; }
+  if (!$('toolbox').hidden) { closeTools(); $('toolbtn').focus(); return; }
+  if (!$('art').hidden) { closeArtifact(); return; }
+  if (gen) { setGen(null); return; }
   const pop = document.querySelector('.chatbar .pop.open'); if (pop) { pop.classList.remove('open'); $('setbtn').focus(); return; }
   if (cw.classList.contains('side-open')) { setSide(false); return; }
   const r = cur(); if (isBusy(r)) { e.preventDefault(); stopRoom(r); }
@@ -986,12 +1364,13 @@ try {
   if (pre.length) {
     const r = cur();
     if (r && roomEmpty(r)) { r.models = pre; touch(r); save(); drawAll(); } else newRoom(pre);
-    try { history.replaceState(null, '', location.pathname); } catch { /* egal */ }
+    try { if (!/view=/.test(location.search)) history.replaceState(null, '', location.pathname); } catch { /* egal */ }
   } else if (!cur()) { if (rooms.length) { curId = rooms[0].id; drawAll(); } else newRoom(); }
   else drawAll();
 } catch (err) {
   console.error('Chat-Init', err);
   try { rooms = rooms.filter((r) => r.id !== curId); curId = null; newRoom(); } catch { /* nichts mehr zu retten */ }
 }
-inp.focus();
+resumeRuns(); startSync();
+if (S.SD.view === 'chat') inp.focus();
 })();

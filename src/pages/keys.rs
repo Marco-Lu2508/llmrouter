@@ -115,6 +115,8 @@ pub struct Opts {
     pub endpoints: Option<Vec<i64>>,
     // Strikter No-Failover-Modus: Request bleibt beim gewählten lokalen Anbieter (kein Cloud-Fallback).
     pub no_fallback: bool,
+    /// Admin-MCP-Schalter am Key (nur Admins dürfen ihn setzen; Standard aus).
+    pub mcp_admin: Option<bool>,
 }
 
 const BAD: &str = "Ungültige Eingabe bei Limit/Ablauf (Zahlen > 0)";
@@ -187,6 +189,7 @@ pub fn key_opts(f: &Form) -> Result<Opts, String> {
         allowed_models: if models.is_empty() { None } else { Some(crate::pyjson::dumps_opts(&json!(models), false, false)) },
         endpoints: f.get("endpoint").is_some().then(|| f.getlist("endpoint").into_iter().filter_map(|v| v.trim().parse().ok()).collect()),
         no_fallback: f.get("no_fallback").is_some_and(|v| !v.is_empty()),
+        mcp_admin: f.get("mcp_admin").is_some_and(|v| !v.is_empty()).then_some(true),
     };
     if o.rpm.is_some_and(|r| r > 10000) {
         return Err("Rate-Limit max. 10000/min".into());
@@ -225,13 +228,15 @@ pub fn insert_key(u: &Row, name: &str, default_name: &str, o: &Opts, mgmt: bool,
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "Datenbankfehler".to_string())?;
     core::geo::check_key_quota(&tx, uid, max_keys)?;
     let new_id = db::ids::next(&tx, db::ids::Kind::Key).map_err(|_| failed())?;
+    // Admin-MCP-Schalter nur für Admin-Nutzer (Formular zeigt ihn nur Admins).
+    let mcp_admin_v = if u.str("role") == "admin" && o.mcp_admin == Some(true) { 1i64 } else { 0i64 };
     let id = db::ex_on(
         &tx,
         "INSERT INTO api_keys(id, user_id, name, prefix, key_hash, active, created_at, updated_at, expires_at, limit_cost, limit_tokens, \
-         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist, endpoints, no_fallback, team_id) \
-         VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+         limit_reset, rpm, tpm, allowed_models, is_mgmt, required_geo, ip_allowlist, endpoints, no_fallback, team_id, mcp_admin) \
+         VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[&new_id, &uid, &kname, &prefix, &hash_key(&raw), &now, &now, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm,
-          &o.allowed_models, &i64::from(mgmt), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &team],
+          &o.allowed_models, &i64::from(mgmt), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &team, &mcp_admin_v],
     )
     .map_err(|_| failed())?;
     tx.commit().map_err(|_| failed())?;
@@ -342,9 +347,14 @@ pub async fn key_edit(req: ReqInfo, Path(kid): Path<String>, body: Bytes) -> Res
         Ok(g) => g.map(str::to_string),
         Err(e) => return go("/settings/keys", None, Some(&e)),
     };
+    let mcp_admin_v = if u.str("role") == "admin" {
+        if o.mcp_admin == Some(true) { 1i64 } else { 0i64 }
+    } else {
+        k.i64("mcp_admin")
+    };
     db::ex(
-        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=?, endpoints=?, no_fallback=? WHERE id=?",
-        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &kid],
+        "UPDATE api_keys SET name=?, expires_at=?, limit_cost=?, limit_tokens=?, limit_reset=?, rpm=?, tpm=?, allowed_models=?, updated_at=?, required_geo=?, ip_allowlist=?, endpoints=?, no_fallback=?, mcp_admin=? WHERE id=?",
+        &[&name, &o.expires_at, &o.limit_cost, &o.limit_tokens, &o.limit_reset, &o.rpm, &o.tpm, &o.allowed_models, &db::now(), &key_geo, &o.ip_allowlist, &eps, &i64::from(o.no_fallback), &mcp_admin_v, &kid],
     );
     db::audit("key_edit", json!({"id": kid}), Some(uid));
     go("/settings/keys", Some("Key gespeichert"), None)

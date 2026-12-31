@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use wasmi::{Config, EnforcedLimits, Engine as WasmEngine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::bounded::{PerUser, Slot};
+use crate::db::Row;
 use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::Rq;
 
@@ -131,32 +132,47 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    // Opt-in: nur exakt "1" schaltet die Sandbox ein (früher war sie mit allem außer "0" an).
-    if crate::db::get_setting("wasm_sandbox_on") != "1" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet – Admin muss sie unter Admin → Enterprise einschalten"}}))).into_response();
-    }
-    let (ok, status, why) = crate::core::key_state(&k, Some("sandbox/wasm"), false);
-    if !ok {
-        return (StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": why}}))).into_response();
-    }
-    let uid = crate::db::RowExt::i64(&user, "id");
-    let bucket = format!("wasm:user:{uid}");
-    if crate::ui::throttled(&bucket, 20, 60.0) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Rate-Limit erreicht (max. 20/min pro Nutzer)"}}))).into_response();
-    }
-    crate::ui::hit(&bucket);
-    let raw = match axum::body::to_bytes(body, 1024 * 1024).await {
+    let bytes = match axum::body::to_bytes(body, 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": {"message": "Body zu groß"}}))).into_response(),
     };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "Ungültiges JSON"}}))).into_response();
+    let (status, out) = run_wasm_inner(&k, &user, &parts.headers, &bytes).await;
+    let sc = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (sc, Json(out)).into_response()
+}
+
+/// Innere WASM-Ausführung (HTTP und MCP identisch): Key/Nutzer direkt, Body als Bytes.
+pub async fn run_wasm_inner(
+    k: &Row,
+    user: &Row,
+    headers: &axum::http::HeaderMap,
+    raw: &[u8],
+) -> (u16, Value) {
+    // Opt-in: nur exakt "1" schaltet die Sandbox ein (früher war sie mit allem außer "0" an).
+    if crate::db::get_setting("wasm_sandbox_on") != "1" {
+        return (StatusCode::FORBIDDEN.as_u16(), json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet – Admin muss sie unter Admin → Enterprise einschalten"}}));
+    }
+    let (ok, status, why) = crate::core::key_state(k, Some("sandbox/wasm"), false);
+    if !ok {
+        return (status, json!({"error": {"message": why}}));
+    }
+    let uid = crate::db::RowExt::i64(user, "id");
+    let bucket = format!("wasm:user:{uid}");
+    if crate::ui::throttled(&bucket, 20, 60.0) {
+        return (StatusCode::TOO_MANY_REQUESTS.as_u16(), json!({"error": {"message": "WASM-Rate-Limit erreicht (max. 20/min pro Nutzer)"}}));
+    }
+    crate::ui::hit(&bucket);
+    if raw.len() > 1024 * 1024 {
+        return (StatusCode::PAYLOAD_TOO_LARGE.as_u16(), json!({"error": {"message": "Body zu groß"}}));
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(raw) else {
+        return (StatusCode::BAD_REQUEST.as_u16(), json!({"error": {"message": "Ungültiges JSON"}}));
     };
     let Some(b64) = v.get("wasm_b64").and_then(Value::as_str) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "wasm_b64 fehlt"}}))).into_response();
+        return (StatusCode::BAD_REQUEST.as_u16(), json!({"error": {"message": "wasm_b64 fehlt"}}));
     };
     let Ok(wasm) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "wasm_b64 ungültig"}}))).into_response();
+        return (StatusCode::BAD_REQUEST.as_u16(), json!({"error": {"message": "wasm_b64 ungültig"}}));
     };
     let func = v.get("export").and_then(Value::as_str).unwrap_or("run").to_string();
     let json_input = v.get("input").cloned();
@@ -165,22 +181,22 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         Some(x) => x.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or(()),
     };
     let (Ok(a), Ok(b)) = (int("a"), int("b")) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "a und b müssen ganze 32-Bit-Zahlen sein"}}))).into_response();
+        return (StatusCode::BAD_REQUEST.as_u16(), json!({"error": {"message": "a und b müssen ganze 32-Bit-Zahlen sein"}}));
     };
     let fuel = v.get("fuel_limit").and_then(Value::as_u64).unwrap_or(DEFAULT_FUEL).min(max_fuel());
     // Projekt, Budgets und CEL-Regeln wie bei anderen Aufrufen; Modellname in Regeln: sandbox/wasm.
-    if let Err((code, msg)) = super::enforce_media_policies(&user, &k, &parts.headers, &v, "sandbox/wasm", 0.0) {
-        return (StatusCode::from_u16(code).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": msg}}))).into_response();
+    if let Err((code, msg)) = super::enforce_media_policies(user, k, headers, &v, "sandbox/wasm", 0.0) {
+        return (code, json!({"error": {"message": msg}}));
     }
     let Some(slot) = user_slot(uid) else {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox: höchstens 2 Läufe gleichzeitig pro Nutzer"}}))).into_response();
+        return (StatusCode::TOO_MANY_REQUESTS.as_u16(), json!({"error": {"message": "WASM-Sandbox: höchstens 2 Läufe gleichzeitig pro Nutzer"}}));
     };
     // Semaphore erst NACH Body-Read & Parse belegen (verhindert Slowloris-Starvation!).
     let Ok(permit) = WASM_SEM.try_acquire() else {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}))).into_response();
+        return (StatusCode::TOO_MANY_REQUESTS.as_u16(), json!({"error": {"message": "WASM-Sandbox ausgelastet (max. 4 parallel)"}}));
     };
-    if let Err(e) = admit(&k, &user, "openai") {
-        return e.into_response();
+    if let Err(e) = admit(k, user, "openai") {
+        return (e.status(), json!({"error": {"message": "Request-Limit erreicht"}}));
     }
     let join = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         // Beide Plätze gehören dem Lauf: Bricht der Client ab, rechnet das Modul trotzdem noch zu Ende.
@@ -197,16 +213,16 @@ pub async fn run_wasm_handler(req: Request) -> Response {
             let mut kw = crate::db::Row::new();
             kw.insert("gen_id".into(), json!(format!("wasm_{}", uuid::Uuid::new_v4().simple())));
             kw.insert("user_id".into(), json!(uid));
-            kw.insert("key_id".into(), json!(crate::db::RowExt::i64(&k, "id")));
+            kw.insert("key_id".into(), json!(crate::db::RowExt::i64(k, "id")));
             kw.insert("model".into(), json!("sandbox/wasm"));
             kw.insert("provider".into(), json!("local"));
             kw.insert("status".into(), json!(200));
             kw.insert("cost".into(), json!(0.0));
             kw.insert("api_format".into(), json!("wasm"));
             crate::core::record_usage(kw);
-            (StatusCode::OK, Json(json!({"ok": true, "result": res, "sandbox": "wasmi"}))).into_response()
+            (StatusCode::OK.as_u16(), json!({"ok": true, "result": res, "sandbox": "wasmi"}))
         }
-        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": {"message": msg}}))).into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": {"message": "WASM-Worker fehlgeschlagen"}}))).into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST.as_u16(), json!({"ok": false, "error": {"message": msg}})),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR.as_u16(), json!({"ok": false, "error": {"message": "WASM-Worker fehlgeschlagen"}})),
     }
 }

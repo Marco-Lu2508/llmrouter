@@ -14,6 +14,11 @@ name = "llmrouter"
 path = "src/main.rs"
 
 [dependencies]
+serde_yaml = "0.9.34"
+# PDF-Text und Vorschaubilder (FIX-studio Punkte 6/22): lopdf (MIT) nur zum Lesen,
+# image ohne Formate ausser png/jpeg/webp/gif (default-features aus).
+lopdf = { version = "0.48.0", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 argon2 = "0.6.0"
 async-stream = "0.3.6"
 axum = { version = "0.8.9", features = ["ws", "multipart", "macros", "http2"] }

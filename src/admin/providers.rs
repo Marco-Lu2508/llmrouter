@@ -180,6 +180,11 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         Err(e) => return e,
     };
     let mut id = parse_int(&fstr(&f, "id")).unwrap_or(0);
+    if id != 0
+        && let Some(m) = db::q1("SELECT name FROM providers WHERE id=?", &[&id]).and_then(|r| crate::ext::v3::declarative::locked("provider", r.str("name")))
+    {
+        return err_go("/admin/providers", &m);
+    }
     let name = fstr(&f, "name").trim().to_lowercase().replace(' ', "-");
     let base_url = fstr(&f, "base_url").trim().trim_end_matches('/').to_string();
     if name.is_empty() || !(base_url.starts_with("http://") || base_url.starts_with("https://")) {

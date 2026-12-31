@@ -269,6 +269,68 @@ pub async fn handle(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, aut
             Err(msg) => return err(in_fmt, 400, &msg, Some("invalid_request_error")),
         }
     }
+    // Skill (`skill: {slug|id, variables?, version?}` oder reiner Slug): Anweisungen
+    // als System-Nachricht voranstellen. Der Text läuft danach durch die
+    // Eingabeprüfung (Guardrails) in `handle_body` — fremde Skill-Inhalte werden
+    // also wie Nutzerinhalte geprüft. Rechte (Modellrollen/Werkzeuge) werden in
+    // `resolve` auf Key/Sub-Key/Endpoint geschnitten; der Skill selbst gibt
+    // keine weiteren Rechte. Ohne `skill` bleibt alles unverändert.
+    if let Some(spec) = body.get("skill").cloned()
+        && endpoint == "chat"
+    {
+        let (slug_s, vars, version) = match &spec {
+            Value::String(s) => (s.clone(), serde_json::Map::new(), None),
+            Value::Object(o) => {
+                let slug_s = o.get("slug").and_then(Value::as_str).or_else(|| o.get("id").and_then(Value::as_str)).unwrap_or("").to_string();
+                let vars = o.get("variables").and_then(Value::as_object).cloned().unwrap_or_default();
+                let version = o.get("version").and_then(Value::as_i64).filter(|x| *x > 0);
+                (slug_s, vars, version)
+            }
+            _ => (String::new(), serde_json::Map::new(), None),
+        };
+        if slug_s.trim().is_empty() {
+            return err(in_fmt, 400, "skill braucht einen Slug (skill: \"slug\" oder {slug, variables?})", Some("invalid_request_error"));
+        }
+        // Gewünschte Werkzeuge aus der Anfrage (tools[]) als Schnittmenge.
+        let wanted_tools: Vec<String> = body
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|t| t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).or_else(|| t.get("name").and_then(Value::as_str)).map(str::to_string)).collect())
+            .unwrap_or_default();
+        let mut rctx = crate::ext::skills::registry::ResolveCtx::new(key.clone(), user.clone());
+        rctx.wanted_tools = wanted_tools;
+        rctx.version = version;
+        // Endpoint-Erlaubnis: aktueller Endpoint (über `endpoints::current`) darf das Modell.
+        rctx.endpoint_allows = crate::core::endpoints::current().map(|ep| std::sync::Arc::new(move |m: &str| ep.allows_model(m)) as std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
+        match crate::ext::skills::registry::resolve(&rctx, &slug_s, &vars) {
+            Ok(resolved) => {
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("skill");
+                    let msgs = o.entry("messages").or_insert_with(|| json!([]));
+                    if let Some(arr) = msgs.as_array_mut() {
+                        arr.insert(0, json!({"role": "system", "content": resolved.instructions}));
+                    }
+                    // Werkzeugliste auf die Schnittmenge schneiden (nie erweitern).
+                    if o.contains_key("tools") && !resolved.tools.is_empty() {
+                        let keep: Vec<Value> = o["tools"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter(|t| {
+                                        let n = t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).or_else(|| t.get("name").and_then(Value::as_str)).unwrap_or("");
+                                        resolved.tools.iter().any(|x| x == n)
+                                    })
+                                    .cloned()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        o.insert("tools".into(), serde_json::json!(keep));
+                    }
+                }
+            }
+            Err(msg) => return err(in_fmt, 400, &msg, Some("invalid_request_error")),
+        }
+    }
     let mut dropped: Vec<String> = Vec::new();
     if endpoint == "chat" {
         let (b, d, why) = drop_hosted_tools(&body, in_fmt);
@@ -346,13 +408,15 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             "terms": gr_eff.blocked_terms,
             "max": gr_eff.max_input_chars,
         }).to_string());
+        // Namespace je Anfrage mischt sich in den Schlüssel: fremder Bereich = fremder Eintrag.
         let policy = format!(
-            "k={}|geo={}|eps={}|ep={}|gr={}",
+            "k={}|geo={}|eps={}|ep={}|gr={}|ns={}",
             key.i64("id"),
             key.opt_str("required_geo").unwrap_or(""),
             key.opt_str("endpoints").unwrap_or(""),
             ep_slug,
-            gr_hash
+            gr_hash,
+            rc.namespace
         );
         let ks = rcache::keys_with_policy(user.i64("id"), in_fmt, &body, &policy);
         let (mut hit, mut how, t0) = (None, "exakt".to_string(), now());
@@ -398,7 +462,14 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             };
             // Eigener Endpoint mit Anbieter-Regeln (nur/ohne/ZDR): ein gecachter Treffer kann nicht belegen,
             // welcher Anbieter ihn erzeugt hat → kein Treffer (fail-closed), normaler Weg mit Filter.
+            // Namespace-Treue: Eintrag aus anderem Bereich gilt nicht (Alt-Eintrag ohne `_lr_ns`
+            // nur im Standardbereich). Der Schlüssel enthält den Bereich schon, das ist die
+            // zweite, explizite Schranke gegen alte/vermischte Einträge.
+            let hit_ns: Option<String> = serde_json::from_str::<Value>(hit.str("response")).ok()
+                .and_then(|v| v.get("_lr_ns").and_then(Value::as_str).map(str::to_string));
+            let ns_ok = hit_ns.as_deref().unwrap_or("") == rc.namespace.as_str();
             let geo_ok = geo_ok
+                && ns_ok
                 && core::endpoints::current().is_none_or(|e| !e.restricts_providers())
                 && eff_duties.via.as_ref().is_none_or(|v| v.iter().all(|e| !e.restricts_providers() && e.models_allow.is_empty() && e.models_block.is_empty()));
             if geo_ok {
@@ -424,6 +495,12 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             let mut stored: Value = serde_json::from_str(hit.str("response")).unwrap_or(Value::Null);
             if let Err(reason) = stages::Shield::cached(user, key).check_cached(&mut stored) {
                 v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked (cache): {reason}"));
+                return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+            }
+            if let Some(chk) = v3::ext_output::OutCheck::new(user, key, &body)
+                && let Err(reason) = chk.json(&mut stored).await
+            {
+                v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked (cache, external): {reason}"));
                 return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
             }
             return cache_reply(&hit, &how, in_fmt, key, user, want_stream, t0, stored);
@@ -555,6 +632,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             Rsp::Json(ref mut r) if r.status < 400 => {
                 if let Err(reason) = shield.check_json(&mut r.body) {
                     v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked: {reason}"));
+                    return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+                }
+                if let Err(reason) = shield.check_ext_output(&mut r.body).await {
+                    v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked (external): {reason}"));
                     return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
                 }
                 let model_slug = pr.model.str("slug").to_string();
@@ -795,7 +876,16 @@ fn cache_reply(hit: &Row, how: &str, in_fmt: &str, key: &Row, user: &Row, stream
         kw.insert(k.into(), v);
     }
     core::record_usage(kw);
-    let hdr = vec![("x-llmrouter-cache".to_string(), "HIT".to_string()), ("x-generation-id".to_string(), gid)];
+    // Antwort-Header: Treffer, Alter (s) und Ähnlichkeit (nur bei semantischem Treffer).
+    let age_s = (now() - created).max(0.0) as i64;
+    let mut hdr = vec![
+        ("x-llmrouter-cache".to_string(), "HIT".to_string()),
+        ("x-llmrouter-cache-age".to_string(), age_s.to_string()),
+        ("x-generation-id".to_string(), gid),
+    ];
+    if let Some(score) = how.strip_prefix("ähnlich ").and_then(|v| v.trim().parse::<f64>().ok()) {
+        hdr.push(("x-llmrouter-cache-similarity".to_string(), format!("{score:.3}")));
+    }
     if stream {
         return Rsp::Stream(replay_stream(sse_chunks(&data, in_fmt), &hdr));
     }
@@ -833,13 +923,14 @@ async fn cache_store(
             }
         }
         rcache::put(
-            rcache::Entry { k: &ks.0, scope: &ks.1, user_id: user.i64("id"), slug: &model, in_fmt, ttl: rc.ttl, emb: emb.as_deref(), route_geo },
+            rcache::Entry { k: &ks.0, scope: &ks.1, user_id: user.i64("id"), slug: &model, in_fmt, ttl: rc.ttl, emb: emb.as_deref(), route_geo, namespace: &rc.namespace },
             &to_store,
         );
     }
     let mut hdr: Vec<(String, String)> = resp.headers.iter().filter(|(k, _)| k.to_lowercase().starts_with("x-")).cloned().collect();
-    hdr.retain(|(k, _)| k != "x-llmrouter-cache");
+    hdr.retain(|(k, _)| k != "x-llmrouter-cache" && k != "x-llmrouter-cache-age");
     hdr.push(("x-llmrouter-cache".into(), "MISS".into()));
+    hdr.push(("x-llmrouter-cache-age".into(), "0".into()));
     if stream {
         return Rsp::Stream(replay_stream(sse_chunks(&data, in_fmt), &hdr));
     }

@@ -1,5 +1,6 @@
-// Medien-Playground: Bild, Video, Sprachausgabe, Transkription, Rerank.
-// Läuft über /api/media/* (Session + CSRF), dieselben Prüfungen und dieselbe Abrechnung wie die API.
+// „Erzeugen“ im Studio: Bild, Video, 3D, Audio, Sprachausgabe, Transkription, Rerank.
+// Modelle mit Fähigkeiten-Beschreibung laufen als Auftrag über /api/studio/media, alle übrigen wie bisher über /api/media/*
+// (Session + CSRF). Prüfungen und Abrechnung sind überall dieselben wie in der API.
 (function () {
   'use strict';
   const D = JSON.parse(document.getElementById('media-data').textContent || '{}');
@@ -8,7 +9,9 @@
   const $ = (id) => document.getElementById(id);
   const sel = $('mmodel'), fields = $('mfields'), out = $('mresults'), empty = $('mempty'), price = $('mprice');
   const TR = (de, en) => (window.LR_TR ? LR_TR(de, en) : de);
-  const LABEL = { image: TR('Bild erzeugen', 'Generate image'), video: TR('Video erzeugen', 'Generate video'), speech: TR('Vorlesen', 'Read aloud'), transcription: TR('Transkribieren', 'Transcribe'), rerank: TR('Sortieren', 'Rank') };
+  const LABEL = { image: TR('Bild erzeugen', 'Generate image'), video: TR('Video erzeugen', 'Generate video'), speech: TR('Vorlesen', 'Read aloud'), transcription: TR('Transkribieren', 'Transcribe'), rerank: TR('Sortieren', 'Rank'), '3d': TR('3D-Modell erzeugen', 'Generate 3D model'), audio: TR('Audio erzeugen', 'Generate audio') };
+  const S = window.LRS;
+  let gen = [], form = null, tries = 1; // Modelle mit Fähigkeiten, deren Formular, Anzahl
   // nie günstiger anzeigen als berechnet → aufrunden
   const fmtUsd = (v) => { if (v == null || isNaN(v)) return '–'; const nd = v >= 0.001 ? 4 : 6; const y = Math.ceil(Math.round(v * 10 ** nd * 1e6) / 1e6) / 10 ** nd; let t = y.toFixed(nd).replace(/0+$/, ''); if ((t.split('.')[1] || '').length < 2) t = y.toFixed(2); return '$' + t; };
 
@@ -31,7 +34,7 @@
     for (const v of values) s.append(el('option', { value: String(v), text: String(v), selected: String(v) === String(def) }));
     return s;
   }
-  const models = () => (D.models || {})[kind] || [];
+  const models = () => { const g = gen.filter((m) => m.kind === kind), have = new Set(g.map((m) => m.slug)); return [...g, ...((D.models || {})[kind] || []).filter((m) => !have.has(m.slug))]; };
   const current = () => models().find((m) => m.slug === sel.value) || models()[0];
   const enumOf = (p) => (Array.isArray(p) ? (p.length ? p : null) : (p && p.type === 'enum' && Array.isArray(p.values) ? p.values : null));
 
@@ -60,6 +63,7 @@
     $('mgolabel').textContent = LABEL[kind];
     if (!m) return;
     price.textContent = m.price != null ? `${TR('ab', 'from')} ${fmtUsd(m.price)} / ${m.unit}` : TR('Preis nach Verbrauch (echter Anbieterpreis + Gebühr)', 'Pay-per-use price (real provider price + fee)');
+    if (m.caps) { capsFields(m); return; }
     const p = m.params || {};
     if (kind === 'image') {
       const needImg = !!(p.input_references && p.input_references.min > 0);
@@ -78,7 +82,7 @@
       if ((p.resolutions || []).length) fields.append(field(TR('Auflösung', 'Resolution'), select('resolution', p.resolutions, p.resolutions.includes('720p') ? '720p' : p.resolutions[0])));
       if ((p.aspect_ratios || []).length) fields.append(field(TR('Seitenverhältnis', 'Aspect ratio'), select('aspect_ratio', p.aspect_ratios, p.aspect_ratios.includes('16:9') ? '16:9' : p.aspect_ratios[0])));
       if ((p.sizes || []).length && !(p.resolutions || []).length) fields.append(field(TR('Größe', 'Size'), select('size', p.sizes, p.sizes[0])));
-      if (p.audio) { const c = el('input', { type: 'checkbox', name: 'generate_audio', checked: true }); fields.append(el('label', { cls: 'row small', style: 'gap:6px' }, c, document.createTextNode(TR('mit Ton', 'with sound')))); }
+      if (p.audio) { const c = el('input', { type: 'checkbox', name: 'generate_audio', checked: true }); fields.append(el('label', { cls: 'row small gap-6' }, c, document.createTextNode(TR('mit Ton', 'with sound')))); }
       if ((p.frame_images || []).length) fields.append(field(TR('Startbild (optional)', 'Start image (optional)'), el('input', { name: 'first', type: 'file', accept: 'image/png,image/jpeg,image/webp' }), TR('Bild-zu-Video', 'Image-to-video')));
       fields.append(el('div', { cls: 'xs fg2', text: TR('Videos dauern meist 30 s bis einige Minuten und kosten pro Sekunde – vor dem Start wird die Obergrenze gegen dein Limit geprüft.', 'Videos usually take 30 s to a few minutes and are billed per second – before the start, the maximum cost is checked against your limit.') }));
     } else if (kind === 'speech') {
@@ -98,6 +102,67 @@
       fields.append(field('Top N (optional)', el('input', { name: 'top_n', type: 'number', min: 1, max: 100 })));
     }
   }
+
+  // ---- Modelle mit Fähigkeiten-Beschreibung: Formular, Eingaben, Kosten und Raster kommen aus dem Modell selbst ----
+  let estT, estAc, lastEst = null;
+  function capsFields(m) {
+    const c = m.caps, roles = c.inputs || [], keepText = capsFields.text || '';
+    const ta = el('textarea', { name: 'prompt', rows: 5, maxlength: 20000, placeholder: kind === '3d' ? TR('Ein geschnitzter Holzfuchs, matt lackiert', 'A carved wooden fox, matte varnish') : kind === 'audio' ? TR('Ruhiger Lo-Fi-Beat mit Regen', 'Calm lo-fi beat with rain') : TR('Ein roter Fuchs läuft durch frischen Schnee, Morgenlicht', 'A red fox walks through fresh snow, morning light') });
+    ta.value = keepText; ta.addEventListener('input', () => { capsFields.text = ta.value; quote(); });
+    fields.append(field('Prompt', ta, TR('@Name setzt jemanden aus deiner Besetzung ein', '@name inserts someone from your cast')));
+    if (roles.length) {
+      const box = el('div', { cls: 'st-inputs' });
+      for (const r of roles) {
+        const b = el('button', { type: 'button', cls: 'btn sm', 'data-addrole': r.role, text: '+ ' + (S.ROLES[r.role] || r.role) + (r.min > 0 ? ' *' : '') });
+        b.addEventListener('click', async () => { const x = ['start_frame', 'end_frame', 'reference', 'mask', 'image'].includes(r.role) ? await S.pickAsset('image') : await S.pickAsset(r.role); if (x) S.setRef(r.role, x); });
+        box.append(b);
+      }
+      fields.append(el('div', { cls: 'mfield' }, el('span', { cls: 'small', text: TR('Eingaben', 'Inputs') }), el('div', { cls: 'st-tray', 'data-tray': '' }), box));
+      S.traySubs.forEach((f) => f());
+    }
+    const holder = el('div', { cls: 'st-opts' }); fields.append(holder);
+    if (!form || form.el !== holder) { const old = form; form = S.optionForm(holder, quote); form.el = holder; form.set(m, reuse || (old && old.keep) || null).then(quote, S.fail); reuse = null; }
+    const seg = el('div', { cls: 'seg', role: 'group', 'aria-label': TR('Anzahl', 'Count') });
+    for (const n of [1, 2, 4]) { const b = el('button', { type: 'button', cls: n === tries ? 'on' : '', 'aria-pressed': String(n === tries), text: n === 4 ? '2×2' : n + '×' }); b.addEventListener('click', () => { tries = n; seg.querySelectorAll('button').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); }); quote(); }); seg.append(b); }
+    fields.append(el('div', { cls: 'mfield' }, el('span', { cls: 'small', text: TR('Varianten gleichzeitig', 'Variants at once') }), seg));
+    quote();
+  }
+  let reuse = null;
+  // Kosten vorab: nach kurzer Pause schätzen, veraltete Anfragen verwerfen
+  function quote() {
+    clearTimeout(estT); if (estAc) estAc.abort(); lastEst = null;
+    const m = current(); if (!m || !m.caps || !form) return;
+    try { form.keep = form.read(); } catch { /* Pflichtfeld noch leer */ }
+    estT = setTimeout(async () => {
+      let b; try { b = S.request(m, (fields.querySelector('[name=prompt]') || {}).value || '…', form.read()); } catch (e) { price.textContent = e.message; return; }
+      const ac = estAc = new AbortController();
+      try { const e = await S.estimate(b, ac.signal); lastEst = e.estimated_cost; price.textContent = `${TR('Voraussichtlich', 'Estimated')} ${fmtUsd(e.estimated_cost * tries)}${tries > 1 ? ` (${tries} × ${fmtUsd(e.estimated_cost)})` : ''}`; }
+      catch (e) { if (e.name !== 'AbortError') price.textContent = e.message; }
+    }, 450);
+  }
+  S.traySubs.add(() => { if (current() && current().caps) quote(); });
+  async function capsSubmit(m) {
+    const text = (fields.querySelector('[name=prompt]') || {}).value.trim(), needs = !(m.caps.inputs || []).some((i) => i.min > 0);
+    if (!text && needs) { fields.querySelector('[name=prompt]').focus(); return; }
+    let b; try { b = S.request(m, text, form.read()); } catch (e) { S.fail(e); return; }
+    const go = $('mgo'); go.disabled = true;
+    const c = el('div', { cls: 'card mres' }, el('div', { cls: 'small st-prompt', text: text || m.name })), g = el('div', { cls: 'st-batch n' + tries }); c.append(g);
+    for (let i = 0; i < tries; i++) g.append(el('div', { cls: 'st-skel', 'aria-busy': 'true', text: TR('Wird gestartet', 'Starting') }));
+    empty.hidden = true; out.prepend(c);
+    try {
+      const est = lastEst, tiles = await S.start(m, b, tries); g.innerHTML = '';
+      for (const t of tiles) { const d = el('div', {}); g.append(d); if (t.job_id) S.jobCard(d, t.job_id, { ...t, est: t.est != null ? t.est : est }); else { d.className = 'st-skel off bad'; d.textContent = t.error || TR('Nicht gestartet', 'Not started'); } }
+    } catch (e) { g.replaceWith(el('div', { cls: 'flash bad small', text: e.message })); }
+    go.disabled = !models().length;
+  }
+  // Ergebnis als Eingabe abgelegt: zu einem Modell wechseln, das sie annimmt
+  addEventListener('lrs-ref', (ev) => {
+    const role = ev.detail, takes = (m) => ((m && m.caps && m.caps.inputs) || []).some((i) => i.role === role);
+    if (document.getElementById('chatmain').hidden === false || takes(current())) return;
+    const m = gen.find((x) => x.kind === (role === 'reference' ? 'image' : 'video') && takes(x)) || gen.find(takes); if (!m) { ev.wait.push(false); return; }
+    S.show('create', !location.search.includes('view=create')); D.pre = m.slug; setKind(m.kind);
+  });
+  addEventListener('lrs-reuse', (ev) => { const x = ev.detail; const go = () => { reuse = { params: x.params || {} }; capsFields.text = x.prompt || ''; D.pre = x.model; setKind(x.kind === 'audio' && !gen.some((m) => m.slug === x.model) ? 'speech' : x.kind); }; if (gen.length) go(); else loaded.then(go); });
 
   const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(f); });
 
@@ -131,6 +196,7 @@
     ev.preventDefault();
     const m = current();
     if (!m) return;
+    if (m.caps) { capsSubmit(m); return; }
     const f = new FormData($('mform'));
     const go = $('mgo');
     jobRunning = true;
@@ -155,8 +221,7 @@
           if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(src)) { /* ok */ }
           else { try { const u = new URL(src); if (u.protocol !== 'https:') src = null; } catch { src = null; } }
           if (!src) continue;
-          const img = el('img', { src, alt: b.prompt, loading: 'lazy' });
-          g.append(el('a', { href: src, download: 'bild', target: '_blank', rel: 'noopener', title: TR('Herunterladen', 'Download') }, img));
+          g.insertAdjacentHTML('beforeend', S.mediaHtml({ kind: 'image', url: src }));
         }
         body.append(g);
         meta.textContent = costText(j.usage && j.usage.cost, j.provider);
@@ -231,18 +296,25 @@
     }
   }
 
-  sel.addEventListener('change', renderFields);
+  sel.addEventListener('change', () => { D.pre = sel.value; renderFields(); });
   $('mform').addEventListener('submit', submit);
   document.querySelectorAll('.tabs [data-kind]').forEach((a) => a.addEventListener('click', (ev) => {
     ev.preventDefault();
-    if (typeof jobRunning !== 'undefined' && jobRunning) return;
-    kind = a.dataset.kind;
-    document.querySelectorAll('.tabs [data-kind]').forEach((x) => x.classList.toggle('on', x === a));
-    history.replaceState(null, '', '/playground?kind=' + kind);
+    if (jobRunning) return;
+    D.pre = ''; setKind(a.dataset.kind);
+    history.replaceState(history.state, '', '/chat?view=create&kind=' + kind);
+  }));
+  function setKind(k) {
+    kind = k;
+    document.querySelectorAll('.tabs [data-kind]').forEach((x) => x.classList.toggle('on', x.dataset.kind === k));
     const v = $('mvids'); if (v) v.hidden = kind !== 'video';
-    D.pre = '';
     const ic = $('memptyi'); if (ic && ICONS[kind]) ic.innerHTML = ICONS[kind];
     renderModels();
-  }));
+  }
   renderModels();
+  const loaded = S.models().then((l) => {
+    gen = l.filter((m) => m.caps);
+    document.querySelectorAll('.tabs [data-kind]').forEach((a) => { const n = a.querySelector('.cnt'), k = kind; kind = a.dataset.kind; if (n) n.textContent = models().length; kind = k; });
+    if (gen.some((m) => m.kind === kind)) renderModels();
+  }, (e) => console.warn('Studio-Modelle', e.message));
 })();

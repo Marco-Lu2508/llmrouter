@@ -77,10 +77,10 @@ pub async fn upload(req: Request) -> Response {
     if purpose == "user_data" {
         // Audio/Video/Datei-Inputs: Formate laut Doku (Audio/Video/Datei), Größen wie bisher (100 MB Datei).
         let lower = fname.to_lowercase();
-        let ok_ext = [".wav", ".mp3", ".m4a", ".ogg", ".webm", ".pcm", ".mp4", ".mov", ".pdf", ".txt", ".json", ".jsonl", ".csv", ".md"]
+        let ok_ext = [".wav", ".mp3", ".m4a", ".ogg", ".webm", ".pcm", ".mp4", ".mov", ".pdf", ".txt", ".json", ".jsonl", ".csv", ".md", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".glb"]
             .iter().any(|e| lower.ends_with(e));
         if !ok_ext {
-            return err_resp("openai", 400, "purpose=user_data: Dateityp wird nicht unterstützt (erlaubt: Audio, Video, PDF/Text/JSON)");
+            return err_resp("openai", 400, "purpose=user_data: Dateityp wird nicht unterstützt (erlaubt: Bild, Audio, Video, GLB, PDF/Text/JSON)");
         }
     }
     let uid = user.i64("id");

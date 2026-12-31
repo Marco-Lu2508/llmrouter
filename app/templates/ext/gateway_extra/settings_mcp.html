@@ -2,7 +2,8 @@
 {% block stitle %}{{ tr('MCP-Server', 'MCP servers') }}{% endblock %}
 {% block settings %}
 <h1>{{ tr('MCP-Server', 'MCP servers') }}</h1>
-<p class="lead">{% if is_en %}Tools the admin has enabled for you. Connect your client using the URL and your API key for {{ site }} (<a class="link" href="/settings/keys">API keys</a>) – the admin provides access to the actual server. MCP calls cost nothing.{% else %}Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. MCP-Aufrufe kosten nichts.{% endif %}</p>
+<p class="lead">{% if is_en %}Tools the admin has enabled for you. Connect your client using the URL and your API key for {{ site }} (<a class="link" href="/settings/keys">API keys</a>) – the admin provides access to the actual server. Paid tool calls are billed per the admin's price rules; unknown prices are rejected.{% else %}Tools, die der Admin für dich freigegeben hat. Verbinde deinen Client mit der URL und deinem API-Key für {{ site }} (<a class="link" href="/settings/keys">API-Keys</a>) – den Zugang zum eigentlichen Server hinterlegt der Admin. Kostenpflichtige Werkzeug-Aufrufe werden nach den Preisregeln des Admins abgerechnet; unbekannte Preise werden abgelehnt.{% endif %}</p>
+<p class="small"><a class="link" href="/settings/mcp/approvals">{{ tr('Offene Freigaben', 'Open approvals') }}</a> · <code>{{ base }}/mcp</code> {{ tr('(alle Server gebündelt)', '(all servers bundled)') }}</p>
 {% for r in rows %}{% set url = base ~ '/mcp/' ~ r.name %}
 <h2>{{ r.label or r.name }} <span class="xs mut mono">{{ r.name }}</span></h2>
 <div class="tbl-card mb-12"><table><tbody>

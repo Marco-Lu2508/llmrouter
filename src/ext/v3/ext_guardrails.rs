@@ -1,58 +1,147 @@
-//! Externe Guardrail-Engines (Presidio, Lakera, Azure AI Content Safety, eigener Webhook) – SSRF-sicher und mit
-//! begrenzter Antwortgröße.
+//! Externe Guardrails (Presidio, AWS Bedrock, Azure AI Content Safety inkl. Prompt Shields,
+//! Google Model Armor, Lakera, eigener Webhook) – SSRF-sicher und mit begrenzter Antwortgröße.
 //!
-//! Der Text geht an Dritte, noch bevor eine Route feststeht. Deshalb sagt jede Regel zu, wo sie ihn verarbeitet (`geo`)
-//! und ob sie ihn speichert (`zdr`). Passt das nicht zu den Pflichten des Requests, wird nichts gesendet. Was dann (und bei
-//! jedem anderen Fehler) gilt, entscheidet `on_error`: `block` (Vorgabe) sperrt, `allow` lässt ungeprüft durch.
+//! Der Text geht an Dritte, noch bevor eine Route feststeht. Deshalb sagt jede Regel zu, wo sie ihn
+//! verarbeitet (`geo`) und ob sie ihn speichert (`zdr`). Passt das nicht zu den Pflichten des Requests,
+//! wird nichts gesendet. Was dann (und bei jedem anderen Fehler) gilt, entscheidet `on_error`:
+//! `block` (Vorgabe) sperrt, `allow` lässt ungeprüft durch. Die Engine-Aufrufe selbst stehen in
+//! `guardrail_adapters`; hier liegt nur die Verdrahtung mit Pflichten, Tresor und Protokoll.
+use std::collections::HashMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::db::{self, Row, RowExt};
 use crate::proxy::hooks::GuardError;
-use crate::proxy::util::read_limited;
-use crate::{net, security};
+use crate::{ext::gw_guard::walk, ext::v3::guardrail_adapters as adapters};
 
-/// Mehr Text wird nicht geprüft, sondern abgelehnt.
-const MAX_TEXT: usize = 32_000;
-/// Azure nimmt höchstens 10.000 Zeichen je Aufruf an.
-const AZURE_CHARS: usize = 10_000;
+pub use adapters::parse_languages;
 
-/// Alle aktiven Regeln der Reihe nach prüfen. Err = Request sperren.
-pub async fn check_all(user: &Row, key: &Row, body: &Value) -> Result<(), GuardError> {
+/// Alle unterstützten Engines (für Admin-API und Oberfläche).
+pub const ENGINES: [&str; 7] = [
+    "webhook",
+    "presidio",
+    "lakera",
+    "azure_content_safety",
+    "azure_prompt_shields",
+    "bedrock_guardrail",
+    "model_armor",
+];
+
+/// Engine-Name gültig?
+pub fn engine_ok(engine: &str) -> bool {
+    ENGINES.contains(&engine)
+}
+
+/// Alle aktiven Eingabe-Regeln der Reihe nach prüfen. Err = Request sperren.
+/// `body` wird bei einer Maskier-Regel (Presidio) mit den ersetzten Texten überschrieben.
+pub async fn check_all(user: &Row, key: &Row, body: &mut Value) -> Result<(), GuardError> {
     let rules = db::q(
-        "SELECT id, engine, url, secret_enc, on_error, geo, zdr, language FROM external_guardrails WHERE enabled=1 AND (user_id IS NULL OR user_id=?) ORDER BY id",
+        "SELECT * FROM external_guardrails WHERE enabled=1 AND direction='input' AND (user_id IS NULL OR user_id=?) ORDER BY id",
         &[&user.i64("id")],
     );
     if rules.is_empty() {
         return Ok(());
     }
+    let (duties, zdr) = crate::proxy::prepare::body_duties(Some(user), Some(key), body);
+    check_rules(user, key, body, &rules, &walk::texts(body), (&duties, zdr), false).await
+}
+
+/// Alle aktiven Ausgabe-Regeln auf eine fertige (nicht gestreamte) Antwort anwenden.
+/// Err = Antwort sperren (der Aufrufer entscheidet über die Fehlermeldung an den Client).
+pub async fn check_output(user: &Row, key: &Row, body: &mut Value) -> Result<(), GuardError> {
+    let Some(chk) = super::ext_output::OutCheck::new(user, key, &Value::Null) else { return Ok(()) };
+    chk.json(body).await.map_err(|message| GuardError { status: 400, message, kind: Some("guardrail".into()) })
+}
+
+/// Regeln der Reihe nach auf `texts` anwenden (`duties` = Datenresidenz und ZDR der Anfrage). Maskierte Texte landen in
+/// `body` und sind die Grundlage der nächsten Regel.
+pub(super) async fn check_rules(user: &Row, key: &Row, body: &mut Value, rules: &[Row], texts: &[String], (duties, zdr): (&crate::core::geo::Duties, bool), output: bool) -> Result<(), GuardError> {
     let block = |status: i64, message: String| Err(GuardError { status, message, kind: Some("guardrail".into()) });
-    let text = super::pii_vault::mask_if_on(&crate::ext::gw_guard::walk::texts(body).join("\n"));
-    if text.is_empty() {
+    if texts.is_empty() {
         return Ok(());
     }
-    if text.len() > MAX_TEXT {
-        return block(400, "Eingabe überschreitet externes Guardrail-Limit (32 KB)".into());
-    }
-    let (duties, zdr) = crate::proxy::prepare::body_duties(Some(user), Some(key), body);
-    for r in &rules {
-        let engine = r.str("engine");
-        let fits = crate::core::geo::service_satisfies(&duties, r.str("geo")) && (!zdr || r.bool("zdr"));
-        let failed = if !fits {
-            Some((403, format!("Externes Guardrail ({engine}) erfüllt die Datenresidenz- oder ZDR-Pflicht dieses Requests nicht")))
+    // `check()` teilt lange Texte in Abschnitte mit Überlappung. Was an Dritte geht, läuft vorher durch den PII-Tresor:
+    // Ist er an, sehen die Engines nur `<EMAIL>` & Co. statt der Klarwerte.
+    let mut texts = texts.to_vec();
+    for r in rules {
+        let cfg = adapters::cfg_of(r);
+        let engine = cfg.engine.clone();
+        let fits = crate::core::geo::service_satisfies(duties, r.str("geo")) && (!zdr || r.bool("zdr"));
+        let failed: Option<(i64, String, &'static str)> = if !fits {
+            let what = if output { "Antwort" } else { "Request" };
+            Some((
+                403,
+                format!("Externes Guardrail ({engine}) erfüllt die Datenresidenz- oder ZDR-Pflicht dieses {what} nicht"),
+                "residency_mismatch",
+            ))
+        } else if cfg.action == adapters::Action::Mask && (engine == "presidio" || engine == "bedrock_guardrail") {
+            // Maskieren braucht je Textstück einen eigenen Aufruf, damit der ersetzte Text
+            // der jeweiligen Stelle im Body zugeordnet werden kann (bei aktivem Tresor enthält
+            // das Ergebnis die Tresor-Platzhalter und ersetzt die Stelle endgültig).
+            match mask_texts(&cfg, r.str("language"), &texts).await {
+                Ok(pairs) => {
+                    if !pairs.is_empty() {
+                        let n = pairs.len();
+                        apply_mask(body, &pairs, output);
+                        for t in &mut texts {
+                            if let Some((_, new)) = pairs.iter().find(|(old, _)| old == t) {
+                                *t = new.clone();
+                            }
+                        }
+                        crate::ext::gw_guard::store::log_event(
+                            Some(user.i64("id")),
+                            Some(key.i64("id")),
+                            "external",
+                            "mask",
+                            &format!("{engine}: masked {n}"),
+                        );
+                    }
+                    None
+                }
+                Err(why) => Some((400, format!("Externes Guardrail blockiert (external_guardrail_error:{why})"), "check_failed")),
+            }
         } else {
-            match check(r, &text).await {
-                Ok(false) => None,
-                Ok(true) => return block(400, format!("Externes Guardrail blockiert (external_guardrail:{engine})")),
-                Err(why) => Some((400, format!("Externes Guardrail blockiert (external_guardrail_error:{why})"))),
+            let sent = super::pii_vault::mask_if_on(&texts.join("\n"));
+            match adapters::check(&cfg, r.str("language"), &sent).await {
+                Ok(vd) if !vd.flagged() => None,
+                Ok(vd) => {
+                    let hits = vd.hits.join(",");
+                    match cfg.action {
+                        adapters::Action::Block => {
+                            return block(400, format!("Externes Guardrail blockiert (external_guardrail:{engine}:{hits})"));
+                        }
+                        adapters::Action::Report => {
+                            crate::ext::gw_guard::store::log_event(
+                                Some(user.i64("id")),
+                                Some(key.i64("id")),
+                                "external",
+                                "log",
+                                &format!("{engine}: {hits}"),
+                            );
+                            None
+                        }
+                        // Maskieren ohne ersetzten Text lässt NICHT durch: als Fehler werten
+                        // (on_error entscheidet, Standard blockieren). Beim Speichern wird
+                        // diese Kombination zusätzlich abgelehnt (s. Admin-API).
+                        adapters::Action::Mask => {
+                            return block(400, format!("Externes Guardrail blockiert (external_guardrail_error:mask_without_text:{engine}:{hits})"));
+                        }
+                    }
+                }
+                Err(why) => Some((400, format!("Externes Guardrail blockiert (external_guardrail_error:{why})"), "check_failed")),
             }
         };
-        if let Some((status, message)) = failed {
+        if let Some((status, message, why)) = failed {
             tracing::warn!("Externes Guardrail {} ({engine}): {message}", r.i64("id"));
             // Auch wenn `allow` durchlässt: Eine ausgelassene Prüfung muss im Protokoll stehen.
             let blocks = r.str("on_error") != "allow";
-            let why = if fits { "check_failed" } else { "residency_mismatch" };
-            crate::ext::gw_guard::store::log_event(Some(user.i64("id")), Some(key.i64("id")), "external", if blocks { "block" } else { "skipped" }, &format!("{engine}: {why}"));
+            crate::ext::gw_guard::store::log_event(
+                Some(user.i64("id")),
+                Some(key.i64("id")),
+                "external",
+                if blocks { "block" } else { "skipped" },
+                &format!("{engine}: {why}"),
+            );
             if blocks {
                 return block(status, message);
             }
@@ -61,85 +150,96 @@ pub async fn check_all(user: &Row, key: &Row, body: &Value) -> Result<(), GuardE
     Ok(())
 }
 
-/// Anfragen einer Engine: Presidio braucht je Sprache einen Aufruf, Azure je Textstück.
-fn payloads(engine: &str, languages: &str, text: &str) -> Vec<Value> {
-    match engine {
-        "lakera" => vec![json!({"messages": [{"role": "user", "content": text}]})],
-        "presidio" => parse_languages(languages).unwrap_or_default().iter().map(|l| json!({"text": text, "language": l})).collect(),
-        "azure_content_safety" => {
-            let chars: Vec<char> = text.chars().collect();
-            chars.chunks(AZURE_CHARS).map(|c| json!({"text": c.iter().collect::<String>()})).collect()
+/// Presidio-Maskierung je Textstück: liefert (Originaltext → ersetzter Text) für veränderte Stellen.
+async fn mask_texts(cfg: &adapters::Cfg, languages: &str, texts: &[String]) -> Result<Vec<(String, String)>, &'static str> {
+    let mut pairs = Vec::new();
+    for t in texts {
+        let sent = super::pii_vault::mask_if_on(t);
+        let vd = adapters::check(cfg, languages, &sent).await?;
+        if let Some(m) = vd.masked
+            && m != sent
+        {
+            pairs.push((t.clone(), m));
         }
-        _ => vec![json!({"text": text})],
+    }
+    Ok(pairs)
+}
+
+/// Ersetzte Texte in den Body schreiben: Eingabe über den Walk (nur Textstellen), Ausgabe über
+/// exakten String-Vergleich (Antwortformen kennen keine gemeinsame Walk-Struktur).
+fn apply_mask(body: &mut Value, pairs: &[(String, String)], output: bool) {
+    let map: HashMap<&str, &str> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    if output {
+        replace_exact(body, &map);
+    } else {
+        let walked = walk::body(body, &mut |s: &str| map.get(s).map(|x| x.to_string()).unwrap_or_else(|| s.to_string()));
+        *body = walked;
     }
 }
 
-/// Kommaliste zweistelliger Sprachcodes, z. B. `de, en`. None = ungültig oder leer.
-pub fn parse_languages(raw: &str) -> Option<Vec<String>> {
-    let l: Vec<String> = raw.split(',').map(|x| x.trim().to_ascii_lowercase()).filter(|x| !x.is_empty()).collect();
-    let ok = (1..=5).contains(&l.len()) && l.iter().all(|x| x.len() == 2 && x.chars().all(|c| c.is_ascii_lowercase()));
-    ok.then_some(l)
-}
-
-/// Ok(true) = beanstandet, Err = Prüfung nicht möglich.
-async fn check(r: &Row, text: &str) -> Result<bool, &'static str> {
-    let engine = r.str("engine");
-    let url = url::Url::parse(r.str("url")).map_err(|_| "invalid_url")?;
-    net::public::check_url(&url).map_err(|_| "ssrf_blocked")?;
-    let secret = security::decrypt(r.opt_str("secret_enc"));
-    let bodies = payloads(engine, r.str("language"), text);
-    if bodies.is_empty() {
-        return Err("invalid_language");
+fn replace_exact(v: &mut Value, map: &HashMap<&str, &str>) {
+    match v {
+        Value::String(s) => {
+            if let Some(repl) = map.get(s.as_str()) {
+                *s = repl.to_string();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| replace_exact(x, map)),
+        Value::Object(o) => o.values_mut().for_each(|x| replace_exact(x, map)),
+        _ => {}
     }
-    for body in bodies {
-        let mut rb = net::public::client().post(url.as_str()).timeout(std::time::Duration::from_secs(5));
-        if !secret.is_empty() {
-            rb = match engine {
-                "azure_content_safety" => rb.header("Ocp-Apim-Subscription-Key", &secret),
-                _ => rb.bearer_auth(&secret),
-            };
-        }
-        let resp = rb.json(&body).send().await.map_err(|_| "unreachable")?;
-        if !resp.status().is_success() {
-            return Err("http_error");
-        }
-        let raw = read_limited(resp, 512 * 1024).await.map_err(|_| "response_too_large")?;
-        let v: Value = serde_json::from_slice(&raw).map_err(|_| "invalid_json")?;
-        if flagged(engine, &v) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Beanstandung in den Antwortformaten der Engines. Presidio liefert die Liste der gefundenen Entitäten.
-fn flagged(engine: &str, v: &Value) -> bool {
-    let yes = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
-    yes("flagged")
-        || yes("blocked")
-        || v.get("action").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case("block"))
-        || v.get("categoriesAnalysis")
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|c| c.get("severity").and_then(Value::as_i64).unwrap_or(0) >= 4))
-        || (engine == "presidio" && v.as_array().is_some_and(|a| !a.is_empty()))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "ext_guardrails/tests.rs"]
+mod tests;
 
-    #[test]
-    fn payloads_match_the_engines() {
-        assert_eq!(payloads("lakera", "", "hi"), vec![json!({"messages": [{"role": "user", "content": "hi"}]})]);
-        assert_eq!(payloads("presidio", "de, EN", "hi"), vec![json!({"text": "hi", "language": "de"}), json!({"text": "hi", "language": "en"})]);
-        assert_eq!(payloads("azure_content_safety", "", &"ä".repeat(25_000)).len(), 3);
-        assert!(parse_languages("deutsch").is_none() && parse_languages(" ").is_none());
+/// Zerlegt einen SSE-Strom in vollständige Ereignisse samt Trenner (`\n\n` oder `\r\n\r\n`), Byte für Byte unverändert.
+/// Stücke dürfen überall enden, auch mitten in einem Umlaut.
+#[derive(Default)]
+pub struct SseEvents {
+    buf: Vec<u8>,
+}
+
+impl SseEvents {
+    /// Neue Ereignis-Sammlung.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    #[test]
-    fn verdicts() {
-        assert!(flagged("lakera", &json!({"flagged": true})) && !flagged("lakera", &json!({"flagged": false})));
-        assert!(flagged("presidio", &json!([{"entity_type": "PERSON"}])) && !flagged("presidio", &json!([])));
-        assert!(flagged("azure_content_safety", &json!({"categoriesAnalysis": [{"category": "Hate", "severity": 4}]})));
+    /// Fügt Bytes hinzu und gibt vollständige Ereignisse (inkl. Trenner) zurück.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        self.buf.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        loop {
+            if let Some(n) = find_seq(&self.buf, b"\n\n") {
+                out.push(self.buf.drain(..n + 2).collect());
+                continue;
+            }
+            if let Some(n) = find_seq(&self.buf, b"\r\n\r\n") {
+                out.push(self.buf.drain(..n + 4).collect());
+                continue;
+            }
+            break;
+        }
+        out
     }
+
+    /// Rest beim Streamende (unvollständiges letztes Ereignis unverändert mitgeben).
+    pub fn finish(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.buf)
+    }
+}
+
+fn find_seq(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Gibt es aktive Ausgabe-Regeln für diesen Nutzer? (für Pfade ohne Stream-Hülle)
+pub fn has_output_rules(user_id: i64) -> bool {
+    db::q1(
+        "SELECT 1 FROM external_guardrails WHERE enabled=1 AND direction='output' AND (user_id IS NULL OR user_id=?)",
+        &[&user_id],
+    )
+    .is_some()
 }
