@@ -179,6 +179,33 @@ fn paypal_local_checks() {
     assert!(!payment_providers::verify_paypal_local(&spki, &h, "WH-TEST-ID", b"{}"), "falscher Body muss fallen");
 }
 
+/// Ein abgelaufenes Zertifikat ist eine Ablehnung (401). Ohne Zertifikat fragt der Router PayPal – hier ohne Zugangsdaten: 503.
+#[tokio::test]
+async fn paypal_expired_cert_never_asks_paypal() {
+    init_env();
+    let app = TestApp::spawn().await;
+    db::set_setting("paypal_webhook_id", "WH-ABGELAUFEN");
+    let url = "https://api.paypal.com/v1/notifications/certs/CERT-abgelaufen";
+    let mut cert = payment_providers::PaypalCert::from_pem(include_str!("fixtures/paypal_webhook_cert.txt")).unwrap();
+    cert.valid.1 = db::now() as i64 - 60;
+    payment_providers::cache_cert_for_test(url, cert);
+    let evt = json!({"event_type": "PAYMENT.CAPTURE.COMPLETED", "resource": {"status": "COMPLETED", "amount": {"currency_code": "USD", "value": "5.00"}}});
+    let r = app
+        .client
+        .post(app.url("/api/v1/webhooks/paypal"))
+        .header("paypal-auth-algo", "SHA256withRSA")
+        .header("paypal-cert-url", url)
+        .header("paypal-transmission-id", "t-1")
+        .header("paypal-transmission-sig", "AAAA")
+        .header("paypal-transmission-time", chrono::Utc::now().to_rfc3339())
+        .json(&evt)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401, "{}", r.text().await.unwrap_or_default());
+    db::set_setting("paypal_webhook_id", "");
+}
+
 #[test]
 fn bedrock_host_parsing() {
     for (u, yes) in [

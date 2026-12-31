@@ -144,43 +144,22 @@ pub fn client_ip(req: &ReqInfo) -> String {
     req.peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "?".into())
 }
 
-/// Darf der Host-Header dieses Requests in eine Client-Konfiguration? Nur wenn `public_url` gesetzt ist
-/// (dann zählt sie, nicht der Header) oder der Host nachweislich zu diesem Request gehört:
-/// Loopback, eine im `lan_allowlist`-Setting/env freigegebene Adresse oder die IP des direkten Peers.
-/// Fremde Host-Namen werden so nie reflektiert (Host-Header-Vergiftung).
-pub fn host_reflection_ok(req: &ReqInfo) -> bool {
-    let pu = db::get_setting("public_url");
-    if !pu.trim().is_empty() {
-        return true;
-    }
-    let host = crate::core::geo::host_only(req.netloc.split('@').next_back().unwrap_or(""));
-    let bare = host.trim_end_matches('.');
-    if bare.is_empty() {
-        return false;
-    }
-    if crate::net::public::is_loopback_host(bare) {
-        return true;
-    }
-    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
-        if crate::net::public::host_allowed(bare) {
-            return true;
-        }
-        // Direkte Verbindung ohne Proxy: Host-IP == Peer-IP heißt „wirklich von hier".
-        return req.peer.is_some_and(|p| p.ip() == ip);
-    }
-    crate::net::public::host_allowed(bare)
+/// Zeigt der Host-Header nachweislich hierher? Loopback, ein Host aus der LAN-Allowlist oder die IP des direkten Peers.
+fn host_trusted(req: &ReqInfo, host: &str) -> bool {
+    crate::net::public::is_loopback_host(host)
+        || crate::net::public::host_allowed(host)
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| req.peer.is_some_and(|p| p.ip() == ip))
 }
 
-/// Wie `public_base`, aber `None`, wenn weder `public_url` noch ein vertrauenswürdiger Host vorliegt.
-/// Discovery-Endpunkte antworten dann mit einer klaren Fehlermeldung statt einer vergifteten URL.
-pub fn public_base_checked(req: &ReqInfo) -> Option<String> {
-    let pu = db::get_setting("public_url");
-    let pu = pu.trim().trim_end_matches('/');
-    if !pu.is_empty() {
-        return Some(pu.to_string());
-    }
-    if !host_reflection_ok(req) {
-        return None;
+/// Basis-URL für eine Client-Konfiguration. Ohne `public_url` bleibt nur der Host-Header, und der darf keine fremde Adresse
+/// in die Konfiguration bringen: Anonym muss er nachweislich hierher zeigen. Wer sich ausweist (`signed_in`), bekommt den Host,
+/// über den er selbst gefragt hat – die Antwort geht nur an ihn. Ein Header mit Zusätzen (`x@host`) zählt nie.
+pub fn public_base_checked(req: &ReqInfo, signed_in: bool) -> Option<String> {
+    if db::get_setting("public_url").trim().is_empty() {
+        let host = crate::net::public::header_host(&req.netloc)?;
+        if !signed_in && !host_trusted(req, &host) {
+            return None;
+        }
     }
     Some(public_base(req))
 }

@@ -162,6 +162,21 @@ pub fn is_loopback_host(host: &str) -> bool {
     bare.eq_ignore_ascii_case("localhost") || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Host eines `Host`-Headers ohne Klammern und Port – nur, wenn der Header aus nichts anderem besteht. `Authority::host()`
+/// allein genügt nicht: Es liefert auch für `x@127.0.0.1` und `[::1].evil.example` die harmlose Adresse.
+pub fn header_host(raw: &str) -> Option<String> {
+    let a = raw.parse::<axum::http::uri::Authority>().ok()?;
+    let port = a.as_str().strip_prefix(a.host())?;
+    if !port.is_empty() && port.strip_prefix(':')?.parse::<u16>().is_err() {
+        return None;
+    }
+    let bare = match a.host().strip_prefix('[') {
+        Some(v6) => v6.strip_suffix(']').filter(|x| x.parse::<Ipv6Addr>().is_ok())?,
+        None => a.host().trim_end_matches('.'),
+    };
+    (!bare.is_empty()).then(|| bare.to_ascii_lowercase())
+}
+
 /// `host` ist `domain` oder endet auf `.domain` (echter Host-Vergleich, kein Präfix).
 pub fn host_is(host: &str, domain: &str) -> bool {
     let h = host.trim_end_matches('.').to_lowercase();

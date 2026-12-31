@@ -52,6 +52,17 @@ fn is_repeatable(event_type: &str) -> bool {
     matches!(event_type, "settings_changed" | "cache_clear" | "provider_changed")
 }
 
+/// Anmeldung, Abmeldung und Einmal-Kennungen: sofort senden statt beim nächsten Abgleich. Sonst wäre ein Einmal-Code ein paar
+/// Sekunden lang auf einem anderen Knoten noch gültig oder die Anmeldung dort noch unbekannt.
+fn is_urgent(event_type: &str) -> bool {
+    matches!(event_type, "session_revoked" | "token_used" | "mcp_session" | "idp_pending")
+}
+
+/// Läuft der Cluster-Dienst? Dann kann ein Eintrag eines anderen Knotens noch unterwegs sein.
+pub fn is_active() -> bool {
+    EVENT_TX.get().is_some()
+}
+
 /// Sendet ein Event non-blocking an den PG-Cluster-Bus (No-Op ohne `LR_PG_URL`).
 pub fn broadcast_event(event_type: &str, payload: &str) {
     if let Some(tx) = EVENT_TX.get()
@@ -189,6 +200,9 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
                 push_unique(&mut st.pending, ev);
                 while let Ok(ev) = rx.try_recv() {
                     push_unique(&mut st.pending, ev);
+                }
+                if st.pending.iter().any(|e| is_urgent(&e.0)) {
+                    flush(&client, node_id, &mut st.pending).await?;
                 }
             }
         }

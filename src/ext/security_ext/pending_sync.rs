@@ -65,6 +65,21 @@ pub fn apply_remote(sealed: &str) {
     }
 }
 
+/// Wie `exists`, wartet im Cluster aber kurz: Hat ein anderer Knoten die Anmeldung begonnen, kommt der Eintrag erst mit dessen
+/// nächstem Abgleich (alle 2 s) – schneller, als ein Mensch tippt, aber langsamer als ein Passwortmanager.
+pub async fn arrives(id: &str, user_id: i64) -> bool {
+    for _ in 0..20 {
+        if exists(id, user_id) {
+            return true;
+        }
+        if !crate::ext::v3::pg_cluster::is_active() {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    exists(id, user_id)
+}
+
 /// Liegt der Eintrag vor? Wird vor der Code-Prüfung gefragt, damit kein Code umsonst verbraucht wird.
 pub fn exists(id: &str, user_id: i64) -> bool {
     db::q1("SELECT 1 FROM pending_idp_sync WHERE id=? AND user_id=? AND expires_at>?", &[&id, &user_id, &db::now()]).is_some()

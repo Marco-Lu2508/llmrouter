@@ -84,7 +84,8 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             # workflow_run läuft immer auf dem Standard-Branch: Version und SHA kommen deshalb aus dem auslösenden Lauf.
-            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' || startsWith(github.event.workflow_run.head_branch, 'v') }}
+            # Vorabversionen (v1.2.3-rc1) bekommen nur ihre eigene Version, nie `latest`.
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' || (startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-')) }}
             type=semver,pattern={{version}},value=${{ github.event.workflow_run.head_branch }},enable=${{ startsWith(github.event.workflow_run.head_branch, 'v') }}
             type=semver,pattern={{major}}.{{minor}},value=${{ github.event.workflow_run.head_branch }},enable=${{ startsWith(github.event.workflow_run.head_branch, 'v') }}
             type=raw,value=sha-${{ env.SHORT_SHA }}

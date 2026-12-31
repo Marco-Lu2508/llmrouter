@@ -16,7 +16,7 @@ use crate::core;
 use crate::db::{Row, RowExt};
 use crate::proxy::util::{Rq, raw_key};
 use crate::state::AppState;
-use crate::ui::{ReqInfo, current, public_base};
+use crate::ui::{ReqInfo, current};
 
 pub use build::{model_infos, opencode_v1, opencode_v2, wire};
 
@@ -51,6 +51,12 @@ pub fn caller(req: &ReqInfo) -> Result<(Option<Row>, Option<Row>), Response> {
     }
 }
 
+/// Basis-URL für eine Client-Konfiguration oder die Antwort, wenn sie nicht sicher feststeht.
+pub fn base_for(req: &ReqInfo, signed_in: bool) -> Result<String, Response> {
+    let why = "Öffentliche URL nicht konfiguriert: bitte public_url setzen, statt einen fremden Host zu spiegeln";
+    crate::ui::session::public_base_checked(req, signed_in).ok_or_else(|| crate::pages::json_resp(503, &json!({"error": {"message": why, "code": 503}})))
+}
+
 /// GET /api/v1/clients/opencode.json (auch /v1/…): mit API-Key (Bearer/x-api-key) oder eingeloggt → nur deine Modelle und Tiers.
 async fn opencode_config(req: ReqInfo) -> Response {
     let (version, download) = match (qint(&req, "version", 2), qint(&req, "download", 0)) {
@@ -63,7 +69,10 @@ async fn opencode_config(req: ReqInfo) -> Response {
     };
     let host = crate::proxy::prepare::request_host_of(&req.headers);
     let wish = crate::proxy::prepare::geo_wish_of(&req.headers);
-    let base = public_base(&req);
+    let base = match base_for(&req, user.is_some()) {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     let cfg: Value = if version == 1 {
         build::opencode_v1_geo(&base, user.as_ref(), key.as_ref(), &host, wish.as_deref())
     } else {

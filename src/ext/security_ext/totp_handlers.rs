@@ -298,7 +298,7 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
         return go("/login", None, Some("Zwei-Faktor ist nicht aktiv"));
     }
     // Vor dem Code: Ein Einmal-Code soll nicht für eine Anmeldung verbraucht werden, die nicht mehr klappen kann.
-    if !sync_id.is_empty() && !super::pending_sync::exists(&sync_id, uid) {
+    if !sync_id.is_empty() && !super::pending_sync::arrives(&sync_id, uid).await {
         return clear_pending_cookie(go("/login", None, Some(EXPIRED)));
     }
     let code = f.s("code").trim().to_string();

@@ -214,7 +214,7 @@ pub fn spki_from_x509_der(der: &[u8]) -> Option<Vec<u8>> {
 #[derive(Clone)]
 pub struct PaypalCert {
     pub spki: Vec<u8>,
-    valid: (i64, i64),
+    pub valid: (i64, i64),
 }
 
 impl PaypalCert {
@@ -231,30 +231,28 @@ impl PaypalCert {
 const CERT_TTL_S: f64 = 12.0 * 3600.0;
 static CERT_CACHE: LazyLock<crate::bounded::Bounded<String, PaypalCert>> = LazyLock::new(|| crate::bounded::Bounded::new(32));
 
-/// Schlüssel des Zertifikats unter `cert_url` (vorher mit `paypal_cert_ok` geprüft). `None`: nicht ladbar oder abgelaufen –
-/// dann entscheidet PayPals eigene Prüf-API.
-pub async fn paypal_cert_spki(cert_url: &str) -> Option<Vec<u8>> {
-    let now = db::now();
-    let cert = match CERT_CACHE.fresh(cert_url, CERT_TTL_S, now) {
-        Some(c) => c,
-        None => {
-            let u = url::Url::parse(cert_url).ok()?;
-            net::public::check_url(&u).ok()?;
-            let resp = net::public::client().get(u).timeout(std::time::Duration::from_secs(15)).send().await.ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            let raw = read_limited(resp, 64 * 1024).await.ok()?;
-            let c = PaypalCert::from_pem(&String::from_utf8_lossy(&raw))?;
-            CERT_CACHE.put(cert_url.to_string(), c.clone(), now);
-            c
-        }
-    };
-    if !cert.valid_at(now) {
-        tracing::warn!("PayPal-Zertifikat ist nicht (mehr) gültig: {cert_url}");
+/// Zertifikat unter `cert_url` (vorher mit `paypal_cert_ok` geprüft). `None`: nicht ladbar, dann entscheidet PayPals eigene
+/// Prüf-API. Ob es noch gilt, prüft der Aufrufer – ein abgelaufenes ist eine Ablehnung, kein Grund nachzufragen.
+async fn paypal_cert(cert_url: &str, now: f64) -> Option<PaypalCert> {
+    if let Some(c) = CERT_CACHE.fresh(cert_url, CERT_TTL_S, now) {
+        return Some(c);
+    }
+    let u = url::Url::parse(cert_url).ok()?;
+    net::public::check_url(&u).ok()?;
+    let resp = net::public::client().get(u).timeout(std::time::Duration::from_secs(15)).send().await.ok()?;
+    if !resp.status().is_success() {
         return None;
     }
-    Some(cert.spki)
+    let raw = read_limited(resp, 64 * 1024).await.ok()?;
+    let c = PaypalCert::from_pem(&String::from_utf8_lossy(&raw))?;
+    CERT_CACHE.put(cert_url.to_string(), c.clone(), now);
+    Some(c)
+}
+
+/// Legt ein Zertifikat in den Cache, als wäre es geladen worden.
+#[doc(hidden)]
+pub fn cache_cert_for_test(cert_url: &str, cert: PaypalCert) {
+    CERT_CACHE.put(cert_url.to_string(), cert, db::now());
 }
 
 fn rate_limit_webhook(parts: &axum::http::request::Parts, name: &str) -> bool {
@@ -471,7 +469,13 @@ pub async fn paypal_webhook(req: Request) -> Response {
     }
     let _permit = PAYPAL_GATE.acquire().await;
     // Lokale Prüfung zuerst (kein OAuth/Verify-Call bei jedem Treffer).
-    let local_ok = paypal_cert_spki(&h.cert_url).await.map(|spki| verify_paypal_local(&spki, &h, &webhook_id, &raw));
+    let now = db::now();
+    let local_ok = paypal_cert(&h.cert_url, now).await.map(|c| {
+        if !c.valid_at(now) {
+            tracing::warn!("PayPal-Zertifikat ist nicht (mehr) gültig: {}", h.cert_url);
+        }
+        c.valid_at(now) && verify_paypal_local(&c.spki, &h, &webhook_id, &raw)
+    });
     let verified = match local_ok {
         Some(true) => true,
         Some(false) => {

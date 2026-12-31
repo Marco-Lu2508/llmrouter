@@ -53,11 +53,8 @@ fn token_ok(h: &HeaderMap, want: &str) -> bool {
 /// Darf der Host-Header hierher zeigen? Immer Loopback, mit und ohne Port. Im LAN-Betrieb (`lan`) zusätzlich jede IP-Adresse
 /// und die eingetragenen Namen: DNS-Rebinding braucht einen fremden Namen, eine Adresse ist also unbedenklich.
 fn host_ok(host: &str, lan: Option<&[String]>) -> bool {
-    let Ok(a) = host.parse::<axum::http::uri::Authority>() else { return false };
-    let h = a.host();
-    let bare = h.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(h);
-    !a.as_str().contains('@')
-        && (is_loopback_host(h) || lan.is_some_and(|names| bare.parse::<std::net::IpAddr>().is_ok() || names.iter().any(|n| n.eq_ignore_ascii_case(bare.trim_end_matches('.')))))
+    let Some(h) = crate::net::public::header_host(host) else { return false };
+    is_loopback_host(&h) || lan.is_some_and(|names| h.parse::<std::net::IpAddr>().is_ok() || names.iter().any(|n| n.eq_ignore_ascii_case(&h)))
 }
 
 /// Header, die das Gateway auswertet. Zugangsdaten, Cookies und Proxy-Angaben des Clients bleiben hier.
@@ -270,7 +267,7 @@ mod tests {
         for h in ["127.0.0.1", "127.0.0.1:4141", "localhost", "localhost:4141", "[::1]", "[::1]:4141", "Localhost:4141"] {
             assert!(host_ok(h, None), "{h}");
         }
-        for h in ["", "evil.example", "localhost.evil.example", "[::2]", "[::1", "::1", "localhost@evil.example", "127.0.0.1.evil.example:80"] {
+        for h in ["", "evil.example", "localhost.evil.example", "[::2]", "[::1", "::1", "localhost@evil.example", "evil.example@127.0.0.1:8000", "127.0.0.1.evil.example:80", "[::1].evil.example", "[::1]x:80", "localhost:80:90", "localhost:x"] {
             assert!(!host_ok(h, None), "{h}");
         }
         // LAN-Betrieb: Adressen und eingetragene Namen
@@ -279,7 +276,7 @@ mod tests {
             assert!(host_ok(h, Some(&names)), "{h}");
         }
         assert!(!host_ok("192.168.1.10:4141", None));
-        for h in ["evil.example:4141", "pc.lan.evil.example", "x@192.168.1.10"] {
+        for h in ["evil.example:4141", "pc.lan.evil.example", "x@192.168.1.10", "[fd00::5].evil.example"] {
             assert!(!host_ok(h, Some(&names)), "{h}");
         }
     }

@@ -21,11 +21,9 @@ pub async fn profile_handler(Query(q): Query<ProfileQuery>, req: Request) -> Res
     let (parts, _) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
     // Discovery folgt `login_required` wie die anderen Client-Endpunkte (siehe clients/mod.rs).
-    if let Err(e) = crate::clients::caller(&info) {
-        return e;
-    }
-    let Some(base) = crate::ui::session::public_base_checked(&info) else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Öffentliche URL nicht konfiguriert: bitte public_url setzen, statt einen fremden Host zu spiegeln"}}))).into_response();
+    let base = match crate::clients::caller(&info).and_then(|(user, _)| crate::clients::base_for(&info, user.is_some())) {
+        Ok(b) => b,
+        Err(e) => return e,
     };
     let client = q.client.unwrap_or_else(|| "claude-code".into()).to_ascii_lowercase();
     let body = match client.as_str() {

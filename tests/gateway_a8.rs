@@ -202,6 +202,24 @@ async fn discovery_login_and_host_reflection() {
     assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).header("host", "router.lan:8000").send().await.unwrap().status(), 200);
     db::set_setting("lan_allowlist", "");
     assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).header("host", "router.lan:8000").send().await.unwrap().status(), 503);
+    // Zusätze am Host zählen nie, auch nicht angemeldet; ein fremder Name nur für den, der sich ausweist
+    for path in ["/api/v1/cli/manifest", "/api/v1/edge/profile?client=codex", "/api/v1/clients/opencode.json"] {
+        for host in ["evil.example@127.0.0.1:8000", "[::1].evil.example", "[::1]x:80", "127.0.0.1:80:90"] {
+            for auth in [None, Some(&k)] {
+                let mut rb = cl.get(app.url(path)).header("host", host);
+                if let Some(k) = auth {
+                    rb = rb.bearer_auth(k);
+                }
+                let r = rb.send().await.unwrap();
+                let st = r.status().as_u16();
+                let txt = r.text().await.unwrap_or_default();
+                assert!(st != 200 && !txt.contains("evil.example"), "{path} {host}: {st} {txt}");
+            }
+        }
+        let get = async |rb: reqwest::RequestBuilder| rb.header("host", "router.example").send().await.unwrap().status().as_u16();
+        assert_eq!(get(cl.get(app.url(path))).await, 503, "{path}");
+        assert_eq!(get(cl.get(app.url(path)).bearer_auth(&k)).await, 200, "{path}");
+    }
     // Fremder Host-Header wird nicht in die Config gespiegelt.
     let r = cl.get(app.url("/api/v1/cli/manifest")).header("host", "evil.example").send().await.unwrap();
     let st = r.status().as_u16();
