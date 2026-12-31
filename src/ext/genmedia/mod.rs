@@ -15,6 +15,7 @@ pub mod workflows;
 
 use axum::Router;
 
+use crate::db::RowExt;
 use crate::state::AppState;
 
 pub use driver::{DriverError, GenDriver, GenRequest, JobStatus, RemoteModel, StatusUpdate, SubmitOutcome};
@@ -107,7 +108,23 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("genmedia_jobs", "lr_endpoint", "TEXT"),
     ("genmedia_jobs", "lr_tags", "TEXT NOT NULL DEFAULT '[]'"),
     ("genmedia_jobs", "lr_project", "INTEGER NOT NULL DEFAULT 0"),
+    ("providers", "webhook_secret_enc", "TEXT"),
 ];
+
+/// Webhook-Secrets aus `extra_headers` in die eigene, verschlüsselte Spalte holen. Dort standen sie im Klartext, waren unter
+/// *Admin → Provider* lesbar und wären als Header zum Anbieter gegangen.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let rows = crate::db::q_on(c, "SELECT id, extra_headers, webhook_secret_enc FROM providers WHERE extra_headers LIKE '%webhook_secret%'", &[])?;
+    for r in rows {
+        let Ok(mut extra) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(r.str("extra_headers")) else { continue };
+        let enc = driver::take_webhook_secret(&mut extra);
+        c.execute(
+            "UPDATE providers SET extra_headers=?, webhook_secret_enc=COALESCE(NULLIF(webhook_secret_enc,''), ?) WHERE id=?",
+            rusqlite::params![crate::pyjson::dumps(&serde_json::Value::Object(extra)), enc, r.i64("id")],
+        )?;
+    }
+    Ok(())
+}
 
 /// Admin-Link (erscheint nur, wenn das Modul aktiv ist – wie die übrigen ext-Module).
 pub const ADMIN_LINKS: &[(&str, &str, &str)] = &[("Medien-Erzeugung", "/admin/genmedia", "image")];

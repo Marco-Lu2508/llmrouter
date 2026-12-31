@@ -255,6 +255,36 @@ pub async fn scope<F: std::future::Future>(ep: Option<Arc<Endpoint>>, f: F) -> F
     CURRENT.scope(ep, crate::ext::v3::scope_ctx(f)).await
 }
 
+/// Nimmt Endpoint, Abrechnungs-Kontext, Client-IP und Sprache des Requests in eine eigene Aufgabe mit. Übernommen wird, was
+/// beim Aufruf gilt, nicht erst beim ersten `poll`.
+pub fn carry<F: std::future::Future>(f: F) -> impl std::future::Future<Output = F::Output> {
+    let (ep, ctx) = (current(), crate::ext::v3::current_ctx_arc().unwrap_or_default());
+    let (ip, lang) = (crate::ext::security_ext::current_ip(), crate::ui::i18n::cur_lang());
+    // Auf den Heap: Die Handler sind groß, und jede Hülle hier kopierte sie sonst auf dem Stapel.
+    let f = Box::pin(f);
+    async move {
+        let f = CURRENT.scope(ep, crate::ext::v3::scope_with(ctx, crate::ui::i18n::with_lang(lang, f)));
+        match ip {
+            Some(ip) => crate::ext::security_ext::CLIENT_IP.scope(ip, f).await,
+            None => f.await,
+        }
+    }
+}
+
+/// Führt `f` zu Ende, auch wenn der Client auflegt. Sonst bräche der Handler mitten im bezahlten Aufruf ab: Der Anbieter
+/// arbeitet und kostet, gebucht würde nichts.
+pub async fn detached<F>(f: F) -> F::Output
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match tokio::spawn(carry(f)).await {
+        Ok(v) => v,
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => std::future::pending().await, // Laufzeit fährt herunter
+    }
+}
+
 /// Wie `scope` für einen ganzen HTTP-Request: Auch der Antwort-Body läuft im Kontext. Streams erzeugen und buchen ihre
 /// Kosten erst, nachdem der Handler längst zurück ist – ohne das fehlten ihnen Endpoint, Sub-Key, Tags und Projekt.
 pub async fn scope_response<F>(ep: Option<Arc<Endpoint>>, f: F) -> axum::response::Response

@@ -17,7 +17,7 @@
 //!   Sonst gilt die Preisregel der Route (Doku-Preise, siehe Bericht).
 //! - Webhook: Callback per `options.callback_url`; Signatur = Standard-Webhooks
 //!   (`webhook-id`/`webhook-timestamp`/`webhook-signature`, `whsec_…` aus
-//!   `extra_headers.webhook_secret`, ±5 min) – Prüfung über
+//!   `webhook_secret_enc` des Anbieters, ±5 min) – Prüfung über
 //!   `driver::verify_standard_webhook`.
 //! - Abbruch: Die heruntergeladene Doku nennt **keinen** Cancel-Endpunkt →
 //!   ehrlich „nicht möglich“ melden (der Worker markiert nur lokal).

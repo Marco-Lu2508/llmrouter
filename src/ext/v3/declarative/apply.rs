@@ -24,6 +24,7 @@ pub(crate) fn unmark(c: &Connection, kind: &str, key: &str) -> rusqlite::Result<
 }
 fn mark_id(c: &Connection, kind: &str, natkey: &str, id: i64, now: f64) -> rusqlite::Result<()> {
     mark(c, kind, natkey, now)?;
+    lock_row(c, kind, id, true)?;
     // ID-Zeile als EIGENE Art (guardrail_id/alert_id) – numerische natkeys (Team "123") sind keine IDs.
     let id_kind = match kind {
         "guardrail" => "guardrail_id",
@@ -34,6 +35,18 @@ fn mark_id(c: &Connection, kind: &str, natkey: &str, id: i64, now: f64) -> rusql
         "INSERT INTO declarative_managed(kind,natkey,created_at) VALUES(?,?,?) ON CONFLICT(kind,natkey) DO NOTHING",
         params![id_kind, id.to_string(), now],
     )?;
+    Ok(())
+}
+
+/// Spalte `managed`: Danach sperrt die Oberfläche das Löschen. Sie muss auch für übernommene Zeilen gesetzt sein und fallen,
+/// wenn der Eintrag aus der Datei verschwindet.
+fn lock_row(c: &Connection, kind: &str, id: i64, on: bool) -> rusqlite::Result<()> {
+    let table = match kind {
+        "guardrail" => "external_guardrails",
+        "alert" => "alert_rules",
+        _ => return Ok(()),
+    };
+    c.execute(&format!("UPDATE {table} SET managed=?1 WHERE id=?2 AND managed<>?1"), params![i64::from(on), id])?;
     Ok(())
 }
 
@@ -86,41 +99,20 @@ fn split_secrets(cfg: &Value, stored: &str) -> (Value, String) {
     (Value::Object(clean), encs)
 }
 
-/// Gespeicherte ID einer verwalteten Guardrail/Alert-Zeile zum natürlichen Schlüssel.
-/// Die ID-Zeile (natkey = ID) wird über die Datenzeile verknüpft: Wir suchen zuerst die
-/// Datenzeile per Engine+URL/Kanal+Name und geben ihre ID zurück, wenn sie markiert ist.
-fn guardrail_id_for(c: &Connection, g: &Value) -> Option<i64> {
-    let engine = s(g, "engine");
-    let url = s(g, "url");
-    let natkey = guardrail_key(g);
-    // 1) ID-Zeile, deren Daten zum natkey passt (mehrere Bedrock-Regeln mit gleicher URL
-    //    werden über guardrail_id/template_id in config unterschieden).
-    let mut st = c.prepare("SELECT id, COALESCE(config,''), COALESCE(config_enc,'') FROM external_guardrails WHERE engine=? AND url=? ORDER BY id").ok()?;
-    let rows = st.query_map(params![engine, url], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).ok()?;
-    let mut fallback: Option<i64> = None;
-    for row in rows.flatten() {
-        let (id, plain, enc) = row;
-        let cfg = load_any_config(&plain, &enc);
-        let cand = json!({"engine": engine, "url": url, "config": cfg});
-        if guardrail_key(&cand) == natkey {
-            // Nur als verwaltet übernehmen, wenn die ID markiert ist ODER noch keine Markierung existiert
-            // (Erstübernahme einer handangelegten Zeile mit gleichem Schlüssel).
-            let marked = c
-                .query_row("SELECT 1 FROM declarative_managed WHERE kind='guardrail' AND natkey=?", params![id.to_string()], |_| Ok(()))
-                .optional()
-                .ok()
-                .flatten()
-                .is_some();
-            if marked {
-                return Some(id);
-            }
-            if fallback.is_none() {
-                fallback = Some(id);
-            }
-        }
-    }
-    // Erstübernahme nur, wenn es genau eine passende Zeile gibt (sonst neue Zeile anlegen).
-    fallback
+/// Guardrail-Zeile zum natürlichen Schlüssel: die schon verwaltete, sonst die älteste von Hand angelegte (`any`).
+pub(super) fn guardrail_id_for(c: &Connection, natkey: &str, any: bool) -> Option<i64> {
+    let mut st = c
+        .prepare(
+            "SELECT g.id, g.engine, g.url, g.direction, COALESCE(g.config,''), COALESCE(g.config_enc,''), \
+             EXISTS(SELECT 1 FROM declarative_managed m WHERE m.kind='guardrail_id' AND m.natkey=CAST(g.id AS TEXT)) FROM external_guardrails g ORDER BY 7 DESC, g.id",
+        )
+        .ok()?;
+    let text = |r: &rusqlite::Row, i: usize| r.get::<_, String>(i);
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, text(r, 1)?, text(r, 2)?, text(r, 3)?, text(r, 4)?, text(r, 5)?, r.get::<_, bool>(6)?))).ok()?;
+    rows.flatten()
+        .filter(|row| any || row.6)
+        .find(|(_, engine, url, direction, plain, enc, _)| guardrail_key(&json!({"engine": engine, "url": url, "direction": direction, "config": load_any_config(plain, enc)})) == natkey)
+        .map(|row| row.0)
 }
 
 fn alert_id_for(c: &Connection, a: &Value) -> Option<i64> {
@@ -132,6 +124,7 @@ fn alert_id_for(c: &Connection, a: &Value) -> Option<i64> {
         let m = st.query_map(params![channel], |r| r.get::<_, i64>(0)).ok()?;
         m.flatten().collect()
     };
+    let mut first = None;
     for id in &rows {
         // URL steht verschlüsselt (url_enc) oder – Altbestand – im Klartext.
         let row: Option<(String, String, String)> = c
@@ -152,11 +145,11 @@ fn alert_id_for(c: &Connection, a: &Value) -> Option<i64> {
                 if marked {
                     return Some(*id);
                 }
-                return Some(*id);
+                first = first.or(Some(*id));
             }
         }
     }
-    None
+    first
 }
 
 /// Effektive Alert-URL (verschlüsselt bevorzugt, Altbestand Klartext).
@@ -575,7 +568,7 @@ fn apply_inner_rest(c: &Connection, _v: &Value, items: &dyn Fn(&str) -> Vec<Valu
     for g in items("guardrails") {
         let natkey = guardrail_key(&g);
         let engine = s(&g, "engine");
-        let existing_id = guardrail_id_for(c, &g);
+        let existing_id = guardrail_id_for(c, &natkey, true);
         // Vollständige aktuelle Zeile laden (für Vergleiche).
         #[allow(clippy::type_complexity)]
         let cur_full: Option<(String, String, String, i64, String, i64, String, String, String, i64, Option<f64>, String, String, String)> = match existing_id {
@@ -646,7 +639,7 @@ fn apply_inner_rest(c: &Connection, _v: &Value, items: &dyn Fn(&str) -> Vec<Valu
         match existing_id {
             None => {
                 c.execute(
-                    "INSERT INTO external_guardrails(user_id,engine,url,secret_enc,on_error,enabled,geo,zdr,language,config,config_enc,direction,managed,timeout_ms,threshold,extra,extra_enc) VALUES(NULL,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)",
+                    "INSERT INTO external_guardrails(user_id,engine,url,secret_enc,on_error,enabled,geo,zdr,language,config,config_enc,direction,managed,timeout_ms,threshold,extra,extra_enc) VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)",
                     params![engine, url, secret_enc, on_error, enabled, geo, zdr, languages, config_plain, config_enc, direction, timeout_ms, threshold, extra_plain, extra_enc],
                 )?;
                 let id = c.last_insert_rowid();
@@ -811,6 +804,9 @@ fn prune_inner(c: &Connection, v: &Value, bump: &mut dyn FnMut(&str, &str, i64))
 }
 
 fn managed_id_for_natkey(c: &Connection, kind: &str, natkey: &str) -> Option<i64> {
+    if kind == "guardrail" {
+        return guardrail_id_for(c, natkey, false);
+    }
     // ID-Zeile finden, deren Datenzeile zum natkey passt (Guardrail/Alert).
     // ID-Zeilen stehen unter der eigenen Art guardrail_id/alert_id.
     let id_kind = match kind {
@@ -825,24 +821,6 @@ fn managed_id_for_natkey(c: &Connection, kind: &str, natkey: &str) -> Option<i64
     };
     for id in ids {
         let cand = match kind {
-            "guardrail" => c
-                .query_row("SELECT engine||'|'||url FROM external_guardrails WHERE id=?", params![id], |r| r.get::<_, String>(0))
-                .optional()
-                .ok()
-                .flatten()
-                .map(|e| {
-                    // Mit Kennung aus config vergleichen (wie guardrail_key).
-                    let cfg: Value = c
-                        .query_row("SELECT COALESCE(config,''), COALESCE(config_enc,'') FROM external_guardrails WHERE id=?", params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                        .optional()
-                        .ok()
-                        .flatten()
-                        .map(|(p, e)| load_any_config(&p, &e))
-                        .unwrap_or(json!({}));
-                    let parts: Vec<&str> = e.splitn(2, '|').collect();
-                    let g = json!({"engine": parts.first().copied().unwrap_or(""), "url": parts.get(1).copied().unwrap_or(""), "config": cfg});
-                    guardrail_key(&g)
-                }),
             "alert" => c
                 .query_row("SELECT channel||'|'||COALESCE(NULLIF(name,''),url) FROM alert_rules WHERE id=?", params![id], |r| r.get::<_, String>(0))
                 .optional()
@@ -888,6 +866,7 @@ pub fn unmark_stale(v: &Value) -> Result<(), String> {
                 if let Some(id) = managed_id_for_natkey(c, kind, key) {
                     let id_kind = match kind.as_str() { "guardrail" => "guardrail_id", "alert" => "alert_id", other => other };
                     unmark(c, id_kind, &id.to_string())?;
+                    lock_row(c, kind, id, false)?;
                 }
             }
         }

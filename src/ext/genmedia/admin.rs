@@ -35,9 +35,9 @@ fn provider_row(r: &Row) -> Value {
     let has_key = !r.str("api_key_enc").trim().is_empty();
     d.insert("has_key".into(), json!(has_key));
     d.remove("api_key_enc");
-    let extra: Value = serde_json::from_str(r.str("extra_headers")).unwrap_or(Value::Null);
-    let wh = extra.get("webhook_secret").and_then(Value::as_str).unwrap_or("");
-    d.insert("has_webhook_secret".into(), json!(!wh.is_empty()));
+    d.insert("has_webhook_secret".into(), json!(!crate::ext::genmedia::driver::webhook_secret(r).is_empty()));
+    d.remove("webhook_secret_enc");
+    d.remove("extra_headers");
     // Modelle dieser Route (nur genmedia) als JSON-Text für die Anzeige.
     Value::Object(d)
 }
@@ -125,7 +125,9 @@ async fn provider_save(req: ReqInfo, body: Bytes) -> Response {
     let label_opt = (!label.is_empty()).then(|| label.clone());
     let region_opt = (!region.is_empty()).then(|| region.clone());
     if let Some(pid) = pid {
-        let Some(old) = provider_route(pid) else { return err("Anbieter nicht gefunden") };
+        if provider_route(pid).is_none() {
+            return err("Anbieter nicht gefunden");
+        }
         if let Some(dup) = db::q1("SELECT id FROM providers WHERE name=?", &[&name])
             && dup.i64("id") != pid
         {
@@ -143,14 +145,11 @@ async fn provider_save(req: ReqInfo, body: Bytes) -> Response {
         } else if fget(&f, "clear_key").is_some_and(|v| !v.is_empty()) {
             db::ex("UPDATE providers SET api_key_enc=NULL, key_hint=NULL WHERE id=?", &[&pid]);
         }
-        // extra_headers: webhook_secret pflegen, Rest behalten.
-        let mut extra: serde_json::Map<String, Value> = serde_json::from_str::<Value>(old.str("extra_headers")).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
         if !wh_secret.is_empty() {
-            extra.insert("webhook_secret".into(), json!(wh_secret));
+            db::ex("UPDATE providers SET webhook_secret_enc=? WHERE id=?", &[&encrypt(&wh_secret), &pid]);
         } else if fget(&f, "clear_webhook_secret").is_some_and(|v| !v.is_empty()) {
-            extra.remove("webhook_secret");
+            db::ex("UPDATE providers SET webhook_secret_enc=NULL WHERE id=?", &[&pid]);
         }
-        db::ex("UPDATE providers SET extra_headers=? WHERE id=?", &[&crate::pyjson::dumps(&Value::Object(extra)), &pid]);
         db::audit("genmedia_provider_save", json!({"name": name, "type": ty}), Some(u.i64("id")));
     } else {
         if db::q1("SELECT id FROM providers WHERE name=?", &[&name]).is_some() {
@@ -158,13 +157,10 @@ async fn provider_save(req: ReqInfo, body: Bytes) -> Response {
         }
         let enc: Option<String> = (!api_key.is_empty()).then(|| encrypt(&api_key));
         let hint: Option<String> = (!api_key.is_empty()).then(|| crate::security::hint(&api_key));
-        let mut extra = serde_json::Map::new();
-        if !wh_secret.is_empty() {
-            extra.insert("webhook_secret".into(), json!(wh_secret));
-        }
+        let wh_enc: Option<String> = (!wh_secret.is_empty()).then(|| encrypt(&wh_secret));
         db::ex(
-            "INSERT INTO providers(name, label, type, base_url, api_key_enc, key_hint, extra_headers, enabled, region, zdr, fee_pct, batch_api, batch_factor, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            &[&name, &label_opt, &ty, &base_url, &enc, &hint, &crate::pyjson::dumps(&Value::Object(extra)), &enabled, &region_opt, &zdr, &fee, &"local", &1.0, &now],
+            "INSERT INTO providers(name, label, type, base_url, api_key_enc, key_hint, webhook_secret_enc, enabled, region, zdr, fee_pct, batch_api, batch_factor, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            &[&name, &label_opt, &ty, &base_url, &enc, &hint, &wh_enc, &enabled, &region_opt, &zdr, &fee, &"local", &1.0, &now],
         );
         db::audit("genmedia_provider_save", json!({"name": name, "type": ty}), Some(u.i64("id")));
     }

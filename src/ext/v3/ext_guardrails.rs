@@ -194,6 +194,13 @@ fn replace_exact(v: &mut Value, map: &HashMap<&str, &str>) {
 #[path = "ext_guardrails/tests.rs"]
 mod tests;
 
+/// Regeln aus der Konfigurationsdatei standen mit vertauschten Spalten in der Tabelle (`direction` = 1, die Richtung in
+/// `managed`) und griffen deshalb nie.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute("UPDATE external_guardrails SET direction=managed, managed=1 WHERE direction='1' AND managed IN ('input','output')", [])?;
+    Ok(())
+}
+
 /// Zerlegt einen SSE-Strom in vollständige Ereignisse samt Leerzeile (`\n` oder `\r\n`), Byte für Byte unverändert.
 /// Stücke dürfen überall enden, auch mitten in einem Umlaut.
 #[derive(Default)]

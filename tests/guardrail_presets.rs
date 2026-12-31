@@ -728,3 +728,52 @@ async fn stored_credentials_reach_the_engine() {
     assert_eq!((c.config["access_key"].as_str(), c.config["secret_key"].as_str()), (Some("AKIAOLD"), Some("old-secret")));
     db::ex("DELETE FROM external_guardrails", &[]);
 }
+
+/// Regeln aus der Datei greifen wirklich, Ein- und Ausgang mit derselben Adresse bleiben zwei Regeln, und die Sperre in der
+/// Oberfläche folgt der Datei.
+#[tokio::test]
+async fn guardrails_from_file_are_active_and_locked() {
+    let _g = LOCK.lock().await;
+    init();
+    db::ex("DELETE FROM external_guardrails", &[]);
+    db::ex("DELETE FROM declarative_managed WHERE kind LIKE 'guardrail%'", &[]);
+    let rows = || -> Vec<(i64, String, i64)> {
+        db::q("SELECT id, direction, managed FROM external_guardrails ORDER BY id", &[]).iter().map(|r| (r.i64("id"), r.str("direction").to_string(), r.i64("managed"))).collect()
+    };
+    let parse = |y: &str| declarative::parse_text(y.as_bytes(), "g.yaml").expect("parsen");
+    // Eine von Hand angelegte Zeile mit gleicher Adresse wird übernommen.
+    db::ex("INSERT INTO external_guardrails(engine,url,on_error,enabled,direction,config) VALUES('presidio','https://presidio.example.org/analyze','block',1,'input','{\"action\":\"block\"}')", &[]);
+    let hand = rows()[0].0;
+    let one = "  - {engine: presidio, url: \"https://presidio.example.org/analyze\", direction: input}\n";
+    let two = one.replace("input", "output");
+    let both = parse(&format!("version: 1\nguardrails:\n{one}{two}"));
+    declarative::apply(&both).expect("anwenden");
+    let got = rows();
+    assert_eq!(got.iter().map(|r| (r.1.as_str(), r.2)).collect::<Vec<_>>(), [("input", 1), ("output", 1)], "{got:?}");
+    assert_eq!(got[0].0, hand);
+    for (id, ..) in &got {
+        assert!(declarative::is_managed_id("guardrail", *id));
+    }
+    let again = declarative::apply(&both).expect("erneut");
+    assert_eq!(again["counts"]["guardrail.unchanged"], json!(2), "{again}");
+    declarative::apply(&declarative::export()).expect("export");
+    assert_eq!(rows(), got);
+    // Gibt es zwei gleiche Zeilen, bleibt die verwaltete zugeordnet, auch wenn die andere älter ist.
+    db::ex("INSERT INTO external_guardrails(id,engine,url,on_error,enabled,direction,config) VALUES(-5,'presidio','https://presidio.example.org/analyze','block',0,'input','{}')", &[]);
+    declarative::apply(&both).expect("mit Doppelgänger");
+    assert_eq!(db::q1("SELECT enabled, managed FROM external_guardrails WHERE id=-5", &[]).map(|r| (r.i64("enabled"), r.i64("managed"))), Some((0, 0)));
+    db::ex("DELETE FROM external_guardrails WHERE id=-5", &[]);
+    // Aus der Datei genommen: ohne `prune` bleibt die Regel, aber entsperrt; mit `prune` geht nur sie.
+    let only_in = parse(&format!("version: 1\nguardrails:\n{one}"));
+    declarative::unmark_stale(&only_in).expect("entsperren");
+    assert_eq!(rows().iter().map(|r| r.2).collect::<Vec<_>>(), [1, 0]);
+    declarative::apply(&both).expect("wieder");
+    declarative::apply(&parse(&format!("version: 1\nprune: true\nguardrails:\n{one}"))).expect("prune");
+    assert_eq!(rows(), [(hand, "input".to_string(), 1)]);
+    // Früher falsch gespeicherte Zeilen werden beim Start repariert.
+    db::ex("UPDATE external_guardrails SET direction='1', managed='output'", &[]);
+    db::with_conn(llmrouter::ext::v3::ext_guardrails::migrate).expect("reparieren");
+    assert_eq!(rows(), [(hand, "output".to_string(), 1)]);
+    db::ex("DELETE FROM external_guardrails", &[]);
+    db::ex("DELETE FROM declarative_managed WHERE kind LIKE 'guardrail%'", &[]);
+}

@@ -269,6 +269,8 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
             hdr_map.insert("x-lr-import-global".into(), json!("1"));
         }
     }
+    // Ein Webhook-Secret ist kein Header: verschlüsselt ablegen statt lesbar in diesem Feld.
+    let wh_enc = crate::ext::genmedia::driver::take_webhook_secret(&mut hdr_map);
     let hdr = serde_json::to_string(&Value::Object(hdr_map)).unwrap_or_else(|_| "{}".into());
     let tf_in = fget(&f, "token_field").unwrap_or("max_tokens");
     let tf = if tf_in == "max_completion_tokens" { "max_completion_tokens" } else { "max_tokens" };
@@ -421,6 +423,9 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         );
         let ba_new = ba_v.clone().unwrap_or_else(|| "local".into());
         db::ex("UPDATE providers SET batch_api=?, batch_factor=? WHERE id=?", &[&ba_new, &bf.unwrap_or(1.0), &id]);
+    }
+    if wh_enc.is_some() {
+        db::ex("UPDATE providers SET webhook_secret_enc=? WHERE id=?", &[&wh_enc, &id]);
     }
     if let Some(v) = &cache_key {
         db::ex("UPDATE providers SET cache_key=? WHERE id=?", &[v, &id]);

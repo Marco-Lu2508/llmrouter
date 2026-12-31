@@ -11,7 +11,7 @@
 //! - Abrechnung nach Doku: `metrics.predict_time` (Sekunden) × Hardware-Preis; die
 //!   Preisregel steht in `media_pricing.gen_price` (`per: predict_second`).
 //! - Webhook: Standard-Webhooks-Signatur, Secret per `GET /v1/webhooks/default/secret`
-//!   (wird beim Absenden nicht gebraucht; der Admin hinterlegt `whsec_…` in extra_headers).
+//!   (wird beim Absenden nicht gebraucht; der Admin hinterlegt `whsec_…` beim Anbieter).
 use axum::http::{HeaderMap, Method};
 use serde_json::{Value, json};
 

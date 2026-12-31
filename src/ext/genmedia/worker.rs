@@ -36,7 +36,7 @@ pub fn poll_interval(age_secs: f64) -> f64 {
 pub fn route_row(route_id: i64) -> Option<Row> {
     use crate::core::routing::{BASE_SQL, PTYPE_SQL};
     let sql = format!(
-        "SELECT r.*, r.id route_id, p.name pname, p.label plabel, {PTYPE_SQL} ptype, {BASE_SQL} base_url, COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.type pkind, p.type type, r.upstream_model upstream_model, p.id provider_id FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id WHERE r.id=?",
+        "SELECT r.*, r.id route_id, p.name pname, p.label plabel, {PTYPE_SQL} ptype, {BASE_SQL} base_url, COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, p.webhook_secret_enc, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.type pkind, p.type type, r.upstream_model upstream_model, p.id provider_id FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id WHERE r.id=?",
         PTYPE_SQL = PTYPE_SQL,
         BASE_SQL = BASE_SQL
     );

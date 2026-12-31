@@ -38,12 +38,12 @@ fn current_state(c: &Connection, kind: &str, natkey: &str) -> Option<Value> {
         "endpoint" => q("SELECT slug,name,description,host,geo,models_allow,models_block,providers_only,providers_ignore,sort,zdr,enabled,public,position FROM endpoints WHERE slug=?", &[&natkey]),
         "mcp_server" => q("SELECT name,label,url,enabled,allow_all,allowed_user_ids FROM mcp_servers WHERE name=?", &[&natkey]),
         "guardrail" => {
-            // Ueber die gespeicherte ID aus declarative_managed (natkey = ID als Text fuer guardrail/alert);
-            // Fallback ueber Engine|URL nur, wenn noch keine ID-Markierung existiert.
-            if let Ok(id) = natkey.parse::<i64>() {
+            // Dieselbe Zuordnung wie beim Anwenden, sonst zeigte der Vergleich „neu“ für etwas, das es schon gibt.
+            let id = natkey.parse::<i64>().ok().or_else(|| super::apply::guardrail_id_for(c, natkey, true));
+            if let Some(id) = id {
                 q("SELECT engine,url,on_error,enabled,geo,zdr,language,config,direction,timeout_ms,threshold,extra FROM external_guardrails WHERE id=?", &[&id])
             } else {
-                q("SELECT engine,url,on_error,enabled,geo,zdr,language,config,direction,timeout_ms,threshold,extra FROM external_guardrails WHERE engine||'|'||url=? ORDER BY id LIMIT 1", &[&natkey])
+                None
             }
         }
         "alert" => {
@@ -237,7 +237,8 @@ pub(crate) fn val_top_str(v: &Value) -> String {
     }
 }
 
-/// Natürlicher Schlüssel einer Guardrail-Zeile (Engine + URL, bei Bedrock/Armor plus Kennung).
+/// Natürlicher Schlüssel einer Guardrail-Zeile (Engine + URL, bei Bedrock/Armor plus Kennung). Eine Regel für Antworten ist eine
+/// eigene: Ein- und Ausgang teilen sich oft Dienst und Adresse, und ohne Unterschied überschriebe die zweite die erste.
 pub fn guardrail_key(g: &Value) -> String {
     let engine = s(g, "engine");
     let url = s(g, "url");
@@ -246,7 +247,8 @@ pub fn guardrail_key(g: &Value) -> String {
         "model_armor" => g.get("config").and_then(|c| c.get("template_id")).and_then(Value::as_str).unwrap_or("").to_string(),
         _ => String::new(),
     };
-    if extra.is_empty() { format!("{engine}|{url}") } else { format!("{engine}|{url}|{extra}") }
+    let out = if s(g, "direction") == "output" { "|output" } else { "" };
+    if extra.is_empty() { format!("{engine}|{url}{out}") } else { format!("{engine}|{url}|{extra}{out}") }
 }
 
 /// Natürlicher Schlüssel einer Alert-Regel (Kanal + Name, sonst Kanal + URL).

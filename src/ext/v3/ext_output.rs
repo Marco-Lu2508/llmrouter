@@ -419,6 +419,9 @@ where
                         }
                     }
                     full = seen.len() > MAX_REPORT || events.pending() > MAX_HELD;
+                    if full {
+                        events = SseEvents::new(); // sonst läge der Rest bis zum Ende des Stroms im Speicher
+                    }
                 }
                 yield item;
             }

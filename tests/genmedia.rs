@@ -1829,3 +1829,45 @@ async fn webhook_reveals_no_job_ids() {
     assert_eq!(a.0, 401, "{a:?}");
     assert_eq!(a, b);
 }
+
+/// Das Webhook-Secret liegt nur verschlüsselt in der Datenbank, steht auf keiner Seite und geht nie als Header hinaus.
+#[tokio::test]
+async fn webhook_secret_is_stored_encrypted() {
+    use llmrouter::ext::genmedia::driver::webhook_secret;
+    let _g = SERIAL.lock().await;
+    clean();
+    let secret = whsec_for_test();
+    // Altbestand: im Klartext in `extra_headers`, wird beim Start umgezogen. Andere Header bleiben.
+    let old = provider("hf-test", "higgsfield", "https://api.example.org", "k:s", &json!({"webhook_secret": secret, "X-Eigen": "1"}));
+    let row = |id: i64| db::q1("SELECT * FROM providers WHERE id=?", &[&id]).expect("anbieter");
+    assert_eq!(webhook_secret(&row(old)), secret, "vor dem Umzug lesbar");
+    assert!(!llmrouter::proxy::upstream::headers("openai", None, Some(row(old).str("extra_headers")), "https://x", None).iter().any(|(k, _)| k == "webhook_secret"));
+    db::with_conn(llmrouter::ext::genmedia::migrate).expect("umziehen");
+    assert_eq!(serde_json::from_str::<Value>(row(old).str("extra_headers")).ok(), Some(json!({"X-Eigen": "1"})));
+    assert!(!row(old).str("webhook_secret_enc").contains(&secret) && webhook_secret(&row(old)) == secret);
+
+    let env = Env::new("adm-wh@example.com").await;
+    db::ex("UPDATE users SET role='admin' WHERE id=?", &[&env.uid]);
+    env.app.login("adm-wh@example.com").await;
+    let save = async |path: &str, extra: &[(&str, &str)]| {
+        let csrf = TestApp::csrf_of(&env.app.get_text("/admin/genmedia").await).expect("csrf");
+        let id = old.to_string();
+        let mut form = vec![("csrf", csrf.as_str()), ("id", id.as_str()), ("name", "hf-test"), ("type", "higgsfield"), ("base_url", "https://api.example.org"), ("enabled", "1")];
+        form.extend_from_slice(extra);
+        let r = env.app.post_form(path, &form).await;
+        assert!(r.status().is_redirection(), "{path}: {}", r.status());
+        let to = r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        assert!(!to.contains("err="), "{path}: {to}");
+    };
+    // Medien-Formular: leer behält, neu ersetzt, Haken löscht.
+    save("/admin/genmedia/provider/save", &[]).await;
+    assert_eq!(webhook_secret(&row(old)), secret);
+    save("/admin/genmedia/provider/save", &[("webhook_secret", "whsec_bmV1")]).await;
+    assert_eq!(webhook_secret(&row(old)), "whsec_bmV1");
+    for page in ["/admin/providers", "/admin/genmedia"] {
+        let html = env.app.get_text(page).await;
+        assert!(html.contains("hf-test") && !html.contains("whsec_bmV1") && !html.contains(row(old).str("webhook_secret_enc")), "{page}");
+    }
+    save("/admin/genmedia/provider/save", &[("clear_webhook_secret", "1")]).await;
+    assert_eq!(webhook_secret(&row(old)), "");
+}

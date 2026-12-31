@@ -42,6 +42,11 @@ pub fn set_h(h: &mut Hdrs, k: &str, v: String) {
     h.push((k.to_string(), v));
 }
 
+/// Einträge in `extra_headers`, die nur den Router angehen und nie zum Anbieter dürfen.
+fn internal_option(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("x-lr-") || name.eq_ignore_ascii_case("webhook_secret")
+}
+
 /// Header für den Upstream-Request (`_headers`). `client_beta` = anthropic-beta-Header des Clients.
 pub fn headers(ptype: &str, api_key_enc: Option<&str>, extra_headers: Option<&str>, base_url: &str, client_beta: Option<&str>) -> Hdrs {
     let mut h: Hdrs = vec![("content-type".into(), "application/json".into())];
@@ -92,7 +97,7 @@ pub fn headers(ptype: &str, api_key_enc: Option<&str>, extra_headers: Option<&st
     }
     if let Some(Value::Object(extra)) = extra_headers.filter(|s| !s.is_empty()).and_then(|s| serde_json::from_str::<Value>(s).ok()) {
         // `x-lr-*` sind interne Anbieter-Optionen (z. B. x-lr-import-global bei Bedrock) – nie zum Anbieter
-        for (n, v) in extra.into_iter().filter(|(n, _)| !n.to_ascii_lowercase().starts_with("x-lr-")) {
+        for (n, v) in extra.into_iter().filter(|(n, _)| !internal_option(n)) {
             set_h(&mut h, &n, pystr(&v));
         }
     }
@@ -112,7 +117,7 @@ pub fn route_headers_key(route: &Route, client_beta: Option<&str>, override_key:
         let mut h = crate::azure::azure_headers(route);
         if let Some(Value::Object(extra)) = route.extra_headers.as_deref().filter(|s| !s.is_empty()).and_then(|s| serde_json::from_str::<Value>(s).ok()) {
             // N3: `x-lr-*` filtern wie im Normalzweig – interne Optionen nie an Microsoft.
-            for (n, v) in extra.into_iter().filter(|(n, _)| !n.to_ascii_lowercase().starts_with("x-lr-")) {
+            for (n, v) in extra.into_iter().filter(|(n, _)| !internal_option(n)) {
                 set_h(&mut h, &n, pystr(&v));
             }
         }

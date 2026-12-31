@@ -686,3 +686,133 @@ async fn fix17_approval_answer_shape() {
 fn parts_path_is_sse(parts: &axum::http::request::Parts) -> bool {
     parts.uri.path().ends_with("/sse")
 }
+
+/// Bezahlter Aufruf, dessen Antwort auf sich warten lässt: Die Reservierung bleibt bis zur Buchung stehen, und wer vorher
+/// auflegt, zahlt trotzdem genau einmal. Gilt für `/mcp/NAME` und `/mcp`, als JSON und als Strom.
+#[tokio::test]
+async fn slow_calls_stay_reserved_and_are_booked_after_hangup() {
+    use futures::StreamExt as _;
+    use llmrouter::core::limits::media_inflight_cost;
+    let _g = LOCK.lock().await;
+    let (app, _fake, user, key) = setup().await;
+    db::ex("UPDATE users SET exempt=0 WHERE id=?", &[&user]);
+    static GO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+    async fn slow(req: Request) -> Response {
+        let sse = req.uri().path().ends_with("/sse");
+        let raw = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap_or_default();
+        let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        let id = v["id"].clone();
+        let reply = |r: Value| json!({"jsonrpc": "2.0", "id": id, "result": r});
+        match v["method"].as_str().unwrap_or("") {
+            "initialize" => axum::Json(reply(json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "s", "version": "1"}}))).into_response(),
+            "tools/list" => axum::Json(reply(json!({"tools": [{"name": "pay", "inputSchema": {"type": "object"}}]}))).into_response(),
+            "tools/call" => {
+                let fail = v["params"]["arguments"]["fail"] == json!(true);
+                let done = reply(if fail { json!({"content": [], "isError": true}) } else { json!({"content": [], "structuredContent": {"cost_usd": 0.007}}) });
+                if !sse {
+                    GO.acquire().await.expect("go").forget();
+                    return axum::Json(done).into_response();
+                }
+                let first = futures::stream::iter([Ok::<_, std::io::Error>("data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n".to_string())]);
+                // Ohne Leerzeile am Ende: Auch dieses letzte Ereignis muss zählen.
+                let last = futures::stream::once(async move {
+                    GO.acquire().await.expect("go").forget();
+                    Ok(format!("data: {done}\n"))
+                });
+                ([("content-type", "text/event-stream")], axum::body::Body::from_stream(first.chain(last))).into_response()
+            }
+            _ => StatusCode::ACCEPTED.into_response(),
+        }
+    }
+    let up = FakeUpstream::spawn(Router::new().route("/json", any(slow)).route("/sse", any(slow))).await;
+    db::ex("UPDATE mcp_servers SET url=? WHERE name='fxa'", &[&format!("{}/json", up.base)]);
+    db::ex("UPDATE mcp_servers SET url=? WHERE name='fxs'", &[&format!("{}/sse", up.base)]);
+    let sid = ensure_sid(&app, &key).await;
+    let cost = usage_cost(user, "mcp/fxs/pay");
+    let until = async |what: &str, ok: &dyn Fn() -> bool| {
+        for _ in 0..200 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("{what}: reserviert {}", media_inflight_cost(user));
+    };
+    for (path, tool, model, token) in [
+        ("/mcp/fxa", "pay", "mcp/fxa/pay", false),
+        ("/mcp/fxs", "pay", "mcp/fxs/pay", false),
+        ("/mcp", "fxa__pay", "mcp/fxa/pay", false),
+        ("/mcp", "fxa__pay", "mcp/fxa/pay", true),
+    ] {
+        for hangup in [false, true] {
+            let step = format!("{path} token={token} hangup={hangup}");
+            let before = usage_n(user, model);
+            let mut params = json!({"name": tool, "arguments": {}});
+            if token {
+                params["_meta"] = json!({"progressToken": "p"});
+            }
+            let mut rb = app.new_client(false).post(app.url(path)).bearer_auth(&key).header("accept", "application/json, text/event-stream");
+            if path == "/mcp" {
+                rb = rb.header("mcp-session-id", &sid);
+            }
+            let rb = rb.json(&json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params}));
+            let call = tokio::spawn(async move {
+                let mut s = rb.send().await.expect("mcp").bytes_stream();
+                let mut all = Vec::new();
+                while let Some(Ok(b)) = s.next().await {
+                    all.extend_from_slice(&b);
+                }
+                String::from_utf8_lossy(&all).into_owned()
+            });
+            until(&format!("{step}: reserviert"), &|| media_inflight_cost(user) > 0.009).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert!(media_inflight_cost(user) > 0.009, "{step}: Reservierung muss bis zum Ergebnis stehen");
+            if hangup {
+                call.abort();
+                let _ = call.await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                assert!(media_inflight_cost(user) > 0.009, "{step}: auch nach dem Auflegen");
+                GO.add_permits(1);
+            } else {
+                GO.add_permits(1);
+                assert!(call.await.expect("antwort").contains("cost_usd"), "{step}");
+            }
+            until(&step, &|| usage_n(user, model) == before + 1 && media_inflight_cost(user) < 1e-9).await;
+        }
+    }
+    assert!((usage_cost(user, "mcp/fxs/pay") - cost - 0.014).abs() < 1e-9);
+    // Fehlgeschlagen: nichts gebucht, nichts mehr reserviert.
+    let before = usage_n(user, "mcp/fxs/pay");
+    GO.add_permits(1);
+    let r = app.new_client(false).post(app.url("/mcp/fxs")).bearer_auth(&key).json(&json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "pay", "arguments": {"fail": true}}}));
+    assert!(r.send().await.expect("mcp").text().await.expect("text").contains("isError"));
+    until("Fehler", &|| media_inflight_cost(user) < 1e-9).await;
+    assert_eq!(usage_n(user, "mcp/fxs/pay"), before);
+    db::ex("UPDATE users SET exempt=1 WHERE id=?", &[&user]);
+}
+
+/// Der Router endet, während ein Aufruf offen ist: Er stürzt nicht ab, und der Aufruf ist gebucht.
+#[test]
+fn open_call_is_booked_when_the_runtime_stops() {
+    let rt = || tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("rt");
+    let outer = rt();
+    let _g = outer.block_on(LOCK.lock());
+    let inner = rt();
+    let (user, before) = inner.block_on(async {
+        let (app, _fake, user, key) = setup().await;
+        let up = FakeUpstream::spawn(Router::new().fallback(|| async {
+            let first = futures::stream::iter([Ok::<_, std::io::Error>("data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n")]);
+            ([("content-type", "text/event-stream")], axum::body::Body::from_stream(futures::StreamExt::chain(first, futures::stream::pending())))
+        }))
+        .await;
+        db::ex("UPDATE mcp_servers SET url=? WHERE name='fxs'", &[&format!("{}/x", up.base)]);
+        let before = usage_n(user, "mcp/fxs/rm_file");
+        let mut r = app.new_client(false).post(app.url("/mcp/fxs")).bearer_auth(&key)
+            .json(&json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "rm_file", "arguments": {}}})).send().await.expect("mcp");
+        assert!(r.chunk().await.expect("stück").is_some());
+        std::mem::forget((app, up, r)); // alles bleibt offen, bis die Laufzeit endet
+        (user, before)
+    });
+    drop(inner);
+    assert_eq!(usage_n(user, "mcp/fxs/rm_file"), before + 1);
+}

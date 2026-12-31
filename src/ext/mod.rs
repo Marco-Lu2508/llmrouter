@@ -62,6 +62,8 @@ pub fn apply_schema(c: &Connection) -> rusqlite::Result<()> {
     }
     idp::migrate_legacy(c)?;
     v3::access_groups::migrate(c)?;
+    v3::ext_guardrails::migrate(c)?;
+    genmedia::migrate(c)?;
     v3::prompts::migrate(c)?;
     v3::subscriptions::migrate(c)?;
     Ok(())

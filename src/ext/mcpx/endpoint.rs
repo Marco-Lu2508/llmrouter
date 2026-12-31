@@ -222,9 +222,11 @@ async fn handle_one(ctx: &catalog::Ctx, item: &Value, bundle_srv: i64) -> Option
 async fn tools_call_sse(ctx: &catalog::Ctx, name: &str, args: Value, token: Value, id: Value) -> Response {
     let ctx2 = ctx.clone();
     let name2 = name.to_string();
-    let stream = async_stream::stream! {
+    // Der Aufruf läuft in einer eigenen Aufgabe zu Ende und wird gebucht, auch wenn der Client den Strom verlässt.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bytes::Bytes>();
+    tokio::spawn(crate::core::endpoints::carry(async move {
         // Startmeldung
-        yield Ok::<bytes::Bytes, std::io::Error>(bytes::Bytes::from(format!(
+        let _ = tx.send(bytes::Bytes::from(format!(
             "event: message\ndata: {}\n\n",
             json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": 0, "total": 1}})
         )));
@@ -251,7 +253,7 @@ async fn tools_call_sse(ctx: &catalog::Ctx, name: &str, args: Value, token: Valu
                 if let Some(job) = job {
                     let end = Instant::now() + std::time::Duration::from_secs(wait);
                     let mut last = 0.0;
-                    while Instant::now() < end {
+                    while Instant::now() < end && !tx.is_closed() {
                         let Some(row) = crate::ext::genmedia::store::own_job(ctx2.user.i64("id"), &job) else { break };
                         if matches!(row.str("status"), "completed" | "failed" | "blocked" | "canceled" | "expired") {
                             break;
@@ -260,7 +262,7 @@ async fn tools_call_sse(ctx: &catalog::Ctx, name: &str, args: Value, token: Valu
                         if p > last {
                             last = p;
                             let p = if p > 1.0 { p / 100.0 } else { p };
-                            yield Ok(bytes::Bytes::from(format!(
+                            let _ = tx.send(bytes::Bytes::from(format!(
                                 "event: message\ndata: {}\n\n",
                                 json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": p, "total": 1}})
                             )));
@@ -275,7 +277,12 @@ async fn tools_call_sse(ctx: &catalog::Ctx, name: &str, args: Value, token: Valu
             }
         };
         let resp = tool_response_value(id.clone(), out);
-        yield Ok::<bytes::Bytes, std::io::Error>(bytes::Bytes::from(format!("event: message\ndata: {resp}\n\n")));
+        let _ = tx.send(bytes::Bytes::from(format!("event: message\ndata: {resp}\n\n")));
+    }));
+    let stream = async_stream::stream! {
+        while let Some(b) = rx.recv().await {
+            yield Ok::<bytes::Bytes, std::io::Error>(b);
+        }
     };
     let mut r = Response::new(axum::body::Body::from_stream(stream));
     r.headers_mut().insert("content-type", axum::http::HeaderValue::from_static("text/event-stream"));
@@ -457,6 +464,10 @@ async fn mcp_post_admin(State(st): State<AppState>, req: Request) -> Response {
 }
 
 async fn mcp_post_inner(st: AppState, endpoint: String, req: Request) -> Response {
+    crate::core::endpoints::detached(post_request(st, endpoint, req)).await
+}
+
+async fn post_request(st: AppState, endpoint: String, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
     if !crate::web::origin_allowed(&parts.headers) {

@@ -202,7 +202,7 @@ pub trait GenDriver: Send + Sync {
     fn cancel<'a>(&'a self, route: &'a Row, upstream_id: &'a str) -> Fut<'a, Result<(), DriverError>>;
 
     /// Webhook prüfen (Signatur + Zeitfenster) und in ein Update übersetzen.
-    /// `route` ist die Route des Jobs (für das Webhook-Secret aus `extra_headers`).
+    /// `route` ist die Route des Jobs (für das Webhook-Secret).
     /// Fehler = Ablehnung (falsche/fehlende Signatur).
     fn parse_webhook(&self, route: &Row, headers: &HeaderMap, raw_body: &[u8]) -> Result<ParsedWebhook, DriverError>;
 
@@ -457,15 +457,21 @@ pub fn error_text(v: &Value, fallback: &str) -> String {
     crate::proxy::util::redact_cut(&s, 400)
 }
 
-/// `whsec_…`-Geheimnis aus `extra_headers` (JSON) lesen: Schlüssel `webhook_secret`
-/// (Replicate/Higgsfield) – leer, wenn nicht gesetzt. Nie nach außen geben.
+/// Webhook-Secret der Route: verschlüsselt in `webhook_secret_enc`, im Altbestand noch in `extra_headers`. Leer, wenn nicht
+/// gesetzt. Nie nach außen geben.
 pub fn webhook_secret(route: &Row) -> String {
-    let raw = route.str("extra_headers");
-    if raw.trim().is_empty() {
-        return String::new();
+    let plain = crate::security::decrypt(route.opt_str("webhook_secret_enc"));
+    if !plain.is_empty() {
+        return plain;
     }
-    let v: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+    let v: Value = serde_json::from_str(route.str("extra_headers")).unwrap_or(Value::Null);
     v.get("webhook_secret").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// Nimmt `webhook_secret` aus den Extra-Headern und gibt es verschlüsselt zurück.
+pub fn take_webhook_secret(extra: &mut serde_json::Map<String, Value>) -> Option<String> {
+    let v = extra.remove("webhook_secret")?;
+    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(crate::security::encrypt)
 }
 
 /// Standard-Webhooks-Prüfung (Higgsfield + Replicate): HMAC-SHA256 über

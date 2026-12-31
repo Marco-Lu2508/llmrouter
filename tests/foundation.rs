@@ -194,6 +194,8 @@ fn init_db_schema_identical_to_python() {
     added.push(("mcpx_connections".into(), ", refresh_wait_until REAL".into()));
     added.push(("batches".into(), ", lr_no_fallback INTEGER NOT NULL DEFAULT 0".into()));
     added.push(("providers".into(), ", cache_key TEXT".into()));
+    // genmedia: Webhook-Secret eines Medien-Anbieters, verschlüsselt.
+    added.push(("providers".into(), ", webhook_secret_enc TEXT".into()));
     added.push(("batches".into(), ", lr_tags TEXT NOT NULL DEFAULT ''".into()));
     added.push(("batches".into(), ", lr_project INTEGER NOT NULL DEFAULT 0".into()));
     // Adaptive Verteilung (core::adaptive): models.adaptive_mode per EXTRA_MIGRATIONS.

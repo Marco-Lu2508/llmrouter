@@ -267,22 +267,145 @@ fn id_key(id: &Value) -> String {
     }
 }
 
-/// JSON-RPC-Antworten aus einem SSE-Puffer (vollständige `data:`-Zeilen) – für die
-/// SSE-Abrechnung: das Ergebnis wird erkannt, sobald es im Strom steht.
-fn sse_answers(buf: &[u8]) -> Vec<Value> {
-    let text = String::from_utf8_lossy(buf);
-    let mut out = Vec::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("data:")
-            && let Ok(v) = serde_json::from_str::<Value>(rest.trim())
-        {
-            match v {
-                Value::Array(a) => out.extend(a),
-                one => out.push(one),
+/// JSON-RPC-Antworten in einem vollständigen SSE-Ereignis.
+fn sse_answers(event: &[u8]) -> Vec<Value> {
+    let text = String::from_utf8_lossy(event);
+    let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
+    match serde_json::from_str(&data.join("\n")) {
+        Ok(Value::Array(a)) => a,
+        Ok(one) => vec![one],
+        Err(_) => Vec::new(),
+    }
+}
+
+/// So lange wartet der Router auf ein Ergebnis, nachdem der Client aufgelegt hat.
+const AFTER_HANGUP: Duration = Duration::from_secs(600);
+
+/// Aufruf in einem Strom, dessen Ergebnis noch fehlt.
+struct OpenCall {
+    rid: String,
+    tool: String,
+    args: Value,
+    price: crate::ext::mcpx::billing::Price,
+}
+
+/// Antwort-Strom eines MCP-Servers samt Abrechnung. Er hält die Reservierung, bis jedes Ergebnis gebucht ist. Wird er vorher
+/// verworfen (Client weg, Key gesperrt, Antwort blockiert), liest er im Hintergrund weiter: Der Server arbeitet trotzdem.
+struct SseRun {
+    up: futures::stream::BoxStream<'static, reqwest::Result<axum::body::Bytes>>,
+    events: crate::ext::v3::ext_guardrails::SseEvents,
+    open: Vec<OpenCall>,
+    srv: Row,
+    user: Row,
+    key: Row,
+    /// Ein Ereignis war zu groß zum Lesen; darin kann ein Ergebnis gesteckt haben.
+    lost: bool,
+    /// Liest schon im Hintergrund weiter.
+    background: bool,
+    /// Platz des Nutzers und reservierte Beträge
+    hold: Option<(crate::core::slots::Slot, Vec<crate::media_api::bill::ReserveGuard>)>,
+}
+
+impl SseRun {
+    async fn next(&mut self) -> Option<reqwest::Result<axum::body::Bytes>> {
+        use futures::StreamExt as _;
+        let item = self.up.next().await;
+        match &item {
+            Some(Ok(b)) if !self.open.is_empty() => {
+                for event in self.events.push(b) {
+                    self.settle(&event);
+                }
+                if !self.open.is_empty() && self.events.pending() > guard::MAX_MESSAGE {
+                    self.events = Default::default();
+                    self.lost = true;
+                }
+            }
+            Some(Ok(_)) => {}
+            // Ende ohne Leerzeile: Auch das letzte Ereignis zählt.
+            None | Some(Err(_)) => {
+                let rest = self.events.finish();
+                self.settle(&rest);
+                self.close(self.lost, "Antwort unvollständig");
+            }
+        }
+        item
+    }
+
+    /// Bucht die Ergebnisse in diesem Ereignis.
+    fn settle(&mut self, event: &[u8]) {
+        for ans in sse_answers(event) {
+            let id = ans.get("id").map(id_key);
+            let Some(i) = self.open.iter().position(|c| Some(&c.rid) == id.as_ref()) else { continue };
+            if ans.get("result").is_none() && ans.get("error").is_none() {
+                continue; // Rückfrage des Servers mit zufällig gleicher Nummer
+            }
+            let c = self.open.swap_remove(i);
+            let res = ans.get("result").cloned().unwrap_or(Value::Null);
+            if ans.get("error").is_some() || res.get("isError") == Some(&Value::Bool(true)) {
+                crate::ext::mcpx_builtin::colab::on_failure(&self.srv, &self.user, &self.key, &c.tool, &c.args, &ans.to_string());
+                continue;
+            }
+            self.book(&c, Some(&res));
+            if crate::ext::mcpx_builtin::colab::is_colab_server(&self.srv) {
+                crate::ext::mcpx_builtin::colab::on_success(&self.srv, &self.user, &self.key, &c.tool, &c.args, &res);
+            }
+        }
+        if self.open.is_empty() {
+            self.events = Default::default();
+            if let Some((_, reserved)) = &mut self.hold {
+                reserved.clear();
             }
         }
     }
-    out
+
+    fn book(&self, c: &OpenCall, res: Option<&Value>) {
+        crate::ext::mcpx::billing::book(&self.user, &self.key, self.srv.str("name"), &c.tool, crate::ext::mcpx::billing::final_cost(&c.price, res), 200);
+    }
+
+    /// Schließt Aufrufe ohne lesbares Ergebnis. `charge`: Ob der Server fertig wurde, wissen wir nicht – dann gilt die Obergrenze.
+    fn close(&mut self, charge: bool, why: &str) {
+        for c in std::mem::take(&mut self.open) {
+            if charge {
+                self.book(&c, None);
+            }
+            crate::ext::mcpx_builtin::colab::on_failure(&self.srv, &self.user, &self.key, &c.tool, &c.args, why);
+        }
+    }
+}
+
+impl Drop for SseRun {
+    fn drop(&mut self) {
+        // Kostenloses muss niemand abwarten, es belegte nur einen Platz. Bei Colab kann eine Runtime entstehen.
+        if !crate::ext::mcpx_builtin::colab::is_colab_server(&self.srv) {
+            self.open.retain(|c| c.price.reserve_usd() > 0.0);
+        }
+        if self.open.is_empty() {
+            return;
+        }
+        // Beim Herunterfahren verwirft die Laufzeit neue Aufgaben sofort. Ein zweiter Versuch liefe dann endlos im Kreis.
+        let rt = tokio::runtime::Handle::try_current().ok().filter(|_| !self.background);
+        let Some(rt) = rt else {
+            self.close(true, "Router beendet, kein Ergebnis");
+            return;
+        };
+        let mut run = SseRun {
+            up: std::mem::replace(&mut self.up, Box::pin(futures::stream::empty())),
+            events: std::mem::take(&mut self.events),
+            open: std::mem::take(&mut self.open),
+            srv: self.srv.clone(),
+            user: self.user.clone(),
+            key: self.key.clone(),
+            lost: self.lost,
+            background: true,
+            hold: self.hold.take(),
+        };
+        rt.spawn(crate::core::endpoints::carry(async move {
+            let read = async { while !run.open.is_empty() && matches!(run.next().await, Some(Ok(_))) {} };
+            if tokio::time::timeout(AFTER_HANGUP, read).await.is_err() {
+                run.close(true, "Client weg, kein Ergebnis");
+            }
+        }));
+    }
 }
 
 /// Erstes `id` aus einem rohen Body (für Fehlerantworten ohne geparste Nachrichten).
@@ -320,6 +443,10 @@ fn access_ok(raw: &str, server: &str) -> bool {
 }
 
 async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Request) -> Response {
+    crate::core::endpoints::detached(proxy_request(st, name, req)).await
+}
+
+async fn proxy_request(st: AppState, name: String, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
     if !crate::web::origin_allowed(&parts.headers) {
@@ -616,67 +743,33 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     let ext_out = crate::ext::v3::ext_output::OutCheck::new(&user, &key, &duty_probe(&parts.headers));
     let only_tools = sub_patterns.map(|p| guard::ToolFilter { patterns: p, server: name.clone() });
     let mut checker = (output_guard::enabled() || only_tools.is_some()).then(|| guard::McpGuard::new(output_guard::terms(&user, &key), only_tools));
-    // SSE-Abrechnung: der Guard liest jeden Chunk schon – wir erkennen das Ergebnis im
-    // Strom (je `id`) und buchen beim Eintreffen, auch wenn der Client vorher auflegt.
-    type SseBookPending = Vec<(String, String, crate::ext::mcpx::billing::Price)>;
-    let sse_book: Option<(crate::db::Row, crate::db::Row, String, SseBookPending)> = if is_sse && !mcpx_calls.is_empty() {
-        let v: SseBookPending = mcpx_calls.iter().filter_map(|(tool, _a, rid)| mcpx_prices.get(&id_key(rid)).map(|p| (id_key(rid), tool.clone(), p.clone()))).collect();
-        Some((user.clone(), key.clone(), name.clone(), v))
-    } else {
-        None
-    };
     let body = if is_sse {
         let server = name.clone();
         let ip = crate::ext::security_ext::current_ip();
         // Bei einer Sperre bekommt der wartende Aufruf eine Fehlerantwort, sonst hinge der Client.
         let first_id = mcpx_calls.first().map_or(Value::Null, |c| c.2.clone());
         let ext_out2 = ext_out.clone();
+        let mut run = SseRun {
+            up: Box::pin(up.bytes_stream()),
+            events: crate::ext::v3::ext_guardrails::SseEvents::new(),
+            open: std::mem::take(&mut mcpx_calls)
+                .into_iter()
+                .filter_map(|(tool, args, rid)| mcpx_prices.remove(&id_key(&rid)).map(|price| OpenCall { rid: id_key(&rid), tool, args, price }))
+                .collect(),
+            srv: srv.clone(),
+            user: user.clone(),
+            key: key.clone(),
+            lost: false,
+            background: false,
+            hold: Some((_conn_guard, std::mem::take(&mut mcpx_guards))),
+        };
         let local = async_stream::stream! {
-            use futures::StreamExt;
-            let _guard = _conn_guard;
-            let mut s = up.bytes_stream();
-            let mut booked: std::collections::HashSet<String> = std::collections::HashSet::new();
-            let mut pending_buf: Vec<u8> = Vec::new();
-            let booker = sse_book;
             let every = Duration::from_millis(RECHECK_MS.load(Ordering::Relaxed).max(10));
             let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
             loop {
                 tokio::select! {
-                    chunk = s.next() => match (chunk, &mut checker) {
+                    chunk = run.next() => match (chunk, &mut checker) {
                         (Some(Ok(c)), checker_opt) => {
-                            // Ergebnis im Chunk erkennen und buchen (Guard hat ihn schon geprüft).
-                            if let Some((bu, bk, alias, pending)) = &booker {
-                                pending_buf.extend_from_slice(&c);
-                                if pending_buf.len() > 8 * 1024 * 1024 {
-                                    pending_buf.drain(..pending_buf.len() - 1024 * 1024);
-                                }
-                                for ans in sse_answers(&pending_buf) {
-                                    let Some(aid) = ans.get("id") else { continue };
-                                    let k = id_key(aid);
-                                    if booked.contains(&k) { continue; }
-                                    if let Some((tool, p)) = pending.iter().find(|(idk, _, _)| *idk == k).map(|(_, t, p)| (t.clone(), p.clone())) {
-                                        booked.insert(k.clone());
-                                        if ans.get("error").is_none() {
-                                            let res = ans.get("result");
-                                            let ok = res.is_none_or(|r| r.get("isError") != Some(&Value::Bool(true)));
-                                            if ok {
-                                                let cost = crate::ext::mcpx::billing::final_cost(&p, res);
-                                                crate::ext::mcpx::billing::book(bu, bk, alias, &tool, cost, 200);
-                                                // Colab-Beobachtung (Direktweg, SSE).
-                                                if let Some(srv_row) = db::q1("SELECT * FROM mcp_servers WHERE name=?", &[&alias])
-                                                    && crate::ext::mcpx_builtin::colab::is_colab_server(&srv_row) {
-                                                        let a2 = mcpx_calls.iter().find(|(_, _, r2)| id_key(r2) == k).map(|(_, a3, _)| a3.clone()).unwrap_or(Value::Null);
-                                                        crate::ext::mcpx_builtin::colab::on_success(&srv_row, bu, bk, &tool, &a2, &res.cloned().unwrap_or(Value::Null));
-                                                    }
-                                            }
-                                        }
-                                        if ans.get("error").is_some() || ans.pointer("/result/isError") == Some(&Value::Bool(true)) {
-                                            let a2 = mcpx_calls.iter().find(|(_, _, r2)| id_key(r2) == k).map(|(_, a3, _)| a3.clone()).unwrap_or(Value::Null);
-                                            crate::ext::mcpx_builtin::colab::on_failure(&srv, bu, bk, &tool, &a2, &ans.to_string());
-                                        }
-                                    }
-                                }
-                            }
                             match checker_opt {
                                 Some(g) => match g.push(&c) {
                                     Some(out) if out.is_empty() => {}
@@ -788,8 +881,7 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
             crate::ext::v3::mcp_next::log_tool_call(uid, key.i64("id"), &name, &tool, &args_s, i64::from(status), ms);
         }
     }
-    // JSON-Antworten werden oben im else-Zweig je id abgerechnet (rohe Antwort);
-    // SSE-Antworten beim Eintreffen im Strom. Hier bleibt nur das Freigeben der Reservierung.
+    // Die JSON-Antwort ist gebucht. Bei einem Strom hält `SseRun` die Reservierung, bis das Ergebnis da ist.
     drop(mcpx_guards);
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {

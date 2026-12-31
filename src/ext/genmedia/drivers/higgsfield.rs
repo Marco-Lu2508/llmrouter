@@ -5,7 +5,7 @@
 //!   optional `Idempotency-Key`, `Hf-Expires-After: 86400`, Webhook per Query `hf_webhook`.
 //! - Status: `GET /requests/{id}/status`; Abbrechen nur in `queued`: `POST /requests/{id}/cancel`.
 //! - Schätzung: `POST /estimate{endpoint}` → `{"usd": "0.094"}`.
-//! - Webhook: Standard-Webhooks-Signatur (`whsec_…` aus `extra_headers.webhook_secret`).
+//! - Webhook: Standard-Webhooks-Signatur (`whsec_…`, beim Anbieter hinterlegt).
 use axum::http::{HeaderMap, Method};
 use serde_json::{Value, json};
 
