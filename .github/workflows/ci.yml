@@ -50,31 +50,31 @@ jobs:
           KC=/tmp/kubeconform
           C=deploy/helm/llmrouter
           $H lint $C
-          # Cluster ohne PostgreSQL muss fehlschlagen (keine geteilte SQLite-PVC):
-          if $H template lr $C --set replicaCount=3 > /dev/null 2>&1; then
-            echo "FEHLER: replicaCount=3 ohne PostgreSQL muss fehlschlagen"; exit 1
-          fi
-          check() {
+          KEY="$(openssl rand -hex 32)"
+          # Muss scheitern, und zwar aus dem genannten Grund:
+          refuse() {
+            local why="$1"; shift
+            if $H template lr $C "$@" > /dev/null 2> /tmp/err.txt; then echo "FEHLER: muss scheitern: $why"; exit 1; fi
+            grep -qi -- "$why" /tmp/err.txt || { echo "FEHLER: anderer Grund als '$why':"; cat /tmp/err.txt; exit 1; }
+          }
+          refuse LR_SECRET_KEY
+          refuse postgres --set secret.values.LR_SECRET_KEY="$KEY" --set replicaCount=3
+          render() {
             $H template lr $C "$@" > /tmp/render.yaml
             python3 $C/tests-check.py /tmp/render.yaml
-            # kubeconform: HTTPRoute/ServiceMonitor haben kein eingebautes Schema (CRDs) – fuer
-            # genau diese Varianten wird nur der resources-Teilsize geprueft, sonst strikt.
-            if $KC -strict -summary /tmp/render.yaml 2>&1 | grep -q "Errors: 0"; then
-              echo "kubeconform OK: $*"
-            else
-              grep -v -E "HTTPRoute|ServiceMonitor" /tmp/render.yaml > /tmp/render-core.yaml || true
-              $KC -strict -summary /tmp/render-core.yaml 2>&1 | grep -q "Errors: 0"
-              echo "kubeconform OK (CRD-Variante): $*"
-            fi
+            # HTTPRoute und ServiceMonitor sind CRDs ohne eingebautes Schema, alles andere wird streng geprüft.
+            $KC -strict -summary -skip HTTPRoute,ServiceMonitor /tmp/render.yaml
           }
+          check() { render --set secret.values.LR_SECRET_KEY="$KEY" "$@"; }
           check
+          render --set secret.generate=true
           check --set replicaCount=3 --set postgres.url=postgres://u:p@db:5432/lr
           check --set replicaCount=3 --set postgres.existingSecret=pgsecret
           check --set ingress.enabled=true
           check --set httpRoute.enabled=true
           check --set persistence.enabled=false
           check --set networkPolicy.enabled=true --set serviceMonitor.enabled=true
-          check --set secret.existingSecret=my-secrets
+          render --set secret.existingSecret=my-secrets
           check --set persistence.existingClaim=meine-pvc
           printf 'env:\n  - name: FOO\n    valueFrom:\n      secretKeyRef: {name: s1, key: k1}\n' > /tmp/env.yaml
           check -f /tmp/env.yaml

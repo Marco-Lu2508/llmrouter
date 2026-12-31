@@ -34,7 +34,9 @@ therefore the safe way to provision a multi-replica install identically.
 ## Quick start
 
 ```sh
-helm install llmrouter deploy/helm/llmrouter
+# Keep this key: all stored provider keys are encrypted with it.
+kubectl create secret generic llmrouter-key --from-literal=LR_SECRET_KEY="$(openssl rand -hex 32)"
+helm install llmrouter deploy/helm/llmrouter --set secret.existingSecret=llmrouter-key
 kubectl port-forward svc/llmrouter 8000:8000
 curl localhost:8000/health
 ```
