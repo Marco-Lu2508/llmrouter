@@ -13,8 +13,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::{Error as WsErr, Message as TMsg};
+use tokio_tungstenite::tungstenite::Message as TMsg;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::native::{bill_f, check_file_ownership, native_payload, prepare_native_gate, validate};
@@ -314,14 +313,15 @@ async fn connect_upstream(route: &Route, beta: Option<&str>) -> Result<Up, Strin
     {
         req.headers_mut().insert("OpenAI-Beta", v);
     }
-    let cfg = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
-    match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async_with_config(req, Some(cfg), false)).await {
-        Err(_) => Err("TimeoutError".into()),
-        Ok(Ok((ws, _))) => Ok(ws),
-        Ok(Err(WsErr::Http(r))) => Err(format!("HTTP {}", r.status().as_u16())),
-        Ok(Err(WsErr::Io(_))) => Err("OSError".into()),
-        Ok(Err(_)) => Err("InvalidHandshake".into()),
-    }
+    use crate::net::ws::Failure;
+    crate::net::ws::connect(req, MAX_FRAME).await.map_err(|e| match e {
+        Failure::InvalidUrl => "Upstream-URL ungültig".to_string(),
+        Failure::Blocked => "BlockedURL".into(),
+        Failure::Timeout => "TimeoutError".into(),
+        Failure::Io => "OSError".into(),
+        Failure::Status(s) => format!("HTTP {s}"),
+        Failure::Handshake => "InvalidHandshake".into(),
+    })
 }
 
 /// Laufender Turn: Zähler für die Abrechnung (Antwort-ID, Verbrauch, Gebühren, Zeichen).

@@ -346,6 +346,13 @@ fn own_origin(origin: &str, host: &str, allow_http: bool) -> bool {
     is_host(host)
 }
 
+/// Schickt der Request einen `Origin`, muss er die eigene Adresse sein – mit Schema, Host und Port.
+pub fn origin_allowed(h: &axum::http::HeaderMap) -> bool {
+    let Some(origin) = h.get(header::ORIGIN) else { return true };
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    origin.to_str().is_ok_and(|o| own_origin(o, host, !config::get().secure_cookies))
+}
+
 /// Origin der eingestellten öffentlichen URL (ohne Pfad), falls gesetzt.
 pub fn public_origin() -> Option<String> {
     let u = url::Url::parse(db::get_setting("public_url").trim()).ok()?;

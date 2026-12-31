@@ -342,9 +342,8 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             ok(json!({"sessions": sess}), None, 0.0)
         }
         "create_key" => {
-            let uid = args.get("user_id").and_then(Value::as_i64).filter(|x| *x > 0);
             let name = s(args.get("name").unwrap_or(&Value::Null));
-            if uid.is_none() || name.is_empty() { return err(400, "user_id und name sind nötig"); }
+            let Some(uid) = args.get("user_id").and_then(Value::as_i64).filter(|x| *x > 0 && !name.is_empty()) else { return err(400, "user_id und name sind nötig") };
             if args.get("is_mgmt").and_then(Value::as_bool) == Some(true)
                 || args.get("is_management").and_then(Value::as_bool) == Some(true)
                 || args.get("role").and_then(Value::as_str) == Some("admin")
@@ -352,23 +351,20 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             {
                 return err(403, "Admin-MCP darf keine Management-Keys anlegen oder Admin-Rechte vergeben");
             }
-            if db::q1("SELECT 1 FROM users WHERE id=?", &[&uid.unwrap()]).is_none() { return err(404, "Nutzer nicht gefunden"); }
-            let user_row = db::q1("SELECT * FROM users WHERE id=?", &[&uid.unwrap()]).unwrap_or_default();
+            let Some(user_row) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else { return err(404, "Nutzer nicht gefunden") };
             let opts = match key_opts_from(&args, &user_row) { Ok(o) => o, Err(o) => return o };
-            let clean = json!({"user_id": uid.unwrap(), "name": name, "limit_cost": args.get("limit_cost"), "limit_tokens": args.get("limit_tokens"), "limit_reset": args.get("limit_reset"), "expires_at": args.get("expires_at"), "required_geo": args.get("required_geo"), "ip_allowlist": args.get("ip_allowlist"), "rpm": args.get("rpm"), "tpm": args.get("tpm"), "allowed_models": args.get("allowed_models"), "endpoint_ids": args.get("endpoint_ids"), "no_fallback": args.get("no_fallback")});
+            let clean = json!({"user_id": uid, "name": name, "limit_cost": args.get("limit_cost"), "limit_tokens": args.get("limit_tokens"), "limit_reset": args.get("limit_reset"), "expires_at": args.get("expires_at"), "required_geo": args.get("required_geo"), "ip_allowlist": args.get("ip_allowlist"), "rpm": args.get("rpm"), "tpm": args.get("tpm"), "allowed_models": args.get("allowed_models"), "endpoint_ids": args.get("endpoint_ids"), "no_fallback": args.get("no_fallback")});
             if let Err(o) = write_gate(&ctx, tool, &args, &clean) { return o; }
             match pages_keys::insert_key(&user_row, &name, &name, &opts, false, None) {
                 Ok(nk) => {
-                    audit(&ctx, "mcp_admin_create_key", json!({"id": nk.id, "target_user_id": uid.unwrap(), "name": trunc(&nk.name, 60)}));
+                    audit(&ctx, "mcp_admin_create_key", json!({"id": nk.id, "target_user_id": uid, "name": trunc(&nk.name, 60)}));
                     ok(json!({"id": nk.id, "key": nk.raw, "name": nk.name}), Some("Key angelegt (Klartext nur hier)".into()), 0.0)
                 }
                 Err(e) => err(400, e),
             }
         }
         "update_key" => {
-            let id = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0);
-            if id.is_none() { return err(400, "id fehlt"); }
-            let id = id.unwrap();
+            let Some(id) = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0) else { return err(400, "id fehlt") };
             if args.get("is_mgmt").and_then(Value::as_bool).is_some()
                 || args.get("role").is_some()
                 || args.get("mcp_admin").is_some()
@@ -420,9 +416,7 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             ok(json!({"key": key_json(&fresh)}), None, 0.0)
         }
         "disable_key" => {
-            let id = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0);
-            if id.is_none() { return err(400, "id fehlt"); }
-            let id = id.unwrap();
+            let Some(id) = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0) else { return err(400, "id fehlt") };
             let Some(cur) = db::q1("SELECT * FROM api_keys WHERE id=?", &[&id]) else { return err(404, "Key nicht gefunden") };
             let clean = json!({"id": id, "from": {"active": cur.bool("active")}, "to": {"active": false}});
             if let Err(o) = write_gate(&ctx, tool, &args, &clean) { return o; }
@@ -463,9 +457,7 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             }
         }
         "update_team" => {
-            let id = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0);
-            if id.is_none() { return err(400, "id fehlt"); }
-            let id = id.unwrap();
+            let Some(id) = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0) else { return err(400, "id fehlt") };
             let Some(cur) = db::q1("SELECT * FROM teams WHERE id=?", &[&id]) else { return err(404, "Team nicht gefunden") };
             if let Some(o) = locked_id("team", id) { return o; }
             let mut sets: Vec<String> = Vec::new();
@@ -494,9 +486,7 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             ok(json!({"team": {"id": fresh.i64("id"), "name": untrusted(fresh.str("name"), 80), "slug": trunc(fresh.str("slug"), 60), "monthly_cost_limit": fresh.opt_f64("monthly_cost_limit"), "monthly_token_limit": fresh.opt_i64("monthly_token_limit")}}), None, 0.0)
         }
         "set_budget" => {
-            let cost = args.get("max_daily_cost").and_then(Value::as_f64);
-            if cost.is_none() || !cost.unwrap().is_finite() || cost.unwrap() < 0.0 { return err(400, "max_daily_cost fehlt oder ungültig"); }
-            let cost = cost.unwrap();
+            let Some(cost) = args.get("max_daily_cost").and_then(Value::as_f64).filter(|c| c.is_finite() && *c >= 0.0) else { return err(400, "max_daily_cost fehlt oder ungültig") };
             let tag: Option<String> = args.get("tag").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(|x| trunc(x, 60));
             let key_id = args.get("key_id").and_then(Value::as_i64).filter(|x| *x > 0);
             let model: Option<String> = args.get("model").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(|x| trunc(x, 120));
@@ -521,18 +511,15 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
                 db::ex("INSERT INTO tag_budgets(tag, max_daily_cost, spent_today, day_ts) VALUES(?,?,0,?) ON CONFLICT(tag) DO UPDATE SET max_daily_cost=excluded.max_daily_cost",
                        &[t, &cost, &now_v]);
                 audit(&ctx, "mcp_admin_set_budget", json!({"tag": trunc(t, 60), "max_daily_cost": cost}));
-            } else {
-                let kid = key_id.unwrap(); let mdl = model.unwrap();
+            } else if let (Some(kid), Some(mdl)) = (key_id, &model) {
                 db::ex("INSERT INTO model_budgets(key_id, model_slug, max_daily_cost) VALUES(?,?,?) ON CONFLICT(key_id, model_slug) DO UPDATE SET max_daily_cost=excluded.max_daily_cost",
-                       &[&kid, &mdl, &cost]);
-                audit(&ctx, "mcp_admin_set_budget", json!({"key_id": kid, "model": trunc(&mdl, 120), "max_daily_cost": cost}));
+                       &[&kid, mdl, &cost]);
+                audit(&ctx, "mcp_admin_set_budget", json!({"key_id": kid, "model": trunc(mdl, 120), "max_daily_cost": cost}));
             }
             ok(json!({"ok": true}), None, 0.0)
         }
         "set_provider_enabled" => {
-            let enabled = args.get("enabled").and_then(Value::as_bool);
-            if enabled.is_none() { return err(400, "enabled fehlt"); }
-            let enabled = enabled.unwrap();
+            let Some(enabled) = args.get("enabled").and_then(Value::as_bool) else { return err(400, "enabled fehlt") };
             let id = args.get("id").and_then(Value::as_i64).filter(|x| *x > 0);
             let name = args.get("name").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(|x| trunc(x, 80));
             let prov = match (id, &name) {
@@ -551,9 +538,7 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             ok(json!({"provider": {"id": p.i64("id"), "name": untrusted(p.str("name"), 80), "enabled": enabled}}), None, 0.0)
         }
         "set_route_price" => {
-            let route_id = args.get("route_id").and_then(Value::as_i64).filter(|x| *x > 0);
-            if route_id.is_none() { return err(400, "route_id fehlt"); }
-            let route_id = route_id.unwrap();
+            let Some(route_id) = args.get("route_id").and_then(Value::as_i64).filter(|x| *x > 0) else { return err(400, "route_id fehlt") };
             let allow_free = args.get("allow_free").and_then(Value::as_bool).unwrap_or(false);
             let has_media = args.get("amount").is_some();
             let has_tokens = args.get("price_in").is_some() || args.get("price_out").is_some();
@@ -593,14 +578,14 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             let cur_price = mp.get("gen_price").cloned().unwrap_or(Value::Null);
             let clean = json!({"route_id": route_id, "model": model_slug, "provider": pname,
                                "from": {"gen_price": cur_price, "price_in": route_row0.f64("price_in"), "price_out": route_row0.f64("price_out")},
-                               "to": {"gen_price": if has_media { json!({"amount": amount.unwrap(), "per": per}) } else { Value::Null },
+                               "to": {"gen_price": if has_media { json!({"amount": amount, "per": per}) } else { Value::Null },
                                       "price_in": price_in, "price_out": price_out}});
             if let Err(o) = write_gate(&ctx, tool, &args, &clean) { return o; }
             if has_media {
                 let cur = db::q1("SELECT media_pricing FROM routes WHERE id=?", &[&route_id]).map(|x| x.opt_str("media_pricing").unwrap_or("{}").to_string()).unwrap_or_else(|| "{}".into());
                 let mut m: Value = serde_json::from_str(&cur).unwrap_or(json!({}));
                 if let Some(o) = m.as_object_mut() {
-                    o.insert("gen_price".into(), json!({"amount": amount.unwrap(), "per": per}));
+                    o.insert("gen_price".into(), json!({"amount": amount, "per": per}));
                 }
                 let mp_s = crate::media_direct::dumps_sorted(&m);
                 db::ex("UPDATE routes SET media_pricing=? WHERE id=?", &[&mp_s, &route_id]);

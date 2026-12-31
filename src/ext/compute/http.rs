@@ -42,6 +42,10 @@ pub async fn call(
     body: Option<&Value>,
     timeout: Duration,
 ) -> Result<(u16, Value), DriverError> {
+    // Die Basis-Adresse ist einstellbar: Ziele im eigenen Netz nur mit Freigabe, Cloud-Metadaten nie.
+    if !url::Url::parse(url).is_ok_and(|u| public::check_url(&u).is_ok()) {
+        return Err(DriverError::unreachable("Adresse des Anbieters ist nicht erlaubt (LAN-Allowlist prüfen)"));
+    }
     let mut rb = client.request(method, url).timeout(timeout);
     if !api_key.is_empty() {
         rb = rb.bearer_auth(api_key);

@@ -289,14 +289,12 @@ async fn plain_image(ctx: &Ctx, tool: &str, args: &Value) -> ToolOutcome {
             let mut blocks: Vec<Value> = Vec::new();
             if let Some(arr) = data.as_array() {
                 for it in arr {
-                    if let Some(b64) = it.get("b64_json").and_then(Value::as_str) {
-                        use base64::Engine;
-                        if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(b64)
-                            && raw.len() <= 4 * 1024 * 1024 {
-                                let mime = it.get("media_type").and_then(Value::as_str).unwrap_or("image/png");
-                                blocks.push(json!({"type": "image", "data": b64, "mimeType": mime}));
-                                continue;
-                            }
+                    if let Some(b64) = it.get("b64_json").and_then(Value::as_str)
+                        && crate::ext::genmedia::driver::decode_b64(b64, 4 * 1024 * 1024).is_ok()
+                    {
+                        let mime = it.get("media_type").and_then(Value::as_str).unwrap_or("image/png");
+                        blocks.push(json!({"type": "image", "data": b64, "mimeType": mime}));
+                        continue;
                     }
                     if let Some(u) = it.get("url").and_then(Value::as_str) {
                         blocks.push(json!({"type": "resource_link", "uri": u}));

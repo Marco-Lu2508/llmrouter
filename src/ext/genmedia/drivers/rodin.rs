@@ -103,11 +103,10 @@ async fn fetch_input_bytes(url: &str) -> Result<(Vec<u8>, String, String), Drive
         let Some((ct, b64)) = rest.split_once(";base64,") else {
             return Err(DriverError::bad_request("data:-Eingabe muss base64-kodiert sein"));
         };
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| DriverError::bad_request("data:-Eingabe ist kein gültiges Base64"))?;
-        if bytes.len() > MAX_UPLOAD {
-            return Err(DriverError::bad_request("Eingabe-Datei zu groß"));
-        }
+        let bytes = decode_b64(b64, MAX_UPLOAD).map_err(|e| match e {
+            B64Error::TooBig => DriverError::bad_request("Eingabe-Datei zu groß"),
+            B64Error::Invalid => DriverError::bad_request("data:-Eingabe ist kein gültiges Base64"),
+        })?;
         let fname = if ct.contains("png") { "eingabe.png" } else if ct.contains("jpeg") { "eingabe.jpg" } else if ct.contains("webp") { "eingabe.webp" } else if ct.contains("gltf") || ct.contains("model/") { "eingabe.glb" } else { "eingabe" };
         return Ok((bytes, fname.to_string(), ct.to_string()));
     }

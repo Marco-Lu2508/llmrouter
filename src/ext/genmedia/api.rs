@@ -223,11 +223,11 @@ async fn upload_for_input(driver: &dyn GenDriver, route: &Row, user_id: i64, url
         if !ct.starts_with("image/") && !ct.starts_with("video/") && !ct.starts_with("audio/") {
             return Err((400, "data:-Eingabe: nur Bild/Video/Audio erlaubt".into(), "invalid_request_error".into()));
         }
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| (400, "data:-Eingabe ist kein gültiges Base64".to_string(), "invalid_request_error".to_string()))?;
-        if bytes.len() > 10 * 1024 * 1024 {
-            return Err((413, "data:-Eingabe zu groß (max. 10 MB)".into(), "invalid_request_error".into()));
-        }
+        use crate::ext::genmedia::driver::{B64Error, decode_b64};
+        let bytes = decode_b64(b64, 10 * 1024 * 1024).map_err(|e| match e {
+            B64Error::TooBig => (413, "data:-Eingabe zu groß (max. 10 MB)".to_string(), "invalid_request_error".to_string()),
+            B64Error::Invalid => (400, "data:-Eingabe ist kein gültiges Base64".to_string(), "invalid_request_error".to_string()),
+        })?;
         return driver.upload_input(route, &bytes, &ct).await.map_err(|e| (e.status.clamp(400, 599), e.message, "upstream_error".to_string()));
     }
     // Eigene genmedia-Ergebnisse: gen_<id>/content/<n> oder volle eigene Adresse.
@@ -402,6 +402,12 @@ pub fn webhook_url_for(driver_id: &str) -> Option<String> {
 /// Job-Zeile → Submit in eigener Task (Client-Abbruch killt den Submit nicht).
 /// Idempotenz wird VOR Reserve/admit geprüft (parallele gleiche Keys: vorhandener Job).
 pub async fn start(ctx: &Ctx, body_in: &Value, idem_key_hdr: Option<&str>) -> Result<StartOutcome, ApiError> {
+    start_reserved(ctx, body_in, idem_key_hdr, 0.0).await
+}
+
+/// Wie `start`; `held` Dollar hat der Aufrufer für diesen Auftrag schon reserviert und hält sie, bis der Start zurückkommt.
+/// Nur was darüber hinausgeht, wird hier noch geprüft.
+pub async fn start_reserved(ctx: &Ctx, body_in: &Value, idem_key_hdr: Option<&str>, held: f64) -> Result<StartOutcome, ApiError> {
     let mut body_v = body_in.clone();
     if let Some(o) = body_v.as_object_mut() {
         for k in ["_lr_host", "_lr_geo_wish", "_lr_no_fallback"] {
@@ -483,7 +489,7 @@ pub async fn start(ctx: &Ctx, body_in: &Value, idem_key_hdr: Option<&str>) -> Re
     let idem_hash = idem_hash_pre;
     // Speicher-Kontingent vor dem Start prüfen (429 statt späterem kostenlosen Abbruch).
     storage_precheck(ctx.user.i64("id"))?;
-    let (ok, why, _guard) = bill::reserve(&ctx.user, &ctx.key, est_total);
+    let (ok, why, _guard) = if est_total <= held { (true, String::new(), None) } else { bill::reserve(&ctx.user, &ctx.key, est_total - held.max(0.0)) };
     if !ok {
         return Err((429, crate::brand::msg(&why).to_owned(), "limit_exceeded".into()));
     }
@@ -619,11 +625,9 @@ pub async fn status(ctx: &Ctx, id: &str) -> Result<Row, ApiError> {
 /// ein normaler Key desselben Nutzers).
 pub fn own_visible(ctx: &Ctx, id: &str) -> Result<Row, ApiError> {
     let v = store::own_job(ctx.user.i64("id"), id).ok_or((404, "Job nicht gefunden".into(), "not_found".into()))?;
+    // Sub-Keys starten keine Aufträge. Ihre `id` ist die des Eltern-Keys, ein Vergleich damit gäbe dessen Aufträge frei.
     if crate::ext::v3::ephemeral::is_ephemeral_key_row(&ctx.key) {
-        let jk = v.opt_i64("key_id").unwrap_or(0);
-        if jk != ctx.key.i64("id") {
-            return Err((404, "Job nicht gefunden".into(), "not_found".into()));
-        }
+        return Err((404, "Job nicht gefunden".into(), "not_found".into()));
     }
     Ok(v)
 }

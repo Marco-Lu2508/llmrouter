@@ -46,3 +46,10 @@ fn yaml_types_match_yaml_1_2() {
     let v: Value = serde_saphyr::from_str_with_options("a: 1\nb: 0.5\nc: true\nd: no\ne: '1'\nf: ~\ng: &x [1, 2]\nh: *x\n", opt).expect("yaml");
     assert_eq!(v, json!({"a": 1, "b": 0.5, "c": true, "d": "no", "e": "1", "f": null, "g": [1, 2], "h": [1, 2]}));
 }
+
+#[test]
+fn redaction_survives_umlauts() {
+    assert_eq!(redact_value("abcäöüßxyz"), "abcä…");
+    assert_eq!(redact_value("😀😀😀😀😀😀😀😀😀"), "😀😀😀😀…");
+    assert_eq!(redact_value("äöüäöü"), "…");
+}

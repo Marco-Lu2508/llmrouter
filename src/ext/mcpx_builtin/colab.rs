@@ -131,20 +131,36 @@ fn runtime_name(v: &Value) -> String {
     String::new()
 }
 
-/// Runtime-Name aus den Aufruf-Parametern (execute_code/create_session/…).
-fn runtime_of_params(params: &Value) -> String {
-    for k in ["runtime", "session", "name"] {
-        if let Some(s) = params.get(k).and_then(Value::as_str) {
-            let s = s.trim();
-            if let Some(rest) = s.strip_prefix("runtimes/") {
-                // `runtimes/{id}/sessions/{sid}` -> Runtime-Teil.
-                let id = rest.split('/').next().unwrap_or("");
-                if !id.is_empty() { return format!("runtimes/{id}"); }
+/// Alle Runtimes, die ein Aufruf nennt – in jedem Feld und jeder Tiefe, auch als voller Name oder `runtimes/{id}/sessions/{sid}`.
+/// Nur der Programmtext von `execute_code` zählt nicht.
+fn runtimes_in(args: &Value) -> Vec<String> {
+    fn walk(v: &Value, top: bool, out: &mut Vec<String>) {
+        match v {
+            // `runtimes/eigene/../fremde` und kodierte Trenner: ein Name, der niemandem gehört.
+            Value::String(s) if s.contains("runtimes/") && (s.contains("..") || s.contains('%')) => out.push("runtimes/".into()),
+            Value::String(s) => {
+                for part in s.split("runtimes/").skip(1) {
+                    let id: String = part.trim_start().chars().take_while(|c| !c.is_whitespace() && !matches!(c, '/' | '?' | '#' | ':')).collect();
+                    if !id.is_empty() {
+                        out.push(format!("runtimes/{id}"));
+                    }
+                }
             }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, false, out)),
+            Value::Object(m) => m.iter().filter(|(k, _)| !(top && *k == "code")).for_each(|(_, x)| walk(x, false, out)),
+            _ => {}
         }
     }
-    // delete_runtime/get_runtime tragen oft `runtime: "runtimes/{id}"` oder `name`.
-    String::new()
+    let mut out = Vec::new();
+    walk(args, true, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Runtime eines Aufrufs für die Verfolgung (leer, wenn keine genannt ist).
+fn runtime_of_params(params: &Value) -> String {
+    runtimes_in(params).into_iter().next().unwrap_or_default()
 }
 
 /// Besitzt dieser Nutzer diese Runtime auf diesem Server (gemeinsames Konto)?
@@ -163,8 +179,9 @@ pub fn precheck(srv: &Row, user: &Row, tool: &str, args: &Value) -> Result<(), (
     }
     if shared_mode(srv) {
         if tool != "create_runtime" && tool != "list_runtimes" && tool != "list_runtime_specs" && tool != "get_subscription" {
-            let rt = runtime_of_params(args);
-            if !rt.is_empty() && !owns_runtime(srv.i64("id"), user.i64("id"), &rt) {
+            // Ohne erkennbare Runtime wird abgelehnt: Sonst käme ein Aufruf an eine fremde durch, sobald ihr Name woanders steht.
+            let named = runtimes_in(args);
+            if named.is_empty() || named.iter().any(|rt| !owns_runtime(srv.i64("id"), user.i64("id"), rt)) {
                 return Err((404, "Runtime nicht gefunden".into()));
             }
         }
@@ -187,7 +204,14 @@ pub fn admit(
     tool: &str,
     args: &Value,
 ) -> Result<Option<crate::media_api::bill::ReserveGuard>, (u16, String)> {
-    if !is_colab_server(srv) || !shared_mode(srv) {
+    if !is_colab_server(srv) {
+        return Ok(None);
+    }
+    if tool == "create_runtime" && crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        // Die Runtime liefe weiter, wenn der Sub-Key abgelaufen oder widerrufen ist.
+        return Err((403, "Ephemeral Keys dürfen keine Colab-Runtime starten".into()));
+    }
+    if !shared_mode(srv) {
         return Ok(None);
     }
     precheck(srv, user, tool, args)?;

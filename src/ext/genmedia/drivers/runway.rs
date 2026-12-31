@@ -169,8 +169,8 @@ fn build_body(req: &GenRequest) -> Value {
         for r in &refs {
             all.push(r.clone());
         }
-        if start.is_some() {
-            all.push(json!({"uri": start.clone().unwrap()}));
+        if let Some(s) = &start {
+            all.push(json!({"uri": s}));
         }
         if !all.is_empty() {
             b.insert("referenceImages".into(), json!(all));

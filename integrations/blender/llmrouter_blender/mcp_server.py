@@ -155,26 +155,30 @@ class MCPServer:
                 if body:
                     self.wfile.write(body)
 
-            def do_GET(self):
-                if self.path.split("?")[0] != "/mcp":
-                    self._send(404, _rpc_error(None, -32600, "Nicht gefunden"))
-                    return
-                self._send(200, {"status": "ok", "server": P.SERVER_NAME})
-
-            def do_POST(self):
-                if self.path.split("?")[0] != "/mcp":
-                    self._send(404, _rpc_error(None, -32600, "Nicht gefunden"))
-                    return
+            def _allowed(self):
+                """Pfad, Host, Origin und Token prüfen – für jede Methode, sonst verriete GET das Add-on an fremde Seiten."""
                 if not V.host_is_loopback(self.headers.get("Host", "")):
                     self._send(403, _rpc_error(None, -32600, "Host wird nicht akzeptiert"))
-                    return
+                    return False
                 if not V.origin_is_local(self.headers.get("Origin")):
                     self._send(403, _rpc_error(None, -32600, "Origin wird nicht akzeptiert"))
-                    return
+                    return False
                 auth = self.headers.get("Authorization", "")
                 provided = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
                 if not V.token_matches(outer.token, provided):
                     self._send(401, _rpc_error(None, -32600, "Token fehlt oder falsch"))
+                    return False
+                if self.path.split("?")[0] != "/mcp":
+                    self._send(404, _rpc_error(None, -32600, "Nicht gefunden"))
+                    return False
+                return True
+
+            def do_GET(self):
+                if self._allowed():
+                    self._send(200, {"status": "ok", "server": P.SERVER_NAME})
+
+            def do_POST(self):
+                if not self._allowed():
                     return
                 length = self.headers.get("Content-Length")
                 try:

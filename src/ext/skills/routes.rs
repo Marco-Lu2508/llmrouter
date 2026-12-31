@@ -367,8 +367,7 @@ pub async fn pipeline_list(req: Request) -> Response {
     };
     let mut rows = db::q("SELECT * FROM skill_pipelines WHERE user_id=? ORDER BY created_at DESC LIMIT 100", &[&user.i64("id")]);
     if is_ephemeral(&k) {
-        let kid = k.i64("id");
-        rows.retain(|r| r.opt_i64("key_id").unwrap_or(0) == kid);
+        rows.clear();
     }
     let data: Vec<Value> = rows.iter().map(pipeline::pipeline_public).collect();
     json_resp(200, &json!({"data": data}))

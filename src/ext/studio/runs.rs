@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use base64::Engine as _;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
 use futures::StreamExt;
@@ -676,7 +675,7 @@ fn media_entries(uid: i64, result: &Value, tool_name: &str) -> Vec<Value> {
             continue;
         }
         let Some(data) = c.get("data").and_then(Value::as_str) else { continue };
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.trim()) else { continue };
+        let Ok(bytes) = crate::ext::genmedia::driver::decode_b64(data, super::attachments::MAX_BYTES) else { continue };
         if let Ok(a) = super::assets::store_asset(uid, "ergebnis", &bytes, "tool") {
             let j = super::library::asset_json(&a);
             out.push(json!({"kind": j["kind"], "url": j["url"], "mime": j["mime"], "ref": j["ref"]}));

@@ -18,6 +18,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 
 use crate::db::{self, Row, RowExt};
+use crate::ext::v3::admin_auth::is_admin_key;
 use crate::media_api;
 use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::{Rq, read_limited};
@@ -83,13 +84,23 @@ async fn list_templates(State(_st): State<AppState>, req: axum::extract::Request
     Json(json!({"templates": out})).into_response()
 }
 
+/// Anmeldung für alles rund um GPU-Sitzungen. Sub-Keys sind ausgeschlossen: Eine Sitzung läuft weiter und kostet, wenn der
+/// Sub-Key längst abgelaufen ist, und sie gehört dem Eltern-Key.
+fn session_auth(rq: &Rq) -> Result<(Row, Row), Response> {
+    let (key, user) = authenticate_check(rq, "openai").map_err(|e| e.into_response())?;
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return Err(fail(403, "Ephemeral Keys dürfen keine GPU-Sitzungen nutzen"));
+    }
+    Ok((key, user))
+}
+
 /// `POST /v1/compute/sessions` – Sitzung aus einer Vorlage starten (nie freie Images/GPU-Werte).
 async fn start_session(State(st): State<AppState>, req: axum::extract::Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
     let v = match read_json_object(body, 64 * 1024).await {
         Ok(v) => v,
@@ -155,7 +166,7 @@ async fn start_session(State(st): State<AppState>, req: axum::extract::Request) 
         Ok(outcome) => {
             // Start-Kontext fuer die Buchung sichern (Reaper hat keinen Request): Endpoint, Projekt, Tags.
             let ep_slug = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
-            let proj = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(&key), parts.headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or(""), &model_name).ok().flatten().unwrap_or(0);
+            let proj = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin", parts.headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or(""), &model_name).ok().flatten().unwrap_or(0);
             let tags = crate::ext::v3::finops::extract_tags(&parts.headers, &v);
             db::ex(
                 "UPDATE compute_sessions SET endpoint_slug=?, project_id=?, tags=? WHERE id=?",
@@ -175,11 +186,11 @@ async fn start_session(State(st): State<AppState>, req: axum::extract::Request) 
 }
 
 /// Sitzung des Aufrufers laden (fremde → 404).
-fn own_session(user: &Row, id: &str) -> Result<Row, Response> {
+fn own_session(key: &Row, user: &Row, id: &str) -> Result<Row, Response> {
     let Some(s) = store::session_by_id(id) else {
         return Err(fail(404, "Sitzung nicht gefunden"));
     };
-    if user.str("role") != "admin" && s.i64("user_id") != user.i64("id") {
+    if s.i64("user_id") != user.i64("id") && !is_admin_key(key, user) {
         return Err(fail(404, "Sitzung nicht gefunden"));
     }
     Ok(s)
@@ -189,11 +200,11 @@ fn own_session(user: &Row, id: &str) -> Result<Row, Response> {
 async fn list_sessions(State(_st): State<AppState>, req: axum::extract::Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
-    let all = user.str("role") == "admin" && rq.query.iter().any(|(k, v)| k == "all" && v == "1");
+    let all = rq.query.iter().any(|(k, v)| k == "all" && v == "1") && is_admin_key(&key, &user);
     let rows = if all {
         db::q("SELECT * FROM compute_sessions WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200", &[])
     } else {
@@ -210,11 +221,11 @@ async fn list_sessions(State(_st): State<AppState>, req: axum::extract::Request)
 async fn get_session(State(_st): State<AppState>, Path(id): Path<String>, req: axum::extract::Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
-    let s = match own_session(&user, &id) {
+    let s = match own_session(&key, &user, &id) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -235,9 +246,9 @@ async fn get_session(State(_st): State<AppState>, Path(id): Path<String>, req: a
 async fn extend_session(State(st): State<AppState>, Path(id): Path<String>, req: axum::extract::Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
     let v = match read_json_object(body, 64 * 1024).await {
         Ok(v) => v,
@@ -247,7 +258,7 @@ async fn extend_session(State(st): State<AppState>, Path(id): Path<String>, req:
     if extra_secs <= 0 || extra_secs > 86400 {
         return fail(400, "seconds muss zwischen 1 und 86400 liegen");
     }
-    let s = match own_session(&user, &id) {
+    let s = match own_session(&key, &user, &id) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -299,11 +310,11 @@ async fn extend_session(State(st): State<AppState>, Path(id): Path<String>, req:
 async fn stop_session(State(_st): State<AppState>, Path(id): Path<String>, req: axum::extract::Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
-    let s = match own_session(&user, &id) {
+    let s = match own_session(&key, &user, &id) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -331,18 +342,42 @@ fn healthy_endpoint(s: &Row) -> Option<String> {
     Some(u.trim_end_matches('/').to_string())
 }
 
-/// Proxy-Ziel aus Sitzungs-Endpunkt + Restpfad bauen (nur Pfadsegmente, kein `..`, keine fremden Hosts).
+/// Proxy-Ziel aus Sitzungs-Endpunkt + Restpfad. `rest` ist schon einmal dekodiert; jedes Segment wird wieder kodiert, damit
+/// `?` und `#` darin nicht zu Query oder Fragment werden. Doppelt kodierte Punkte und Trenner werden abgelehnt.
 fn proxy_target(endpoint: &str, rest: &str) -> Option<String> {
     let rest = rest.trim_start_matches('/');
-    if rest.split('/').any(|seg| seg == ".." || seg == ".") {
+    let low = rest.to_ascii_lowercase();
+    if rest.contains('\\') || rest.chars().any(char::is_control) || ["%2e", "%2f", "%5c", "%25"].iter().any(|x| low.contains(x)) {
         return None;
     }
-    let base = endpoint.trim_end_matches('/');
+    let mut out = endpoint.trim_end_matches('/').to_string();
     if rest.is_empty() {
-        Some(base.to_string())
-    } else {
-        Some(format!("{base}/{rest}"))
+        return Some(out);
     }
+    for seg in rest.split('/') {
+        if matches!(seg, "." | "..") {
+            return None;
+        }
+        out.push('/');
+        for b in seg.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@".contains(&b) {
+                out.push(char::from(b));
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// So oft wird eine offene Verbindung zur Sitzung neu geprüft.
+const RECHECK: Duration = Duration::from_secs(5);
+
+/// Darf eine offene Verbindung weiterlaufen? Die Sitzung läuft noch, und Key und Nutzer sind nicht gesperrt oder abgelaufen.
+fn still_allowed(sid: &str, key_id: i64) -> bool {
+    let live = store::session_by_id(sid).is_some_and(|s| s.str("status") == "running" && s.opt_f64("expires_at").is_none_or(|e| e <= 0.0 || core::now_ts() < e));
+    let Some(key) = db::q1("SELECT * FROM api_keys WHERE id=? AND active=1", &[&key_id]).filter(|_| live) else { return false };
+    db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&key.i64("user_id")]).is_some_and(|u| core::gate::check(&key, &u, core::gate::Use::Infer, None, false).is_ok())
 }
 
 /// Header für den Proxy filtern: keine Hop-by-Hop-, Router- und Anmelde-Header an den Dienst
@@ -370,11 +405,11 @@ fn proxy_headers(h: &HeaderMap) -> Vec<(String, String)> {
 async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String, String)>, req: axum::extract::Request) -> Response {
     let (parts, body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
-    let s = match own_session(&user, &id) {
+    let s = match own_session(&key, &user, &id) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -428,14 +463,22 @@ async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String,
     if ctype.contains("text/event-stream") {
         let stream = resp.bytes_stream();
         let sid_touch = s.str("id").to_string();
+        let kid = key.i64("id");
         let body = Body::from_stream(async_stream::stream! {
             let mut st = Box::pin(stream);
             let mut last_touch = std::time::Instant::now();
+            let mut last_check = std::time::Instant::now();
             while let Some(item) = st.next().await {
                 // Lange SSE-Verbindungen zaehlen als Aktivitaet (Leerlauf-Zaehler zuruecksetzen).
                 if last_touch.elapsed() >= Duration::from_secs(60) {
                     reaper::touch_activity(&sid_touch);
                     last_touch = std::time::Instant::now();
+                }
+                if last_check.elapsed() >= RECHECK {
+                    if !still_allowed(&sid_touch, kid) {
+                        break;
+                    }
+                    last_check = std::time::Instant::now();
                 }
                 match item {
                     Ok(chunk) => yield Ok::<_, std::io::Error>(chunk),
@@ -464,11 +507,11 @@ async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String,
 async fn proxy_ws(State(_st): State<AppState>, Path((id, rest)): Path<(String, String)>, ws: WebSocketUpgrade, req: axum::extract::Request) -> Response {
     let (parts, _body) = req.into_parts();
     let rq = Rq::from_parts(&parts);
-    let (_key, user) = match authenticate_check(&rq, "openai") {
+    let (key, user) = match session_auth(&rq) {
         Ok(a) => a,
-        Err(e) => return e.into_response(),
+        Err(r) => return r,
     };
-    let s = match own_session(&user, &id) {
+    let s = match own_session(&key, &user, &id) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -484,70 +527,88 @@ async fn proxy_ws(State(_st): State<AppState>, Path((id, rest)): Path<(String, S
         url.push('?');
         url.push_str(q);
     }
-    if url::Url::parse(&url).is_err() {
+    use tokio_tungstenite::tungstenite::{Message as Up, client::IntoClientRequest};
+    let Ok(mut out) = url.as_str().into_client_request() else {
         return fail(502, "Ungültige Sitzungs-Adresse");
+    };
+    // Derselbe Sitzungs-Schlüssel wie im HTTP-Weg, nie der Key des Nutzers.
+    let svc_key = sessions::session_svc_key(&s);
+    if !svc_key.is_empty()
+        && let (Ok(bearer), Ok(plain)) = (format!("Bearer {svc_key}").parse(), svc_key.parse())
+    {
+        out.headers_mut().insert("authorization", bearer);
+        out.headers_mut().insert("x-lr-session-key", plain);
     }
-    reaper::touch_activity(s.str("id"));
-    let ws_sid = s.str("id").to_string();
-    let ep = crate::core::endpoints::current();
-    let ctx_snap = crate::ext::v3::current_ctx_arc().map(|c| c.lock().clone());
-    ws.max_message_size(32 << 20).max_frame_size(32 << 20).on_upgrade(move |client_sock| async move {
-        crate::core::endpoints::scope(ep, async move {
-        if ctx_snap.is_some()
-            && let Some(arc) = crate::ext::v3::current_ctx_arc()
-        {
-            let snap = ctx_snap.as_ref();
-            let mut g = arc.lock();
-            if let Some(snap) = snap {
-                g.tags = snap.tags.clone();
-                g.project_id = snap.project_id;
-            }
-        }
-        let (upstream, _resp) = match tokio_tungstenite::connect_async(&url).await {
-            Ok(x) => x,
-            Err(_) => return,
-        };
-        let (mut up_tx, mut up_rx) = upstream.split();
-        let (mut cl_tx, mut cl_rx) = client_sock.split();
-        let ws_sid2 = ws_sid.clone();
-        let mut up_done = tokio::spawn(async move {
-            let mut last_touch_ws = std::time::Instant::now();
-            while let Some(Ok(msg)) = cl_rx.next().await {
-                if last_touch_ws.elapsed() >= Duration::from_secs(60) {
-                    reaper::touch_activity(&ws_sid2);
-                    last_touch_ws = std::time::Instant::now();
+    // Erst zum Dienst verbinden, dann dem Client das Upgrade geben: So bekommt er bei Fehlern einen HTTP-Status.
+    let upstream = match net::ws::connect(out, 32 << 20).await {
+        Ok(x) => x,
+        Err(net::ws::Failure::Timeout) => return fail(504, "Sitzungs-Dienst antwortet nicht rechtzeitig"),
+        Err(_) => return fail(502, "Sitzungs-Dienst nicht erreichbar"),
+    };
+    let sid = s.str("id").to_string();
+    reaper::touch_activity(&sid);
+    let kid = key.i64("id");
+    let ep = core::endpoints::current();
+    ws.max_message_size(32 << 20).max_frame_size(32 << 20).on_upgrade(move |client_sock| {
+        core::endpoints::scope(ep, async move {
+            use axum::extract::ws::Message as Cl;
+            let (mut up_tx, mut up_rx) = upstream.split();
+            let (mut cl_tx, mut cl_rx) = client_sock.split();
+            let to_service = async {
+                let mut touched = std::time::Instant::now();
+                while let Some(Ok(msg)) = cl_rx.next().await {
+                    // Nur echte Daten zählen als Aktivität. Pings allein hielten die GPU sonst ewig am Leben.
+                    if matches!(msg, Cl::Text(_) | Cl::Binary(_)) && touched.elapsed() >= Duration::from_secs(60) {
+                        reaper::touch_activity(&sid);
+                        touched = std::time::Instant::now();
+                    }
+                    let m = match msg {
+                        Cl::Text(t) => Up::Text(t.as_str().into()),
+                        Cl::Binary(b) => Up::Binary(b),
+                        Cl::Ping(p) => Up::Ping(p),
+                        Cl::Pong(p) => Up::Pong(p),
+                        Cl::Close(_) => break,
+                    };
+                    if up_tx.send(m).await.is_err() {
+                        break;
+                    }
                 }
-                let m = match msg {
-                    axum::extract::ws::Message::Text(t) => tokio_tungstenite::tungstenite::Message::Text(t.as_str().into()),
-                    axum::extract::ws::Message::Binary(b) => tokio_tungstenite::tungstenite::Message::Binary(bytes::Bytes::from(b.to_vec())),
-                    axum::extract::ws::Message::Ping(p) => tokio_tungstenite::tungstenite::Message::Ping(bytes::Bytes::from(p.to_vec())),
-                    axum::extract::ws::Message::Pong(p) => tokio_tungstenite::tungstenite::Message::Pong(bytes::Bytes::from(p.to_vec())),
-                    axum::extract::ws::Message::Close(_) => break,
-                };
-                if up_tx.send(m).await.is_err() {
-                    break;
+            };
+            let to_client = async {
+                while let Some(Ok(msg)) = up_rx.next().await {
+                    let m = match msg {
+                        Up::Text(t) => Cl::Text(t.as_str().into()),
+                        Up::Binary(b) => Cl::Binary(b),
+                        Up::Ping(p) => Cl::Ping(p),
+                        Up::Pong(p) => Cl::Pong(p),
+                        Up::Close(_) => break,
+                        Up::Frame(_) => continue,
+                    };
+                    if cl_tx.send(m).await.is_err() {
+                        break;
+                    }
                 }
-            }
-            let _ = up_tx.close().await;
-        });
-        let mut cl_done = tokio::spawn(async move {
-            while let Some(Ok(msg)) = up_rx.next().await {
-                let m = match msg {
-                    tokio_tungstenite::tungstenite::Message::Text(t) => axum::extract::ws::Message::Text(t.as_str().into()),
-                    tokio_tungstenite::tungstenite::Message::Binary(b) => axum::extract::ws::Message::Binary(b.clone()),
-                    tokio_tungstenite::tungstenite::Message::Ping(p) => axum::extract::ws::Message::Ping(p.clone()),
-                    tokio_tungstenite::tungstenite::Message::Pong(p) => axum::extract::ws::Message::Pong(p.clone()),
-                    tokio_tungstenite::tungstenite::Message::Close(_) => break,
-                    _ => continue,
-                };
-                if cl_tx.send(m).await.is_err() {
-                    break;
+            };
+            let revoked = async {
+                loop {
+                    tokio::time::sleep(RECHECK).await;
+                    if !still_allowed(&sid, kid) {
+                        break;
+                    }
                 }
+            };
+            // Endet eine Seite oder die Erlaubnis, enden beide.
+            tokio::select! {
+                () = to_service => {}
+                () = to_client => {}
+                () = revoked => {}
             }
-            let _ = cl_tx.close().await;
-        });
-        let _ = tokio::join!(&mut up_done, &mut cl_done);
-        }).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                let _ = up_tx.close().await;
+                let _ = cl_tx.close().await;
+            })
+            .await;
+        })
     })
 }
 
@@ -560,4 +621,20 @@ pub fn router() -> axum::Router<AppState> {
         .route("/v1/compute/sessions/{id}/stop", post(stop_session))
         .route("/v1/compute/sessions/{id}/proxy/{*rest}", get(proxy_http).post(proxy_http).put(proxy_http).patch(proxy_http).delete(proxy_http))
         .route("/v1/compute/sessions/{id}/proxy-ws/{*rest}", get(proxy_ws))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::proxy_target;
+
+    #[test]
+    fn proxy_path_stays_below_the_endpoint() {
+        let ok = |r: &str| proxy_target("https://h/base/", r);
+        assert_eq!(ok("/v1/chat").as_deref(), Some("https://h/base/v1/chat"));
+        assert_eq!(ok("").as_deref(), Some("https://h/base"));
+        assert_eq!(ok("mein bild#1?.png").as_deref(), Some("https://h/base/mein%20bild%231%3F.png"));
+        for bad in ["../x", "a/./b", "a/%2e%2E/b", "a%2Fb", "a\\b", "a%5cb", "%252e%252e/x", "a\nb"] {
+            assert_eq!(ok(bad), None, "{bad}");
+        }
+    }
 }

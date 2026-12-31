@@ -101,14 +101,6 @@ fn negotiate(want: Option<&str>) -> String {
     SUPPORTED[0].to_string()
 }
 
-/// Origin prüfen (Streamable HTTP, Spec Security): wenn der Header kommt, muss er zur
-/// eigenen Basis passen (gleicher Host wie der Request) – fremde Origins werden abgewiesen.
-fn origin_ok(parts: &axum::http::request::Parts) -> bool {
-    let Some(origin) = parts.headers.get("origin").and_then(|v| v.to_str().ok()) else { return true };
-    let host = parts.headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
-    url::Url::parse(origin).map(|u| u.host_str().unwrap_or("") == host.split(':').next().unwrap_or("")).unwrap_or(false)
-}
-
 /// Aus der DB: Server zu einem Alias (nur sichtbare, inkl. Geo/ZDR über `pre_checks` beim Aufruf).
 fn server_by_alias(alias: &str, key: &Row, user: &Row) -> Option<Row> {
     let srv = db::q1("SELECT * FROM mcp_servers WHERE name=? AND enabled=1", &[&alias])?;
@@ -465,7 +457,7 @@ async fn mcp_post_admin(State(st): State<AppState>, req: Request) -> Response {
 async fn mcp_post_inner(st: AppState, endpoint: String, req: Request) -> Response {
     let t0 = Instant::now();
     let (parts, body) = req.into_parts();
-    if !origin_ok(&parts) {
+    if !crate::web::origin_allowed(&parts.headers) {
         return rpc_err(403, -32001, "Origin nicht erlaubt", &Value::Null);
     }
     let raw = raw_key(&Rq::from_parts(&parts));

@@ -40,10 +40,11 @@ pub fn retention_days() -> f64 {
     db::get_setting("genmedia_retention_days").parse::<f64>().unwrap_or(30.0).max(0.0)
 }
 
-/// Belegte Bytes eines Nutzers (kopierte Ausgaben seiner Jobs).
+/// Belegte Bytes eines Nutzers: kopierte Ausgaben seiner Jobs und eigene Dateien in der Mediathek.
 pub fn user_storage_bytes(uid: i64) -> i64 {
     db::q1(
-        "SELECT COALESCE(SUM(o.bytes),0) b FROM genmedia_outputs o JOIN genmedia_jobs j ON j.id=o.job_id WHERE j.user_id=?",
+        "SELECT (SELECT COALESCE(SUM(o.bytes),0) FROM genmedia_outputs o JOIN genmedia_jobs j ON j.id=o.job_id WHERE j.user_id=?1) \
+         + (SELECT COALESCE(SUM(bytes),0) FROM studio_assets WHERE user_id=?1 AND source<>'genmedia') b",
         &[&uid],
     )
     .map_or(0, |r| r.i64("b"))

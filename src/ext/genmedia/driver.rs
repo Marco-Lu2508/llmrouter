@@ -225,6 +225,23 @@ pub trait GenDriver: Send + Sync {
     }
 }
 
+/// Warum sich ein Base64-Text nicht lesen lässt.
+#[derive(Debug, PartialEq, Eq)]
+pub enum B64Error {
+    TooBig,
+    Invalid,
+}
+
+/// Base64 mit Obergrenze lesen. Die Länge entscheidet vor dem Dekodieren, damit Übergroßes keinen Speicher belegt.
+pub fn decode_b64(text: &str, limit: usize) -> Result<Vec<u8>, B64Error> {
+    let t = text.trim();
+    if t.len() > limit.div_ceil(3).saturating_mul(4) {
+        return Err(B64Error::TooBig);
+    }
+    let bytes = B64.decode(t).map_err(|_| B64Error::Invalid)?;
+    if bytes.len() > limit { Err(B64Error::TooBig) } else { Ok(bytes) }
+}
+
 /// Grenze für Eingaben, die direkt in der Anfrage stehen.
 const MAX_INLINE: usize = 1024 * 1024 - 1;
 
@@ -583,6 +600,18 @@ pub fn as_map(v: &Value) -> Map<String, Value> {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[test]
+    fn base64_is_limited_before_decoding() {
+        for n in 0..8 {
+            let t = B64.encode(vec![7u8; n]);
+            assert_eq!(decode_b64(&t, n).map(|b| b.len()), Ok(n));
+            assert!(n == 0 || decode_b64(&t, n - 1) == Err(B64Error::TooBig), "{n}");
+        }
+        assert_eq!(decode_b64("!!!!", 100), Err(B64Error::Invalid));
+        // Auch Unlesbares wird allein an der Länge erkannt.
+        assert_eq!(decode_b64(&"!".repeat(500), 100), Err(B64Error::TooBig));
+    }
 
     fn req(field: &str, max: i64, n: usize) -> GenRequest {
         let caps = crate::ext::genmedia::caps::Caps::from_json(&json!({"kind": "image", "inputs": [{"role": "reference", "min": 0, "max": max, "field": field}]})).expect("caps");

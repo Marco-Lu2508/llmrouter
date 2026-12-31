@@ -32,6 +32,9 @@ pub async fn upload_asset(req: axum::extract::Request) -> Response {
     }
 }
 
+/// So viele eigene Dateien darf ein Nutzer in der Mediathek haben (Ergebnisse aus Aufträgen zählen nicht).
+pub const MAX_UPLOADS_PER_USER: i64 = 1000;
+
 /// Datei in der eigenen Mediathek ablegen (Upload oder Ergebnis eines Werkzeugs). Der Typ kommt aus dem Inhalt.
 pub fn store_asset(uid: i64, file_name: &str, data: &[u8], source: &str) -> Result<Row, (u16, String)> {
     let ct = attachments::sniff(data);
@@ -41,6 +44,11 @@ pub fn store_asset(uid: i64, file_name: &str, data: &[u8], source: &str) -> Resu
     if data.len() > attachments::MAX_BYTES {
         return Err((413, "Datei zu groß".into()));
     }
+    let full = || (429, "Speicher-Kontingent erreicht – bitte alte Dateien in der Mediathek löschen".to_string());
+    let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
+    if !crate::ext::genmedia::store::storage_fits(uid, size) {
+        return Err(full());
+    }
     library::ensure_storage();
     let id = new_id("asset_");
     let safe: String = file_name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(80).collect();
@@ -49,10 +57,19 @@ pub fn store_asset(uid: i64, file_name: &str, data: &[u8], source: &str) -> Resu
     if std::fs::write(&path, data).is_err() {
         return Err((500, "Datei konnte nicht gespeichert werden".into()));
     }
-    db::ex(
-        "INSERT INTO studio_assets(id, user_id, source, kind, file_path, content_type, file_name, bytes, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-        &[&id, &uid, &source, &library::kind_of("", ct), &path.to_string_lossy().to_string(), &ct, &name, &(data.len() as f64), &db::now()],
+    // Kontingent im selben Befehl prüfen, sonst kämen gleichzeitige Uploads gemeinsam darüber.
+    let limit = crate::ext::genmedia::store::storage_limit_bytes();
+    let n = db::ex_count(
+        "INSERT INTO studio_assets(id, user_id, source, kind, file_path, content_type, file_name, bytes, created_at) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 \
+         WHERE (SELECT COUNT(*) FROM studio_assets WHERE user_id=?2 AND source<>'genmedia') < ?10 \
+         AND (?11<=0 OR ?8 + (SELECT COALESCE(SUM(bytes),0) FROM studio_assets WHERE user_id=?2 AND source<>'genmedia') \
+              + (SELECT COALESCE(SUM(o.bytes),0) FROM genmedia_outputs o JOIN genmedia_jobs j ON j.id=o.job_id WHERE j.user_id=?2) <= ?11)",
+        &[&id, &uid, &source, &library::kind_of("", ct), &path.to_string_lossy().to_string(), &ct, &name, &size, &db::now(), &MAX_UPLOADS_PER_USER, &limit],
     );
+    if n == 0 {
+        let _ = std::fs::remove_file(&path);
+        return Err(full());
+    }
     library::own_asset(uid, &id).ok_or((500, "Asset konnte nicht angelegt werden".into()))
 }
 

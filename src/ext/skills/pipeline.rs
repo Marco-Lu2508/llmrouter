@@ -84,16 +84,13 @@ fn permanent(st: u16, msg: &str) -> PipeError {
     pe(st, msg, "invalid_request_error")
 }
 
-/// Pipeline-Zeile lesen (nur eigene; Sub-Keys nur ihre eigenen Läufe).
+/// Pipeline-Zeile lesen (nur eigene; Sub-Keys sehen keine).
 pub fn own_pipeline(ctx: &PipeCtx, id: &str) -> Result<Row, PipeError> {
-    let r = db::q1("SELECT * FROM skill_pipelines WHERE id=? AND user_id=?", &[&id, &ctx.user.i64("id")]).ok_or((404u16, "Pipeline nicht gefunden".to_string(), "not_found".to_string()))?;
-    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&ctx.key) {
-        let kid = r.opt_i64("key_id").unwrap_or(0);
-        if kid != ctx.key.i64("id") {
-            return Err(pe(404, "Pipeline nicht gefunden", "not_found"));
-        }
-    }
-    Ok(r)
+    // Sub-Keys starten keine Pipelines. Ihre `id` ist die des Eltern-Keys, ein Vergleich damit gäbe dessen Läufe frei.
+    let sub = crate::ext::v3::ephemeral::is_ephemeral_key_row(&ctx.key);
+    db::q1("SELECT * FROM skill_pipelines WHERE id=? AND user_id=?", &[&id, &ctx.user.i64("id")])
+        .filter(|_| !sub)
+        .ok_or_else(|| pe(404, "Pipeline nicht gefunden", "not_found"))
 }
 
 fn get_by_id(id: &str) -> Option<Row> {
@@ -732,7 +729,7 @@ pub async fn create(ctx: &PipeCtx, body: &Value) -> Result<Row, PipeError> {
     let geo_wish = crate::proxy::prepare::geo_wish_of(&ctx.headers);
     let tags = crate::ext::v3::finops::extract_tags(&ctx.headers, body);
     let project_ref = ctx.headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let project_id = crate::ext::v3::finops::check_project_access(ctx.user.i64("id"), ctx.user.str("role") == "admin", &project_ref, &draft_model)
+    let project_id = crate::ext::v3::finops::check_project_access(ctx.user.i64("id"), ctx.user.str("role") == "admin" && !crate::ext::v3::ephemeral::is_ephemeral_key_row(&ctx.key), &project_ref, &draft_model)
         .map_err(|e| pe(e.0, &e.1, "invalid_request_error"))?
         .unwrap_or(0);
 

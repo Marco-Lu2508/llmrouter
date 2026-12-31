@@ -621,3 +621,84 @@ async fn open_amount_counts_against_team_and_department() {
     db::ex("UPDATE users SET department_id=? WHERE id=?", &[&dept, &env.uid]);
     assert!(!exhausted(0.5) && exhausted(1.5), "Abteilung");
 }
+
+/// Sub-Key eines Admins anlegen und zurückgeben.
+fn sub_key(parent: i64, uid: i64) -> String {
+    let raw = format!("sk-lr-e-{}", uuid::Uuid::new_v4().simple());
+    let hash = llmrouter::security::hash_key(&raw);
+    let now = db::now();
+    db::ex(
+        "INSERT INTO ephemeral_keys(parent_key_id,user_id,key_hash,prefix,max_requests,used_requests,max_cost,used_cost,allowed_models,required_geo,expires_at,created_at) VALUES(?,?,?,?,100,0,5.0,0.0,'','',?,?)",
+        &[&parent, &uid, &hash, &&raw[..18], &(now + 3600.0), &now],
+    );
+    raw
+}
+
+/// Ein Sub-Key eines Admins kommt an keine GPU-Sitzung, auch nicht an fremde.
+#[tokio::test]
+async fn ephemeral_keys_have_no_access_to_sessions() {
+    let _g = serial().await;
+    clean();
+    let rp = spawn_fake(runpod_router()).await;
+    set_provider(&rp.base, "runpod");
+    let env = Env::new("ephadmin@example.test").await;
+    db::ex("UPDATE users SET role='admin' WHERE id=?", &[&env.uid]);
+    let tid = make_template("runpod", "NVIDIA GeForce RTX 4090-1-GPU", "test-image:latest", 1.0, 3600, "{}");
+    let r = env.post("/v1/compute/sessions", &json!({"template_id": tid})).await;
+    assert_eq!(r.status().as_u16(), 201);
+    let sid = r.json::<serde_json::Value>().await.expect("json")["id"].as_str().expect("id").to_string();
+    let sub = sub_key(env.kid, env.uid);
+    for (m, path) in [
+        ("GET", "/v1/compute/sessions?all=1".to_string()),
+        ("GET", format!("/v1/compute/sessions/{sid}")),
+        ("GET", format!("/v1/compute/sessions/{sid}/proxy/health")),
+        ("POST", format!("/v1/compute/sessions/{sid}/stop")),
+        ("POST", "/v1/compute/sessions".to_string()),
+    ] {
+        let rb = env.http.request(m.parse().expect("m"), env.app.url(&path)).bearer_auth(&sub).json(&json!({"template_id": tid}));
+        assert_eq!(rb.send().await.expect("req").status().as_u16(), 403, "{m} {path}");
+    }
+    clean();
+}
+
+/// WebSocket: Der Dienst bekommt den Sitzungs-Schlüssel, und die Verbindung endet, sobald der Key gesperrt wird.
+#[tokio::test]
+async fn websocket_sends_service_key_and_ends_when_key_is_locked() {
+    use axum::extract::ws::WebSocketUpgrade;
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let _g = serial().await;
+    clean();
+    let env = Env::new("wsproxy@example.test").await;
+    let svc = spawn_fake(axum::Router::new().route(
+        "/echo",
+        axum::routing::get(|h: axum::http::HeaderMap, ws: WebSocketUpgrade| async move {
+            let auth = h.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            ws.on_upgrade(move |mut s| async move {
+                let _ = s.send(axum::extract::ws::Message::Text(auth.into())).await;
+                while let Some(Ok(m)) = s.recv().await {
+                    if s.send(m).await.is_err() {
+                        break;
+                    }
+                }
+            })
+        }),
+    ))
+    .await;
+    let now = llmrouter::core::now_ts();
+    db::ex(
+        "INSERT INTO compute_sessions(id, mark, user_id, key_id, provider, gpu, status, upstream_id, created_at, started_at, last_activity, ready_at, endpoint_url, svc_key_enc) VALUES('cmp_ws1','lr_ws1',?,?,'runpod','G','running','p1',?,?,?,?,?,?)",
+        &[&env.uid, &env.kid, &now, &now, &now, &now, &svc.base, &llmrouter::security::encrypt("dienst-schluessel")],
+    );
+    let url = env.app.url("/v1/compute/sessions/cmp_ws1/proxy-ws/echo").replacen("http://", "ws://", 1);
+    let mut req = url.as_str().into_client_request().expect("req");
+    req.headers_mut().insert("authorization", format!("Bearer {}", env.key).parse().expect("h"));
+    let (mut c, _) = tokio_tungstenite::connect_async(req).await.expect("verbinden");
+    assert_eq!(c.next().await.expect("1").expect("ok"), Message::Text("Bearer dienst-schluessel".into()));
+    c.send(Message::Text("hallo".into())).await.expect("senden");
+    assert_eq!(c.next().await.expect("2").expect("ok"), Message::Text("hallo".into()));
+    db::ex("UPDATE api_keys SET active=0 WHERE id=?", &[&env.kid]);
+    let end = tokio::time::timeout(std::time::Duration::from_secs(15), async { while let Some(Ok(m)) = c.next().await { if m.is_close() { break } } }).await;
+    assert!(end.is_ok(), "Verbindung muss nach der Sperre enden");
+    clean();
+}

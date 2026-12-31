@@ -605,6 +605,20 @@ async fn fix14_negotiation_and_origin() {
     // Fremde Origin → 403.
     let r = app.new_client(false).post(app.url("/mcp")).header("authorization", format!("Bearer {key}")).header("origin", "https://boese.example").header("content-type", "application/json").json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).send().await.expect("origin");
     assert_eq!(r.status().as_u16(), 403);
+    // Gleicher Host mit anderem Port oder Schema ist fremd, die eigene Adresse nicht – auch mit IPv6.
+    let port = app.base_url.rsplit(':').next().unwrap_or("").to_string();
+    for (origin, host, want) in [
+        (format!("http://127.0.0.1:{port}"), format!("127.0.0.1:{port}"), true),
+        ("http://127.0.0.1:9".to_string(), format!("127.0.0.1:{port}"), false),
+        (format!("ftp://127.0.0.1:{port}"), format!("127.0.0.1:{port}"), false),
+        ("http://[::1]:8000".to_string(), "[::1]:8000".to_string(), true),
+        ("http://[::1]:8001".to_string(), "[::1]:8000".to_string(), false),
+    ] {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("origin", origin.parse().expect("o"));
+        h.insert("host", host.parse().expect("h"));
+        assert_eq!(llmrouter::web::origin_allowed(&h), want, "{origin} an {host}");
+    }
 }
 
 /// Punkt 15: Ressourcen durch dieselbe Tür (Geo verletzt → gar nicht angesprochen; Sub-Key ohne Freigabe).

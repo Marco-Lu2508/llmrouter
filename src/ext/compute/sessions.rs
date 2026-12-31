@@ -77,8 +77,8 @@ pub fn template_geo_ok(t: &Row, duties: &core::geo::Duties) -> Result<(), String
 }
 
 /// Treiber zu einer Vorlage beschaffen (mit dem Admin-Schlüssel, nie dem Nutzer-Key).
-pub fn driver_for(t: &Row, st: &crate::state::AppState) -> std::sync::Arc<dyn Driver> {
-    providers::for_template(t, st.client.clone())
+pub fn driver_for(t: &Row, _st: &crate::state::AppState) -> std::sync::Arc<dyn Driver> {
+    providers::for_template(t, crate::net::public::client())
 }
 
 /// Snapshot der Verbindungsdaten in die Sitzung schreiben (Vorlage darf danach weg).
@@ -567,7 +567,7 @@ pub fn remove_catalog_route(s: &Row) {
 }
 
 /// Treiber aus dem Snapshot der Sitzung (Vorlage darf geloescht sein – der Stopp muss trotzdem gehen).
-pub fn driver_for_session(st: &crate::state::AppState, s: &Row) -> Option<std::sync::Arc<dyn Driver>> {
+pub fn driver_for_session(_st: &crate::state::AppState, s: &Row) -> Option<std::sync::Arc<dyn Driver>> {
     let mut extra: std::collections::HashMap<String, String> = serde_json::from_str::<Value>(s.opt_str("snap_extra").unwrap_or("{}"))
         .ok()
         .and_then(|v| v.as_object().cloned())
@@ -575,8 +575,8 @@ pub fn driver_for_session(st: &crate::state::AppState, s: &Row) -> Option<std::s
         .into_iter()
         .map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())))
         .collect();
-    if !s.opt_str("ruleset_id").unwrap_or("").is_empty() {
-        extra.insert("ruleset_id".to_string(), s.opt_str("ruleset_id").unwrap().to_string());
+    if let Some(r) = s.opt_str("ruleset_id").filter(|r| !r.is_empty()) {
+        extra.insert("ruleset_id".to_string(), r.to_string());
     }
     let provider = {
         let p = s.opt_str("snap_provider").filter(|v| !v.is_empty()).unwrap_or_else(|| s.str("provider"));
@@ -591,7 +591,7 @@ pub fn driver_for_session(st: &crate::state::AppState, s: &Row) -> Option<std::s
             }
         }
     }
-    Some(providers::build(&provider, creds, st.client.clone()))
+    Some(providers::build(&provider, creds, crate::net::public::client()))
 }
 
 /// Start-Spezifikation aus dem Snapshot einer Sitzung (fuer Health/Endpoint ohne Vorlage).

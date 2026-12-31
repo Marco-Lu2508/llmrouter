@@ -95,6 +95,7 @@ Commands: `llmrouter config validate|diff|export`.
   (requires the Prometheus Operator CRDs in the cluster).
 - `networkPolicy.enabled=true` renders a default-deny-except-own-pods NetworkPolicy;
   trim `networkPolicy.ingress`/`egress` to your environment.
+  DNS (port 53) stays open while `networkPolicy.allowDns` is `true`, which is the default.
 
 ## Extra environment variables
 

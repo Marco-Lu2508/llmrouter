@@ -32,6 +32,7 @@ except Exception:  # pragma: no cover
     import validation as V  # type: ignore
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_TOKEN_FAILS = 10  # falsche Tokens je Adresse und Minute
 MAX_WS_FRAME = 65536
 
 
@@ -179,7 +180,25 @@ class PhoneServer:
         self._used = False
         self._token_consumed = False
         self._lock = threading.Lock()
+        self._fails = {}  # Adresse -> Zeitpunkte falscher Tokens
         self.error = ""
+
+    def blocked(self, ip):
+        """Zu viele falsche Tokens von dieser Adresse in der letzten Minute?"""
+        now = time.monotonic()
+        with self._lock:
+            recent = [t for t in self._fails.get(ip, []) if now - t < 60.0]
+            if recent:
+                self._fails[ip] = recent
+            else:
+                self._fails.pop(ip, None)
+            return len(recent) >= MAX_TOKEN_FAILS
+
+    def note_fail(self, ip):
+        with self._lock:
+            if len(self._fails) > 1000:
+                self._fails.clear()
+            self._fails.setdefault(ip, []).append(time.monotonic())
 
     @property
     def deadline(self):
@@ -234,6 +253,13 @@ class PhoneServer:
                 self.wfile.write(body)
 
             def do_GET(self):
+                host = self.headers.get("Host", "")
+                if not V.host_is_ip_or_local(host) or not V.origin_matches_host(self.headers.get("Origin"), host):
+                    self._send(403, "Herkunft wird nicht akzeptiert.")
+                    return
+                if outer.blocked(self.client_address[0]):
+                    self._send(429, "Zu viele falsche Versuche. Bitte eine Minute warten.")
+                    return
                 path = self.path.split("?")[0]
                 query = self.path[len(path):]
                 token = ""
@@ -248,6 +274,7 @@ class PhoneServer:
                         self._send(403, "Token bereits verbraucht.")
                         return
                     if not V.token_matches(outer.token, token):
+                        outer.note_fail(self.client_address[0])
                         self._send(403, "Token ungültig oder abgelaufen.")
                         return
                     if outer.expired():
@@ -262,6 +289,7 @@ class PhoneServer:
                     self._send(403, "Token ungültig.")
                     return
                 if not V.token_matches(outer.token, token):
+                    outer.note_fail(self.client_address[0])
                     self._send(403, "Token ungültig.")
                     return
                 with outer._lock:

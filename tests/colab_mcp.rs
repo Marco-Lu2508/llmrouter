@@ -643,3 +643,44 @@ async fn shared_account_tracks_timeouts_and_hides_foreign_runtimes() {
     let t = v.to_string();
     assert!(t.contains(cs.str("runtime")) && !t.contains("runtimes/fremd"), "{t}");
 }
+
+/// Gemeinsames Konto: Fremde Runtimes bleiben gesperrt, egal in welchem Feld ihr Name steht. Sub-Keys starten keine.
+#[tokio::test]
+async fn shared_account_finds_foreign_runtimes_in_any_field() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let fake = spawn_fake().await;
+    db::set_setting("mcp_colab_host", &fake.addr.ip().to_string());
+    let srv = colab_server("colabdeep", &fake.base, "oauth_org");
+    let row = db::q1("SELECT * FROM mcp_servers WHERE id=?", &[&srv]).expect("srv");
+    let (uid, kid, _) = user_key("colab-deep@example.com", "user");
+    let user = db::q1("SELECT * FROM users WHERE id=?", &[&uid]).expect("user");
+    let key = db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid]).expect("key");
+    let refused = |tool: &str, a: Value| llmrouter::ext::mcpx_builtin::colab::admit(&row, &user, &key, tool, &a).err().map(|e| e.0);
+    let now = db::now();
+    db::ex(
+        "INSERT INTO compute_sessions(id, mark, user_id, key_id, provider, gpu, status, upstream_id, created_at, started_at, last_activity) VALUES('cmp_eigen','lr_eigen',?,?,'colab','T4','running','runtimes/eigen',?,?,?)",
+        &[&uid, &kid, &now, &now, &now],
+    );
+    db::ex(
+        "INSERT INTO mcpx_colab_sessions(session_id, user_id, key_id, server_id, runtime, created_at, updated_at) VALUES('cmp_eigen',?,?,?,'runtimes/eigen',?,?)",
+        &[&uid, &kid, &srv, &now, &now],
+    );
+    assert_eq!(refused("execute_code", json!({"session": {"name": "runtimes/eigen/sessions/1"}, "code": "1"})), None);
+    for a in [
+        json!({"session": {"name": "runtimes/fremd/sessions/1"}, "code": "1"}),
+        json!({"parent": "runtimes/fremd"}),
+        json!({"runtimeName": ["//colaboratory.googleapis.com/runtimes/fremd"]}),
+        json!({"code": "runtimes/egal"}),
+        json!({"runtime": "runtimes/eigen/../fremd"}),
+        json!({"runtime": "runtimes/eigen%2F..%2Ffremd"}),
+        json!({}),
+    ] {
+        assert_eq!(refused("execute_code", a.clone()), Some(404), "{a}");
+    }
+    assert_eq!(refused("list_runtimes", json!({})), None);
+    let mut sub = key.clone();
+    sub.insert("parent_key_id".into(), json!(kid));
+    let e = llmrouter::ext::mcpx_builtin::colab::admit(&row, &user, &sub, "create_runtime", &serde_json::from_str(SPEC).expect("spec")).err();
+    assert_eq!(e.map(|e| e.0), Some(403));
+}

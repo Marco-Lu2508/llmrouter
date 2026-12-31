@@ -253,9 +253,14 @@ async fn spawn_fake() -> (Shared, String) {
     (shared, base)
 }
 
-fn allow_private() {
+/// Vorbereitung für jeden Test. Die Sperre hält die Tests auseinander: `public_url` gilt für den ganzen Prozess, und eine
+/// Rückleitung landete sonst beim Server eines anderen Tests, der gerade endet.
+async fn allow_private() -> tokio::sync::MutexGuard<'static, ()> {
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let guard = SERIAL.lock().await;
     init_env();
     unsafe { std::env::set_var("LR_ALLOW_PRIVATE_FETCH", "1") };
+    guard
 }
 
 fn mkuser(email: &str, role: &str) -> i64 {
@@ -294,13 +299,13 @@ fn mkserver(slug: &str, url: &str, mode: &str) {
     }
 }
 
-fn set_cookie_header(resp: &reqwest::Response) -> Option<String> {
-    resp.headers().get("set-cookie").and_then(|v| v.to_str().ok()).map(str::to_string)
+fn set_cookie_header(h: &axum::http::HeaderMap) -> Option<String> {
+    h.get("set-cookie").and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
 #[tokio::test]
 async fn oauth_user_full_flow_and_refresh_rotation() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -333,7 +338,7 @@ async fn oauth_user_full_flow_and_refresh_rotation() {
         .await
         .expect("login");
     db::set_setting("public_url", &app.base_url);
-    let start = client.get(app.url("/settings/connections/fakeoauth/connect")).send().await.expect("start");
+    let start = client.get(leaves_to(connect_start(&app, &client, "fakeoauth").await.headers())).send().await.expect("anmelden");
     assert!(start.url().path().contains("connections"), "unerwartet: {}", start.url());
     let conn = db::q1(
         "SELECT * FROM mcpx_connections WHERE server_id=? AND user_id=?",
@@ -364,7 +369,7 @@ async fn oauth_user_full_flow_and_refresh_rotation() {
 
 #[tokio::test]
 async fn oauth_state_issuer_and_session_binding() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -376,9 +381,9 @@ async fn oauth_state_issuer_and_session_binding() {
     let ca = app.new_client(false);
     let _ = ca.post(app.url("/login")).form(&[("email", "state-test@example.org"), ("password", common::PW)]).send().await.expect("login a");
     db::set_setting("public_url", &app.base_url);
-    let start = ca.get(app.url("/settings/connections/fakestate/connect")).send().await.expect("start");
-    assert_eq!(start.status(), 303, "start muss zum Anbieter weiterleiten");
-    let loc = start.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let start = connect_start(&app, &ca, "fakestate").await;
+    assert_eq!(start.status(), 200, "start muss zum Anbieter weiterleiten");
+    let loc = leaves_to(start.headers());
     assert!(loc.contains("/authorize"), "keine Autorisierungsadresse: {loc}");
     // Falscher state beim Fake nicht auslösen (der Fake spiegelt ihn); stattdessen Callback direkt mit falschem state.
     let _ = loc;
@@ -398,9 +403,9 @@ async fn oauth_state_issuer_and_session_binding() {
     let ca2 = app.new_client(false);
     let _ = ca2.post(app.url("/login")).form(&[("email", "state-test@example.org"), ("password", common::PW)]).send().await.expect("login a2");
     db::set_setting("public_url", &app.base_url);
-    let start_a2 = ca2.get(app.url("/settings/connections/fakestate/connect")).send().await.expect("start a2");
-    assert_eq!(start_a2.status(), 303);
-    let cookie = set_cookie_header(&start_a2).expect("state cookie");
+    let start_a2 = connect_start(&app, &ca2, "fakestate").await;
+    assert_eq!(start_a2.status(), 200);
+    let cookie = set_cookie_header(start_a2.headers()).expect("state cookie");
     let cb_name = cookie.split('=').next().unwrap_or("").to_string();
     let cb_val = cookie.split('=').nth(1).unwrap_or("").split(';').next().unwrap_or("").to_string();
     let cb2 = app.new_client(false);
@@ -419,7 +424,7 @@ async fn oauth_state_issuer_and_session_binding() {
 
 #[tokio::test]
 async fn oauth_org_foreign_user_and_private_metadata_rejected() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -455,7 +460,7 @@ async fn oauth_org_foreign_user_and_private_metadata_rejected() {
 
 #[tokio::test]
 async fn oauth_parallel_refresh_and_final_failure() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -519,7 +524,7 @@ async fn oauth_parallel_refresh_and_final_failure() {
 
 #[tokio::test]
 async fn byot_allowlist_and_disconnect_revokes() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -579,7 +584,7 @@ async fn byot_allowlist_and_disconnect_revokes() {
 
 #[tokio::test]
 async fn fixed_header_and_none_modes_unchanged() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     let uid = mkuser("fixed@example.org", "user");
@@ -620,7 +625,7 @@ fn conn_insert(srv_id: i64, uid: i64, issuer: &str, resource: &str, access: &str
 
 #[tokio::test]
 async fn transient_failure_keeps_connection_and_token() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -659,7 +664,7 @@ async fn transient_failure_keeps_connection_and_token() {
 
 #[tokio::test]
 async fn unknown_expiry_uses_token_until_401() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -691,7 +696,7 @@ async fn unknown_expiry_uses_token_until_401() {
 
 #[tokio::test]
 async fn byot_hyphens_forbidden_and_ambiguity_rejected() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -734,7 +739,7 @@ async fn byot_hyphens_forbidden_and_ambiguity_rejected() {
 
 #[tokio::test]
 async fn token_not_sent_to_changed_url_or_wrong_issuer() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -761,7 +766,7 @@ async fn token_not_sent_to_changed_url_or_wrong_issuer() {
 
 #[tokio::test]
 async fn resource_exact_with_trailing_slash() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -777,7 +782,7 @@ async fn resource_exact_with_trailing_slash() {
 
 #[tokio::test]
 async fn admin_client_credentials_clearable_and_dcr_flow() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -803,7 +808,7 @@ async fn admin_client_credentials_clearable_and_dcr_flow() {
     let client = app.new_client(true);
     let _ = client.post(app.url("/login")).form(&[("email", "dcr@example.org"), ("password", common::PW)]).send().await.expect("login");
     db::set_setting("public_url", &app.base_url);
-    let start = client.get(app.url("/settings/connections/fakedcr/connect")).send().await.expect("start");
+    let start = client.get(leaves_to(connect_start(&app, &client, "fakedcr").await.headers())).send().await.expect("anmelden");
     assert!(start.url().path().contains("connections"), "unerwartet: {}", start.url());
     let srvd = server_row("fakedcr");
     let conn = credentials::connection_label(srvd.i64("id"), uid).expect("dcr verbindung");
@@ -823,7 +828,7 @@ async fn admin_client_credentials_clearable_and_dcr_flow() {
 
 #[tokio::test]
 async fn callback_rechecks_mode_and_role() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -833,8 +838,8 @@ async fn callback_rechecks_mode_and_role() {
     let client = app.new_client(false);
     let _ = client.post(app.url("/login")).form(&[("email", "modeadmin@example.org"), ("password", common::PW)]).send().await.expect("login");
     db::set_setting("public_url", &app.base_url);
-    let start = client.get(app.url("/settings/connections/fakemode/connect")).send().await.expect("start");
-    assert_eq!(start.status(), 303);
+    let start = connect_start(&app, &client, "fakemode").await;
+    assert_eq!(start.status(), 200);
     db::ex("UPDATE mcpx_server_auth SET mode='byot' WHERE server_id=?", &[&server_row("fakemode").i64("id")]);
     let cb = client.get(app.url("/settings/connections/oauth/callback?code=code-x&state=x")).send().await.expect("cb");
     assert_eq!(cb.status(), 303);
@@ -846,7 +851,7 @@ async fn callback_rechecks_mode_and_role() {
 
 #[tokio::test]
 async fn flow_cookie_carries_no_secret() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -859,8 +864,8 @@ async fn flow_cookie_carries_no_secret() {
     let client = app.new_client(false);
     let _ = client.post(app.url("/login")).form(&[("email", "flow@example.org"), ("password", common::PW)]).send().await.expect("login2");
     db::set_setting("public_url", &app.base_url);
-    let start = client.get(app.url("/settings/connections/fakeflow/connect")).send().await.expect("start");
-    assert_eq!(start.status(), 303);
+    let start = connect_start(&app, &client, "fakeflow").await;
+    assert_eq!(start.status(), 200);
     let cookie = start.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     assert!(!cookie.contains("top-secret"), "Secret darf nie im Cookie reisen");
     // Die Ablauf-Daten liegen serverseitig.
@@ -870,7 +875,7 @@ async fn flow_cookie_carries_no_secret() {
 
 #[tokio::test]
 async fn user_delete_removes_connections() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -892,7 +897,7 @@ async fn user_delete_removes_connections() {
 
 #[tokio::test]
 async fn byot_underscore_alias_and_cross_server_ambiguity() {
-    allow_private();
+    let _serial = allow_private().await;
     let (_shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -916,7 +921,7 @@ async fn byot_underscore_alias_and_cross_server_ambiguity() {
 
 #[tokio::test]
 async fn issuer_binding_rejects_changed_issuer() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -932,7 +937,7 @@ async fn issuer_binding_rejects_changed_issuer() {
     let _ = mkuser("binduser@example.org", "user");
     let _ = client.post(app.url("/login")).form(&[("email", "binduser@example.org"), ("password", common::PW)]).send().await.expect("login");
     db::set_setting("public_url", &app.base_url);
-    let start = client.get(app.url("/settings/connections/fakebind/connect")).send().await.expect("start");
+    let start = connect_start(&app, &client, "fakebind").await;
     let loc = start.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     assert!(loc.contains("err=") && loc.contains("Authorization%20Server"), "abweichender Issuer muss abgelehnt werden: {loc}");
     // Gespeicherter Issuer bleibt unverändert (kein stilles Überschreiben).
@@ -942,7 +947,7 @@ async fn issuer_binding_rejects_changed_issuer() {
 
 #[tokio::test]
 async fn still_valid_token_never_refused_in_last_minute() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -970,7 +975,7 @@ async fn still_valid_token_never_refused_in_last_minute() {
 
 #[tokio::test]
 async fn disconnect_server_revokes_before_delete_and_flows_cleaned() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -1001,7 +1006,7 @@ async fn disconnect_server_revokes_before_delete_and_flows_cleaned() {
 
 #[tokio::test]
 async fn revoke_uses_post_when_basic_not_offered() {
-    allow_private();
+    let _serial = allow_private().await;
     let (shared, base) = spawn_fake().await;
     let app = TestApp::spawn().await;
     db::set_setting("public_url", &app.base_url);
@@ -1024,4 +1029,48 @@ async fn revoke_uses_post_when_basic_not_offered() {
     assert!(g.revoke_hits >= 1);
     assert!(g.revoke_auth.is_empty(), "ohne Basic-Angebot kein Basic-Header: {}", g.revoke_auth);
     assert!(g.revoke_body.contains("client_secret=") || g.revoke_body.contains("client_id="), "POST-Felder erwartet: {}", g.revoke_body);
+}
+
+/// Anmeldung wie im Browser starten: Formular der Seite mit CSRF-Token abschicken.
+async fn connect_start(app: &TestApp, c: &reqwest::Client, name: &str) -> axum::http::Response<String> {
+    let page = c.get(app.url("/settings/connections")).send().await.expect("seite").text().await.expect("text");
+    let csrf = TestApp::csrf_of(&page).expect("csrf");
+    let r = c.post(app.url(&format!("/settings/connections/{name}/connect"))).form(&[("csrf", &csrf)]).send().await.expect("start");
+    let (status, headers) = (r.status(), r.headers().clone());
+    let mut out = axum::http::Response::new(r.text().await.expect("start-text"));
+    *out.status_mut() = status;
+    *out.headers_mut() = headers;
+    out
+}
+
+/// Ziel der Antwort auf den Start (Adresse des Dienstes).
+fn leaves_to(h: &axum::http::HeaderMap) -> String {
+    h.get("refresh").and_then(|v| v.to_str().ok()).and_then(|v| v.split_once("url=")).map(|(_, u)| u.to_string()).unwrap_or_default()
+}
+
+/// Ein fremder Link darf keine Anmeldung starten, abgelaufene Versuche verschwinden, und „Trennen“ trifft eine echte Adresse.
+#[tokio::test]
+async fn connect_needs_the_form_and_cleans_up() {
+    let _serial = allow_private().await;
+    let (_shared, base) = spawn_fake().await;
+    let app = TestApp::spawn().await;
+    db::set_setting("public_url", &app.base_url);
+    mkserver("fakeform", &format!("{base}/mcp"), "oauth_user");
+    let uid = mkuser("form@example.org", "user");
+    let c = app.new_client(false);
+    let _ = c.post(app.url("/login")).form(&[("email", "form@example.org"), ("password", common::PW)]).send().await.expect("login");
+    let flows = || db::q("SELECT flow_id FROM mcpx_oauth_flows WHERE slug='fakeform'", &[]).len();
+    assert_eq!(c.get(app.url("/settings/connections/fakeform/connect")).send().await.expect("get").status(), 405);
+    let r = c.post(app.url("/settings/connections/fakeform/connect")).header("origin", &app.base_url).form(&[("x", "y")]).send().await.expect("ohne csrf");
+    assert!(leaves_to(r.headers()).is_empty() && flows() == 0, "{}", r.status());
+    assert!(leaves_to(connect_start(&app, &c, "fakeform").await.headers()).contains("/authorize"));
+    db::ex("UPDATE mcpx_oauth_flows SET expires_at=1 WHERE slug='fakeform'", &[]);
+    connect_start(&app, &c, "fakeform").await;
+    assert_eq!(flows(), 1, "abgelaufene Versuche werden entfernt");
+    db::ex(
+        "INSERT INTO mcpx_connections(server_id,user_id,issuer,resource,scopes,client_id,access_token_enc,status,created_at,updated_at) VALUES(?,?,'i','r','','c',?,'connected',1,1)",
+        &[&server_row("fakeform").i64("id"), &uid, &security::encrypt("t")],
+    );
+    let page = c.get(app.url("/settings/connections")).send().await.expect("seite").text().await.expect("text");
+    assert!(page.contains("action=\"/settings/connections/fakeform/disconnect\""), "Trennen-Formular");
 }

@@ -263,7 +263,7 @@ pub fn book_traffic(s: &Row, traffic_gb: f64, now: f64) -> bool {
 }
 
 /// Ist das Budget durch diese Sitzung erreicht? Zentrale Prüfung: Key-Limit, Monatslimit (inkl. offenem
-/// Betrag), Team-/Abteilungs-Sperren, Projekt-Budget, Tag-/Modellbudgets und Sub-Key-Grenzen.
+/// Betrag), Team-/Abteilungs-Sperren, Projekt-Budget und Tag-/Modellbudgets. Sub-Keys können keine Sitzung starten.
 /// Der Aufrufer übergibt `offener_betrag = live_cost - cost_booked` (noch nicht gebuchter Teil);
 /// Gebuchtes steckt bereits in key_usage/month_usage – kein Doppelzaehlen.
 pub fn budget_exhausted(user: &Row, key: Option<&Row>, offener_betrag: f64) -> bool {
@@ -292,7 +292,7 @@ pub fn budget_exhausted_sess(user: &Row, key: Option<&Row>, offener_betrag: f64,
     {
         return true;
     }
-    // Projekt-/Tag-/Modellbudgets + Sub-Key-Grenzen (finops/ephemeral) mit dem gespeicherten Start-Kontext.
+    // Projekt-/Tag-/Modellbudgets (finops) mit dem gespeicherten Start-Kontext.
     if let Some(s) = sess {
         let tags: Vec<String> = serde_json::from_str::<Value>(s.opt_str("tags").unwrap_or("[]"))
             .ok()
@@ -315,14 +315,6 @@ pub fn budget_exhausted_sess(user: &Row, key: Option<&Row>, offener_betrag: f64,
             let month = core::month_of(None);
             let spent: f64 = db::q1("SELECT spent FROM project_spend WHERE project_id=? AND month=?", &[&pid, &month]).map(|r| r.f64("spent")).unwrap_or(0.0);
             if spent + offener_betrag >= lim {
-                return true;
-            }
-        }
-        // Abgelaufene, gesperrte oder ausgeschoepfte Sub-Keys beenden die Sitzung (sie merkt sich den Key in key_id).
-        if crate::ext::v3::ephemeral::is_ephemeral_key_row(k) {
-            // key_state oben prueft Ablauf + limit_cost der Sub-Key-Zeile bereits.
-            // Zusaetzlich das Request-Kontingent: ausgeschoepft = Stopp.
-            if crate::ext::v3::ephemeral::try_reserve_inflight(k.str("key_hash"), offener_betrag.max(0.0)).is_err() {
                 return true;
             }
         }

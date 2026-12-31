@@ -1807,3 +1807,25 @@ async fn fix2_6_poll_many_processes_all_due_jobs() {
     }).count();
     assert!(advanced >= 4, "ein Lauf muss mehr als 3 Jobs abarbeiten (fortgeschritten: {advanced})");
 }
+
+/// Webhooks: Unbekannte Auftrags-ID und falsche Signatur sehen gleich aus.
+#[tokio::test]
+async fn webhook_reveals_no_job_ids() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let fake = std::sync::Arc::new(HfFake::default());
+    let up = FakeUpstream::spawn(hf_router(fake.clone())).await;
+    let pid = provider("hf-test", "higgsfield", &up.base, "test-key-id:test-secret", &json!({}));
+    model_route("test/hf-video", "video", pid, "higgsfield-ai/soul/standard", &caps_hf_video(), Some(json!({"amount": 0.10, "per": "request"})));
+    let env = Env::new("hf-oracle@example.com").await;
+    let (st, v) = jbody(env.post("/v1/media/generations", &json!({"model": "test/hf-video", "prompt": "x"})).await).await;
+    assert_eq!(st, 201, "{v}");
+    let known = db::q1("SELECT upstream_id FROM genmedia_jobs WHERE id=?", &[&v["id"].as_str().expect("id")]).expect("job").str("upstream_id").to_string();
+    let send = |id: String| {
+        let rb = env.http.post(env.app.url("/v1/media/webhooks/higgsfield")).body(json!({"request_id": id}).to_string());
+        async move { jbody(rb.send().await.expect("wh")).await }
+    };
+    let (a, b) = (send(known).await, send("00000000-0000-4000-8000-000000000000".into()).await);
+    assert_eq!(a.0, 401, "{a:?}");
+    assert_eq!(a, b);
+}

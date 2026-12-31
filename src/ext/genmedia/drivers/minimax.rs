@@ -476,8 +476,7 @@ impl GenDriver for MinimaxDriver {
                         DriverError::unclear("Upload an den Anbieter fehlgeschlagen")
                     }
                 })?;
-            let code = resp.status().as_u16();
-            let v: Value = resp.json().await.unwrap_or(Value::Null);
+            let (code, v, _) = read_json_body(resp, 1024 * 1024).await?;
             if code >= 400 || !base_ok(&v) {
                 return Err(err_of(code, &v, None));
             }

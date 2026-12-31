@@ -2025,6 +2025,11 @@
 ["Dieses Ergebnis ist nicht mehr verfügbar", "This result is no longer available"],
 ["1 bis 4 Varianten", "1 to 4 variants"],
 ["Unbekanntes Modell '{bad}'", "Unknown model '{bad}'", 1],
-["Höchstens 200 Modelle je Key", "At most 200 models per key"]
+["Höchstens 200 Modelle je Key", "At most 200 models per key"],
+["Ephemeral Keys dürfen keine GPU-Sitzungen nutzen", "Ephemeral keys must not use GPU sessions"],
+["Ephemeral Keys dürfen keine Colab-Runtime starten", "Ephemeral keys must not start a Colab runtime"],
+["Speicher-Kontingent erreicht – bitte alte Dateien in der Mediathek löschen", "Storage quota reached – please delete old files in the library"],
+["Zu viele ungültige Webhooks – kurz warten", "Too many invalid webhooks – wait a moment"],
+["Adresse des Anbieters ist nicht erlaubt (LAN-Allowlist prüfen)", "Provider address is not allowed (check the LAN allowlist)"]
 ]
 }

@@ -39,19 +39,13 @@ const MAX_UPLOAD: usize = 25 * 1024 * 1024;
 const LOCAL_ID: &str = "comfyui";
 const CLOUD_ID: &str = "comfyui-cloud";
 
-fn is_cloud(route: &Row, req: Option<&GenRequest>) -> bool {
+fn is_cloud(route: &Row) -> bool {
     let ty = route.str("type");
     let ty = if ty.is_empty() { route.str("pkind") } else { ty };
     if ty == CLOUD_ID {
         return true;
     }
-    if let Some(mp) = crate::media::pricing(route)
-        && mp.opt_str("api") == Some(CLOUD_ID)
-    {
-        return true;
-    }
-    let _ = req;
-    ty == LOCAL_ID && false
+    crate::media::pricing(route).is_some_and(|mp| mp.opt_str("api") == Some(CLOUD_ID))
 }
 
 fn cloud_by_endpoint(ep: &str) -> bool {
@@ -140,11 +134,10 @@ async fn fetch_input_bytes(url: &str) -> Result<(Vec<u8>, String, String), Drive
         let Some((ct, b64)) = rest.split_once(";base64,") else {
             return Err(DriverError::bad_request("data:-Eingabe muss base64-kodiert sein"));
         };
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| DriverError::bad_request("data:-Eingabe ist kein gültiges Base64"))?;
-        if bytes.len() > MAX_UPLOAD {
-            return Err(DriverError::bad_request("Eingabe-Datei zu groß"));
-        }
+        let bytes = decode_b64(b64, MAX_UPLOAD).map_err(|e| match e {
+            B64Error::TooBig => DriverError::bad_request("Eingabe-Datei zu groß"),
+            B64Error::Invalid => DriverError::bad_request("data:-Eingabe ist kein gültiges Base64"),
+        })?;
         let fname = if ct.contains("png") { "eingabe.png" } else if ct.contains("jpeg") { "eingabe.jpg" } else if ct.contains("webp") { "eingabe.webp" } else if ct.contains("gif") { "eingabe.gif" } else if ct.contains("mp4") { "eingabe.mp4" } else { "eingabe" };
         return Ok((bytes, fname.to_string(), ct.to_string()));
     }
@@ -335,7 +328,7 @@ async fn submit_inner(route: &Row, req: &GenRequest, cloud: bool) -> Result<Subm
     let final_graph = workflows::apply_mappings(&graph, &maps, req.prompt.as_deref(), &params, &uploaded);
     let url = format!("{}{}/prompt", base_of(route), prefix(cloud));
     let hdrs = auth_headers(route, &key, cloud);
-    // client_id für WS-Fortschritt: stabile ID aus Slug+Zeit (kein Geheimnis).
+    // Kennung des Absenders in der Warteschlange von ComfyUI (kein Geheimnis). Den Fortschritt liefert das Polling.
     let client_id = format!("lr-{}", crate::db::now() as i64);
     let body = json!({"prompt": final_graph, "client_id": client_id});
     let (code, v, retry) = call_json(&crate::net::public::client(), route, Method::POST, &url, &hdrs, Some(&body)).await?;
@@ -343,44 +336,14 @@ async fn submit_inner(route: &Row, req: &GenRequest, cloud: bool) -> Result<Subm
         return Err(DriverError { status: if (400..500).contains(&code) { code } else { 502 }, message: err_text(&v), retry_after: retry, accepted: false, never_sent: false });
     }
     // node_errors im Erfolg? server.py liefert 200 mit node_errors leer; Fehler = 400 mit error.
-    if v.get("error").is_some() && !v.get("error").unwrap().is_null() {
+    if v.get("error").is_some_and(|e| !e.is_null()) {
         return Err(DriverError { status: 400, message: err_text(&v), retry_after: retry, accepted: false, never_sent: false });
     }
     let up_id = v.get("prompt_id").and_then(Value::as_str).unwrap_or("").to_string();
     if !crate::oai_store::common::valid_upstream_id(&up_id) {
         return Err(DriverError::unclear("ComfyUI lieferte keine gültige Auftrags-ID"));
     }
-    // WS-Fortschritt (best effort, kurz): ein Verbindungsversuch, Fehler sind egal –
-    // Polling bleibt der verlässliche Pfad. Bewusst kein await auf Fertigstellung.
-    let _ = ws_ping(route, cloud, &client_id).await;
     Ok(SubmitOutcome { upstream_id: up_id, status: JobStatus::Queued, retry_after: retry, expires_at: None })
-}
-
-/// Kurzer WebSocket-Versuch (Fortschritt): verbindet sich, liest bis zu ~2 s und schließt.
-/// Fehler (kein WS in Tests/Fakes) sind ausdrücklich egal.
-async fn ws_ping(route: &Row, cloud: bool, client_id: &str) {
-    use futures::StreamExt;
-    let base = base_of(route);
-    // http→ws, https→wss
-    let ws_base = if let Some(rest) = base.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = base.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        return;
-    };
-    let url = format!("{}/ws?clientId={}", ws_base.trim_end_matches('/'), pct(client_id));
-    let fut = async {
-        if let Ok((mut sock, _)) = tokio_tungstenite::connect_async(&url).await {
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                    while let Some(Ok(_msg)) = sock.next().await {}
-                })
-                .await;
-            let _ = sock.close(None).await;
-            let _ = cloud;
-        }
-    };
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), fut).await;
 }
 
 async fn status_inner(route: &Row, upstream_id: &str, cloud: bool) -> Result<StatusUpdate, DriverError> {
@@ -562,7 +525,7 @@ impl GenDriver for ComfyUiDriver {
     }
     fn submit<'a>(&'a self, route: &'a Row, req: &'a GenRequest, _idem_key: &'a str, _webhook_url: Option<&'a str>) -> Fut<'a, Result<SubmitOutcome, DriverError>> {
         Box::pin(async move {
-            let cloud = cloud_by_endpoint(&req.caps.endpoint) || is_cloud(route, Some(req));
+            let cloud = cloud_by_endpoint(&req.caps.endpoint) || is_cloud(route);
             submit_inner(route, req, cloud).await
         })
     }
@@ -571,7 +534,7 @@ impl GenDriver for ComfyUiDriver {
             if !crate::oai_store::common::valid_upstream_id(upstream_id) {
                 return Err(DriverError::upstream(502, "Ungültige Upstream-ID"));
             }
-            status_inner(route, upstream_id, is_cloud(route, None)).await
+            status_inner(route, upstream_id, is_cloud(route)).await
         })
     }
     fn cancel<'a>(&'a self, route: &'a Row, upstream_id: &'a str) -> Fut<'a, Result<(), DriverError>> {
@@ -579,7 +542,7 @@ impl GenDriver for ComfyUiDriver {
             if !crate::oai_store::common::valid_upstream_id(upstream_id) {
                 return Err(DriverError::bad_request("Ungültige Upstream-ID"));
             }
-            cancel_inner(route, upstream_id, is_cloud(route, None)).await
+            cancel_inner(route, upstream_id, is_cloud(route)).await
         })
     }
     fn parse_webhook(&self, _route: &Row, _headers: &HeaderMap, _raw_body: &[u8]) -> Result<ParsedWebhook, DriverError> {

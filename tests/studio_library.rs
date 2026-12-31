@@ -1026,3 +1026,30 @@ async fn chain_with_unfit_model_is_refused_before_paying() {
     let (st, v) = json_of(c.post(url).header("x-csrf-token", &csrf).json(&json!({})).send().await.expect("render")).await;
     assert_eq!((st, MEDIA_CALLS.lock().expect("lock").len()), (400, n), "{v}");
 }
+
+/// Eigene Dateien zählen zum Speicher-Kontingent, Artefakte sind je Nutzer begrenzt, Sammlungsnamen gekürzt.
+#[tokio::test]
+async fn uploads_and_artifacts_are_limited() {
+    use llmrouter::ext::{genmedia::store, studio::{artifacts, assets}};
+    let _g = serial().await;
+    let (app, _up, _a, _b) = setup().await;
+    let (c, csrf) = client_for(&app, "lib-a@example.org").await;
+    let uid = db::q1("SELECT id FROM users WHERE email='lib-a@example.org'", &[]).expect("user").i64("id");
+    let png = |n: usize| [b"\x89PNG\r\n\x1a\n".to_vec(), vec![0u8; n]].concat();
+    db::set_setting("genmedia_storage_mb", "1");
+    let free = store::storage_limit_bytes() - store::user_storage_bytes(uid);
+    let first = assets::store_asset(uid, "a.png", &png(600_000), "upload").expect("passt");
+    assert!(store::user_storage_bytes(uid) >= 600_000 && free > 600_000);
+    assert_eq!(assets::store_asset(uid, "b.png", &png(600_000), "upload").err().map(|e| e.0), Some(429));
+    db::set_setting("genmedia_storage_mb", "");
+    let r = c.patch(app.url(&format!("/api/studio/assets/{}", first.str("id")))).header("x-csrf-token", &csrf).json(&json!({"collection": "x".repeat(5000)})).send().await.expect("patch");
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(db::q1("SELECT length(collection) n FROM studio_assets WHERE id=?", &[&first.str("id")]).expect("a").i64("n"), 200);
+    let mut last = String::new();
+    for i in 0..artifacts::MAX_PER_USER + 5 {
+        last = artifacts::upsert(uid, &json!({"kind": "html", "content": format!("<p>{i}</p>")})).expect("art").str("id").to_string();
+    }
+    let n = db::q1("SELECT COUNT(*) n FROM studio_artifacts WHERE user_id=?", &[&uid]).expect("n").i64("n");
+    assert_eq!(n, artifacts::MAX_PER_USER);
+    assert!(artifacts::own_artifact(uid, &last).is_some(), "das neueste bleibt");
+}

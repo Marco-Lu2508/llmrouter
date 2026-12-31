@@ -17,6 +17,8 @@ use super::auth::{cut, new_id};
 
 /// Höchstgröße eines Artefakts (Bytes, als Text gezählt).
 pub const MAX_BYTES: usize = 512 * 1024;
+/// So viele Artefakte bleiben je Nutzer. Jede Vorschau legt eins an; die ältesten machen Platz.
+pub const MAX_PER_USER: i64 = 100;
 /// Erlaubte Artefakt-Arten.
 pub const KINDS: &[&str] = &["html", "svg", "mermaid", "code"];
 
@@ -63,6 +65,10 @@ pub fn upsert(uid: i64, body: &Value) -> Result<Row, String> {
     db::ex(
         "INSERT INTO studio_artifacts(id, user_id, kind, title, content_enc, bytes, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
         &[&id, &uid, &kind, &title, &enc, &(content.len() as f64), &now, &now],
+    );
+    db::ex(
+        "DELETE FROM studio_artifacts WHERE user_id=?1 AND id<>?2 AND id NOT IN (SELECT id FROM studio_artifacts WHERE user_id=?1 ORDER BY updated_at DESC, rowid DESC LIMIT ?3)",
+        &[&uid, &id, &MAX_PER_USER],
     );
     own_artifact(uid, &id).ok_or_else(|| "Artefakt konnte nicht angelegt werden".to_string())
 }

@@ -247,12 +247,16 @@ def ensure_phone_cert(cert_path, key_path, ip_text):
             f"-subj \"/CN={ip_text}\" -addext \"subjectAltName=IP:{ip_text}\"") from exc
     directory = os.path.dirname(os.path.abspath(key_path))
     os.makedirs(directory, exist_ok=True)
-    with open(key_path, "w", encoding="utf-8") as fh:
-        fh.write(key_pem)
+    # Von Anfang an 0600 und erst fertig unter dem richtigen Namen (Windows kennt 0600 nicht, dort schützt das Nutzerverzeichnis).
+    tmp = f"{key_path}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
     try:
-        os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:
-        pass  # Windows kennt 0600 nicht; Schlüssel liegt im Nutzerverzeichnis.
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(key_pem)
+        os.replace(tmp, key_path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     with open(cert_path, "w", encoding="utf-8") as fh:
         fh.write(cert_pem)
     return cert_path, key_path

@@ -142,13 +142,9 @@ async fn admin_compute_save(req: ReqInfo, body: Bytes) -> Response {
     let mut env_enc_new = String::new();
     if !env_raw.is_empty() {
         match serde_json::from_str::<Value>(&env_raw) {
-            Ok(v) if v.is_object() => {
-                let map: std::collections::HashMap<String, String> = v
-                    .as_object()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
-                    .collect();
+            Ok(Value::Object(o)) => {
+                let map: std::collections::HashMap<String, String> =
+                    o.iter().filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string()))).collect();
                 env_enc_new = super::store::encrypt_env(&map);
             }
             _ => return err("Umgebung muss ein JSON-Objekt sein"),

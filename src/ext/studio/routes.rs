@@ -709,7 +709,7 @@ async fn create_asset(req: Request) -> Response {
     let Some(aid) = db::q1("SELECT id FROM studio_assets WHERE job_id=? AND output_idx=? AND user_id=? AND deleted=0", &[&job_id, &idx, &uid]).map(|r| r.str("id").to_string()) else {
         return fail(409, "Dieses Ergebnis ist nicht mehr verfügbar");
     };
-    let coll = body.get("collection").and_then(Value::as_str).map(str::to_string);
+    let coll = body.get("collection").and_then(Value::as_str).map(|c| auth::cut(c.trim(), 200));
     let fav = body.get("favorite").and_then(Value::as_bool);
     if let Some(c) = coll {
         db::ex("UPDATE studio_assets SET collection=? WHERE id=? AND user_id=?", &[&c, &aid, &uid]);
@@ -753,7 +753,7 @@ async fn patch_asset(Path(id): Path<String>, req: Request) -> Response {
         db::ex("UPDATE studio_assets SET favorite=? WHERE id=? AND user_id=?", &[&i64::from(f), &id, &uid]);
     }
     if let Some(c) = body.get("collection").and_then(Value::as_str) {
-        db::ex("UPDATE studio_assets SET collection=? WHERE id=? AND user_id=?", &[&c.to_string(), &id, &uid]);
+        db::ex("UPDATE studio_assets SET collection=? WHERE id=? AND user_id=?", &[&auth::cut(c.trim(), 200), &id, &uid]);
     }
     match library::own_asset(uid, &id) {
         Some(a) => no_store(json_resp(200, &library::asset_json(&a))),
@@ -1118,14 +1118,15 @@ async fn batch_handler(State(st): State<AppState>, req: Request) -> Response {
     if !ok {
         return fail(429, &crate::brand::msg(&why));
     }
-    drop(guard);
+    // Die Reservierung bleibt, bis jeder Auftrag seine eigenen Kosten trägt. Sonst nähme ein paralleles Raster das Geld weg.
     let started = futures::future::join_all(tiles.iter().map(|t| async {
         match t {
-            Ok((b, _)) => crate::ext::genmedia::api::start(&ctx, b, None).await.map(|o| o.job).map_err(|(_, m, _)| m),
+            Ok((b, est)) => crate::ext::genmedia::api::start_reserved(&ctx, b, None, *est).await.map(|o| o.job).map_err(|(_, m, _)| m),
             Err(m) => Err(m.clone()),
         }
     }))
     .await;
+    drop(guard);
     let out: Vec<Value> = started
         .iter()
         .zip(&tiles)

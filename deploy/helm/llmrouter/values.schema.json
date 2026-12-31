@@ -326,6 +326,9 @@
         "enabled": {
           "type": "boolean"
         },
+        "allowDns": {
+          "type": "boolean"
+        },
         "ingress": {
           "type": "array",
           "items": {}

@@ -65,10 +65,11 @@ pub fn redact_value(v: &str) -> String {
     {
         return format!("{}://{}…", u.scheme(), h);
     }
-    if t.len() <= 8 {
+    if t.chars().count() <= 8 {
         return "…".to_string();
     }
-    format!("{}…", &t[..4.min(t.len())])
+    // Nach Zeichen, nicht nach Bytes: Ein Umlaut an dieser Stelle ließe den Start sonst abstürzen.
+    format!("{}…", t.chars().take(4).collect::<String>())
 }
 
 /// Bekannte Einstellungsschluessel (aus dem Bestand + Defaults). Unbekannte werden abgelehnt,

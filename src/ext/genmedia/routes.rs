@@ -258,7 +258,7 @@ pub struct ListQ {
 /// GET /v1/media/generations (Liste eigener Jobs).
 pub async fn list_generations(Query(q): Query<ListQ>, req: Request) -> Response {
     let rq = Rq { headers: req.headers().clone(), path: req.uri().path().to_string(), query: crate::ui::req::parse_urlencoded(req.uri().query().unwrap_or("").as_bytes()) };
-    let (_key, user) = match authenticate_check(&rq, FMT) {
+    let (key, user) = match authenticate_check(&rq, FMT) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -269,7 +269,9 @@ pub async fn list_generations(Query(q): Query<ListQ>, req: Request) -> Response 
             Err(_) => return err(400, "limit muss eine Zahl sein"),
         },
     };
-    let rows = if let Some(s2) = q.status.as_deref().filter(|s| !s.trim().is_empty()) {
+    let rows = if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        Vec::new() // Sub-Keys starten keine Aufträge und sehen die des Eltern-Keys nicht
+    } else if let Some(s2) = q.status.as_deref().filter(|s| !s.trim().is_empty()) {
         db::q("SELECT * FROM genmedia_jobs WHERE user_id=? AND status=? ORDER BY created_at DESC LIMIT ?", &[&user.i64("id"), &s2, &limit])
     } else {
         db::q("SELECT * FROM genmedia_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?", &[&user.i64("id"), &limit])
@@ -594,8 +596,21 @@ pub async fn webhook_handler(Path(driver_id): Path<String>, req: Request) -> Res
     let Some(driver) = driver_for(&driver_id_lc) else {
         return err(404, "Unbekannter Treiber");
     };
-    let headers = req.headers().clone();
-    let raw = match axum::body::to_bytes(req.into_body(), 2_000_000).await {
+    // Gezählt werden nur abgelehnte Meldungen: Anbieter schicken viele echte von wenigen Adressen.
+    let (parts, body) = req.into_parts();
+    let ip = crate::ui::client_ip(&crate::ui::ReqInfo::from_parts(&parts));
+    let bucket = format!("mwh:{}", crate::ui::session::rate_key_ip(&ip));
+    if crate::ui::throttled(&bucket, 30, 60.0) {
+        return err(429, "Zu viele ungültige Webhooks – kurz warten");
+    }
+    // Eine Antwort für alles, was nicht echt ist. Sonst verriete sie, welche Auftrags-IDs es gibt.
+    let refuse = |why: &str| {
+        crate::ui::hit(&bucket);
+        tracing::warn!("Medien-Webhook {driver_id_lc} abgelehnt: {why}");
+        err(401, "Ungültige Webhook-Signatur")
+    };
+    let headers = parts.headers;
+    let raw = match axum::body::to_bytes(body, 2_000_000).await {
         Ok(b) => b,
         Err(_) => return err(413, "Body zu groß"),
     };
@@ -614,17 +629,17 @@ pub async fn webhook_handler(Path(driver_id): Path<String>, req: Request) -> Res
         .to_string();
     let job = if up_peek.is_empty() { None } else { store::job_by_upstream(&driver_id_lc, &up_peek) };
     let Some(route) = job.as_ref().and_then(|j| route_row(j.i64("route_id"))) else {
-        return err(404, "Unbekannte Auftrags-ID");
+        return refuse("unbekannte Auftrags-ID");
     };
     let parsed = if driver_id_lc == "fal" {
         match crate::ext::genmedia::drivers::fal::verify_fal_webhook(&route, &headers, &raw).await {
             Ok(p) => p,
-            Err(e) => return err(e.status.clamp(400, 599), &e.message),
+            Err(e) => return refuse(&e.message),
         }
     } else {
         match driver.parse_webhook(&route, &headers, &raw) {
             Ok(p) => p,
-            Err(e) => return err(e.status.clamp(400, 599), &e.message),
+            Err(e) => return refuse(&e.message),
         }
     };
     // Zur Upstream-ID des Webhooks muss der Job passen (sonst fremd/falsch).

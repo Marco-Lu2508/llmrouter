@@ -8,6 +8,7 @@ geprüft, nie absolut aus der Ferne.
 """
 
 import math
+import ipaddress
 import os
 import re
 
@@ -174,8 +175,9 @@ def _suffixes_text(suffixes):
 
 def resolve_under(base, rel):
     """``rel`` (schon geprüft) sicher unter ``base`` auflösen."""
-    base_abs = os.path.abspath(base)
-    cand = os.path.abspath(os.path.join(base_abs, rel.replace("/", os.sep)))
+    # realpath statt abspath: Ein Symlink im Projektordner führte sonst nach draußen.
+    base_abs = os.path.realpath(base)
+    cand = os.path.realpath(os.path.join(base_abs, rel.replace("/", os.sep)))
     if os.path.commonpath([base_abs, cand]) != base_abs:
         raise ValidationError("Pfad verlässt den Projektordner")
     return cand
@@ -185,12 +187,36 @@ def host_is_loopback(host_header):
     """Prüft den Host-Header: nur 127.0.0.1 / localhost / ::1 erlaubt."""
     if not host_header or not isinstance(host_header, str):
         return False
-    h = host_header.strip()
-    if h.startswith("["):  # IPv6 in Klammern
-        inner = h[1:h.find("]")] if "]" in h else h
-        return inner == "::1"
-    host = h.split(":")[0].strip().lower()
-    return host in ("127.0.0.1", "localhost", "::1")
+    # Der ganze Header muss passen, sonst ginge auch „127.0.0.1:8765@fremd“ durch.
+    return re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?",
+                        host_header.strip().lower()) is not None
+
+
+def origin_matches_host(origin, host_header):
+    """Origin (falls gesendet) muss genau die Adresse sein, unter der die Seite läuft."""
+    if not origin:
+        return True
+    if not isinstance(origin, str) or not host_header:
+        return False
+    m = re.fullmatch(r"https?://([^/@\s]+)", origin.strip().lower())
+    return m is not None and m.group(1) == host_header.strip().lower()
+
+
+def host_is_ip_or_local(host_header):
+    """Nur IP-Adressen und localhost: Fremde Namen (DNS-Rebinding) fallen durch."""
+    if not isinstance(host_header, str):
+        return False
+    m = re.fullmatch(r"(\[[0-9a-f:.]+\]|[0-9.]+|localhost)(:\d{1,5})?", host_header.strip().lower())
+    if m is None:
+        return False
+    host = m.group(1).strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def origin_is_local(origin):

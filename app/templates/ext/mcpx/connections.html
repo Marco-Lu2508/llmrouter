@@ -22,10 +22,10 @@
     </form>
   {% elif r.conn.status == 'needs_login' %}
     <p class="small u-m-0"><span class="pill warn">{{ tr('neu anmelden', 'sign in again') }}</span> <span class="mut">{% if is_en %}The refresh token no longer works.{% else %}Das Refresh-Token gilt nicht mehr.{% endif %}</span></p>
-    <p class="mt-8"><a class="btn pri sm" href="{{ r.start_url }}">{{ tr('Erneut verbinden', 'Reconnect') }}</a></p>
+    <form class="mt-8" method="post" action="{{ r.start_url }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri sm" type="submit">{{ tr('Erneut verbinden', 'Reconnect') }}</button></form>
   {% else %}
     <p class="small mut u-m-0">{% if is_en %}Not connected yet.{% else %}Noch nicht verbunden.{% endif %}</p>
-    <p class="mt-8"><a class="btn pri sm" href="{{ r.start_url }}">{{ tr('Verbinden', 'Connect') }}</a></p>
+    <form class="mt-8" method="post" action="{{ r.start_url }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn pri sm" type="submit">{{ tr('Verbinden', 'Connect') }}</button></form>
   {% endif %}
 </div>
 {% else %}

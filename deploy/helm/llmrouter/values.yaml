@@ -133,6 +133,8 @@ volumesExtra: []
 
 networkPolicy:
   enabled: false
+  # DNS inside the cluster stays reachable, even with your own egress rules.
+  allowDns: true
   ingress:
     - from:
         - podSelector: {}
@@ -140,6 +142,9 @@ networkPolicy:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
+    - to:
+        - ipBlock:
+            cidr: "::/0"
 
 serviceMonitor:
   enabled: false

@@ -103,7 +103,28 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(V.host_is_loopback("[::1]:8765"))
         self.assertFalse(V.host_is_loopback("evil.example:8765"))
         self.assertFalse(V.host_is_loopback("192.168.1.5:8765"))
+        self.assertFalse(V.host_is_loopback("127.0.0.1:8765@evil.com"))
+        self.assertFalse(V.host_is_loopback("[::1].evil.com"))
         self.assertFalse(V.host_is_loopback(""))
+
+    def test_symlink_does_not_leave_project(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as outside:
+            os.symlink(outside, os.path.join(base, "raus"))
+            with self.assertRaises(V.ValidationError):
+                V.resolve_under(base, "raus/x.glb")
+            self.assertEqual(V.resolve_under(base, "neu/x.glb"),
+                             os.path.join(os.path.realpath(base), "neu", "x.glb"))
+
+    def test_phone_host_and_origin(self):
+        for ok in ("192.168.1.5:8443", "[fe80::1]:8443", "localhost"):
+            self.assertTrue(V.host_is_ip_or_local(ok), ok)
+        for bad in ("evil.example:8443", "", None, "1.2.3.4.evil.com", "999.1.1.1"):
+            self.assertFalse(V.host_is_ip_or_local(bad), bad)
+        self.assertTrue(V.origin_matches_host("https://192.168.1.5:8443", "192.168.1.5:8443"))
+        self.assertTrue(V.origin_matches_host(None, "192.168.1.5:8443"))
+        self.assertFalse(V.origin_matches_host("https://evil.example", "192.168.1.5:8443"))
+        self.assertFalse(V.origin_matches_host("https://192.168.1.5:9999", "192.168.1.5:8443"))
 
     def test_origin_local(self):
         self.assertTrue(V.origin_is_local(None))
@@ -483,6 +504,59 @@ class PhoneAndQrTests(unittest.TestCase):
         self.assertTrue(pbm.startswith("P1\n"))
         with self.assertRaises(ValueError):
             qr.make_matrix("x" * 200)
+
+    def test_phone_key_is_private_from_the_start(self):
+        import stat
+        import tempfile
+        from llmrouter_blender import phone_cert
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "phone.key")
+            with open(key, "w") as fh:
+                fh.write("alt")
+            os.chmod(key, 0o644)
+            phone_cert.ensure_phone_cert(os.path.join(d, "phone.crt"), key, "127.0.0.1")
+            self.assertEqual(stat.S_IMODE(os.stat(key).st_mode), 0o600)
+            self.assertEqual(sorted(os.listdir(d)), ["phone.crt", "phone.key"])
+
+    def test_phone_limits_guesses_and_foreign_pages(self):
+        import http.client
+        from llmrouter_blender.phone_server import MAX_TOKEN_FAILS, PhoneServer
+        server = PhoneServer(host="127.0.0.1", port=free_port(), ttl_seconds=30)
+        server.start()
+
+        def get(path, **headers):
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            conn.request("GET", path, headers=headers)
+            status = conn.getresponse().status
+            conn.close()
+            return status
+        try:
+            self.assertEqual(get(f"/ws?t={server.token}", Origin="https://evil.example"), 403)
+            self.assertEqual(get(f"/?t={server.token}", Host="evil.example"), 403)
+            self.assertEqual(get(f"/?t={server.token}"), 200)
+            for _ in range(MAX_TOKEN_FAILS):
+                self.assertEqual(get("/ws?t=falsch"), 403)
+            self.assertEqual(get(f"/?t={server.token}"), 429)
+        finally:
+            server.stop()
+
+    def test_mcp_get_needs_token(self):
+        import http.client
+        server = MCPServer(port=free_port(), token="test-token")
+        server.start()
+
+        def get(**headers):
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            conn.request("GET", "/mcp", headers=headers)
+            status = conn.getresponse().status
+            conn.close()
+            return status
+        try:
+            self.assertEqual(get(), 401)
+            self.assertEqual(get(Origin="https://evil.example"), 403)
+            self.assertEqual(get(Authorization="Bearer test-token"), 200)
+        finally:
+            server.stop()
 
     def test_phone_token_consumed_after_ws(self):
         import http.client

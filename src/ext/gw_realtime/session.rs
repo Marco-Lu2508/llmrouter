@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::{Error as WsErr, Message as TMsg};
+use tokio_tungstenite::tungstenite::Message as TMsg;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::guard::{RtGuard, Verdict};
@@ -508,26 +507,6 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     if crate::net::public::check_url(&bu).is_err() {
         return Err(("BlockedURL".to_string(), Some(403)));
     }
-    let host = bu.host_str().ok_or(("InvalidURL".to_string(), None))?;
-    let lookup_host_s = host.trim_start_matches('[').trim_end_matches(']');
-    let port = bu.port_or_known_default().unwrap_or(if bu.scheme() == "https" { 443 } else { 80 });
-    // DNS-Rebinding-Schutz: einmalig auflösen, jede IP prüfen und direkt zur geprüften SocketAddr verbinden!
-    let addrs: Vec<std::net::SocketAddr> = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::net::lookup_host((lookup_host_s, port)),
-    )
-    .await
-    .map_err(|_| ("TimeoutError".to_string(), None))?
-    .map_err(|_| ("OSError".to_string(), None))?
-    .collect();
-    if addrs.is_empty() {
-        return Err(("OSError".to_string(), None));
-    }
-    let free = crate::net::public::host_allowed(host);
-    if addrs.iter().any(|a| !crate::net::public::addr_ok(a.ip(), free)) {
-        return Err(("BlockedURL".to_string(), Some(403)));
-    }
-    let safe_addr = addrs[0];
     let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
     let mut req = url.as_str().into_client_request().map_err(|_| ("InvalidURL".to_string(), None))?;
     let key = match crate::proxy::credentials::fixed_key(c.rt.i64("provider_id"), c.rt.opt_str("api_key_enc")).await {
@@ -540,23 +519,15 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     if beta {
         req.headers_mut().insert("OpenAI-Beta", "realtime=v1".parse().map_err(|_| ("InvalidHeader".to_string(), None))?);
     }
-    let cfg = WebSocketConfig::default().max_message_size(Some(32 << 20)).max_frame_size(Some(32 << 20));
-    let tcp = tokio::time::timeout(Duration::from_secs(15), tokio::net::TcpStream::connect(safe_addr))
-        .await
-        .map_err(|_| ("TimeoutError".to_string(), None))?
-        .map_err(|_| ("OSError".to_string(), None))?;
-    match tokio::time::timeout(
-        Duration::from_secs(15),
-        tokio_tungstenite::client_async_tls_with_config(req, tcp, Some(cfg), None),
-    )
-    .await
-    {
-        Err(_) => Err(("TimeoutError".into(), None)),
-        Ok(Ok((ws, _))) => Ok(ws),
-        Ok(Err(WsErr::Http(r))) => Err(("InvalidStatus".into(), Some(r.status().as_u16()))),
-        Ok(Err(WsErr::Io(_))) => Err(("OSError".into(), None)),
-        Ok(Err(_)) => Err(("InvalidHandshake".into(), None)),
-    }
+    use crate::net::ws::Failure;
+    crate::net::ws::connect(req, 32 << 20).await.map_err(|e| match e {
+        Failure::InvalidUrl => ("InvalidURL".to_string(), None),
+        Failure::Blocked => ("BlockedURL".to_string(), Some(403)),
+        Failure::Timeout => ("TimeoutError".to_string(), None),
+        Failure::Io => ("OSError".to_string(), None),
+        Failure::Status(s) => ("InvalidStatus".to_string(), Some(s)),
+        Failure::Handshake => ("InvalidHandshake".to_string(), None),
+    })
 }
 
 /// Einstieg nach dem Upgrade: prüfen, Upstream verbinden, Sitzung führen.

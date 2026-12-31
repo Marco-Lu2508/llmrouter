@@ -137,7 +137,7 @@ async fn connections(req: ReqInfo) -> Response {
         });
         if mode == "oauth_org" || mode == "oauth_user" {
             d["start_url"] = json!(start_url(&srv));
-            d["disconnect_url"] = json!(format!("/settings/connections/{}", srv.str("name")));
+            d["disconnect_url"] = json!(format!("/settings/connections/{}/disconnect", srv.str("name")));
         }
         rows.push(d);
     }
@@ -165,17 +165,11 @@ async fn disconnect(req: ReqInfo, Path(name): Path<String>, body: Bytes) -> Resp
     ui::go("/settings/connections", Some("Verbindung getrennt"), None)
 }
 
-/// GET|POST /settings/connections/{name}/connect – OAuth-Start. POST verlangt CSRF (Formular);
-/// GET bleibt für bestehende Links ohne CSRF-Zwang (nur Weiterleitung, Flow serverseitig).
+/// POST /settings/connections/{name}/connect – OAuth-Start. Nur mit CSRF-Token: Er schreibt in die Datenbank, setzt das
+/// Cookie und fragt fremde Server.
 async fn connect(State(_st): State<AppState>, req: ReqInfo, Path(name): Path<String>, body: Bytes) -> Response {
-    let is_post = req.method == axum::http::Method::POST;
-    let csrf_owned: Option<String> = if is_post {
-        let f = parse_urlencoded(&body);
-        fget(&f, "csrf").map(|x| x.to_string())
-    } else {
-        None
-    };
-    let (u, _s) = match ui::need_user(&req, false, csrf_owned.as_deref()) {
+    let f = parse_urlencoded(&body);
+    let (u, _s) = match ui::need_user(&req, false, Some(fget(&f, "csrf").unwrap_or(""))) {
         Ok(x) => x,
         Err(e) => return e,
     };
@@ -261,6 +255,8 @@ async fn connect(State(_st): State<AppState>, req: ReqInfo, Path(name): Path<Str
     let supports_iss = disc.as_doc.get("authorization_response_iss_parameter_supported").and_then(Value::as_bool).unwrap_or(false);
     let flow_id = security::token_urlsafe(24);
     let exp = db::now() + TTL;
+    // Abgebrochene Anmeldungen aufräumen, sonst wächst die Tabelle mit jedem Versuch.
+    db::ex("DELETE FROM mcpx_oauth_flows WHERE expires_at<?", &[&db::now()]);
     // Ablauf-Daten serverseitig; im Cookie nur die Kennung (kein Secret des Admins beim Nutzer).
     db::ex(
         "INSERT INTO mcpx_oauth_flows(flow_id, slug, state, verifier, issuer, resource, redirect_uri, client_id, client_secret_enc, client_kind, client_auth_method, client_secret_expires_at, scopes, iss_supported, cuid, uid, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -302,9 +298,23 @@ async fn connect(State(_st): State<AppState>, req: ReqInfo, Path(name): Path<Str
     }
     let query = pairs_query(&pairs.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
     let sep = if challenge_ep.contains('?') { "&" } else { "?" };
-    let mut r = ui::redirect(&format!("{challenge_ep}{sep}{query}"), axum::http::StatusCode::SEE_OTHER);
+    let mut r = leave_to(&format!("{challenge_ep}{sep}{query}"));
     set_pack_cookie(&mut r, &flow_id, &state);
     r.headers_mut().insert(CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Weiter zur Anmeldeseite des Dienstes. Eine 303-Antwort auf das Formular verböte die CSP (`form-action 'self'` gilt auch für
+/// Weiterleitungen), `Refresh` ist eine gewöhnliche Navigation.
+fn leave_to(url: &str) -> Response {
+    let to = ui::redirect(url, axum::http::StatusCode::SEE_OTHER).headers().get(axum::http::header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let mut r = ui::session::html_response(
+        &format!("<!doctype html><meta charset=utf-8><title>LLM Router</title><p><a href=\"{}\">Weiter zur Anmeldung / Continue to sign-in</a></p>", ui::fmt::escape(&to)),
+        axum::http::StatusCode::OK,
+    );
+    if let Ok(v) = format!("0; url={to}").parse() {
+        r.headers_mut().insert("refresh", v);
+    }
     r
 }
 
@@ -471,7 +481,7 @@ async fn cimd_doc() -> Response {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/settings/connections", get(connections))
-        .route("/settings/connections/{name}/connect", get(connect).post(connect))
+        .route("/settings/connections/{name}/connect", post(connect))
         .route("/settings/connections/{name}/disconnect", post(disconnect))
         .route("/settings/connections/oauth/callback", get(callback))
         .route("/mcp/oauth/client.json", get(cimd_doc))
