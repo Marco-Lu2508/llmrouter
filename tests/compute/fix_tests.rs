@@ -552,3 +552,72 @@ async fn failed_delete_after_crash_is_retried() {
     drop(env);
     clean();
 }
+
+/// Auch bei Admins ohne eigenes Limit stoppt der Reaper: abgelaufener Key, volles Projekt- oder Teambudget.
+#[tokio::test]
+async fn admin_sessions_stop_on_expired_key_project_and_team_budget() {
+    let _g = serial().await;
+    clean();
+    let rp = spawn_fake(runpod_router()).await;
+    set_provider(&rp.base, "runpod");
+    let now = llmrouter::core::now_ts();
+    let month = llmrouter::core::month_of(None);
+    for case in ["frei", "key", "projekt", "team"] {
+        let env = Env::new(&format!("admincase-{case}@example.test")).await;
+        db::ex("UPDATE users SET role='admin' WHERE id=?", &[&env.uid]);
+        let tid = make_template("runpod", "NVIDIA GeForce RTX 4090-1-GPU", "test-image:latest", 1.0, 3600, "{}");
+        let r = env.post("/v1/compute/sessions", &json!({"template_id": tid})).await;
+        assert_eq!(r.status().as_u16(), 201, "{case}");
+        let body: serde_json::Value = r.json().await.expect("json");
+        let sid = body["id"].as_str().expect("id").to_string();
+        match case {
+            "key" => {
+                db::ex("UPDATE api_keys SET expires_at=? WHERE id=?", &[&(now - 5.0), &env.kid]);
+            }
+            "projekt" => {
+                let pid = db::ex(
+                    "INSERT INTO projects(team_id, owner_user_id, name, budget_monthly, allowed_models, created_at) VALUES(NULL, ?, 'admincase', 0.01, '[]', ?)",
+                    &[&env.uid, &now],
+                );
+                db::ex("INSERT OR REPLACE INTO project_spend(project_id, month, spent) VALUES(?,?,0.02)", &[&pid, &month]);
+                db::ex("UPDATE compute_sessions SET project_id=? WHERE id=?", &[&pid, &sid]);
+            }
+            "team" => {
+                let team = db::ex("INSERT INTO teams(name, slug, monthly_cost_limit, created_at) VALUES('T','admincase',0.01,?)", &[&now]);
+                db::ex("INSERT INTO team_members(team_id, user_id, role) VALUES(?,?,'owner')", &[&team, &env.uid]);
+                db::ex("UPDATE api_keys SET team_id=? WHERE id=?", &[&team, &env.kid]);
+                db::ex(
+                    "INSERT INTO usage(gen_id, ts, month, user_id, key_id, team_id, model, provider, status, cost, api_format) VALUES('admincase',?,?,?,?,?,'m','p',200,0.02,'openai')",
+                    &[&now, &month, &env.uid, &env.kid, &team],
+                );
+            }
+            _ => {}
+        }
+        llmrouter::ext::compute::reaper::run_once(&env.app.state).await;
+        let s = db::q1("SELECT * FROM compute_sessions WHERE id=?", &[&sid]).expect("s");
+        let want = (case != "frei").then_some("budget");
+        assert_eq!(s.opt_str("stop_reason").filter(|x| !x.is_empty()), want, "{case}: {}", s.str("status"));
+    }
+    clean();
+}
+
+/// Team- und Abteilungsbudget zählen den noch nicht gebuchten Betrag der Sitzung mit.
+#[tokio::test]
+async fn open_amount_counts_against_team_and_department() {
+    let _g = serial().await;
+    let env = Env::new("openamount@example.test").await;
+    let now = llmrouter::core::now_ts();
+    let exhausted = |open: f64| {
+        let user = db::q1("SELECT * FROM users WHERE id=?", &[&env.uid]).expect("user");
+        let key = db::q1("SELECT * FROM api_keys WHERE id=?", &[&env.kid]).expect("key");
+        llmrouter::ext::compute::billing::budget_exhausted(&user, Some(&key), open)
+    };
+    let team = db::ex("INSERT INTO teams(name, slug, monthly_cost_limit, created_at) VALUES('O','openamount',1.0,?)", &[&now]);
+    db::ex("INSERT INTO team_members(team_id, user_id, role) VALUES(?,?,'owner')", &[&team, &env.uid]);
+    db::ex("UPDATE api_keys SET team_id=? WHERE id=?", &[&team, &env.kid]);
+    assert!(!exhausted(0.5) && exhausted(1.5), "Team");
+    db::ex("UPDATE api_keys SET team_id=NULL WHERE id=?", &[&env.kid]);
+    let dept = db::ex("INSERT INTO departments(name, slug, monthly_cost_limit) VALUES('O','openamount',1.0)", &[]);
+    db::ex("UPDATE users SET department_id=? WHERE id=?", &[&dept, &env.uid]);
+    assert!(!exhausted(0.5) && exhausted(1.5), "Abteilung");
+}

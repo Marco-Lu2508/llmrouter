@@ -274,14 +274,7 @@ pub fn budget_exhausted(user: &Row, key: Option<&Row>, offener_betrag: f64) -> b
 pub fn budget_exhausted_sess(user: &Row, key: Option<&Row>, offener_betrag: f64, sess: Option<&Row>) -> bool {
     // Geloeschter oder deaktivierter Key = Stopp (ohne Key keine Pruefung – die Sitzung darf nicht weiterlaufen).
     let Some(k) = key else { return true };
-    if k.opt_f64("limit_cost").filter(|x| *x != 0.0).is_none()
-        && user.opt_f64("monthly_cost_limit").filter(|x| *x != 0.0).is_none()
-        && user.str("role") == "admin"
-    {
-        // Admin mit Key-Limit wird unten trotzdem geprüft; ohne jede Grenze ist nichts erschöpft.
-        // (Team-/Abteilungsgrenzen prüft gate() auch für Admins nicht – wie im Chat-Proxy.)
-        return false;
-    }
+    // Admins haben keine Abkürzung: Ablauf des Keys, Projekt-, Tag- und Teambudgets gelten für sie wie im Chat-Proxy.
     // key_state mit None prüft nur Limits/Ablauf (keine Modellfreigabe – die Sitzung läuft bereits).
     let (ok, _st, _why) = crate::core::key_state(k, None, false);
     if !ok {
@@ -311,8 +304,6 @@ pub fn budget_exhausted_sess(user: &Row, key: Option<&Row>, offener_betrag: f64,
         let model = usage_model(s.opt_str("snap_provider").unwrap_or(""), s.opt_str("snap_gpu").unwrap_or(""));
         let now = core::now_ts();
         // Tag-/Modellbudgets: aktueller Verbrauch + offener Betrag gegen die Budget-Zeilen.
-        let est = crate::ext::v3::finops::Est { cost: offener_betrag, capped: true };
-        let _ = est;
         if crate::ext::v3::finops::check_tag_and_model_budgets(k.i64("id"), &model, &tags, offener_betrag, crate::ext::v3::finops::active_boost("compute", now), now).is_err() {
             return true;
         }
@@ -341,6 +332,18 @@ pub fn budget_exhausted_sess(user: &Row, key: Option<&Row>, offener_betrag: f64,
         return true;
     }
     if let (false, _st3, _why3) = crate::ext::org::key_check(k, user) {
+        return true;
+    }
+    // Beide kennen nur Gebuchtes; der offene Betrag dieser Sitzung kommt hier dazu.
+    if let Some((Some(lim), _, used, _)) = Some(k.i64("team_id")).filter(|t| *t != 0).and_then(crate::ext::teams::check::team_limits)
+        && used + offener_betrag >= lim
+    {
+        return true;
+    }
+    if user.str("role") != "admin"
+        && let Some(d) = user.opt_i64("department_id")
+        && crate::ext::org::budget::exceeded_with(d, offener_betrag, 0).is_some()
+    {
         return true;
     }
     false
