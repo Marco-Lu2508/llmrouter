@@ -255,15 +255,19 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     }
     // R4-9: Session-ID des Clients nur weiterreichen, wenn die Session diesem Nutzer/Server gehört
     let srv_id = srv.i64("id");
+    let kh = crate::db::RowExt::str(&key, "key_hash");
+    // Session gehört genau diesem Schlüsselpaar: Sub-Key-Sessions sind an ihren Hash gebunden.
     let fwd_sid: Option<String> = parts
         .headers
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .filter(|s| !s.is_empty())
-        .filter(|sid| sessions::owner(srv_id, sid) == Some(uid))
+        .filter(|sid| sessions::owner(srv_id, sid, kh) == Some(uid))
         .map(str::to_string);
 
     let mut called_tools: Vec<String> = Vec::new();
+    // Muster dieses Sub-Keys (None = normaler Key, keine Beschränkung).
+    let sub_patterns: Option<Vec<String>> = crate::ext::v3::mcp_next::key_patterns(kh);
     // POST: Body begrenzen und JSON-RPC-Methode für das Log bestimmen
     let mut raw: Vec<u8> = Vec::new();
     let mut log_method = method.as_str().to_owned();
@@ -317,12 +321,17 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                 let Some(obj) = item.as_object() else {
                     return rpc_err(400, "Ungültiges JSON-RPC-Batch-Element");
                 };
-                if obj.get("method").and_then(serde_json::Value::as_str) == Some("tools/call")
+                let meth = obj.get("method").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                // Sub-Keys: JEDE Methode prüfen (tools/call, resources/read, prompts/get, Listen ...).
+                if let Some(pats) = &sub_patterns {
+                    let prm = obj.get("params").cloned().unwrap_or(serde_json::Value::Null);
+                    if !crate::ext::v3::mcp_next::subkey_method_allowed(pats, &name, &meth, &prm) {
+                        return rpc_err(403, "MCP-Methode durch Ephemeral-Sub-Key-Allowlist gesperrt");
+                    }
+                }
+                if meth == "tools/call"
                     && let Some(tool) = item.pointer("/params/name").and_then(serde_json::Value::as_str)
                 {
-                    if !crate::ext::v3::mcp_next::key_tool_allowed(key.str("key_hash"), &name, tool) {
-                        return rpc_err(403, "MCP-Tool durch Ephemeral-Sub-Key-Allowlist gesperrt");
-                    }
                     called_tools.push(tool.to_string());
                 }
                 params.extend(obj.get("params").cloned());
@@ -349,8 +358,16 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
                 raw = j.to_string().into_bytes();
             }
         }
-    } else if let Err(e) = admit(&key, &user) {
-        return e;
+    } else {
+        // GET (SSE-Stream) / DELETE: gehört zur eigenen Session. Ein Sub-Key ohne jede Freigabe hat hier nichts zu suchen.
+        if let Some(pats) = &sub_patterns
+            && !crate::ext::v3::mcp_next::grants_anything(pats)
+        {
+            return rpc_err(403, "MCP-Zugriff durch Ephemeral-Sub-Key-Allowlist gesperrt");
+        }
+        if let Err(e) = admit(&key, &user) {
+            return e;
+        }
     }
 
     // SSRF- & DNS-Rebinding-Schutz: öffentliche Ziele über GuardResolver (blockiert Link-Local/Metadata/Private-IPs außer LR_FETCH_ALLOW_HOSTS).
@@ -393,7 +410,8 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
         hdrs.entry("cache-control").or_insert(HeaderValue::from_static("no-cache"));
         hdrs.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     }
-    let mut checker = output_guard::enabled().then(|| guard::McpGuard::new(output_guard::terms(&user, &key)));
+    let only_tools = sub_patterns.map(|p| guard::ToolFilter { patterns: p, server: name.clone() });
+    let mut checker = (output_guard::enabled() || only_tools.is_some()).then(|| guard::McpGuard::new(output_guard::terms(&user, &key), only_tools));
     let body = if is_sse {
         let server = name.clone();
         let ip = crate::ext::security_ext::current_ip();
@@ -457,10 +475,10 @@ async fn mcp_proxy(State(st): State<AppState>, Path(name): Path<String>, req: Re
     // Session an diesen Nutzer binden; nach erfolgreichem DELETE wieder lösen
     if method == Method::DELETE && status < 400 {
         if let Some(sid) = &fwd_sid {
-            sessions::unbind(srv_id, sid);
+            sessions::unbind(srv_id, sid, kh);
         }
     } else if let Some(sid) = &resp_sid
-        && !sessions::bind(srv_id, sid, uid)
+        && !sessions::bind(srv_id, sid, uid, kh)
     {
         return rpc_err(502, "MCP-Session-ID-Konflikt mit einem anderen Nutzer");
     }

@@ -23,10 +23,18 @@ const MAX_ENTRIES_PER_SCOPE: usize = 200;
 /// Kategorien ohne eigene Einstellung. IP-Adressen fehlen bewusst: In Code und Logs braucht das Modell sie oft.
 pub const DEFAULT_KINDS: &str = "email,phone,iban,card,secret";
 
+pub const MAX_TERMS: usize = 200;
+pub const MAX_TERM_CHARS: usize = 128;
+pub const MAX_TERMS_TOTAL_CHARS: usize = 16_384;
+/// Fehlertext, wenn eigene Begriffe wegen eines Regex-Fehlers nicht angewendet werden können (fail-closed, M13).
+pub const TERMS_ERROR: &str = "Ihre eigenen PII-Begriffe konnten nicht angewendet werden – Anfrage zum Schutz Ihrer Daten blockiert";
+
 /// Was ersetzt wird: Kategorien (`pii_vault_kinds`) und eigene Begriffe (`pii_vault_terms`, z. B. Namen).
 struct Rules {
     kinds: Vec<&'static str>,
     terms: Option<Regex>,
+    /// Eigene Begriffe waren gesetzt, ließen sich aber nicht bauen (M13): Dann darf nichts im Klartext raus.
+    terms_broken: bool,
 }
 
 /// Eingeschaltete Kategorien.
@@ -46,7 +54,8 @@ fn rules() -> std::sync::Arc<Rules> {
         return r.clone();
     }
     let on = if kinds.trim().is_empty() { DEFAULT_KINDS } else { &kinds };
-    let r = std::sync::Arc::new(Rules { kinds: pii::KINDS.iter().copied().filter(|k| on.split(',').any(|x| x.trim() == *k)).collect(), terms: terms_regex(&terms) });
+    let (terms_re, terms_broken) = terms_regex_status(&terms);
+    let r = std::sync::Arc::new(Rules { kinds: pii::KINDS.iter().copied().filter(|k| on.split(',').any(|x| x.trim() == *k)).collect(), terms: terms_re, terms_broken });
     *g = Some((key, r.clone()));
     r
 }
@@ -58,15 +67,54 @@ pub fn parse_terms(raw: &str) -> Vec<String> {
     t
 }
 
-/// Ganze Wörter, Groß-/Kleinschreibung egal.
-fn terms_regex(raw: &str) -> Option<Regex> {
+/// Validierung beim Speichern (admin_ui): Anzahl, Länge je Begriff und Gesamtgröße des Regex begrenzen.
+pub fn validate_terms(raw: &str) -> Result<(), String> {
     let t = parse_terms(raw);
-    if t.is_empty() {
-        return None;
+    if t.len() > MAX_TERMS {
+        return Err(format!("Höchstens {MAX_TERMS} eigene PII-Begriffe (jetzt {})", t.len()));
     }
+    if let Some(x) = t.iter().find(|x| x.chars().count() > MAX_TERM_CHARS) {
+        return Err(format!("Ein PII-Begriff ist zu lang (max. {MAX_TERM_CHARS} Zeichen): „{}…“", x.chars().take(20).collect::<String>()));
+    }
+    let total: usize = t.iter().map(|x| x.len()).sum();
+    if total > MAX_TERMS_TOTAL_CHARS {
+        return Err(format!("Eigene PII-Begriffe zusammen zu lang (max. {MAX_TERMS_TOTAL_CHARS} Zeichen)"));
+    }
+    if !t.is_empty() {
+        let _ = build_terms_regex(&t).map_err(|e| format!("Eigene PII-Begriffe ungültig: {e}"))?;
+    }
+    Ok(())
+}
+
+fn build_terms_regex(t: &[String]) -> Result<Regex, String> {
     let edge = |c: Option<char>| if c.is_some_and(|c| c.is_alphanumeric() || c == '_') { r"\b" } else { "" };
     let alts: Vec<String> = t.iter().map(|x| format!("{}{}{}", edge(x.chars().next()), regex::escape(x), edge(x.chars().last()))).collect();
-    Regex::new(&format!("(?i)(?:{})", alts.join("|"))).ok()
+    regex::RegexBuilder::new(&format!("(?i)(?:{})", alts.join("|")))
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 20)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Ganze Wörter, Groß-/Kleinschreibung egal. Zweiter Wert: Begriffe waren gesetzt, sind aber kaputt (fail-closed).
+fn terms_regex_status(raw: &str) -> (Option<Regex>, bool) {
+    let t = parse_terms(raw);
+    if t.is_empty() {
+        return (None, false);
+    }
+    match build_terms_regex(&t) {
+        Ok(re) => (Some(re), false),
+        Err(e) => {
+            tracing::warn!("Eigene PII-Begriffe lassen sich nicht bauen ({e}) – Anfragen werden blockiert statt Klartext zu senden");
+            (None, true)
+        }
+    }
+}
+
+/// Sind eigene Begriffe gesetzt, aber kaputt? Dann muss der Aufrufer fail-closed abbrechen (M13).
+pub fn terms_broken() -> bool {
+    // Ohne DB (frühe Tests) gibt es keine Begriffe – rules() liest dann leer.
+    rules().terms_broken
 }
 
 fn tag(kind: &str) -> &'static str {
@@ -232,7 +280,11 @@ fn map_message(m: &mut Value, f: Map) {
 }
 
 /// Tokenisiert einen Request-Body (OpenAI und Anthropic) samt Tool-Aufrufen und -Ergebnissen aus dem Verlauf.
-pub fn tokenize_request_body(user_id: i64, conv_id: &str, body: &mut Value, now: f64) {
+/// Err(TERMS_ERROR) = eigene Begriffe kaputt (M13): Aufrufer muss abbrechen statt Klartext zu senden.
+pub fn tokenize_request_body(user_id: i64, conv_id: &str, body: &mut Value, now: f64) -> Result<(), &'static str> {
+    if terms_broken() {
+        return Err(TERMS_ERROR);
+    }
     let f = &mut |s: &str| tokenize(user_id, conv_id, s, now).0;
     if let Some(sys) = body.get_mut("system") {
         map_content(sys, f);
@@ -240,6 +292,7 @@ pub fn tokenize_request_body(user_id: i64, conv_id: &str, body: &mut Value, now:
     for m in body.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
         map_message(m, f);
     }
+    Ok(())
 }
 
 /// De-tokenisiert einen Response-Body (OpenAI `choices[].message`, Anthropic `content[]`).
@@ -283,6 +336,9 @@ pub fn mask_if_on(text: &str) -> String {
     if crate::db::get_setting("pii_vault_on") != "1" {
         return text.to_string();
     }
+    // M13: Kaputte eigene Begriffe bedeuten, dass mask_if_on den Text nicht wie versprochen schützt.
+    // Die Aufrufer in der Guardrail-Kette prüfen `terms_broken()` vorher und brechen fail-closed ab;
+    // hier bleibt die Kategorie-Maske bestehen (kein Durchreichen der Rohbegriffe als „maskiert“).
     replace_all(text, &mut |kind, _| format!("<{kind}>"))
 }
 
@@ -394,7 +450,7 @@ mod tests {
             {"role": "user", "content": [{"type": "tool_result", "content": "b@example.org"}, {"type": "tool_result", "content": [{"type": "text", "text": "a@example.org"}]}]}
         ]});
         let now = crate::db::now();
-        tokenize_request_body(9001, "tools", &mut b, now);
+        tokenize_request_body(9001, "tools", &mut b, now).unwrap();
         assert!(!b.to_string().contains("example.org"), "{b}");
         let inner: Value = serde_json::from_str(b["messages"][0]["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(inner["text"], "Hallo\n<EMAIL_1>");

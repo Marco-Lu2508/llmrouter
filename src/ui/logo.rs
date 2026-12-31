@@ -18,10 +18,10 @@ pub fn alogo_html(author: Option<&str>, size: i64, round: bool) -> String {
     let f = logos::logo_file(author, true);
     let cls = format!("alogo{} al-{size}", if round { " round" } else { "" });
     if let Some(f) = f {
-        // echtes Marken-Logo; OpenRouter-Icons wie dort randlos (ohne Kachel), sonst LobeHub-SVG auf Kachel.
-        let orl = f.starts_with("or/") || f.starts_with("orx/");
-        let pad = if orl { 0 } else { 2.max(round_half_even(size as f64 * 0.14)) };
-        let extra = if orl { " orimg" } else if f.ends_with(".png") { " png" } else { "" };
+        // Echte Marken-Logos sitzen alle auf der gleichen Kachel (Padding), auch nachgeladene
+        // OpenRouter-Icons – kein zweiter randloser Stil in derselben Tabelle.
+        let pad = 2.max(round_half_even(size as f64 * 0.14));
+        let extra = if f.ends_with(".png") || logos::needs_light_tile(Some(&f)) { " png" } else { "" };
         let mono = if logos::is_mono(Some(&f)) { " mono" } else { "" };
         return format!(
             "<span class=\"{cls} img{mono}{extra}\" aria-hidden=\"true\"><img src=\"/static/logos/{f}\" alt=\"\" \

@@ -14,6 +14,26 @@ fn is_final(s: &str) -> bool {
     FINAL.contains(&s)
 }
 
+/// Ungültige Upstream-ID (M14): Job mit Fehler beenden und Reservierung freigeben (book_done mit 0).
+/// Ohne Route bleibt nur die Status-Zeile – die Reservierung trägt dann die est_cost-Spalte nicht mehr als offen.
+fn fail_invalid_id(v: Row, route: Option<&Row>) -> (Row, Option<Value>) {
+    let id = v.str("id").to_string();
+    let msg = "Ungültige Upstream-ID – Job beendet";
+    if let Some(route) = route {
+        let body: Value = serde_json::from_str(if v.str("request").is_empty() { "{}" } else { v.str("request") }).unwrap_or_else(|_| json!({}));
+        let n = db::ex_count(
+            "UPDATE videos SET status='failed', error=?, ended_at=?, booked=1 WHERE id=? AND booked=0",
+            &[&msg, &db::now(), &id],
+        );
+        if n > 0 {
+            book_done(&v, route, &body, false, 0.0, None, 0.0, Some(msg.to_string()), 0);
+        }
+    } else {
+        db::ex("UPDATE videos SET status='failed', error=?, ended_at=?, booked=1 WHERE id=? AND booked=0", &[&msg, &db::now(), &id]);
+    }
+    (db::q1("SELECT * FROM videos WHERE id=?", &[&id]).unwrap_or(v), None)
+}
+
 /// `float(body.get("duration") or 0) or None`.
 pub fn secs_of(body: &Value) -> Option<f64> {
     let s = if truthy(bget(body, "duration")) { py_float(&body["duration"]).unwrap_or(0.0) } else { 0.0 };
@@ -44,9 +64,20 @@ pub fn book_done(v: &Row, route: &Row, body: &Value, ok: bool, amount: f64, up: 
 /// Qwen Token Plan: `GET /api/v1/tasks/{id}`; fertig → Ergebnis-URL + exakte Kosten (Sekunden × Preis der Auflösung).
 async fn poll_ds(st: &AppState, v: Row, task: &str) -> (Row, Option<Value>) {
     let id = v.str("id").to_string();
+    if !crate::oai_store::common::valid_upstream_id(task) {
+        let route = route_by_id(v.i64("route_id"));
+        return fail_invalid_id(v, route.as_ref());
+    }
     let Some(route) = route_by_id(v.i64("route_id")) else { return (v, None) };
     db::ex("UPDATE videos SET checked_at=? WHERE id=?", &[&db::now(), &id]);
-    let key = crate::proxy::credentials::fixed_key(route.i64("provider_id"), route.opt_str("api_key_enc")).await;
+    let key = match crate::proxy::credentials::fixed_key(route.i64("provider_id"), route.opt_str("api_key_enc")).await {
+        Ok(k) => k,
+        Err(why) => {
+            create::book_direct(&id, Some(&route), "failed", None, None, Some(&why), 0.0);
+            let row = db::q1("SELECT * FROM videos WHERE id=?", &[&id]).unwrap_or(v);
+            return (row, None);
+        }
+    };
     let r = st.client.get(md::dashscope::task_url(&route, task)).bearer_auth(key).timeout(std::time::Duration::from_secs(60)).send().await;
     let Ok(r) = r else { return (v, None) };
     let code = r.status().as_u16();
@@ -97,6 +128,9 @@ pub async fn poll(st: &AppState, v: Row) -> (Row, Option<Value>) {
         return poll_ds(st, v, &task).await;
     }
     let Some(route) = route_by_id(v.i64("route_id")) else { return (v, None) };
+    if !crate::oai_store::common::valid_upstream_id(v.str("upstream_id")) {
+        return fail_invalid_id(v, Some(&route));
+    }
     db::ex("UPDATE videos SET checked_at=? WHERE id=?", &[&db::now(), &id]);
     let rt = Route::from_row(&route);
     let url = format!("{}/videos/{}", route.str("base_url").trim_end_matches('/'), v.str("upstream_id"));

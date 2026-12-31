@@ -1,8 +1,12 @@
 //! Echte WebAssembly-Sandbox (`wasmi 2.0`) für MCP Code Mode & Async-Media-Plugins.
 //!
+//! **Standardmäßig aus** (`wasm_sandbox_on` muss exakt `"1"` sein): Kompilieren verbraucht kein Fuel.
+//! Einschalten kann sie nur ein Admin.
+//!
 //! Strikte Isolation:
 //! - **Fuel-Limit** (stoppt Endlosschleifen deterministisch, Default `500_000` Instruktionen)
 //! - **Memory-Limit** (`StoreLimitsBuilder`, max. `16 MB` RAM)
+//! - **Modul-Limits** (`EnforcedLimits::strict()` und `MAX_WASM_BYTES`) begrenzen die Arbeit beim Kompilieren
 //! - **Zero WASI, zero Netzwerk, zero Dateisystem** (leerer `Linker`)
 
 use axum::Json;
@@ -11,13 +15,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use serde_json::{Value, json};
-use wasmi::{Config, Engine as WasmEngine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
+use wasmi::{Config, EnforcedLimits, Engine as WasmEngine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::bounded::{PerUser, Slot};
 use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::Rq;
 
-const MAX_WASM_BYTES: usize = 512 * 1024;
+const MAX_WASM_BYTES: usize = 256 * 1024;
 const DEFAULT_FUEL: u64 = 500_000;
 /// Obergrenze ohne Einstellung `wasm_max_fuel`; mehr als `FUEL_CEILING` lässt sich nicht einstellen.
 pub const MAX_FUEL: u64 = 5_000_000;
@@ -27,6 +31,9 @@ const MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 static WASM_ENGINE: std::sync::LazyLock<WasmEngine> = std::sync::LazyLock::new(|| {
     let mut cfg = Config::default();
     cfg.consume_fuel(true);
+    // Strikte Modul-Limits (Funktionen, Globals, Tabellen, Speicher, Parameter …) statt wasmi-Defaults.
+    // strict(): Funktionen/Globals/Tabellen/Speicher/Parameter gedeckelt (Tabellen <= 100; Store-Limit unten: 1).
+    cfg.enforced_limits(EnforcedLimits::strict());
     WasmEngine::new(&cfg)
 });
 
@@ -124,8 +131,9 @@ pub async fn run_wasm_handler(req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    if crate::db::get_setting("wasm_sandbox_on") == "0" {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet"}}))).into_response();
+    // Opt-in: nur exakt "1" schaltet die Sandbox ein (früher war sie mit allem außer "0" an).
+    if crate::db::get_setting("wasm_sandbox_on") != "1" {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet – Admin muss sie unter Admin → Enterprise einschalten"}}))).into_response();
     }
     if !super::access_groups::key_allows_model(&k, "sandbox/wasm") {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die Access Group erlaubt sandbox/wasm nicht"}}))).into_response();

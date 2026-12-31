@@ -224,8 +224,10 @@ async fn r3_3_orx_sandbox_csp() {
     let app = common::TestApp::spawn().await;
     let dir = llmrouter::or_icons::dir();
     std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(dir.join("probe-s4.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").expect("write");
-    let r = app.get("/static/logos/orx/probe-s4.svg").await;
+    // Nur {20 Hex}.{endung} wird ausgeliefert (H2) – SHA-Name wie beim Speichern.
+    let probe = "a87cba1d08bc5397e7f4.svg";
+    std::fs::write(dir.join(probe), b"<svg xmlns='http://www.w3.org/2000/svg'/>").expect("write");
+    let r = app.get(&format!("/static/logos/orx/{probe}")).await;
     assert_eq!(r.status(), 200);
     let csp = r.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).unwrap_or("");
     assert!(csp.contains("sandbox") && csp.contains("default-src 'none'"), "CSP fehlt oder zu weich: {csp}");

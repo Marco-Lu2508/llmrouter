@@ -399,9 +399,10 @@ pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
     let nin = if at.is_some() { opt_float(&fstr(&f, "price_in_next")) } else { None };
     let nout = if nin.is_some() { opt_float(&fstr(&f, "price_out_next")) } else { None };
     let ncr = if nin.is_some() { opt_float(&fstr(&f, "price_cache_read_next")) } else { None };
+    let ncw = if nin.is_some() { opt_float(&fstr(&f, "price_cache_write_next")) } else { None };
     db::ex(
-        "UPDATE routes SET price_change_at=?, price_in_next=?, price_out_next=?, price_cache_read_next=? WHERE id=?",
-        &[&if nin.is_some() { at } else { None }, &nin, &nout, &ncr, &rid],
+        "UPDATE routes SET price_change_at=?, price_in_next=?, price_out_next=?, price_cache_read_next=?, price_cache_write_next=? WHERE id=?",
+        &[&if nin.is_some() { at } else { None }, &nin, &nout, &ncr, &ncw, &rid],
     );
     ok_go(&here, "Route gespeichert")
 }

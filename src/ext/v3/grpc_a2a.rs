@@ -17,6 +17,8 @@ use crate::proxy::util::Rq;
 use super::a2a::{AgentBody, CallErr, call_agent};
 
 const MAX_GRPC_FRAME: usize = 4 * 1024 * 1024;
+/// Echo reflektiert höchstens so viele Bytes zurück (statt bis zum vollen 4-MB-Frame).
+const MAX_ECHO_BYTES: usize = 64 * 1024;
 
 /// Dekodiert einen einzelnen unkomprimierten gRPC-Length-Prefixed-Frame.
 pub fn decode_frame(bytes: &[u8]) -> Result<&[u8], &'static str> {
@@ -91,9 +93,21 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
         Ok(p) => p,
         Err(_) => return grpc_response("3", b"{\"error\":\"invalid_argument\"}"),
     };
+    // Reine Health-/Reflection-Checks sind die einzige Ausnahme vom Limit-Zähler.
+    let is_pure_check = payload.iter().all(|b| b.is_ascii_whitespace()) && matches!(method.as_str(), "Ping" | "HealthCheck" | "Reflection");
+    if !is_pure_check
+        && admit(&key, &user, "openai").is_err()
+    {
+        return grpc_response("8", b"{\"error\":\"rate_limited\"}");
+    }
     let reply = match method.as_str() {
         "Ping" => json!({"ok": true, "user_id": user.get("id").cloned().unwrap_or(Value::Null), "protocol": "a2a.v1"}),
-        "Echo" => json!({"bytes": payload.len(), "text": String::from_utf8_lossy(payload)}),
+        "Echo" => {
+            if payload.len() > MAX_ECHO_BYTES {
+                return grpc_response("8", b"{\"error\":\"resource_exhausted\"}");
+            }
+            json!({"bytes": payload.len(), "text": String::from_utf8_lossy(payload)})
+        }
         "Invoke" => {
             let Ok(v) = serde_json::from_slice::<Value>(payload) else {
                 return grpc_response("3", b"{\"error\":\"invalid_json\"}");
@@ -110,8 +124,9 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
             if super::a2a::check_residency(&key, &user, wish.as_deref(), &host).is_err() {
                 return grpc_response("7", b"{\"error\":\"data_residency_violation\"}");
             }
-            if admit(&key, &user, "openai").is_err() {
-                return grpc_response("8", b"{\"error\":\"rate_limited\"}");
+            // Medien-/Budget-/CEL-Regeln wie beim JSON-RPC-Pfad – Name `a2a/<slug>` (admit lief oben schon).
+            if super::enforce_media_policies(&user, &key, &parts.headers, &v, &format!("a2a/{slug}"), 0.0).is_err() {
+                return grpc_response("7", b"{\"error\":\"policy_denied\"}");
             }
             // Wrap in Objekt, damit walk::texts/walk_json_strings auch JSON-Arrays vollständig scannt!
             let body_raw = v.get("payload").cloned().unwrap_or_else(|| json!({}));
@@ -139,6 +154,7 @@ pub async fn handle_grpc(axum::extract::State(app_st): axum::extract::State<crat
                     return grpc_response(code, json!({"error": error, "message": e.http().1}).to_string().as_bytes());
                 }
             };
+            super::a2a::record_a2a_usage(&user, &key, slug, reply.status);
             let result = match reply.body {
                 AgentBody::Json(v) => v,
                 AgentBody::Events(t) => json!({"raw": t}),

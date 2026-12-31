@@ -96,30 +96,39 @@ static VERSION_SUFFIX_CONV: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(-v?
 static PAREN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(.*?\)").expect("regex"));
 static INSTRUCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\binstruct\b").expect("regex"));
 static HOST_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com").expect("regex"));
+    LazyLock::new(|| Regex::new(r"^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$").expect("regex"));
+/// Privater Endpunkt im eigenen AWS-Netz, z. B. `vpce-0ab-1cd.bedrock-runtime.eu-west-1.vpce.amazonaws.com`.
+static VPCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[a-z0-9-]+\.)?vpce-[0-9a-z-]+\.bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.vpce\.amazonaws\.com(?:\.cn)?$").expect("regex"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("regex"));
 
-/// Region aus der Base-URL (`bedrock-runtime(-fips)?.<region>.amazonaws.com`), Standard eu-central-1.
-pub fn region_of(base_url: &str) -> String {
-    let host = url::Url::parse(base_url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
-        .unwrap_or_default();
-    HOST_RE
-        .captures(&host)
-        .map(|c| c[1].to_string())
-        .unwrap_or_else(|| "eu-central-1".to_string())
+/// Host aus einer Base-URL holen (auch ohne Schema: dann wird `https://` vorangestellt).
+fn host_of(base_url: &str) -> String {
+    let raw = base_url.trim();
+    let parsed = url::Url::parse(raw).ok().or_else(|| url::Url::parse(&format!("https://{raw}")).ok());
+    parsed.and_then(|u| u.host_str().map(|h| h.to_lowercase())).unwrap_or_default()
 }
 
-/// Ist die URL ein Bedrock-Runtime-Endpunkt?
+/// Region aus der Base-URL (`bedrock-runtime(-fips)?.<region>.amazonaws.com`, optional `.cn`),
+/// Standard eu-central-1.
+pub fn region_of(base_url: &str) -> String {
+    bedrock_region(&host_of(base_url)).unwrap_or_else(|| "eu-central-1".to_string())
+}
+
+/// Region eines echten Bedrock-Runtime-Hosts (exakt, über `vpce`/FIPS/`.cn`).
+fn bedrock_region(host: &str) -> Option<String> {
+    let h = host.trim_end_matches('.');
+    HOST_RE.captures(h).map(|c| c[1].to_string()).or_else(|| VPCE_RE.captures(h).map(|c| c[1].to_string()))
+}
+
+/// Ist die URL ein Bedrock-Runtime-Endpunkt? (Exakter Host, kein Substring im Pfad.)
 pub fn is_bedrock(base_url: &str) -> bool {
-    base_url.contains(".amazonaws.com") && base_url.contains("bedrock-runtime")
+    bedrock_region(&host_of(base_url)).is_some()
 }
 
 /// Region aus einer Base-URL ableiten, ohne Default (None = unbekannt, für Backfill fail-closed).
 pub fn region_of_base(base_url: &str) -> Option<String> {
-    let host = url::Url::parse(base_url).ok().and_then(|u| u.host_str().map(|h| h.to_lowercase())).unwrap_or_default();
-    HOST_RE.captures(&host).map(|c| c[1].to_string())
+    bedrock_region(&host_of(base_url))
 }
 
 /// `providers.region`/`geo` eines Bedrock-Anbieters setzen (Quellregion aus der `base_url`).

@@ -37,7 +37,9 @@ fn norm_sig(sig_hdr: &str) -> String {
 
 /// POST /internal/cluster/sync
 pub async fn sync_handler(req: Request) -> Response {
-    let secret = security::decrypt(Some(&db::get_setting("cluster_sync_secret_enc")));
+    let secret = security::try_decrypt(Some(&db::get_setting("cluster_sync_secret_enc")))
+        .inspect_err(|e| tracing::error!("Cluster-Sync-Secret: {e}"))
+        .unwrap_or_default();
     if secret.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "cluster sync disabled"}))).into_response();
     }

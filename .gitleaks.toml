@@ -12,3 +12,9 @@ paths = [
 [[allowlists]]
 description = "Synthetische Webhook-Secrets in Tests"
 regexes = ['''whsec-1234567890''']
+
+[[allowlists]]
+description = "Synthetischer RSA-Testschlüssel (tests/fixtures/vertex_test_key.b64) – nur lokal erzeugtes Testmaterial, keine echte Zugangsdaten"
+paths = [
+  '''tests/fixtures/vertex_test_key\.b64''',
+]

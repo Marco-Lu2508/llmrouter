@@ -11,7 +11,12 @@ use crate::ui::ReqInfo;
 pub async fn manifest_handler(req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
-    let base = crate::ui::public_base(&info);
+    if crate::db::get_setting("login_required") == "1" && crate::ui::current(&info).is_none() {
+        return (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": {"message": "Anmeldung oder API-Key erforderlich"}}))).into_response();
+    }
+    let Some(base) = crate::ui::session::public_base_checked(&info) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": {"message": "Öffentliche URL nicht konfiguriert: bitte public_url setzen, statt einen fremden Host zu spiegeln"}}))).into_response();
+    };
     (
         StatusCode::OK,
         Json(json!({

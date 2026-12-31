@@ -43,7 +43,7 @@ async fn sepa_redelivery_and_partial_files_never_double_credit() {
              <NtryDtls><TxDtls><RmtInf><Ustrd>LR-UID-{uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>"
         )
     };
-    let doc = |e: &[String]| format!("<Document><BkToCstmrStmt><Stmt>{}</Stmt></BkToCstmrStmt></Document>", e.concat());
+    let doc = |e: &[String]| format!("<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.02\"><BkToCstmrStmt><Stmt>{}</Stmt></BkToCstmrStmt></Document>", e.concat());
     let sum = || db::q1("SELECT COUNT(*) n, COALESCE(SUM(amount_usd),0) s FROM payment_events WHERE user_id=?", &[&uid]).map(|r| (r.i64("n"), r.f64("s"))).unwrap();
 
     // Ohne jede Bankreferenz, zwei davon völlig gleich: alle drei zählen, jede genau einmal
@@ -74,7 +74,7 @@ async fn sepa_uses_the_first_real_reference() {
     let uid = mkuser("sepa-ref@example.org", "user");
     let doc = |acct: &str, tx: &str, day: &str| {
         format!(
-            "<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy=\"USD\">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>{day}</Dt></BookgDt>\
+            "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.02\"><BkToCstmrStmt><Stmt><Ntry><Amt Ccy=\"USD\">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>{day}</Dt></BookgDt>\
              <AcctSvcrRef>{acct}</AcctSvcrRef><NtryDtls><TxDtls><Refs>{tx}</Refs><RmtInf><Ustrd>LR-UID-{uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"
         )
     };
@@ -382,15 +382,15 @@ fn one_time_tokens_survive_and_never_evict_live_ones() {
 fn mcp_sessions_stay_with_their_owner() {
     use llmrouter::ext::gw_mcp::sessions;
     init_env();
-    assert!(sessions::bind(1, "s", 10) && sessions::bind(1, "s", 10));
-    assert!(!sessions::bind(1, "s", 11), "fremde Session");
-    assert!(sessions::bind(2, "s", 11), "anderer Server");
+    assert!(sessions::bind(1, "s", 10, "") && sessions::bind(1, "s", 10, ""));
+    assert!(!sessions::bind(1, "s", 11, ""), "fremde Session");
+    assert!(sessions::bind(2, "s", 11, ""), "anderer Server");
     assert!(db::q1("SELECT 1 FROM mcp_sessions WHERE sid_hash='s'", &[]).is_none(), "Session-ID nicht im Klartext");
     // Meldung eines anderen Knotens übernimmt keine vorhandene Session
     sessions::apply_remote(&json!({"srv": 1, "h": security::hash_key("s"), "uid": 11, "at": db::now()}).to_string());
-    assert_eq!(sessions::owner(1, "s"), Some(10));
-    sessions::unbind(1, "s");
-    assert_eq!(sessions::owner(1, "s"), None);
+    assert_eq!(sessions::owner(1, "s", ""), Some(10));
+    sessions::unbind(1, "s", "");
+    assert_eq!(sessions::owner(1, "s", ""), None);
 }
 
 #[test]

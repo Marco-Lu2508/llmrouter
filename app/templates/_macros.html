@@ -38,7 +38,7 @@
 {%- macro gridcard(r, me=none) -%}
 <article class="gcard na-mcard">
   <div class="gcard-head">
-    <span class="gcard-logo">{{ alogo(r.author, 30) }}</span>
+    <span class="gcard-logo">{{ alogo(r.author, 28) }}</span>
     <div class="gcard-titles">
       <a class="gcard-name ell" href="/{{ r.slug }}" title="{{ r.name }}">{{ r.slug.split('/')[-1] if '/' in r.slug else r.slug }}</a>
       <span class="ell" title="{{ r.author }}">{{ {'openai':'OpenAI','deepseek':'DeepSeek','x-ai':'xAI','openrouter':tr('OpenRouter','OpenRouter'),'meta-llama':'Meta','mistralai':'Mistral AI','moonshotai':'Moonshot AI','z-ai':'Z.AI'}.get(r.author|lower, r.author|capitalize) }}</span>

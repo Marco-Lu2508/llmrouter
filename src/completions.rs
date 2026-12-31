@@ -123,7 +123,14 @@ where
         let mut finished = false;
         while !finished {
             match src.next().await {
-                Some(Ok(b)) => events.extend(p.push(&b)),
+                Some(Ok(b)) => match p.push(&b) {
+                    Ok(evs) => events.extend(evs),
+                    Err(_) => {
+                        // Über großes Event: sauberer Fehler statt RAM zu füllen, danach [DONE].
+                        events.push((None, "{\"error\":{\"message\":\"Stream-Event vom Anbieter zu groß (Limit überschritten)\"}}".to_string()));
+                        finished = true;
+                    }
+                },
                 _ => {
                     events.extend(p.finish());
                     finished = true;
@@ -190,7 +197,14 @@ where
         let mut finished = false;
         while !finished {
             match src.next().await {
-                Some(Ok(b)) => events.extend(p.push(&b)),
+                Some(Ok(b)) => match p.push(&b) {
+                    Ok(evs) => events.extend(evs),
+                    Err(_) => {
+                        // Über großes Event: sauberer Fehler statt RAM zu füllen, danach [DONE].
+                        events.push((None, "{\"error\":{\"message\":\"Stream-Event vom Anbieter zu groß (Limit überschritten)\"}}".to_string()));
+                        finished = true;
+                    }
+                },
                 _ => {
                     events.extend(p.finish());
                     finished = true;

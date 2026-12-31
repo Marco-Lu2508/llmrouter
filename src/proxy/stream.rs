@@ -33,7 +33,28 @@ type EvStream = BoxStream<'static, Result<Ev, String>>;
 
 /// Prompt-Objekt für die Abbruch-Schätzung (`Bill.messages`): messages-Speicher UND Responses
 /// (`input`/`instructions`/`tools`/`system`/`prompt`) abdecken – nie leer, wenn ein Prompt existiert.
+/// M10: `tools` immer und ein separates Top-Level-`system` auch neben `messages` mitschätzen,
+/// ohne Doppelzählung, wenn eine Übersetzung `system` schon in die System-Nachricht verschoben hat.
 pub fn prompt_obj(body: &Value) -> Option<Value> {
+    let sys_text = |v: &Value| -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|b| b.get("text").and_then(Value::as_str).or_else(|| b.as_str()))
+                .collect::<Vec<_>>()
+                .join(""),
+            _ => String::new(),
+        }
+    };
+    let messages_have_system = |msgs: &Value, want: &str| -> bool {
+        !want.is_empty()
+            && msgs.as_array().is_some_and(|ms| {
+                ms.iter().any(|m| {
+                    matches!(m.get("role").and_then(Value::as_str), Some("system" | "developer")) && sys_text(m.get("content").unwrap_or(&Value::Null)) == want
+                })
+            })
+    };
     for k in ["messages", "input", "prompt"] {
         if let Some(v) = body.get(k).filter(|v| !v.is_null()) {
             if k == "input" {
@@ -49,10 +70,31 @@ pub fn prompt_obj(body: &Value) -> Option<Value> {
                 }
                 return Some(Value::Array(a));
             }
-            return Some(v.clone());
+            // messages/prompt: tools + separates system additiv anhängen (tok_estimate zählt die Baum-Länge).
+            let mut a: Vec<Value> = match v.clone() {
+                Value::Array(arr) => arr,
+                other => vec![other],
+            };
+            if let Some(mem) = body.get("system").filter(|x| !x.is_null())
+                && !messages_have_system(v, &sys_text(mem))
+            {
+                a.push(mem.clone());
+            }
+            if let Some(tools) = body.get("tools").filter(|x| !x.is_null()) {
+                a.push(tools.clone());
+            }
+            return Some(Value::Array(a));
         }
     }
-    body.get("system").filter(|v| !v.is_null()).cloned()
+    // Kein messages/input/prompt: system (und tools dazu) als Prompt nehmen.
+    let sys = body.get("system").filter(|v| !v.is_null());
+    let tools = body.get("tools").filter(|v| !v.is_null());
+    match (sys, tools) {
+        (Some(s), Some(t)) => Some(Value::Array(vec![s.clone(), t.clone()])),
+        (Some(s), None) => Some(s.clone()),
+        (None, Some(t)) => Some(t.clone()),
+        (None, None) => None,
+    }
 }
 
 /// Name der Fehlerklasse wie `type(ex).__name__` in httpx.
@@ -197,7 +239,11 @@ fn sse_events(mut src: ByteStream) -> EvStream {
         let mut p = SseParser::new();
         while let Some(c) = src.next().await {
             match c {
-                Ok(b) => { for ev in p.push(&b) { yield Ok(ev); } }
+                Ok(b) => match p.push(&b) {
+                    Ok(evs) => { for ev in evs { yield Ok(ev); } }
+                    // Über großes Event: sauberer Fehler-Event statt RAM zu füllen; Meter/Buchung laufen weiter (sent = billed).
+                    Err(why) => { yield Err(why.to_string()); return; }
+                },
                 Err(e) => { yield Err(err_name(&e).to_string()); return; }
             }
         }
@@ -249,6 +295,11 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// Nur für Tests: Wächter ohne Stream-Poll (started bleibt falsch).
+    #[doc(hidden)]
+    pub fn new_for_test(bill: Bill, meter: Arc<Mutex<Meter>>) -> Self {
+        Self { bill: Some(bill), meter, started: false }
+    }
     /// Abrechnung als Closure (DB-Arbeit gehört in `spawn_blocking`).
     fn take(&mut self, status: i64, errtxt: Option<String>) -> Option<impl FnOnce() + Send + 'static> {
         let bill = self.bill.take()?;
@@ -400,10 +451,12 @@ pub fn stream_response(src: ByteStream, si: StreamIn) -> Response {
     // Ticket/Live frei – früher enthielt der Generator `guard` und wurde dann nie
     // konstruiert (async_stream baut den Body erst beim ersten Poll) → Slot-Leck.
     let guard = Arc::new(Mutex::new(Guard { bill: Some(bill), meter: meter.clone(), started: false }));
-    guard.lock().started = true;
     let gid = gen_id.clone();
     let guard2 = guard.clone();
     let body_stream = async_stream::stream! {
+        // Erst der erste Poll zählt: Ein nie gepollter Stream (Client vor dem ersten Byte weg) darf
+        // ohne Upstream-Event keine 499-Buchung auslösen (s. Guard::drop) – upstream_seen bleibt maßgeblich.
+        guard2.lock().started = true;
         // `guard2` lebt im Stream-Future; bei Abbruch/Drop vor dem Ende räumt `Guard::drop` auf.
         let mut rec = Recorder::new(uid);
         let mut live = { let g = gid.clone(); move |n: i64| core::live::live_tick(&g, n) };

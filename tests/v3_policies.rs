@@ -365,7 +365,8 @@ async fn rejected_requests_cost_no_quota() {
     let post = |key: &str, path: &str, b: Value| cl.post(app.url(path)).bearer_auth(key).json(&b);
     assert_eq!(status(post(&sub, "/v1/live/sessions", json!({"model": "a b"}))).await, 400);
     assert_eq!(status(post(&sub, "/api/v1/projects", json!({"name": "p"}))).await, 403);
-    assert_eq!(status(post(&sub, "/api/v1/sandbox/wasm", json!({}))).await, 400);
+    // WASM ist standardmäßig aus: ohne Opt-in 403 (zählt trotzdem kein Kontingent).
+    assert_eq!(status(post(&sub, "/api/v1/sandbox/wasm", json!({}))).await, 403);
     assert_eq!(status(post(&sub, "/a2a/gibtsnicht/rpc", json!({}))).await, 404);
     assert_eq!(used(&sub), 0);
     assert_eq!(status(post(&sub, "/v1/live/sessions", json!({"model": "quota/m"}))).await, 201);

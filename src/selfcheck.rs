@@ -73,6 +73,7 @@ pub fn run(db_path: &str) -> (bool, String) {
     };
     let _ = writeln!(out, "db_open: ok (read-only)");
     ok &= check_schema(&conn, &mut out);
+    ok &= check_saml_cert(&conn, &mut out);
     ok &= check_key_roundtrip(&mut out);
     ok &= check_decrypt(&conn, &mut out);
     ok &= check_pw_hashes(&conn, &mut out);
@@ -132,6 +133,29 @@ fn check_schema(c: &Connection, out: &mut String) -> bool {
     good
 }
 
+/// SAML-IdP-Zertifikat: abgelaufen oder ohne Issuer-Pin melden (nur Zähler/Warnung, kein hartes Versagen –
+/// der Login bleibt mit abgelaufenem Zertifikat bewusst erlaubt, M2; nur Sichtbarkeit für den Admin).
+fn check_saml_cert(c: &Connection, out: &mut String) -> bool {
+    let get = |k: &str| -> String {
+        c.prepare("SELECT v FROM settings WHERE k=?")
+            .and_then(|mut s| s.query_row([k], |r| r.get::<_, String>(0)))
+            .unwrap_or_default()
+    };
+    let cert_b64 = get("saml_idp_pubkey_der_b64");
+    let clean: String = cert_b64.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if clean.is_empty() {
+        return true;
+    }
+    let now = crate::db::now() as i64;
+    let expired = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, clean.as_bytes())
+        .map(|der| crate::ext::v3::saml::cert_expired(&der, now))
+        .unwrap_or(false);
+    let issuer_missing = get("saml_idp_entity_id").trim().is_empty();
+    let _ = writeln!(out, "saml_cert: abgelaufen={} issuer_fehlend={}", expired as u8, issuer_missing as u8);
+    // Nur Warnung: ein abgelaufenes Zertifikat oder fehlender Issuer sperrt niemanden aus (M2).
+    true
+}
+
 /// Das Secret selbst: encrypt → decrypt muss stimmen (sonst ist die Umgebung kaputt, nicht die DB).
 fn check_key_roundtrip(out: &mut String) -> bool {
     let probe = security::token_hex(8);
@@ -151,12 +175,12 @@ fn tally(v: Value, n: &mut Count) {
     match v {
         Value::Null => n.empty += 1,
         Value::Text(s) if s.is_empty() => n.empty += 1,
-        // decrypt() liefert bei ungültigem Token "" – für ein nichtleeres Token zählt das als Fehler
         Value::Text(s) => {
-            if security::decrypt(Some(&s)).is_empty() {
-                n.fail += 1
+            if security::try_decrypt(Some(&s)).is_err() {
+                // try_decrypt unterscheidet „gesetzt, aber unreadbar“ sauber von „leer“ (decrypt() schluckt beides).
+                n.fail += 1;
             } else {
-                n.ok += 1
+                n.ok += 1;
             }
         }
         _ => n.fail += 1,

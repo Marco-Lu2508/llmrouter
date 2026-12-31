@@ -1,7 +1,9 @@
 //! CSV-Export: GET /settings/activity.csv (eigene Aktivität) und GET /admin/logs.csv (Admin, alle Nutzer).
 //! UTF-8 mit BOM, Komma, CRLF, gestreamt in Blöcken à 2000 Zeilen, max. 200 000 Zeilen, Formel-Injection entschärft.
+//! Die Zeilen werden blockweise per Keyset-Paginierung (`id < ?` bei DESC) aus der DB gelesen und über einen
+//! begrenzten Kanal ans HTTP-Streaming gegeben: konstanter Speicher, kein Dauerverbindungs-Halten beim
+//! langsamen Client, und der id-Anker (max. id zu Beginn) hält den Export snapshots-konsistent.
 use axum::Router;
-use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -109,15 +111,11 @@ fn line(fields: &[String]) -> String {
     out
 }
 
-/// CSV-Antwort: Datei-Name mit Berlin-Datum, gestreamt aus einer Liste bereits gelesener Zeilen.
-fn csv_response(base: &str, rows: Vec<Row>, cols: &'static [&'static str]) -> Response {
+/// CSV-Antwort: Datei-Name mit Berlin-Datum, Body gestreamt aus dem Kanal `rx`.
+fn csv_response(base: &str, rx: tokio::sync::mpsc::Receiver<Result<bytes::Bytes, std::io::Error>>) -> Response {
     let fname = format!("{base}-{}.csv", chrono::Utc::now().with_timezone(&Berlin).format("%Y-%m-%d"));
-    let mut body = String::from("\u{feff}");
-    body.push_str(&line(&cols.iter().map(|c| c.to_string()).collect::<Vec<_>>()));
-    for r in rows.iter().take(CSV_MAX as usize) {
-        body.push_str(&line(&csv_row(r, cols)));
-    }
-    let mut resp = Response::new(Body::from(body));
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+    let mut resp = Response::new(axum::body::Body::from_stream(stream));
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/csv; charset=utf-8"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -125,6 +123,97 @@ fn csv_response(base: &str, rows: Vec<Row>, cols: &'static [&'static str]) -> Re
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     resp
+}
+
+/// Argument-Wert für die Block-Abfragen (nur die im Export genutzten Typen, alle `Send`).
+#[derive(Clone)]
+enum CsvArg {
+    I(i64),
+    F(f64),
+    S(String),
+}
+
+impl rusqlite::ToSql for CsvArg {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(rusqlite::types::ToSqlOutput::Owned(match self {
+            CsvArg::I(v) => rusqlite::types::Value::Integer(*v),
+            CsvArg::F(v) => rusqlite::types::Value::Real(*v),
+            CsvArg::S(v) => rusqlite::types::Value::Text(v.clone()),
+        }))
+    }
+}
+
+/// Blockweise aus der DB lesen (Keyset: `x.id < ?`, DESC) und in den Kanal schreiben:
+/// konstanter Speicher, die DB-Verbindung wird je Block nur kurz gehalten, der begrenzte
+/// Kanal (8 Blöcke) bremst den Produzenten, wenn der Client langsam ist. Zu Beginn wird der
+/// Anker `MAX(x.id)` mit denselben Filtern gelesen – alle Blöcke bleiben `<= bound`, der
+/// Export ist snapshots-konsistent (neuere Zeilen kommen nicht mehr hinein).
+async fn stream_blocks(
+    tx: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    select_cols: String,
+    from_where: String,
+    filter_args: Vec<CsvArg>,
+    cols: &'static [&'static str],
+) {
+    let mut head = String::from("\u{feff}");
+    head.push_str(&line(&cols.iter().map(|c| c.to_string()).collect::<Vec<_>>()));
+    if tx.send(Ok(bytes::Bytes::from(head))).await.is_err() {
+        return;
+    }
+    // Anker: größte passende id zu Beginn (kurze Abfrage auf dem Blocking-Pool).
+    let bound: Option<i64> = {
+        let sql = format!("SELECT MAX(x.id) m {from_where}");
+        let a0 = filter_args.clone();
+        db::blocking(move || {
+            let r: Vec<&dyn rusqlite::ToSql> = a0.iter().map(|a| a as &dyn rusqlite::ToSql).collect();
+            db::try_q1(&sql, &r[..]).ok().flatten().and_then(|row| row.opt_i64("m"))
+        })
+        .await
+    };
+    let Some(bound) = bound else { return };
+    let mut last_id: Option<i64> = None;
+    let mut sent: i64 = 0;
+    loop {
+        if sent >= CSV_MAX {
+            break;
+        }
+        let want = (CSV_MAX - sent).min(2000);
+        let mut page_args: Vec<CsvArg> = filter_args.clone();
+        let (extra, cursor) = match last_id {
+            Some(lid) => (" AND x.id<?", lid),
+            None => (" AND x.id<=?", bound),
+        };
+        page_args.push(CsvArg::I(cursor));
+        let sql = format!("SELECT {select_cols} {from_where}{extra} ORDER BY x.id DESC LIMIT {want}");
+        let page = db::blocking(move || {
+            let r: Vec<&dyn rusqlite::ToSql> = page_args.iter().map(|a| a as &dyn rusqlite::ToSql).collect();
+            db::try_q(&sql, &r[..])
+        })
+        .await;
+        // Abbrechen: Eine still gekürzte Datei sähe vollständig aus.
+        let rows: Vec<Row> = match page {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = tx.send(Err(std::io::Error::other(e.to_string()))).await;
+                return;
+            }
+        };
+        if rows.is_empty() {
+            break;
+        }
+        let mut chunk = String::new();
+        for r in &rows {
+            chunk.push_str(&line(&csv_row(r, cols)));
+            last_id = Some(r.i64("id"));
+        }
+        sent += rows.len() as i64;
+        if tx.send(Ok(bytes::Bytes::from(chunk))).await.is_err() {
+            return; // Client weg – abbrechen statt weiterzulesen
+        }
+        if (rows.len() as i64) < want {
+            break;
+        }
+    }
 }
 
 /// Spalten mit „nutzer“ direkt nach „zeit“ (Admin-Export).
@@ -146,20 +235,20 @@ async fn activity_csv(req: Request) -> Response {
     };
     let rq = Rq::from_parts(&parts);
     let days = rq.qp("days").and_then(|d| d.parse::<i64>().ok()).filter(|d| [1, 7, 30, 90].contains(d)).unwrap_or(30);
-    let mut where_ = vec!["user_id=?".to_string(), "ts>=?".to_string()];
-    let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(u.i64("id")), Box::new(db::now() - (days * 86400) as f64)];
+    let mut where_ = vec!["x.user_id=?".to_string(), "x.ts>=?".to_string()];
+    let mut args: Vec<CsvArg> = vec![CsvArg::I(u.i64("id")), CsvArg::F(db::now() - (days * 86400) as f64)];
     if let Some(m) = rq.qp("model").filter(|s| !s.is_empty()) {
-        where_.push("model=?".into());
-        args.push(Box::new(m.to_string()));
+        where_.push("x.model=?".into());
+        args.push(CsvArg::S(m.to_string()));
     }
     if let Some(k) = rq.qp("key").and_then(|k| k.parse::<i64>().ok()).filter(|k| *k != 0) {
-        where_.push("key_id=?".into());
-        args.push(Box::new(k));
+        where_.push("x.key_id=?".into());
+        args.push(CsvArg::I(k));
     }
-    let sql = format!("SELECT * FROM usage WHERE {} ORDER BY id DESC LIMIT {}", where_.join(" AND "), CSV_MAX);
-    let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
-    let rows = db::try_q(&sql, &refs[..]).unwrap_or_default();
-    csv_response(&format!("{}-aktivitaet", crate::brand::slug()), rows, CSV_COLS)
+    let from_where = format!("FROM usage x WHERE {}", where_.join(" AND "));
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(stream_blocks(tx, "x.*, '' email".to_string(), from_where, args, CSV_COLS));
+    csv_response(&format!("{}-aktivitaet", crate::brand::slug()), rx)
 }
 
 /// Admin-Logs (alle Nutzer): Filter Nutzer, Modell, Provider, nur Fehler.
@@ -171,37 +260,36 @@ async fn admin_logs_csv(req: Request) -> Response {
     let rq = Rq::from_parts(&parts);
     let strict = crate::ext::org::strict_cost_privacy();
     let mut where_ = vec!["1=1".to_string()];
-    let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![];
+    let mut args: Vec<CsvArg> = vec![];
     if !strict
         && let Some(u) = rq.qp("user").and_then(|s| s.parse::<i64>().ok()).filter(|u| *u != 0)
     {
         where_.push("x.user_id=?".into());
-        args.push(Box::new(u));
+        args.push(CsvArg::I(u));
     }
     if let Some(m) = rq.qp("model").filter(|s| !s.is_empty()) {
         where_.push("x.model=?".into());
-        args.push(Box::new(m.to_string()));
+        args.push(CsvArg::S(m.to_string()));
     }
     if let Some(p) = rq.qp("provider").filter(|s| !s.is_empty()) {
         where_.push("x.provider=?".into());
-        args.push(Box::new(p.to_string()));
+        args.push(CsvArg::S(p.to_string()));
     }
     if matches!(rq.qp("errors").unwrap_or("0"), "1" | "true" | "yes") {
         where_.push(format!("x.status>=400 AND x.status<>499 AND {} IS NULL", crate::core::RESCUED_BY_SQL));
     }
-    let sql = if strict {
-        format!("SELECT x.*, '' email FROM usage x WHERE {} ORDER BY x.id DESC LIMIT {}", where_.join(" AND "), CSV_MAX)
+    let (select_cols, from_where) = if strict {
+        ("x.*, '' email".to_string(), format!("FROM usage x WHERE {}", where_.join(" AND ")))
     } else {
-        format!(
-            "SELECT x.*, u.email FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {} ORDER BY x.id DESC LIMIT {}",
-            where_.join(" AND "),
-            CSV_MAX
+        (
+            "x.*, u.email".to_string(),
+            format!("FROM usage x LEFT JOIN users u ON u.id=x.user_id WHERE {}", where_.join(" AND ")),
         )
     };
-    let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
-    let rows = db::try_q(&sql, &refs[..]).unwrap_or_default();
     let cols = if strict { CSV_COLS } else { cols_with_user() };
-    csv_response(&format!("{}-logs", crate::brand::slug()), rows, cols)
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(stream_blocks(tx, select_cols, from_where, args, cols));
+    csv_response(&format!("{}-logs", crate::brand::slug()), rx)
 }
 
 /// Session-Prüfung (Admin optional) → (user, sess) oder Fehler-Antwort.

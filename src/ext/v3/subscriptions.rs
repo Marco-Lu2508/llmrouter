@@ -50,7 +50,9 @@ pub(super) fn verify_webhook(secret: &str, headers: &axum::http::HeaderMap, body
 
 /// POST /api/v1/webhooks/payment — generischer HMAC-signierter Top-Up-Webhook mit Idempotenz.
 pub async fn payment_webhook(req: Request) -> Response {
-    let secret = security::decrypt(Some(&db::get_setting("payment_webhook_secret_enc")));
+    let secret = security::try_decrypt(Some(&db::get_setting("payment_webhook_secret_enc")))
+        .inspect_err(|e| tracing::error!("Payment-Webhook-Secret: {e}"))
+        .unwrap_or_default();
     if secret.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Payment-Webhook nicht konfiguriert"}}))).into_response();
     }

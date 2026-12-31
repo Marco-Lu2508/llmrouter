@@ -37,7 +37,7 @@ pub const MEDIA_MAX: u64 = 60_000_000;
 
 /// Exaktes Präfix-Matching für `API_PREFIXES`: verhindert, dass `/v1-docs` oder `/health-ui`
 /// versehentlich unter `/v1` oder `/health` fallen.
-pub(crate) fn is_api_path(path: &str) -> bool {
+pub fn is_api_path(path: &str) -> bool {
     API_PREFIXES.iter().any(|p| {
         if p.ends_with('/') || p.ends_with('.') {
             path.starts_with(p)
@@ -87,7 +87,7 @@ pub async fn health() -> Response {
 /// Fehlerantwort wie Pythons `http_error`-Handler: API-Präfixe → JSON `{"error":{"message","code"}}`, sonst error.html.
 pub fn http_error_response(req: &ReqInfo, status: u16, detail: &str) -> Response {
     let p = &req.path;
-    if p.starts_with("/v1") || p.starts_with("/api") || p.starts_with("/anthropic") {
+    if is_api_path(p) {
         let body = json!({"error": {"message": detail, "code": status}});
         return (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(body)).into_response();
     }
@@ -385,15 +385,16 @@ fn apply_headers(resp: &mut Response, path: &str) {
         set_default(h, "strict-transport-security", "max-age=31536000");
     }
     let is_html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
-    let is_json = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"));
+    let ct_head = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim();
+    let is_json = ct_head == "application/json" || ct_head.ends_with("+json");
     if is_html {
         set_default(h, "content-security-policy", CSP);
         set_default(h, "cache-control", "no-store");
     } else if path.starts_with("/static/") {
         set_default(h, "cache-control", "public, max-age=604800");
-    } else if is_json {
-        // API-JSON-Antworten nie im gemeinsamen/privaten Cache eines Proxys halten (wohl aber
-        // unverändert lassen, wenn ein Handler bewusst selbst ein Cache-Control gesetzt hat).
+    } else if is_json || ct_head == "text/csv" || ct_head == "application/x-ndjson" {
+        // API-JSON- und CSV-/NDJSON-Antworten nie im gemeinsamen/privaten Cache eines Proxys halten
+        // (wohl aber unverändert lassen, wenn ein Handler bewusst selbst ein Cache-Control gesetzt hat).
         set_default(h, "cache-control", "no-store");
     }
 }

@@ -10,6 +10,9 @@ within a few days and publish a fix together with an advisory.
 
 - Keep `LR_SECRET_KEY` secret and backed up — it protects sessions, API-key hashes, and all
   stored secrets.
+- Rotate `LR_SECRET_KEY` with `LR_SECRET_KEY_PREVIOUS` (or `LR_SECRET_KEY_PREVIOUS_FILE`): the old
+  secret stays decrypt-only, new values are always written with the current one; the encryption format
+  does not change. Remove the previous secret once every stored secret has been re-saved.
 - Run the router only behind a reverse proxy with TLS (`LR_SECURE_COOKIES=1`) and set
   `LR_PROXY_SECRET`.
 - Close registration (*Admin → Settings*) if not everyone should be able to create an account.

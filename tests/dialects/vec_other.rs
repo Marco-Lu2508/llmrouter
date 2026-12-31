@@ -32,6 +32,7 @@ fn entry_json(e: &Entry) -> Value {
     Value::Object(m)
 }
 
+/// `bedrock_region` weicht bewusst vom Python-Original ab: Der Host muss stimmen, ein passender Pfad reicht nicht.
 pub fn bedrock_pure(vec: &Value, d: &mut Diffs) {
     for r in vec["bedrock_region"].as_array().into_iter().flatten() {
         let u = r[0].as_str().unwrap_or("");

@@ -599,7 +599,7 @@ pub async fn register_handler(req: Request) -> Response {
             .or_else(|| v.get("password"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        if pw.is_empty() || pw.chars().count() > 256 || !security::verify_password_async(pw.to_string(), Some(pw_hash)).await {
+        if pw.is_empty() || pw.len() > security::MAX_PW_BYTES || !security::verify_password_async(pw.to_string(), Some(pw_hash)).await {
             crate::ui::hit(&bucket);
             return (StatusCode::FORBIDDEN, Json(json!({"error": "Aktuelles Passwort fehlt oder ist falsch"}))).into_response();
         }

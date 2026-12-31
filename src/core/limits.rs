@@ -12,8 +12,28 @@ pub struct Inflight {
     pub tok: i64,
 }
 
-/// Ticket für release(): (user_id, geschätzte Kosten, geschätzte Tokens).
-pub type Ticket = (i64, f64, i64);
+/// Ticket für release(): trägt alles selbst (M11) – keine globalen Korrelations-Maps mehr,
+/// die bei gleichen Werten zweier paralleler Requests durcheinandergeraten konnten.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ticket {
+    pub uid: i64,
+    pub cost: f64,
+    pub toks: i64,
+    /// Team, dessen In-Flight-Buchung mitläuft (nur wenn team_lim.is_some(), wie bisher).
+    pub team_id: Option<i64>,
+    /// Abteilungs-Vorfahren-Kette, die reserviert wurde (leer = keine).
+    pub dept_anc: Vec<i64>,
+}
+
+impl Ticket {
+    pub fn new(uid: i64, cost: f64, toks: i64) -> Self {
+        Self { uid, cost, toks, team_id: None, dept_anc: Vec::new() }
+    }
+    /// Für persistierte Background-Tickets (DB-Spalten res_*): Team/Abteilung aus den Spalten.
+    pub fn from_parts(uid: i64, cost: f64, toks: i64, team_id: Option<i64>, dept_anc: Vec<i64>) -> Self {
+        Self { uid, cost, toks, team_id, dept_anc }
+    }
+}
 
 pub static INFLIGHT: LazyLock<Mutex<HashMap<i64, Inflight>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static RPM: LazyLock<Mutex<HashMap<i64, Vec<f64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -190,9 +210,57 @@ pub fn est_request_candidates(body: &Value, routes: Option<&[Route]>) -> (f64, i
             }
         }
     }
+    // M10: tools immer mitzählen (Chat/Anthropic) und ein separates Top-Level-`system` auch neben
+    // `messages`. Enthält `messages` schon eine System-Nachricht mit demselben Text (Übersetzung hat
+    // `system` dorthin verschoben, s. an_to_oa_request), wird es nicht doppelt gezählt: Produktregel
+    // „nie weniger als der Anbieter", im Zweifel höher – aber kein offensichtlicher Doppelposten.
+    if !has_input {
+        if let Some(v) = body.get("tools") {
+            pt += (tree_len(v) + 1) / 3;
+        }
+        if let Some(sys) = body.get("system").filter(|v| !v.is_null()) {
+            let sys_text: String = match sys {
+                Value::String(s) => s.clone(),
+                Value::Array(a) => a
+                    .iter()
+                    .filter_map(|b| b.get("text").and_then(Value::as_str).or_else(|| b.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(""),
+                _ => String::new(),
+            };
+            let duplicated = !sys_text.is_empty()
+                && body
+                    .get("messages")
+                    .and_then(Value::as_array)
+                    .is_some_and(|ms| {
+                        ms.iter().any(|m| {
+                            matches!(m.get("role").and_then(Value::as_str), Some("system" | "developer"))
+                                && match m.get("content") {
+                                    Some(Value::String(s)) => *s == sys_text,
+                                    Some(Value::Array(parts)) => {
+                                        parts
+                                            .iter()
+                                            .filter_map(|b| b.get("text").and_then(Value::as_str).or_else(|| b.as_str()))
+                                            .collect::<Vec<_>>()
+                                            .join("")
+                                            == sys_text
+                                    }
+                                    _ => false,
+                                }
+                        })
+                    });
+            if !duplicated {
+                pt += (tree_len(sys) + 1) / 3;
+            }
+        }
+    }
     if src.is_null() {
         let fb = body.get("system").unwrap_or_else(|| body.get("prompt").unwrap_or(&Value::Null));
         pt = tree_len(fb) / 3;
+        // Kein messages/input: tools trotzdem immer mitzählen (M10).
+        if let Some(v) = body.get("tools") {
+            pt += (tree_len(v) + 1) / 3;
+        }
     }
     // H1: Output-Obergrenze aus max_output/Kontext statt pauschal 4096.
     let ctx_cap = routes.and_then(|rs| {
@@ -377,16 +445,15 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     e.cost = fin_pos(e.cost) + cost;
     e.tok = e.tok.max(0) + toks;
     drop(g);
-    let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tkey = (uid, cost.to_bits(), toks);
-    TICKET_IDS.lock().entry(tkey).or_default().push_back(seq);
-    if let Some(tid) = tid.filter(|_| team_lim.is_some()) {
-        TEAM_TICKETS.lock().entry(tkey).or_default().push_back((seq, tid));
-    }
-    if !dept_anc.is_empty() {
-        DEPT_TICKETS.lock().entry(tkey).or_default().push_back((seq, dept_anc));
-    }
-    (true, String::new(), Some((uid, cost, toks)))
+    // M11: Team/Abteilung direkt im Ticket – parallele Requests mit gleichen Werten verwechseln nichts mehr.
+    let ticket = Ticket {
+        uid,
+        cost,
+        toks,
+        team_id: tid.filter(|_| team_lim.is_some()),
+        dept_anc: dept_anc.clone(),
+    };
+    (true, String::new(), Some(ticket))
 }
 
 /// Reservierung, die beim Drop freigegeben wird – auch wenn der Client die Verbindung trennt und axum den
@@ -571,20 +638,10 @@ impl Drop for MediaGuard {
     }
 }
 
-/// Monoton steigende Ticket-ID, damit parallele Team-/Dept-Requests mit identischen Kosten nie kollidieren.
-static TICKET_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// Laufende Team-Reservierungen (geschätzte Kosten + Tokens) je Team-ID.
 static TEAM_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-type TeamTicketKey = (i64, u64, i64);
-type TeamTicketMap = HashMap<TeamTicketKey, std::collections::VecDeque<(u64, i64)>>;
-type DeptTicketMap = HashMap<TeamTicketKey, std::collections::VecDeque<(u64, Vec<i64>)>>;
-static TEAM_TICKETS: LazyLock<Mutex<TeamTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Laufende Abteilungs-Reservierungen (geschätzte Kosten + Tokens) je Abteilungs-ID.
 static DEPT_INFLIGHT: LazyLock<Mutex<HashMap<i64, (f64, i64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static DEPT_TICKETS: LazyLock<Mutex<DeptTicketMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Ordnet einem aktiven Ticket `(uid, bits, toks)` eine eindeutige Sequenz-ID zu (FIFO beim Release).
-static TICKET_IDS: LazyLock<Mutex<HashMap<TeamTicketKey, std::collections::VecDeque<u64>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn dept_inflight(did: i64) -> (f64, i64) {
     DEPT_INFLIGHT.lock().get(&did).copied().unwrap_or((0.0, 0))
@@ -636,45 +693,15 @@ pub fn inflight_of(uid: i64) -> i64 {
     INFLIGHT.lock().get(&uid).map(|c| c.n).unwrap_or(0)
 }
 
-/// Ticket freigeben (Anzahl, Kosten und Tokens zurück).
+/// Ticket freigeben (Anzahl, Kosten und Tokens zurück). Team/Abteilung stehen im Ticket selbst (M11).
 pub fn release(ticket: Option<Ticket>) {
-    let Some((uid, cost, toks)) = ticket else { return };
-    let k = (uid, cost.to_bits(), toks);
-    let seq = {
-        let mut ids = TICKET_IDS.lock();
-        if let Some(q) = ids.get_mut(&k) {
-            let s = q.pop_front();
-            if q.is_empty() {
-                ids.remove(&k);
-            }
-            s
-        } else {
-            None
-        }
-    };
-    {
-        let mut tt = TEAM_TICKETS.lock();
-        if let Some(q) = tt.get_mut(&k) {
-            let pos = seq.and_then(|s| q.iter().position(|(id, _)| *id == s)).unwrap_or(0);
-            if let Some((_, tid)) = q.remove(pos) {
-                team_release(tid, cost, toks);
-            }
-            if q.is_empty() {
-                tt.remove(&k);
-            }
-        }
+    let Some(t) = ticket else { return };
+    let (uid, cost, toks) = (t.uid, t.cost, t.toks);
+    if let Some(tid) = t.team_id {
+        team_release(tid, cost, toks);
     }
-    {
-        let mut dt = DEPT_TICKETS.lock();
-        if let Some(q) = dt.get_mut(&k) {
-            let pos = seq.and_then(|s| q.iter().position(|(id, _)| *id == s)).unwrap_or(0);
-            if let Some((_, ancs)) = q.remove(pos) {
-                dept_release(&ancs, cost, toks);
-            }
-            if q.is_empty() {
-                dt.remove(&k);
-            }
-        }
+    if !t.dept_anc.is_empty() {
+        dept_release(&t.dept_anc, cost, toks);
     }
     let mut g = INFLIGHT.lock();
     let Some(cur) = g.get_mut(&uid) else { return };

@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::ext::gw_guard::Terms;
+use crate::ext::v3::mcp_next::tool_allowed;
 use crate::ext::v3::output_guard::{MessageGuard, SseEvent};
 
 /// Größte Antwort bzw. größtes Event, das geprüft wird.
@@ -27,19 +28,40 @@ fn refusal(v: &Value, reason: &str, terms: &Terms) -> Option<Value> {
     Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("Antwort durch Output-Guardrail blockiert ({reason})")}}))
 }
 
+/// Werkzeuge, die ein Sub-Key sehen darf. Gilt für jede Antwort mit einer Werkzeugliste, egal ob JSON, Batch oder SSE.
+pub struct ToolFilter {
+    pub patterns: Vec<String>,
+    pub server: String,
+}
+
+impl ToolFilter {
+    fn apply(&self, v: &mut Value) {
+        if let Value::Array(a) = v {
+            a.iter_mut().for_each(|x| self.apply(x));
+        } else if let Some(Value::Array(tools)) = v.pointer_mut("/result/tools") {
+            tools.retain(|t| t["name"].as_str().is_some_and(|n| tool_allowed(&self.patterns, &self.server, n)));
+        }
+    }
+}
+
 pub struct McpGuard {
+    tools: Option<ToolFilter>,
     messages: MessageGuard,
     terms: Terms,
     buf: Vec<u8>,
 }
 
 impl McpGuard {
-    pub fn new(terms: Terms) -> Self {
-        Self { messages: MessageGuard::new(terms.clone()), terms, buf: Vec::new() }
+    /// Der Inhalt wird nur bei eingeschalteten Output-Guardrails geprüft (`MessageGuard`), die Werkzeugliste immer.
+    pub fn new(terms: Terms, tools: Option<ToolFilter>) -> Self {
+        Self { tools, messages: MessageGuard::new(terms.clone()), terms, buf: Vec::new() }
     }
 
     /// Geprüfte Nachricht; None = entfällt.
     fn message(&mut self, mut v: Value) -> Option<Value> {
+        if let Some(t) = &self.tools {
+            t.apply(&mut v);
+        }
         let before = v.clone();
         match self.messages.check(&mut v) {
             Ok(()) => Some(v),
@@ -132,6 +154,21 @@ mod tests {
         for open in [&b""[..], b"data: a", b"data: a\n", b"data: a\r\n", b"data: a\r\n\r", b"a\nb\n"] {
             assert_eq!(event_end(open), None, "{open:?}");
         }
+    }
+
+    #[test]
+    fn sub_keys_see_only_their_tools() {
+        let filter = || Some(ToolFilter { patterns: vec!["gh.search_*".into()], server: "gh".into() });
+        let list = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "search_code"}, {"name": "delete_repo"}, {}]}});
+        let sse = format!("event: message\ndata: {list}\n\n");
+        let out = McpGuard::new(Terms::default(), filter()).push(sse.as_bytes()).unwrap();
+        assert!(out.contains("search_code") && !out.contains("delete_repo"), "{out}");
+        // Im Batch darf der Server die Antworten in beliebiger Reihenfolge schicken
+        let batch = json!([{"id": 2, "result": {}}, list]).to_string().into_bytes();
+        let out = String::from_utf8(McpGuard::new(Terms::default(), filter()).whole(batch).unwrap()).unwrap();
+        assert!(out.contains("search_code") && !out.contains("delete_repo"), "{out}");
+        let raw = list.to_string().into_bytes();
+        assert_eq!(McpGuard::new(Terms::default(), None).whole(raw.clone()).unwrap(), raw);
     }
 
     #[test]

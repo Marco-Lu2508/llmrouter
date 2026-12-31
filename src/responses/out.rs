@@ -327,7 +327,15 @@ where
         for f in c.start() { yield Ok(Bytes::from(f)); }
         'outer: while let Some(chunk) = src.next().await {
             let Ok(b) = chunk else { return };
-            for (_ev, data) in p.push(&b) {
+            let evs = match p.push(&b) {
+                Ok(evs) => evs,
+                Err(why) => {
+                    // Über großes Event: als Fehler-Event schließen statt weiter zu puffern.
+                    for f in c.push(&json!({"error": {"message": why}}).to_string()) { yield Ok(Bytes::from(f)); }
+                    break 'outer;
+                }
+            };
+            for (_ev, data) in evs {
                 for f in c.push(&data) { yield Ok(Bytes::from(f)); }
                 if c.done { break 'outer; }
             }

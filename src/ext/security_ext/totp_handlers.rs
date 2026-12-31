@@ -31,18 +31,22 @@ fn pending_key() -> [u8; 32] {
     security::hkdf_derive(b"lr-2fa-pending-v2")
 }
 
-fn sign_pending(uid: i64, nxt: &str, pwv: &str) -> String {
+fn sign_pending_sync(uid: i64, nxt: &str, pwv: &str, sync_id: &str) -> String {
     use base64::Engine;
     let exp = db::now() as i64 + PENDING_TTL;
     let jti = security::token_hex(16);
     let nxt_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nxt.as_bytes());
-    let payload = format!("2fa2|{uid}|{exp}|{pwv}|{jti}|{nxt_b64}");
+    let sync_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sync_id.as_bytes());
+    // sync_id: nur die Zufalls-ID der serverseitigen Pending-Sync-Tabelle (H1) – die Identität selbst steht nie
+    // im Cookie. Leeres Feld = altes Cookie ohne Sync (Passwort-Login, bleibt lesbar).
+    let payload = format!("2fa2|{uid}|{exp}|{pwv}|{jti}|{nxt_b64}|{sync_b64}");
     let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&pending_key()).expect("HMAC");
     m.update(payload.as_bytes());
     format!("{payload}.{}", hex::encode(m.finalize().into_bytes()))
 }
 
-fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)> {
+/// (uid, next, jti, pwv, exp, sync_id)
+fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64, String)> {
     use base64::Engine;
     let pref = crate::config::cookie_name(PENDING_COOKIE);
     let tok = req.cookie(&pref)?;
@@ -55,7 +59,7 @@ fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)>
     if !security::compare_digest(sig.as_bytes(), want.as_bytes()) {
         return None;
     }
-    let mut parts = payload.splitn(6, '|');
+    let mut parts = payload.splitn(7, '|');
     if parts.next()? != "2fa2" {
         return None;
     }
@@ -80,6 +84,17 @@ fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)>
         .and_then(|b| String::from_utf8(b).ok())
         .map(|s| safe_next(Some(&s)))
         .unwrap_or_else(|| "/".into());
+    // Altes Cookie (ohne 6. Feld) und neues Cookie mit Sync-ID: beide lesen. Fehlendes Feld = "" (kein Sync).
+    let sync_id = parts
+        .next()
+        .map(|s| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(s.as_bytes())
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
     // An aktuelle Passwort-/Epochen-Version binden (nach Passwortwechsel/Abmelden-überall ungültig).
     let u = db::q1("SELECT pw_hash, session_epoch, active FROM users WHERE id=?", &[&uid])?;
     if !u.bool("active") {
@@ -89,11 +104,7 @@ fn read_pending_raw(req: &ReqInfo) -> Option<(i64, String, String, String, i64)>
     if !security::compare_digest(pwv.as_bytes(), cur_pwv.as_bytes()) {
         return None;
     }
-    Some((uid, nxt, jti, cur_pwv, exp))
-}
-
-fn read_pending(req: &ReqInfo) -> Option<(i64, String)> {
-    read_pending_raw(req).map(|(uid, nxt, _, _, _)| (uid, nxt))
+    Some((uid, nxt, jti, cur_pwv, exp, sync_id))
 }
 
 /// Verbraucht das Pending-Cookie (`true` = zum ersten Mal), auch über Neustarts und andere Knoten hinweg.
@@ -101,8 +112,16 @@ fn try_consume_pending_jti(jti: &str, exp: i64) -> bool {
     once::consume(PENDING_KIND, jti, exp as f64 + 1.0)
 }
 
-fn set_pending_cookie(mut resp: Response, uid: i64, nxt: &str, pwv: &str) -> Response {
-    let tok = sign_pending(uid, nxt, pwv);
+fn pending_csrf(uid: i64, jti: &str, pwv: &str) -> String {
+    // An das Pending-Cookie gebunden (uid+jti+pwv): ohne gültiges Pending-Cookie kein gültiges Token,
+    // und ein fremdes Cookie kann das Token nicht erraten (HMAC mit HKDF-Subkey).
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&pending_key()).expect("HMAC");
+    m.update(format!("2fa-csrf|{uid}|{jti}|{pwv}").as_bytes());
+    hex::encode(m.finalize().into_bytes())
+}
+
+fn set_pending_cookie_sync(mut resp: Response, uid: i64, nxt: &str, pwv: &str, sync_id: &str) -> Response {
+    let tok = sign_pending_sync(uid, nxt, pwv, sync_id);
     let cname = crate::config::cookie_name(PENDING_COOKIE);
     let secure = if ui::secure_cookies() { "; Secure" } else { "" };
     let c = format!("{cname}={tok}; HttpOnly; Max-Age={PENDING_TTL}; Path=/; SameSite=lax{secure}");
@@ -142,6 +161,18 @@ pub fn is_enabled(uid: i64) -> bool {
 /// Nach erfolgreichem Passwort-Login: wenn 2FA aktiv, Pending-Cookie setzen und zur Challenge leiten.
 /// Gibt `Some(Antwort)` zurück, wenn die Challenge übernommen wird — sonst `None` (normaler Login).
 pub fn maybe_challenge(_req: &ReqInfo, user: &Row, next: &str) -> Option<Response> {
+    maybe_challenge_sync(_req, user, next, None)
+}
+
+/// Wie `maybe_challenge`, zusätzlich mit einer serverseitig gespeicherten IdP-Identität (H1): ihr Zufalls-ID
+/// wandert ins Pending-Cookie; angewendet wird sie erst nach bestandener Challenge (`apply_pending_sync`).
+/// `None` = normaler `maybe_challenge`-Ablauf (Passwort-Login, kein Sync).
+pub fn maybe_challenge_sync(
+    _req: &ReqInfo,
+    user: &Row,
+    next: &str,
+    sync: Option<(i64, crate::ext::org::provision::ExtIdentity)>,
+) -> Option<Response> {
     let uid = user.i64("id");
     // SSO-Konten ohne scrypt-Passwort laufen nicht über den Passwort-Login — hier nur als Schutz:
     // ohne `scrypt$`-Hash gibt es keinen Passwort-Login, also auch keine Challenge von hier aus.
@@ -150,13 +181,72 @@ pub fn maybe_challenge(_req: &ReqInfo, user: &Row, next: &str) -> Option<Respons
     }
     let nxt = safe_next(Some(next));
     let pwv = security::pw_version(user.str("pw_hash"), user.i64("session_epoch"));
-    Some(set_pending_cookie(redirect("/login/2fa", StatusCode::SEE_OTHER), uid, &nxt, &pwv))
+    let sync_id = match &sync {
+        // `None` hieße hier „keine 2FA nötig“ – ein Speicherfehler muss die Anmeldung also abbrechen.
+        Some((idp_id, ext)) => match super::pending_sync::store(uid, *idp_id, ext) {
+            Some(id) => id,
+            None => return Some(go("/login", None, Some("Anmeldung konnte nicht gespeichert werden – bitte erneut versuchen"))),
+        },
+        None => String::new(),
+    };
+    Some(set_pending_cookie_sync(redirect("/login/2fa", StatusCode::SEE_OTHER), uid, &nxt, &pwv, &sync_id))
+}
+
+/// Wendet eine zurückgehaltene IdP-Synchronisation an (nach bestandener Challenge, vor der Session).
+/// `Err` = Login nicht (mehr) erlaubt → KEINE Session ausstellen. Fehlender/abgelaufener Eintrag = `Ok`
+/// (der Code war gültig, nur der Sync ist weg – fail-closed wäre hier ein Lockout ohne Grund).
+pub fn apply_pending_sync(sync_id: &str, uid: i64) -> Result<(), String> {
+    if sync_id.is_empty() {
+        return Ok(());
+    }
+    let Some((idp_id, ext)) = super::pending_sync::take(sync_id, uid) else {
+        tracing::warn!("pending_idp_sync für Nutzer {uid} nicht gefunden/abgelaufen – Login ohne Sync fortsetzen");
+        return Ok(());
+    };
+    let Some(idp) = crate::ext::idp::by_id(idp_id) else {
+        return Ok(());
+    };
+    // Sperr-Gründe (disabled/Gruppe) gelten sofort – auch ohne Verknüpfung (SAML-Fall unten).
+    let allowed = idp.required_groups.is_empty()
+        || ext.groups.iter().any(|g| idp.required_groups.iter().any(|p| crate::ext::org::provision::group_matches(p, g)));
+    if ext.disabled || !allowed {
+        let why = if ext.disabled { "beim Identitätsanbieter gesperrt" } else { "in keiner freigegebenen Gruppe" };
+        return Err(format!("Kein Zugang – Account {why}"));
+    }
+    // Frische Entscheidung gegen den aktuellen Stand (aktiv/enabled) – resolve erneut, dann apply.
+    match crate::ext::org::provision::resolve_login(&idp, &ext, crate::ext::org::Purpose::Login) {
+        Ok(resolved) => {
+            crate::ext::org::provision::apply_login(&idp, &ext, &resolved)?;
+            Ok(())
+        }
+        Err(msg) => {
+            // SAML-Sonderfall: Die Assertion wurde per NameID (= E-Mail) dem bestehenden Nutzer zugeordnet,
+            // ohne dass je eine `user_identities`-Zeile existierte. resolve lehnt die Mail-Verknüpfung dann ab
+            // („schon einen Account") – hier wenden wir nur die Gruppen an (wie der alte ACS-Pfad), weil
+            // Identität (signierte Assertion) und 2FA bereits feststehen. Alles andere bleibt eine Ablehnung.
+            let user = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&uid]);
+            let belongs = user.as_ref().is_some_and(|u| {
+                let mail = ext.email.as_deref().unwrap_or("");
+                !mail.is_empty() && u.str("email").eq_ignore_ascii_case(mail)
+            });
+            if belongs && msg.contains("gibt es schon einen Account") {
+                if idp.sync_groups {
+                    crate::ext::org::groups::apply_groups(uid, &idp, &ext.groups, ext.department.as_deref(), ext.dn.as_deref());
+                }
+                return Ok(());
+            }
+            Err(msg)
+        }
+    }
 }
 
 /// GET /login/2fa – Challenge-Formular (nur mit Pending-Cookie sinnvoll).
 pub async fn login_2fa_form(req: ReqInfo) -> Response {
-    match read_pending(&req) {
-        Some(_) => ui::render(&req, "auth.html", None, None, 200, crate::pages::ctx_of(vec![("mode", json!("2fa"))])),
+    match read_pending_raw(&req) {
+        Some((uid, _, jti, pwv, _, _)) => {
+            let tok = pending_csrf(uid, &jti, &pwv);
+            ui::render(&req, "auth.html", None, None, 200, crate::pages::ctx_of(vec![("mode", json!("2fa")), ("pending_csrf", json!(tok))]))
+        }
         None => go("/login", None, Some("Bitte zuerst mit E-Mail und Passwort anmelden")),
     }
 }
@@ -187,7 +277,16 @@ pub fn verify_and_consume(uid: i64, code: &str) -> Result<bool, rusqlite::Error>
         }
         return Ok(false);
     }
-    let secret = security::decrypt(Some(fresh.str("secret_enc")));
+    // M16: ein nicht entschlüsselbares TOTP-Secret darf NIE als „leer“ durchrutschen (sonst wäre jeder Code falsch
+    // und niemand könnte sich anmelden – oder schlimmer: ein leerer Key würde geprüft). Fehler sichtbar machen.
+    let secret = match security::try_decrypt(Some(fresh.str("secret_enc"))) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("2FA-Secret Nutzer {uid}: {e}");
+            tx.rollback().ok();
+            return Ok(false);
+        }
+    };
     let secret_bytes = totp::base32_decode(&secret).unwrap_or_default();
     let last = fresh.i64("last_step");
     if let Some(step) = totp::verify_step(&secret_bytes, code, db::now() as i64) && step > last {
@@ -207,9 +306,24 @@ pub fn verify_and_consume(uid: i64, code: &str) -> Result<bool, rusqlite::Error>
 /// POST /login/2fa – Code prüfen (TOTP oder Backup), erst danach volle Session setzen.
 pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
     let f = Form::parse(&body);
-    let Some((uid, nxt, pending_jti, _pwv, pending_exp)) = read_pending_raw(&req) else {
+    let Some((uid, nxt, pending_jti, pwv, pending_exp, sync_id)) = read_pending_raw(&req) else {
         return go("/login", None, Some("Sitzung abgelaufen – bitte neu anmelden"));
     };
+    // CSRF: Token an das Pending-Cookie gebunden. Fehlt das Token, lehnen wir nur ab, wenn der Browser
+    // Herkunfts-Header MITGESCHICKT hat (Origin/Sec-Fetch-Site) – ohne diese Header gibt es keinen
+    // Browser-CSRF-Vektor (und Non-Browser-Clients/Tests bleiben funktionsfähig). Falsches Token = immer ablehnen.
+    let want_csrf = pending_csrf(uid, &pending_jti, &pwv);
+    let given = f.s("csrf").trim();
+    let has_origin = req
+        .header("origin")
+        .or_else(|| req.header("sec-fetch-site"))
+        .is_some_and(|v| !v.trim().is_empty());
+    if given.is_empty() && has_origin {
+        return go("/login/2fa", None, Some("Sicherheitsprüfung fehlgeschlagen – Seite neu laden"));
+    }
+    if !given.is_empty() && !security::compare_digest(given.as_bytes(), want_csrf.as_bytes()) {
+        return go("/login/2fa", None, Some("Sicherheitsprüfung fehlgeschlagen – Seite neu laden"));
+    }
     if challenge_throttled(&req, uid) {
         return go("/login/2fa", None, Some("Zu viele Fehlversuche – bitte in 15 Minuten neu anmelden"));
     }
@@ -225,6 +339,11 @@ pub async fn login_2fa(req: ReqInfo, body: Bytes) -> Response {
         Ok(true) => {
             if !try_consume_pending_jti(&pending_jti, pending_exp) {
                 return go("/login", None, Some("Anmeldung wurde bereits abgeschlossen – bitte neu anmelden"));
+            }
+            // H1: zurückgehaltene IdP-Synchronisation erst JETZT anwenden; lehnt sie ab → keine Session.
+            if let Err(why) = apply_pending_sync(&sync_id, uid) {
+                tracing::warn!("2FA-Sync für Nutzer {uid} abgelehnt: {why}");
+                return go("/login", None, Some(&why));
             }
             return finish_login(&req, uid, &nxt);
         }
@@ -320,7 +439,14 @@ pub async fn confirm_handler(req: ReqInfo, body: Bytes) -> Response {
     let Some(row) = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]) else {
         return go("/settings/account", None, Some("Bitte zuerst Zwei-Faktor einrichten"));
     };
-    let secret_b32 = security::decrypt(Some(row.str("secret_enc")));
+    let secret_b32 = match security::try_decrypt(Some(row.str("secret_enc"))) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("2FA-Setup Nutzer {uid}: {e}");
+            hit(&bucket);
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    };
     let secret = totp::base32_decode(&secret_b32).unwrap_or_default();
     let code = f.s("code").trim().to_string();
     let now = db::now() as i64;
@@ -362,24 +488,55 @@ pub async fn disable_handler(req: ReqInfo, body: Bytes) -> Response {
         return go("/settings/account", None, Some("Zu viele Fehlversuche – später nochmal"));
     }
     let pw = f.s("password").to_string();
-    if pw.chars().count() > 256 || !security::verify_password_async(pw, Some(u.str("pw_hash").to_string())).await {
+    if pw.len() > security::MAX_PW_BYTES || !security::verify_password_async(pw, Some(u.str("pw_hash").to_string())).await {
         hit(&bucket);
         return go("/settings/account", None, Some("Passwort falsch"));
     }
-    let Some(row) = db::q1("SELECT * FROM user_totp WHERE user_id=?", &[&uid]) else {
+    if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).is_none() {
         return go("/settings/account", None, Some("Zwei-Faktor ist nicht eingerichtet"));
-    };
-    let code = f.s("code").trim().to_string();
-    let hashes: Vec<String> = serde_json::from_str(row.str("backup_hashes")).unwrap_or_default();
-    let backup_ok = totp::consume_backup(&code, &hashes).is_some();
-    let secret_b32 = security::decrypt(Some(row.str("secret_enc")));
-    let secret = totp::base32_decode(&secret_b32).unwrap_or_default();
-    let totp_ok = totp::verify(&secret, &code, db::now() as i64, row.i64("last_step"));
-    if !backup_ok && !totp_ok {
-        hit(&bucket);
-        return go("/settings/account", None, Some("Code falsch – bitte erneut versuchen"));
     }
-    db::ex("UPDATE user_totp SET enabled=0, backup_hashes='[]', last_step=0 WHERE user_id=?", &[&uid]);
+    // M9: Code atomar verbrauchen (verify_and_consume) – derselbe Code kann parallel nicht zweimal zählen.
+    // Erst danach deaktivieren; schlägt das Deaktivieren fehl, bleibt 2FA AN (nie halb aus).
+    let code = f.s("code").trim().to_string();
+    match verify_and_consume(uid, &code) {
+        Ok(true) => {}
+        Ok(false) => {
+            hit(&bucket);
+            return go("/settings/account", None, Some("Code falsch – bitte erneut versuchen"));
+        }
+        Err(e) => {
+            tracing::error!("2FA-Deaktivieren Prüfung DB-Fehler: {e}");
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    }
+    // Deaktivieren + Secret löschen in EINER Transaktion: fällt sie aus, bleibt alles wie es war (2FA an).
+    let mut conn = match db::conn() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("2FA-Deaktivieren DB: {e}");
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    };
+    let tx = match conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!("2FA-Deaktivieren TX: {e}");
+            return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+        }
+    };
+    if let Err(e) = db::ex_count_on(
+        &tx,
+        "UPDATE user_totp SET enabled=0, secret_enc='', backup_hashes='[]', last_step=0 WHERE user_id=?",
+        &[&uid],
+    ) {
+        tracing::error!("2FA-Deaktivieren UPDATE: {e}");
+        tx.rollback().ok();
+        return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+    }
+    if let Err(e) = tx.commit() {
+        tracing::error!("2FA-Deaktivieren Commit: {e}");
+        return go("/settings/account", None, Some("Interner Fehler – bitte erneut versuchen"));
+    }
     super::sessions::revoke_others(uid, &super::sessions::jti_of(&s));
     db::audit("totp_disable", json!({}), Some(uid));
     go("/settings/account", Some("Zwei-Faktor deaktiviert"), None)

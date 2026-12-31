@@ -20,6 +20,8 @@ use crate::proxy::util::Rq;
 
 static VAR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}").expect("var regex"));
 const MAX_RENDERED_CHARS: usize = 64 * 1024;
+/// Höchstens so viele Versionen je Prompt: ältere (außer der aktiven `is_prod`) fallen weg (Storage-DoS-Deckel).
+pub const MAX_VERSIONS: i64 = 100;
 
 /// Substituiert `{{var}}` in einem Prompt-Template mit **sofortigem Größenabbruch** (kein OOM-Bomb!).
 pub fn render(template: &str, vars: &Map<String, Value>) -> Result<String, String> {
@@ -160,6 +162,18 @@ pub async fn upsert_handler(req: Request) -> Response {
     }
     // Beim Ändern gilt nur, was im Request steht; `is_public` setzen nur Admins.
     let is_admin = user.str("role") == "admin";
+    // Optionaler Owner (`owner_id`/`owner`-E-Mail): Admins adressieren damit eindeutig einen öffentlichen
+    // Prompt eines anderen Owners, statt versehentlich den eigenen privaten gleichen Namens zu treffen.
+    let owner_id: Option<i64> = if is_admin {
+        v.get("owner_id").and_then(Value::as_i64).filter(|x| *x > 0).or_else(|| {
+            v.get("owner")
+                .and_then(Value::as_str)
+                .and_then(|mail| db::q1("SELECT id FROM users WHERE email=?", &[&mail.trim()]))
+                .map(|r| r.i64("id"))
+        })
+    } else {
+        None
+    };
     let name: Option<String> = v.get("name").and_then(Value::as_str).map(|n| n.chars().take(120).collect());
     let is_public: Option<bool> = v.get("is_public").and_then(Value::as_bool).filter(|_| is_admin);
     let promote = v.get("promote").and_then(Value::as_bool).unwrap_or(true);
@@ -170,15 +184,21 @@ pub async fn upsert_handler(req: Request) -> Response {
         let mut conn = db::conn().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         let db_err = |_: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler");
-        // Eigener Prompt; Admins pflegen daneben den öffentlichen gleichen Namens weiter.
+        // Eigener Prompt geht vor – außer ein expliziter Owner wurde angegeben: dann gilt genau dessen
+        // Zeile (nur öffentliche oder eigene; fremde private bleiben unauffindbar).
         let existing: Option<i64> = tx
             .query_row(
-                "SELECT id FROM prompts WHERE slug=?1 AND (user_id=?2 OR (?3 AND is_public=1)) ORDER BY user_id<>?2, id LIMIT 1",
-                rusqlite::params![slug, uid, is_admin],
+                "SELECT id FROM prompts WHERE slug=?1 AND ((?4 IS NOT NULL AND user_id=?4 AND (user_id=?2 OR is_public=1)) OR (?4 IS NULL AND (user_id=?2 OR (?3 AND is_public=1)))) ORDER BY user_id<>?2, id LIMIT 1",
+                rusqlite::params![slug, uid, is_admin, owner_id],
                 |r| r.get(0),
             )
             .optional()
             .map_err(db_err)?;
+        // Expliziter Owner, aber kein erreichbarer Prompt dort: 404 statt versehentlich einen eigenen
+        // gleichen Namens anzulegen (der an UNIQUE(user_id, slug) scheitern würde).
+        if owner_id.is_some() && existing.is_none() {
+            return Err((StatusCode::NOT_FOUND, "Prompt nicht gefunden"));
+        }
         if is_public == Some(true) {
             let taken: bool = tx
                 .query_row("SELECT EXISTS(SELECT 1 FROM prompts WHERE slug=?1 AND is_public=1 AND id IS NOT ?2)", rusqlite::params![slug, existing], |r| r.get(0))
@@ -220,6 +240,32 @@ pub async fn upsert_handler(req: Request) -> Response {
             rusqlite::params![pid, next_ver, template, i64::from(promote), uid, now],
         )
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+        // Deckel: überzählige alte Versionen löschen, die aktive (`is_prod`) und die neue bleiben immer.
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM prompt_versions WHERE prompt_id=?", [pid], |r| r.get::<_, i64>(0))
+            .unwrap_or(0);
+        let excess = count - MAX_VERSIONS;
+        if excess > 0 {
+            // Älteste löscht man zeilenweise vorab (`DELETE ... LIMIT` kennt SQLite nicht):
+            // Kandidaten sind die ältesten Nicht-Prod-Versionen außer der gerade angelegten.
+            let mut stmt = tx
+                .prepare(
+                    "SELECT version FROM prompt_versions WHERE prompt_id=? AND is_prod=0 AND version<>? ORDER BY version ASC LIMIT ?",
+                )
+                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+            let mut drop_versions: Vec<i64> = Vec::new();
+            {
+                let mut rows = stmt.query(rusqlite::params![pid, next_ver, excess]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+                while let Some(r) = rows.next().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))? {
+                    drop_versions.push(r.get::<_, i64>(0).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?);
+                }
+            }
+            drop(stmt);
+            for v in drop_versions {
+                tx.execute("DELETE FROM prompt_versions WHERE prompt_id=? AND version=? AND is_prod=0", rusqlite::params![pid, v])
+                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
+            }
+        }
         tx.commit().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "DB-Fehler"))?;
         Ok((pid, next_ver))
     })();

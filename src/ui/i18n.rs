@@ -169,7 +169,8 @@ pub async fn set_lang(req: ReqInfo, Path(code): Path<String>) -> Response {
             Some(safe_next(Some(p)))
         })
         .unwrap_or_else(|| "/".to_string());
-    let mut cookie = format!("{LANG_COOKIE}={lang}; Path=/; Max-Age=31536000; SameSite=Lax");
+    // HttpOnly: kein JS liest lr_lang (nur der Server) – Cookie nicht per Skript auslesbar machen.
+    let mut cookie = format!("{LANG_COOKIE}={lang}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly");
     if secure_cookies() {
         cookie.push_str("; Secure");
     }

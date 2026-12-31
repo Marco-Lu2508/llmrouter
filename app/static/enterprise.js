@@ -27,9 +27,15 @@
       fd.forEach((val, key) => {
         if (key === "csrf") return;
         const el = form.elements[key];
-        if (el && el.dataset && el.dataset.type === "num") body[key] = Number(val);
+        const raw = String(val).trim();
+        // Leere optionale Zahl: weglassen (Backend nimmt seinen Default) statt Number("") === 0 zu senden.
+        // `required` bleibt der Browser-Validierung überlassen; Backend prüft Pflichtfelder weiter.
+        if (el && el.dataset && el.dataset.type === "num") {
+          if (raw === "") return;
+          body[key] = Number(raw);
+        }
         else if (el && el.dataset && el.dataset.type === "list") body[key] = splitList(val);
-        else body[key] = String(val).trim();
+        else body[key] = raw;
       });
       const btn = form.querySelector('button[type="submit"]');
       if (btn) btn.disabled = true;

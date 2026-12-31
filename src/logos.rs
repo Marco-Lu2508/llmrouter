@@ -1,8 +1,9 @@
 //! Port von app/logos.py: Marken-Logos für Modell-Autoren, Provider und Apps.
 //!
-//! Reihenfolge: erst die Icons, die OpenRouter selbst zeigt (static/logos/or/, Index or/index.json), dann
-//! LobeHub-SVGs/Favicons (static/logos/*), sonst Buchstaben-Avatar (ui::alogo_html). Dateien kommen aus dem
-//! eingebetteten Static.
+//! Reihenfolge: gebündelte Icons zuerst (mitgelieferte OpenRouter-Icons `static/logos/or/` – der Ordner
+//! fehlt absichtlich im Repo, weil diese Icons lizenzrechtlich nicht weitergegeben werden dürfen – und
+//! LobeHub-SVGs/Favicons `static/logos/*`), dann nachgeladene OpenRouter-Icons (`orx/`), sonst
+//! Buchstaben-Avatar (ui::alogo_html). Dateien kommen aus dem eingebetteten Static.
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -87,6 +88,18 @@ static FILES: LazyLock<HashSet<String>> = LazyLock::new(|| {
         .filter(|s| !s.is_empty())
         .collect()
 });
+
+/// Farbige Logos, die großteils fast schwarz sind – durch eigene Farben oder `currentColor`, das in `<img>` schwarz
+/// rendert. Auf dunkler Kachel wären sie nicht zu erkennen. Sie bekommen eine helle
+/// Kachel wie PNG-Logos (Klasse `png`), kein Filter – die Akzentfarbe bleibt unverfälscht.
+pub static LIGHT_TILE: &[&str] = &[
+    "aws-color.svg", "cerebras-color.svg", "deepinfra-color.svg", "kimi-color.svg", "modelrun-color.svg", "reflection-color.svg", "zeroone-color.svg",
+];
+
+/// Ob die Datei eine helle Kachel braucht (siehe [`LIGHT_TILE`]).
+pub fn needs_light_tile(fname: Option<&str>) -> bool {
+    fname.is_some_and(|f| LIGHT_TILE.contains(&f))
+}
 
 /// Schlüssel → (Pfad unter /static/logos, im Dark-Mode invertieren)
 type Index = IndexMap<String, (String, bool)>;
@@ -183,12 +196,29 @@ pub fn or_logo(key: Option<&str>) -> Option<String> {
 }
 
 /// → Dateiname unter /static/logos oder None. Bevorzugt die farbige Variante.
+/// Reihenfolge bei `color`: gebündelte OpenRouter-Icons (or/), dann gebündelte LobeHub-Icons,
+/// und erst danach nachgeladene OpenRouter-Icons (orx/) – gebündelte Logos schlagen Downloads immer.
 pub fn logo_file(key: Option<&str>, color: bool) -> Option<String> {
     let key = key.filter(|k| !k.is_empty())?;
     if color
-        && let Some(f) = or_logo(Some(key)) {
-            return Some(f);
-        }
+        && let Some(f) = or_logo(Some(key))
+        && !f.starts_with("orx/")
+    {
+        return Some(f);
+    }
+    if let Some(f) = bundled_logo_file(key, color) {
+        return Some(f);
+    }
+    if color
+        && let Some(f) = or_logo(Some(key))
+    {
+        return Some(f);
+    }
+    None
+}
+
+/// Gebündeltes LobeHub-Icon zu `key` (ohne OpenRouter-Icons). Bevorzugt die farbige Variante.
+fn bundled_logo_file(key: &str, color: bool) -> Option<String> {
     let k = key.trim().to_lowercase();
     let mut base: Option<&str> = ALIAS_MAP.get(k.as_str()).copied().filter(|s| !s.is_empty());
     if base.is_none() {
@@ -219,6 +249,7 @@ pub fn logo_file(key: Option<&str>, color: bool) -> Option<String> {
 }
 
 /// Monochrome Logos nutzen currentColor – im Dunkelmodus hell einfärben (OpenRouter-Icons: deren dark:invert).
+/// Farbige Logos mit `currentColor`-Anteil ([`LIGHT_TILE`]) sind kein Mono – sie erhalten eine helle Kachel.
 pub fn is_mono(fname: Option<&str>) -> bool {
     let Some(f) = fname else { return false };
     if f.starts_with("or/") || f.starts_with("orx/") {

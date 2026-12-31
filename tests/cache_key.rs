@@ -142,6 +142,7 @@ async fn header_mode_and_rejecting_providers_work() {
 
 #[tokio::test]
 async fn native_responses_retry_without_the_field_and_send_the_header_once() {
+    let _g = REJECTIONS.lock().await;
     init_env();
     let app = TestApp::spawn().await;
     let (up, log) = fake(true).await;

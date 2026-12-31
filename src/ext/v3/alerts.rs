@@ -106,12 +106,17 @@ async fn deliver_with_retry(job: AlertJob) {
         if *delay_ms > 0 {
             tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
         }
+        let ts = crate::db::now() as i64;
         let mut rb = client
             .post(&job.url)
             .timeout(Duration::from_secs(10))
-            .header("content-type", "application/json");
+            .header("content-type", "application/json")
+            .header("x-llmrouter-timestamp", ts)
+            .header("x-llmrouter-event-id", delivery_id(&job));
         if !sec.is_empty() && !is_pagerduty {
+            // Bestehende Signatur unverändert; zweite Signatur über "<timestamp>.<body>" (Replay-Schutz).
             rb = rb.header("x-lr-signature", sign_payload(&sec, &body));
+            rb = rb.header("x-llmrouter-signature-timestamp", sign_timestamped_payload(&sec, &ts.to_string(), &body));
         }
         match rb.body(body.clone()).send().await {
             Ok(resp) => {
@@ -133,6 +138,24 @@ async fn deliver_with_retry(job: AlertJob) {
         }
     }
     record_delivery(job.rule_id, &job.event, &job.channel, last_status, false, attempts, &last_err);
+}
+
+/// Stabile Zustell-ID eines Alerts (Dedupe beim Empfänger): Hash aus Regel, Event, Zeitfenster und Inhalt.
+fn delivery_id(job: &AlertJob) -> String {
+    use sha2::Digest as _;
+    let mut h = sha2::Sha256::new();
+    h.update(format!("{}|{}|{}|{}|{}", job.rule_id, job.event, job.channel, job.severity, job.message).as_bytes());
+    h.update((crate::db::now() as i64 / 60).to_le_bytes());
+    hex::encode(&h.finalize()[..16])
+}
+
+/// `sha256=<hex>` über `<timestamp>.<body>` (zweite Alert-Signatur mit Replay-Schutz).
+pub fn sign_timestamped_payload(secret: &str, timestamp: &str, body: &[u8]) -> String {
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else { return String::new() };
+    mac.update(timestamp.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
 }
 
 /// Berechnet `X-LR-Signature: sha256=<hex>`.

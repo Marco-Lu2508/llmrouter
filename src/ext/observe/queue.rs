@@ -108,16 +108,27 @@ fn backoff(attempt: u32, flushing: bool) -> Duration {
     Duration::from_secs_f64(d.max(0.0))
 }
 
-async fn send_once(name: &str, batch: &[Row], c: &Cfg) -> Outcome {
+/// Wie `send_once`, meldet zusätzlich, wie viele Events schon zugestellt wurden (Webhook-Batches).
+async fn send_once_partial(name: &str, batch: &[Row], c: &Cfg) -> (usize, Outcome) {
     match name {
-        "webhook" => send::send_webhook(batch, c, "usage").await,
-        "langfuse" => send::send_langfuse(batch, c).await,
-        _ => send::send_otel(batch, c).await,
+        "webhook" => {
+            let b = send::send_webhook_outcome(batch, c, "usage").await;
+            (b.delivered, b.outcome)
+        }
+        "langfuse" => {
+            let o = send::send_langfuse(batch, c).await;
+            (if o.ok { batch.len() } else { 0 }, o)
+        }
+        _ => {
+            let o = send::send_otel(batch, c).await;
+            (if o.ok { batch.len() } else { 0 }, o)
+        }
     }
 }
 
 /// Einen Stapel mit Wiederholungen zustellen (Ziel inzwischen aus → verwerfen).
-async fn send_batch(name: &'static str, batch: Vec<Row>, flushing: bool) {
+/// Schon zugestellte Events (Webhook-Teilerfolg) werden beim Wiederholen nicht erneut gesendet.
+async fn send_batch(name: &'static str, mut batch: Vec<Row>, flushing: bool) {
     let t = target(name);
     let mut attempt = 0u32;
     loop {
@@ -126,7 +137,18 @@ async fn send_batch(name: &'static str, batch: Vec<Row>, flushing: bool) {
             t.st.lock().dropped += batch.len() as i64;
             return;
         }
-        let o = send_once(name, &batch, &c).await;
+        let (delivered, o) = send_once_partial(name, &batch, &c).await;
+        if delivered > 0 {
+            // Nur den nicht zugestellten Rest behalten – bereits durchgelaufene Events nicht doppeln.
+            batch.drain(..delivered.min(batch.len()));
+            let mut st = t.st.lock();
+            st.sent += delivered as i64;
+            st.last_ok_ts = Some(crate::db::now());
+            drop(st);
+            if batch.is_empty() {
+                return;
+            }
+        }
         if o.ok {
             let mut st = t.st.lock();
             st.sent += batch.len() as i64;

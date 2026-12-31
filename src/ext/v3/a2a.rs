@@ -31,6 +31,10 @@ pub async fn list_agents(req: Request) -> Response {
         Err(e) => return e.into_response(),
     };
     let is_admin = is_admin_key(&k, &user);
+    // Sub-Keys erben keine Agent-Freigaben des Parents – sie sehen gar keine Agents.
+    if super::ephemeral::is_ephemeral_key_row(&k) {
+        return (StatusCode::OK, Json(json!({"data": []}))).into_response();
+    }
     let rows = if is_admin {
         db::q("SELECT id, slug, name, endpoint_url, enabled, created_at FROM a2a_agents ORDER BY slug", &[])
     } else {
@@ -160,6 +164,10 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     if let Err(why) = check_residency(&key, &user, wish.as_deref(), &host) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": why}}))).into_response();
     }
+    // Medien-/Budget-/CEL-Regeln wie bei anderen Diensten – Name `a2a/<slug>`, vor `admit`.
+    if let Err((code, msg)) = super::enforce_media_policies(&user, &key, &parts.headers, &parsed_in, &format!("a2a/{slug}"), 0.0) {
+        return (StatusCode::from_u16(code).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": msg}}))).into_response();
+    }
     if let Err(e) = admit(&key, &user, "openai") {
         return e.into_response();
     }
@@ -176,6 +184,7 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
     let fwd_body = checked.pointer("/input/_wrap").and_then(|v| serde_json::to_vec(v).ok()).unwrap_or_else(|| raw_in.to_vec());
     match call_agent(&agent, &user, &key, fwd_body).await {
         Ok(Reply { status, body }) => {
+            record_a2a_usage(&user, &key, &slug, status);
             let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
             match body {
                 AgentBody::Json(v) => (code, Json(v)).into_response(),
@@ -188,6 +197,20 @@ pub async fn rpc_proxy(State(st): State<AppState>, Path(slug): Path<String>, req
             (code, Json(json!({"error": {"message": msg}}))).into_response()
         }
     }
+}
+
+/// Usage-Zeile für A2A-Aufrufe (Kosten 0, wie andere Nicht-Modell-Dienste).
+pub fn record_a2a_usage(user: &db::Row, key: &db::Row, slug: &str, status: u16) {
+    let mut kw = db::Row::new();
+    kw.insert("gen_id".into(), json!(format!("a2a_{}", uuid::Uuid::new_v4().simple())));
+    kw.insert("user_id".into(), json!(user.i64("id")));
+    kw.insert("key_id".into(), json!(key.i64("id")));
+    kw.insert("model".into(), json!(format!("a2a/{slug}")));
+    kw.insert("provider".into(), json!("a2a"));
+    kw.insert("status".into(), json!(status));
+    kw.insert("cost".into(), json!(0.0));
+    kw.insert("api_format".into(), json!("a2a"));
+    crate::core::record_usage(kw);
 }
 
 pub struct Reply {

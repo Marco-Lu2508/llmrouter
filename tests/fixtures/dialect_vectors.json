@@ -14709,7 +14709,7 @@
   [
    "https://BEDROCK-RUNTIME.EU-WEST-1.AMAZONAWS.COM",
    "eu-west-1",
-   false
+   true
   ],
   [
    "https://example.com",
@@ -14723,7 +14723,7 @@
   ],
   [
    "bedrock-runtime.eu-west-3.amazonaws.com",
-   "eu-central-1",
+   "eu-west-3",
    true
   ],
   [
@@ -14744,27 +14744,27 @@
   [
    "https://bedrock-runtime.eu-central-1.amazonaws.com.evil.com",
    "eu-central-1",
-   true
+   false
   ],
   [
    "https://evil.com/bedrock-runtime.amazonaws.com",
    "eu-central-1",
-   true
+   false
   ],
   [
    "https://x.amazonaws.com/bedrock-runtime",
    "eu-central-1",
-   true
+   false
   ],
   [
    "https://bedrock-runtime.EU_x.amazonaws.com",
    "eu-central-1",
-   true
+   false
   ],
   [
    "https://bedrock-runtime.amazonaws.com",
    "eu-central-1",
-   true
+   false
   ]
  ],
  "bedrock_n": [

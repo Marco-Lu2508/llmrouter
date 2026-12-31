@@ -222,6 +222,8 @@ fn loop_breaker_sla_canary_pii_vault_cel_decisions_mcp() {
 
 #[tokio::test]
 async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
+    // PKCS#1-Schlüssel in gültiger Form: SEQUENCE { INTEGER (2048 Bit), INTEGER 65537 }
+    let rsa_key = [&[0x30, 0x82, 0x01, 0x0a, 0x02, 0x82, 0x01, 0x01, 0x00][..], &[0xc5; 256], &[0x02, 0x03, 0x01, 0x00, 0x01]].concat();
     init_env();
     db::set_setting("webhook_require_timestamp", "0"); // Altbestand: Signatur nur über den Body
     let app = common::TestApp::spawn().await;
@@ -412,8 +414,21 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(ls.status().as_u16(), 201);
     let ls_id = ls.json::<Value>().await.unwrap()["id"].as_str().unwrap().to_string();
     assert_eq!(cl.get(app.url(&format!("/v1/live/sessions/{ls_id}"))).bearer_auth(&admin_key).send().await.unwrap().status().as_u16(), 200);
+    // Discovery respektiert login_required: ohne Anmeldung/Key 401 (Host des Testservers ist Loopback).
+    let _saved_login_required = db::get_setting("login_required");
+    db::set_setting("login_required", "1");
+    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 401);
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 401);
+    db::set_setting("login_required", &_saved_login_required);
+    // Ohne public_url und ohne vertrauenswürdigen Host (Testhost ist kein Loopback) jetzt 503 statt Spiegelung.
+    // Mit gesetzter public_url klappt die Discovery wieder.
+    assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 503);
+    assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 503);
+    let _saved_pu = db::get_setting("public_url");
+    db::set_setting("public_url", app.base_url.trim_end_matches('/'));
     assert_eq!(cl.get(app.url("/api/v1/edge/profile?client=claude-code")).send().await.unwrap().status().as_u16(), 200);
     assert_eq!(cl.get(app.url("/api/v1/cli/manifest")).send().await.unwrap().status().as_u16(), 200);
+    db::set_setting("public_url", &_saved_pu);
     let ai = cl.post(app.url("/api/v1/admin/assistant")).bearer_auth(&admin_key).json(&json!({"question": "kosten"})).send().await.unwrap();
     assert_eq!(ai.status().as_u16(), 200);
 
@@ -441,7 +456,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let rr = cl.post(app.url("/api/v1/webhooks/stripe")).header("stripe-signature", &rsig).body(srefund).send().await.unwrap();
     assert_eq!(rr.json::<Value>().await.unwrap()["ignored"], true);
 
-    let sepa_dbit = b"<Document><BkToCstmrStmt><Stmt><Ntry><CdtDbtInd>DBIT</CdtDbtInd><Amt Ccy=\"USD\">10.00</Amt><NtryDtls><TxDtls><Refs><EndToEndId>e2e-dbit</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>";
+    let sepa_dbit = b"<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.02\"><BkToCstmrStmt><Stmt><Ntry><CdtDbtInd>DBIT</CdtDbtInd><Amt Ccy=\"USD\">10.00</Amt><NtryDtls><TxDtls><Refs><EndToEndId>e2e-dbit</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>";
     let mut dmac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"sepa-sec-v298").unwrap();
     dmac.update(sepa_dbit);
     let dsig = format!("sha256={}", hex::encode(dmac.finalize().into_bytes()));
@@ -483,7 +498,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         "system": [{"type": "text", "text": "Kontakt: max@example.org"}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Mail an max@example.org"}]}]
     });
-    pii_vault::tokenize_request_body(user_id, "conv-v2910", &mut abody, db::now());
+    pii_vault::tokenize_request_body(user_id, "conv-v2910", &mut abody, db::now()).unwrap();
     assert!(!abody.to_string().contains("max@example.org"));
     let mut aresp = json!({
         "choices": [{"message": {"content": "Gesendet an <EMAIL_1>", "reasoning_content": "Prüfe <EMAIL_1>", "tool_calls": [{"function": {"arguments": "{\"to\":\"<EMAIL_1>\"}"}}]}}],
@@ -525,7 +540,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // 3) SAML Replay-Schutz & Fail-Closed ohne XMLDSig
     assert!(llmrouter::ext::v3::saml::consume_assertion_id("aid-1", db::now() + 600.0, db::now()).is_ok());
     assert!(llmrouter::ext::v3::saml::consume_assertion_id("aid-1", db::now() + 600.0, db::now()).is_err());
-    assert!(llmrouter::ext::v3::saml::verify_assertion("<Assertion ID=\"x\"><NameID>a@b.c</NameID></Assertion>", &[0u8; 32], "sp", "", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion("<Assertion ID=\"x\"><NameID>a@b.c</NameID></Assertion>", &rsa_key, "sp", "", db::now()).is_err());
     // 4) pg_cluster Fail-Closed auf libpq-Key-Value-String ohne LR_PG_ALLOW_PLAINTEXT
     assert!(llmrouter::ext::v3::pg_cluster::connect("host=db.prod.local user=app").await.is_err());
     // 5) GCS-Bucket-Pfad-Injektion abgelehnt
@@ -534,10 +549,10 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // v2.9.13 XSW-Abwehr & Budget-Reset-Schutz:
     // 1) SAML XSW-Angriff (<ds:Object> mit eingeschleustem Admin-NameID/Conditions) MUSS abgelehnt werden!
     let xsw_xml = r###"<Response><Assertion ID="a1"><Signature><SignedInfo><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#a1"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue><Object><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions><Subject><NameID>admin@example.org</NameID></Subject></Object></Signature><Subject><NameID>user@example.org</NameID></Subject><Conditions NotOnOrAfter="2020-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
-    assert!(llmrouter::ext::v3::saml::verify_assertion(xsw_xml, &[0u8; 32], "sp", "", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion(xsw_xml, &rsa_key, "sp", "", db::now()).is_err());
     // 2) Zwei Assertions im Dokument → abgelehnt!
     let two_xml = r###"<Response><Assertion ID="a1"/><Assertion ID="a2"/></Response>"###;
-    assert!(llmrouter::ext::v3::saml::verify_assertion(two_xml, &[0u8; 32], "sp", "", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion(two_xml, &rsa_key, "sp", "", db::now()).is_err());
     // 3) Key-Rotation übernimmt bisherigen Verbrauch (kein Budget-Reset!)
     let bkid = db::ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,10.0,'never')",
@@ -595,13 +610,13 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
 
     // v2.9.15: SAML Comment-Truncation (CVE-2017-11427) + fehlende Pflicht-Attribute/Transforms + Mehrfach-NameID
     let comment_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>admin@example.org<!--x-->.evil.com</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></samlp:Response>"###;
-    assert!(llmrouter::ext::v3::saml::verify_assertion(comment_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion(comment_xml, &rsa_key, "sp", "https://sp/acs", db::now()).is_err());
     // Fehlender enveloped-signature Transform → abgelehnt!
     let no_env_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c2"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c2"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></samlp:Response>"###;
-    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(no_env_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig enveloped-signature Transform ist Pflicht");
+    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(no_env_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig enveloped-signature Transform ist Pflicht");
     // strict_text lehnt Kommentar in SignatureValue / DigestValue ab (noch vor Krypto!)
     let sig_cmt_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="c3"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#c3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AA<!--x-->AA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></samlp:Response>"###;
-    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(sig_cmt_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig SignatureValue ungültig");
+    assert_eq!(llmrouter::ext::v3::saml::verify_assertion(sig_cmt_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(), "XMLDSig SignatureValue ungültig");
     // 2) Erschöpfter Key (spent >= limit_cost) darf NICHT rotiert werden (niemals limit_cost = 0.0 -> "unbegrenzt"!)
     let ex_kid = db::ex(
         "INSERT INTO api_keys(user_id, name, prefix, key_hash, active, created_at, updated_at, limit_cost, limit_reset) VALUES(?,?,?,?,1,?,?,10.0,'never')",
@@ -679,7 +694,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(db::q1("SELECT 1 FROM usage WHERE key_id=? AND gen_id LIKE 'rot-carry-%'", &[&wrot.new_key_id]).is_none(), "must NOT write fake usage row");
     // 3) SAML SubjectConfirmation/@Method muss bearer sein
     let bad_sc_xml = r###"<Response><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="sc1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#sc1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID><SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:sender-vouches"><SubjectConfirmationData Recipient="https://sp/acs" NotOnOrAfter="2099-01-01T00:00:00Z"/></SubjectConfirmation></Subject><Conditions NotOnOrAfter="2099-01-01T00:00:00Z"><AudienceRestriction><Audience>sp</Audience></AudienceRestriction></Conditions></Assertion></Response>"###;
-    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_sc_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_sc_xml, &rsa_key, "sp", "https://sp/acs", db::now()).is_err());
     // 4) Team-Mitglied findet Projekt per Name (kein 404!)
     let tid_t = db::ex("INSERT INTO teams(name, slug, created_at) VALUES('t-v2916', 't-v2916', ?)", &[&db::now()]);
     db::ex("INSERT INTO team_members(team_id, user_id, role, added_at) VALUES(?, ?, 'member', ?)", &[&tid_t, &u2, &db::now()]);
@@ -725,7 +740,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // v2.9.18:
     // 1) SEPA camt.053 mit Kontostand (<Bal><Amt>50000</Amt></Bal>) + 5.00 USD <Ntry>: NUR 5.00 gutschreiben!
     db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-2918"));
-    let camt = r###"<Document><BkToCstmrStmt><Stmt><Bal><Amt Ccy="USD">50000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal><Ntry><Amt Ccy="USD">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-2918-bal</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let camt = r###"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Bal><Amt Ccy="USD">50000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal><Ntry><Amt Ccy="USD">5.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-2918-bal</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
     let mut smac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
     smac.update(camt.as_bytes());
     let ssig = hex::encode(smac.finalize().into_bytes());
@@ -798,12 +813,12 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(llmrouter::net::public::ipv6_blocked("2001:0::1".parse().unwrap()));
     assert!(llmrouter::net::public::ipv6_blocked("fec0::1".parse().unwrap()));
     // 3) SEPA <Sts>PDNG</Sts> ignoriert & Multi-<TxDtls> abgelehnt (400)
-    let sepa_pdng = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>PDNG</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-pdng-2921</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let sepa_pdng = r###"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>PDNG</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>e2e-pdng-2921</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
     let mut pmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
     pmac.update(sepa_pdng.as_bytes());
     let pr: Value = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(pmac.finalize().into_bytes())).body(sepa_pdng).send().await.unwrap().json().await.unwrap();
     assert_eq!(pr["ignored"], "not_credit");
-    let sepa_batch = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">20.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>b1</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls><TxDtls><Refs><EndToEndId>b2</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let sepa_batch = r###"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">20.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><NtryDtls><TxDtls><Refs><EndToEndId>b1</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls><TxDtls><Refs><EndToEndId>b2</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
     let mut bmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
     bmac.update(sepa_batch.as_bytes());
     let br = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(bmac.finalize().into_bytes())).body(sepa_batch).send().await.unwrap();
@@ -854,7 +869,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert!(llmrouter::core::key::key_state(&wc_row, Some("openai/gpt-5"), false).0);
     assert!(!llmrouter::core::key::key_state(&wc_row, Some("anthropic/claude-opus-5-5"), false).0);
     // 2) SEPA camt.053 ohne <Sts> wird fail-closed ignoriert
-    let sepa_nosts = r###"<Document><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><NtryDtls><TxDtls><Refs><EndToEndId>e2e-nosts-2923</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
+    let sepa_nosts = r###"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Ntry><Amt Ccy="USD">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><NtryDtls><TxDtls><Refs><EndToEndId>e2e-nosts-2923</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-1</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"###;
     let mut nsmac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sepa-sec-2918").unwrap();
     nsmac.update(sepa_nosts.as_bytes());
     let nsr: Value = cl.post(app.url("/api/v1/webhooks/sepa")).header("x-lr-signature", hex::encode(nsmac.finalize().into_bytes())).body(sepa_nosts).send().await.unwrap().json().await.unwrap();
@@ -892,7 +907,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     assert_eq!(br_bg.status().as_u16(), 403);
     // 4) SAML mit falschem XML-Namespace wird abgelehnt
     let bad_ns_xml = r###"<evil:Response xmlns:evil="urn:evil"><evil:Assertion ID="ns1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#ns1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature><Subject><NameID>a@b.c</NameID></Subject></evil:Assertion></evil:Response>"###;
-    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).is_err());
+    assert!(llmrouter::ext::v3::saml::verify_assertion(bad_ns_xml, &rsa_key, "sp", "https://sp/acs", db::now()).is_err());
 
     // v2.9.25: CEL-Kontext-Parität — geo, tag, prompt_chars liefern KEIN 500 in enforce_request_policies()!
     let hm = axum::http::HeaderMap::new();
@@ -932,23 +947,23 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // 3) SAML namespace-lose <Assertion> und <Signature> werden strikt abgelehnt!
     let no_ns_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion ID="n1"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n1"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></samlp:Response>"###;
     assert_eq!(
-        llmrouter::ext::v3::saml::verify_assertion(no_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        llmrouter::ext::v3::saml::verify_assertion(no_ns_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(),
         "Ungültiger SAML Assertion XML-Namespace"
     );
     let no_sig_ns_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="n2"><Signature><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n2"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></samlp:Response>"###;
     assert_eq!(
-        llmrouter::ext::v3::saml::verify_assertion(no_sig_ns_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        llmrouter::ext::v3::saml::verify_assertion(no_sig_ns_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(),
         "SAML Assertion muss genau eine direkte Kind-Signature im XMLDSig-Namespace enthalten"
     );
     // Doppelter C14N-Transform und fehlender StatusCode=Success werden ebenfalls abgelehnt!
     let dup_c14n_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="n3"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#n3"><Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></Assertion></samlp:Response>"###;
     assert_eq!(
-        llmrouter::ext::v3::saml::verify_assertion(dup_c14n_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        llmrouter::ext::v3::saml::verify_assertion(dup_c14n_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(),
         "Doppelter C14N-Transform ist verboten"
     );
     let fail_st_xml = r###"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Requester"/></samlp:Status></samlp:Response>"###;
     assert_eq!(
-        llmrouter::ext::v3::saml::verify_assertion(fail_st_xml, &[0u8; 32], "sp", "https://sp/acs", db::now()).unwrap_err(),
+        llmrouter::ext::v3::saml::verify_assertion(fail_st_xml, &rsa_key, "sp", "https://sp/acs", db::now()).unwrap_err(),
         "SAML StatusCode ist nicht Success"
     );
 
@@ -1142,10 +1157,17 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
         .await
         .unwrap();
     assert_eq!(bad_url_r.status().as_u16(), 400);
+    // Ohne Entity-ID prüfte die Anmeldung den Aussteller nicht – dann wird gar nichts gespeichert
+    let no_issuer = [("csrf", adm_cookie.1.as_str()), ("saml_idp_sso_url", "https://idp.example.org/saml/sso")];
+    assert_eq!(no_red.post(app.url("/admin/enterprise")).header("cookie", &adm_cookie.0).form(&no_issuer).send().await.unwrap().status(), 400);
+    assert_eq!(db::get_setting("saml_idp_sso_url"), "");
+    // Ungültige Domain ablehnen: weggelassen bliebe die Liste leer, und leer erlaubt alle
+    let bad_host = [("csrf", adm_cookie.1.as_str()), ("oauth_allowed_hosts", "https://app.example.org/cb")];
+    assert_eq!(no_red.post(app.url("/admin/enterprise")).header("cookie", &adm_cookie.0).form(&bad_host).send().await.unwrap().status(), 400);
     let ok_url_r = no_red
         .post(app.url("/admin/enterprise"))
         .header("cookie", &adm_cookie.0)
-        .form(&[("csrf", adm_cookie.1.as_str()), ("saml_idp_sso_url", "https://idp.example.org/saml/sso")])
+        .form(&[("csrf", adm_cookie.1.as_str()), ("saml_idp_sso_url", "https://idp.example.org/saml/sso"), ("saml_idp_entity_id", "https://idp.example.org")])
         .send()
         .await
         .unwrap();
@@ -1225,7 +1247,7 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     // 5) SEPA camt.053: zwei verschiedene Überweisungen mit EndToEndId=NOTPROVIDED werden BEIDE gebucht!
     db::set_setting("sepa_webhook_secret_enc", &llmrouter::security::encrypt("sepa-sec-2929"));
     let sepa_xml = format!(
-        r#"<Document><BkToCstmrStmt><Stmt>
+        r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt>
         <Ntry><Amt Ccy="USD">3.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><AcctSvcrRef>BANK-REF-1</AcctSvcrRef><NtryDtls><TxDtls><Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-{pk_uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
         <Ntry><Amt Ccy="USD">4.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><AcctSvcrRef>BANK-REF-2</AcctSvcrRef><NtryDtls><TxDtls><Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs><RmtInf><Ustrd>LR-UID-{pk_uid}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
         </Stmt></BkToCstmrStmt></Document>"#

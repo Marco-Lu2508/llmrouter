@@ -23,6 +23,52 @@ fn role_of(m: &Row) -> &str {
     m.opt_str("role").unwrap_or("")
 }
 
+/// Nur lesend: Was würde `apply_groups` aus diesen Gruppen machen (Abteilung, Rolle, Teams)? Für Tests und
+/// Vorab-Prüfungen, ohne zu schreiben. `apply_groups` selbst bleibt die einzige Schreibstelle.
+pub struct GroupPreview {
+    pub department_id: Option<i64>,
+    pub role: String,
+    pub dept_roles: std::collections::BTreeSet<(i64, String)>,
+    pub teams: std::collections::HashMap<i64, String>,
+}
+
+pub fn preview_groups(idp: &Idp, groups: &[String]) -> GroupPreview {
+    let matched = matching_maps(idp.id, groups);
+    let mut dept: Option<i64> = matched.iter().filter(|m| role_of(m).is_empty()).find_map(|m| m.opt_i64("department_id"));
+    let own = |m: &&Row| m.opt_i64("idp_id") == Some(idp.id);
+    let role = if matched.iter().filter(own).any(|m| role_of(m) == "admin") {
+        "admin".to_string()
+    } else if matched.iter().filter(own).any(|m| role_of(m) == "finance") {
+        "finance".to_string()
+    } else {
+        "user".to_string()
+    };
+    let mut dept_roles: std::collections::BTreeSet<(i64, String)> = std::collections::BTreeSet::new();
+    for m in &matched {
+        let Some(d) = m.opt_i64("department_id") else { continue };
+        match role_of(m) {
+            "dept_manager" if own(&m) => { dept_roles.insert((d, "manager".into())); }
+            "dept_viewer" => { dept_roles.insert((d, "viewer".into())); }
+            _ => {}
+        }
+    }
+    let rank = |r: &str| match r { "owner" => 2, "admin" => 1, _ => 0 };
+    let mut teams: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
+    for m in &matched {
+        let Some(t) = m.opt_i64("team_id") else { continue };
+        let r = match m.opt_str("team_role").unwrap_or("") {
+            "owner" if own(&m) => "owner",
+            "admin" if own(&m) => "admin",
+            _ => "member",
+        };
+        let e = teams.entry(t).or_insert_with(|| r.to_string());
+        if rank(r) > rank(e) {
+            *e = r.to_string();
+        }
+    }
+    GroupPreview { department_id: dept.take(), role, dept_roles, teams }
+}
+
 /// Gruppen → Abteilung (Mitgliedschaft), globale Rolle, Abteilungsrollen, Teams.
 /// `groups` enthält neben den gelieferten Gruppen auch die OU-Vorfahren (normalisierte DNs);
 /// `user_dn` ist der DN des Nutzerobjekts (für die OU-Abteilungshierarchie).

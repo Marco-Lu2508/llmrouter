@@ -43,7 +43,7 @@ fn reserve_uses_most_expensive_candidate() {
     let (ok, why, ticket) = llmrouter::core::limits::reserve_candidates(&prow, &body, Some(&[cheap, dear]), None);
     assert!(ok, "erster Request muss starten: {why}");
     let t = ticket.expect("Ticket");
-    assert!(t.1 >= 1000.0 * 40.0 / 1e6 - 1e-9, "Ticket-Kosten {} zu niedrig", t.1);
+    assert!(t.cost >= 1000.0 * 40.0 / 1e6 - 1e-9, "Ticket-Kosten {} zu niedrig", t.cost);
     llmrouter::core::limits::release(Some(t));
 }
 

@@ -121,8 +121,22 @@ impl Idp {
     }
 
     /// Entschlüsseltes Geheimnis (Client-Secret / Bind-Passwort), leer wenn keins gesetzt.
+    /// Fehler statt leerem String, wenn eines gesetzt ist, aber nicht entschlüsselbar (M16: ein leer wirkendes
+    /// Secret würde sonst als „öffentlicher Client" bzw. leerer Bind stillschweigend fehlertreiben).
     pub fn secret(&self) -> String {
-        if self.secret_enc.is_empty() { String::new() } else { security::decrypt(Some(&self.secret_enc)) }
+        self.try_secret().unwrap_or_else(|e| {
+            tracing::error!("IdP '{}' ({}): {}", self.slug, self.id, e);
+            String::new()
+        })
+    }
+
+    /// Wie `secret()`, aber mit Fehler für Aufrufer, die zwischen „nicht gesetzt" und „ausfallend" unterscheiden.
+    pub fn try_secret(&self) -> Result<String, &'static str> {
+        if self.secret_enc.is_empty() {
+            Ok(String::new())
+        } else {
+            security::try_decrypt(Some(&self.secret_enc))
+        }
     }
 
     pub fn cfg_str(&self, k: &str) -> String {
@@ -301,6 +315,16 @@ pub fn router() -> Router<AppState> {
 
 /// Hintergrund (nicht mit LR_NO_BACKGROUND): LDAP-Abgleich.
 pub async fn startup(_state: AppState) {
+    // M17: einmal beim Start warnen, wenn ein LDAP-IdP das Zertifikat nicht prüft – sonst sieht es niemand mehr.
+    for idp in list(false) {
+        if idp.kind == "ldap" && idp.cfg_bool("tls_insecure") {
+            tracing::warn!(
+                "LDAP-IdP '{}' ({}): Zertifikat wird NICHT geprüft (tls_insecure) – Passwörter sind im Netz abgreifbar. Besser die eigene CA eintragen.",
+                idp.slug,
+                idp.id
+            );
+        }
+    }
     tokio::spawn(async {
         loop {
             ldap::sync_all().await;

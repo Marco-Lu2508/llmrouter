@@ -750,22 +750,52 @@ fn iteration_estimate(request_body: &Value, route: &Route, prompt_tok: i64) -> f
 }
 
 /// (Input-, Output-Preis pro MTok) für ein Zielmodell auf einer Route (M7):
-/// Route zum Modell beim selben Anbieter (DB), sonst die gegebene Route.
-/// Teure unbekannte Modelle (Advisor ohne Route) fallen auf die Routenpreise zurück,
-/// nie auf 0. Die `effective_prices_r`-Auflösung bleibt die einzige Preisquelle.
+/// Route zum Modell beim selben Anbieter (provider_id), sonst die teuerste bekannte Rate
+/// desselben Anbieters (nie billiger als der Anbieter — sonst unterschätzt die Reservierung
+/// einen teuren Advisor, dessen Route nur unter anderem Namen liegt), sonst die gegebene Route.
+/// Die `effective_prices_r`-Auflösung bleibt die einzige Preisquelle.
 fn prices_for_model(model: &str, route: &Route, pt: i64) -> (f64, f64) {
     use crate::core::prices::effective_prices_r;
     if model == route.upstream_model || model.is_empty() {
         let p = effective_prices_r(route, pt, None, false, None);
         return (p.in_, p.out);
     }
-    if let Some(row) = db::q1(
-        "SELECT r.*, r.id route_id FROM routes r JOIN providers p ON p.id=r.provider_id \
-         WHERE r.upstream_model=? AND r.enabled=1 AND p.enabled=1 ORDER BY r.priority, r.id LIMIT 1",
-        &[&model],
-    ) {
+    if route.provider_id > 0
+        && let Some(row) = db::q1(
+            &format!("SELECT r.*, r.id route_id, p.name pname, p.label plabel, p.type pkind, {} ptype, {} base_url, \
+             COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, p.token_field, p.stream_usage, p.cache_key, \
+             COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
+             p.owner_user_id powner, p.kiro_profile_arn, p.tie_prefer ptie, p.pin_first ppin, p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, \
+             m.slug mslug, p.data_collection pdc, p.zdr pzdr, m.supported_params msp, p.region pregion, COALESCE(r.geo, p.geo) pgeo, \
+             CASE WHEN r.geo IS NOT NULL AND r.geo<>'' THEN NULL ELSE p.geo_also END pgeo_also, COALESCE(p.no_fallback,0) pno_fb \
+             FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id JOIN models m ON m.id=r.model_id \
+             WHERE r.upstream_model=? AND r.enabled=1 AND p.enabled=1 AND p.id=? ORDER BY r.priority, r.id LIMIT 1",
+             crate::core::routing::PTYPE_SQL, crate::core::routing::BASE_SQL),
+            &[&model, &route.provider_id],
+        ) {
         let r2 = Route::from_row(&row);
-        if r2.pname == route.pname {
+        if r2.provider_id == route.provider_id {
+            let p = effective_prices_r(&r2, pt, None, false, None);
+            return (p.in_, p.out);
+        }
+    }
+    // Keine Route zum Zielmodell: teuerste bekannte Rate des Anbieters als Untergrenze.
+    if route.provider_id > 0
+        && let Some(row) = db::q1(
+            &format!("SELECT r.*, r.id route_id, p.name pname, p.label plabel, p.type pkind, {} ptype, {} base_url, \
+             COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, p.token_field, p.stream_usage, p.cache_key, \
+             COALESCE(r.time_pricing_route, p.time_pricing) time_pricing, p.batch_api, p.batch_factor, m.reasoning_info, \
+             p.owner_user_id powner, p.kiro_profile_arn, p.tie_prefer ptie, p.pin_first ppin, p.via_id, COALESCE(pv.fee_pct, p.fee_pct) or_fee, \
+             m.slug mslug, p.data_collection pdc, p.zdr pzdr, m.supported_params msp, p.region pregion, COALESCE(r.geo, p.geo) pgeo, \
+             CASE WHEN r.geo IS NOT NULL AND r.geo<>'' THEN NULL ELSE p.geo_also END pgeo_also, COALESCE(p.no_fallback,0) pno_fb \
+             FROM routes r JOIN providers p ON p.id=r.provider_id LEFT JOIN providers pv ON pv.id=p.via_id JOIN models m ON m.id=r.model_id \
+             WHERE p.id=? AND r.enabled=1 AND p.enabled=1 \
+             ORDER BY (r.price_in + r.price_out) DESC, r.id LIMIT 1",
+             crate::core::routing::PTYPE_SQL, crate::core::routing::BASE_SQL),
+            &[&route.provider_id],
+        ) {
+        let r2 = Route::from_row(&row);
+        if r2.provider_id == route.provider_id {
             let p = effective_prices_r(&r2, pt, None, false, None);
             return (p.in_, p.out);
         }

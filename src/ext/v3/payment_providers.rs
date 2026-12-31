@@ -9,6 +9,9 @@
 //! - Atomare Idempotenz über `payment_events` + `payments` (`BEGIN IMMEDIATE`).
 
 
+use std::sync::LazyLock;
+use std::time::Instant;
+
 use axum::Json;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -46,6 +49,196 @@ pub fn verify_stripe_signature(secret: &str, sig_hdr: &str, body: &[u8], now: f6
     mac.update(body);
     let expected = hex::encode(mac.finalize().into_bytes());
     sigs.iter().any(|s| security::compare_digest(expected.as_bytes(), s.as_bytes()))
+}
+
+// --- PayPal: lokale Vorprüfung (H5), damit anonyme POSTs keine ausgehenden Calls auslösen ---
+// PayPal wiederholt Webhooks bis zu 3 Tage (25 Versuche); ob `transmission_time` dabei neu
+// gesetzt wird, ist in den offiziellen Docs unsicher. Deshalb weites Fenster (4 Tage):
+/// Fenster für `paypal-transmission-time` (PayPal-Retries bis 3 Tage; Doku unsicher → 4 Tage).
+pub const PAYPAL_TIME_WINDOW_S: f64 = 4.0 * 86400.0;
+/// Zertifikat-Hosts je Umgebung (Dok-Beispiele: api.paypal.com / api.sandbox.paypal.com).
+pub const PAYPAL_LIVE_HOSTS: &[&str] = &["api.paypal.com", "api-m.paypal.com"];
+pub const PAYPAL_SANDBOX_HOSTS: &[&str] = &["api.sandbox.paypal.com", "api-m.sandbox.paypal.com"];
+
+pub struct PpHdr {
+    pub auth_algo: String,
+    pub cert_url: String,
+    pub transmission_id: String,
+    pub transmission_sig: String,
+    pub transmission_time: String,
+}
+
+/// Alle fünf paypal-*-Header vorhanden und sane Länge (+ Algo exakt)? true = darf weiter outbound.
+pub fn paypal_headers_sane(h: &PpHdr) -> bool {
+    h.auth_algo == "SHA256withRSA"
+        && (1..=128).contains(&h.transmission_id.len())
+        && (1..=2048).contains(&h.cert_url.len())
+        && (1..=4096).contains(&h.transmission_sig.len())
+        && (1..=64).contains(&h.transmission_time.len())
+}
+
+/// `transmission_time` parst (RFC3339) und liegt im Retry-Fenster (4 Tage, ±5 min Zukunft)? 
+pub fn paypal_time_ok(s: &str, now: f64) -> bool {
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s.trim()) else { return false };
+    let t = dt.timestamp() as f64;
+    t >= now - PAYPAL_TIME_WINDOW_S && t <= now + 300.0
+}
+
+/// cert_url: https + exakter Host der gewählten Umgebung (+ plausibler Pfad)?
+pub fn paypal_cert_ok(cert_url: &str, sandbox: bool) -> bool {
+    let Ok(u) = url::Url::parse(cert_url.trim()) else { return false };
+    if u.scheme() != "https" {
+        return false;
+    }
+    let host = u.host_str().unwrap_or("").to_lowercase();
+    let hosts: &[&str] = if sandbox { PAYPAL_SANDBOX_HOSTS } else { PAYPAL_LIVE_HOSTS };
+    hosts.iter().any(|x| *x == host) && u.path().contains("/certs/")
+}
+
+/// Umgebung aus der konfigurierten Verify-/OAuth-URL (`sandbox` im Host → Sandbox).
+pub fn paypal_is_sandbox() -> bool {
+    let v = format!("{} {}", db::get_setting("paypal_verify_url"), db::get_setting("paypal_oauth_url"));
+    v.to_lowercase().contains("sandbox")
+}
+
+/// Nur fehlgeschlagene Verifikationen zählen (echte Webhooks nie wegen Angreifer sperren):
+/// global 120/60 s + je IP 20/60 s.
+fn paypal_fail_limited(parts: &axum::http::request::Parts) -> bool {
+    let info = ReqInfo::from_parts(parts);
+    let ip = ui::session::rate_key_ip(&ui::client_ip(&info));
+    ui::throttled("wh:paypal-fail-global", 120, 60.0) || ui::throttled(&format!("wh:paypal-fail:{ip}"), 20, 60.0)
+}
+fn paypal_note_fail(parts: &axum::http::request::Parts) {
+    let info = ReqInfo::from_parts(parts);
+    let ip = ui::session::rate_key_ip(&ui::client_ip(&info));
+    ui::hit("wh:paypal-fail-global");
+    ui::hit(&format!("wh:paypal-fail:{ip}"));
+}
+
+/// Kleine Concurrency-Decke für ausgehende PayPal-Verifikate (zusätzlich zum Fail-Limit).
+static PAYPAL_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(4));
+
+/// PEM-Zertifikat → SPKI-DER-Bytes (SubjectPublicKeyInfo) für aws-lc-rs.
+pub fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
+    let b64: String = pem.lines().filter(|l| !l.trim().starts_with("---")).collect::<String>().chars().filter(|c| !c.is_whitespace()).collect();
+    base64_decode(&b64)
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).ok()
+}
+
+/// Lokale PayPal-Signaturprüfung (Alternative zum Verify-Call): message = id|time|webhook_id|crc32(raw).
+/// `cert_spki_der` = SubjectPublicKeyInfo-DER des cert_url-Zertifikats. None/Fehler → false (fail-closed).
+pub fn verify_paypal_local(cert_spki_der: &[u8], h: &PpHdr, webhook_id: &str, raw: &[u8]) -> bool {
+    use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+    // crc32fast ist Transitiver-Dep (gzip); hier eigene CRC32-Tabelle (IEEE, wie Python zlib.crc32).
+    let crc = {
+        static TAB: LazyLock<[u32; 256]> = LazyLock::new(|| {
+            let mut tab = [0u32; 256];
+            for (n, e) in tab.iter_mut().enumerate() {
+                let mut c = n as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+                *e = c;
+            }
+            tab
+        });
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in raw {
+            c = TAB[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
+        }
+        c ^ 0xFFFF_FFFF
+    };
+    let msg = format!("{}|{}|{}|{}", h.transmission_id, h.transmission_time, webhook_id, crc);
+    let Some(sig) = base64_decode(h.transmission_sig.trim()) else { return false };
+    let key = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, cert_spki_der);
+    key.verify(msg.as_bytes(), &sig).is_ok()
+}
+
+/// SPKI-DER aus einem X.509-Zertifikat (DER) extrahieren (TBSCertificate.subjectPublicKeyInfo).
+pub fn spki_from_x509_der(der: &[u8]) -> Option<Vec<u8>> {
+    fn read_len(b: &[u8], i: &mut usize) -> Option<usize> {
+        let first = *b.get(*i)?;
+        *i += 1;
+        if first < 0x80 {
+            return Some(first as usize);
+        }
+        let n = (first & 0x7f) as usize;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        let mut v = 0usize;
+        for _ in 0..n {
+            v = (v << 8) | (*b.get(*i)? as usize);
+            *i += 1;
+        }
+        Some(v)
+    }
+    fn read_tlv(b: &[u8], i: &mut usize) -> Option<(u8, usize, usize)> {
+        let tag = *b.get(*i)?;
+        *i += 1;
+        let len = read_len(b, i)?;
+        let content = *i;
+        *i += len;
+        if *i > b.len() {
+            return None;
+        }
+        Some((tag, content, len))
+    }
+    // Certificate ::= SEQUENCE { tbsCertificate SEQUENCE { [0] version?, serial, sigAlg, issuer, validity, subject, spki, ... } }
+    let mut i = 0;
+    let (_, cert_start, _) = read_tlv(der, &mut i)?;
+    let mut j = cert_start;
+    let (_, tbs_start, _) = read_tlv(der, &mut j)?;
+    let mut k = tbs_start;
+    let mut fields = 0;
+    loop {
+        let field_start = k;
+        let (tag, _cs, _cl) = read_tlv(der, &mut k)?;
+        let is_version = tag == 0xa0;
+        if !is_version {
+            fields += 1;
+            if fields == 6 {
+                // subjectPublicKeyInfo: von field_start bis k (komplettes TLV).
+                return Some(der[field_start..k].to_vec());
+            }
+        }
+        if k >= der.len() {
+            return None;
+        }
+    }
+}
+
+/// Zertifikat (PEM) laden + SPKI extrahieren, mit 12-h-Cache je cert_url (Bounded via HashMap+TTL).
+type CertCache = std::collections::HashMap<String, (Instant, Vec<u8>)>;
+static CERT_CACHE: LazyLock<std::sync::Mutex<CertCache>> = LazyLock::new(|| std::sync::Mutex::new(CertCache::new()));
+pub async fn paypal_cert_spki(cert_url: &str) -> Option<Vec<u8>> {
+    {
+        let g = CERT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = g.get(cert_url)
+            && at.elapsed() < std::time::Duration::from_secs(12 * 3600)
+        {
+            return Some(v.clone());
+        }
+    }
+    let Ok(u) = url::Url::parse(cert_url) else { return None };
+    if net::public::check_url(&u).is_err() {
+        return None;
+    }
+    let client = net::public::client();
+    let resp = client.get(cert_url).timeout(std::time::Duration::from_secs(15)).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let raw = read_limited(resp, 64 * 1024).await.ok()?;
+    let pem = String::from_utf8_lossy(&raw);
+    let der = pem_to_der(&pem)?;
+    let spki = spki_from_x509_der(&der)?;
+    CERT_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(cert_url.to_string(), (Instant::now(), spki.clone()));
+    Some(spki)
 }
 
 fn rate_limit_webhook(parts: &axum::http::request::Parts, name: &str) -> bool {
@@ -110,6 +303,24 @@ fn credit_idempotent(raw_eid: &str, user_id: i64, amount_usd: f64, provider: &st
     }
 }
 
+/// Wie `credit_idempotent` mit mehreren Kennungen derselben Zahlung: Gebucht wird unter der ersten, geprüft werden alle.
+/// So zählt ein zweites Event zur selben Session nicht doppelt, auch wenn das erste noch unter seiner Event-ID gebucht ist.
+fn credit_idempotent_alias(ids: &[String], user_id: i64, amount_usd: f64, provider: &str) -> Result<bool, String> {
+    let ids: Vec<String> = ids.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let Some(first) = ids.first().cloned() else {
+        return Err("Ungültige Buchungsparameter".into());
+    };
+    if !valid_booking(&first, user_id, amount_usd) {
+        return Err("Ungültige Buchungsparameter".into());
+    }
+    let aliases: Vec<String> = ids[1..].to_vec();
+    match db::tx(|t| book_on(t, &first, &aliases, user_id, amount_usd, provider)).map_err(|e| e.to_string())? {
+        Booked::New => Ok(true),
+        Booked::Duplicate => Ok(false),
+        Booked::UnknownUser => Err("Unbekannter Nutzer".into()),
+    }
+}
+
 /// Buchung ohne Bankreferenz: Kennung aus dem Inhalt und der laufenden Nummer unter inhaltsgleichen Buchungen der Datei.
 /// Damit bleibt sie bei jeder Zustellung gleich, egal was davor schon gebucht war.
 fn content_key(content: &str, nth: usize) -> String {
@@ -130,9 +341,19 @@ struct Entry {
     usd: f64,
 }
 
-/// POST /api/v1/webhooks/stripe — nur `checkout.session.completed` + `payment_status=paid` + `currency=usd`.
+/// POST /api/v1/webhooks/stripe — `checkout.session.completed` und
+/// `checkout.session.async_payment_succeeded` mit `payment_status=paid` + `currency=usd`.
+/// Idempotenz pro Zahlung (Checkout-Session), Event-ID nur als Alias: ein zweites Event
+/// zur selben Session (completed → async_payment_succeeded) schreibt genau einmal gut,
+/// eine Buchung der alten Version unter der Event-ID bleibt Duplikat.
 pub async fn stripe_webhook(req: Request) -> Response {
-    let secret = security::decrypt(Some(&db::get_setting("stripe_webhook_secret_enc")));
+    let secret = match security::try_decrypt(Some(&db::get_setting("stripe_webhook_secret_enc"))) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("Stripe-Webhook-Secret: {e}");
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "stripe webhook not configured"}))).into_response();
+        }
+    };
     if secret.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "stripe webhook not configured"}))).into_response();
     }
@@ -151,7 +372,8 @@ pub async fn stripe_webhook(req: Request) -> Response {
     let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
     };
-    if v.get("type").and_then(Value::as_str) != Some("checkout.session.completed") {
+    let ev_type = v.get("type").and_then(Value::as_str).unwrap_or("");
+    if !matches!(ev_type, "checkout.session.completed" | "checkout.session.async_payment_succeeded") {
         return (StatusCode::OK, Json(json!({"ok": true, "ignored": true}))).into_response();
     }
     let Some(obj) = v.pointer("/data/object") else {
@@ -163,44 +385,60 @@ pub async fn stripe_webhook(req: Request) -> Response {
     if !obj.get("currency").and_then(Value::as_str).is_some_and(|c| c.eq_ignore_ascii_case("usd")) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported currency (expected usd)"}))).into_response();
     }
-    let eid = v.get("id").and_then(Value::as_str).unwrap_or("");
+    // Zahlung = Checkout-Session (Fallback payment_intent, dann Event-ID der alten Version).
+    let session_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let intent_id = obj.get("payment_intent").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let evt_id = v.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut ids: Vec<String> = Vec::new();
+    for cand in [session_id, intent_id, evt_id] {
+        if !cand.is_empty() && !ids.iter().any(|x| x == &cand) {
+            ids.push(cand);
+        }
+    }
+    if ids.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "Ungültige Buchungsparameter"}))).into_response();
+    }
     let uid = obj.pointer("/metadata/user_id").and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0);
     let cents = obj.get("amount_total").and_then(Value::as_f64).unwrap_or(0.0);
     let amount_usd = cents / 100.0;
-    match credit_idempotent(eid, uid, amount_usd, "stripe") {
+    match credit_idempotent_alias(&ids, uid, amount_usd, "stripe") {
         Ok(true) => (StatusCode::OK, Json(json!({"ok": true, "credited": amount_usd}))).into_response(),
         Ok(false) => (StatusCode::OK, Json(json!({"ok": true, "duplicate": true}))).into_response(),
         Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response(),
     }
 }
 
-/// POST /api/v1/webhooks/paypal — verifiziert über PayPal REST API (`net::public::client()`).
+/// POST /api/v1/webhooks/paypal — lokal vorprüfen (H5), dann lokale RSA-Prüfung;
+/// Fallback Verify-API nur, wenn kein lokales Zertifikat ladbar ist (`net::public::client()`).
 pub async fn paypal_webhook(req: Request) -> Response {
     let webhook_id = db::get_setting("paypal_webhook_id");
-    let verify_url = db::get_setting("paypal_verify_url");
-    let target = if verify_url.trim().is_empty() {
-        "https://api-m.paypal.com/v1/notifications/verify-webhook-signature"
-    } else {
-        verify_url.trim()
-    };
-    if webhook_id.is_empty() {
+    if webhook_id.trim().is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
     }
     let (parts, body) = req.into_parts();
     if !rate_limit_webhook(&parts, "paypal") {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "rate limited"}))).into_response();
     }
-    let Ok(u) = url::Url::parse(target) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid verify url"}))).into_response();
+    // H5: vor JEDEM ausgehenden Call lokal fail-closed prüfen (Header, Zeit, cert-Host, Body).
+    let hdr = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_string();
+    let h = PpHdr {
+        auth_algo: hdr("paypal-auth-algo"),
+        cert_url: hdr("paypal-cert-url"),
+        transmission_id: hdr("paypal-transmission-id"),
+        transmission_sig: hdr("paypal-transmission-sig"),
+        transmission_time: hdr("paypal-transmission-time"),
     };
-    if net::public::check_url(&u).is_err() {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "verify url blocked"}))).into_response();
+    let sandbox = paypal_is_sandbox();
+    if !paypal_headers_sane(&h) || !paypal_time_ok(&h.transmission_time, db::now()) || !paypal_cert_ok(&h.cert_url, sandbox) {
+        paypal_note_fail(&parts);
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "paypal headers invalid"}))).into_response();
     }
     let raw = match axum::body::to_bytes(body, 256 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "body too large"}))).into_response(),
     };
     let Ok(evt) = serde_json::from_slice::<Value>(&raw) else {
+        paypal_note_fail(&parts);
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid json"}))).into_response();
     };
     if evt.get("event_type").and_then(Value::as_str) != Some("PAYMENT.CAPTURE.COMPLETED") {
@@ -212,52 +450,84 @@ pub async fn paypal_webhook(req: Request) -> Response {
     if !evt.pointer("/resource/amount/currency_code").and_then(Value::as_str).is_some_and(|c| c.eq_ignore_ascii_case("USD")) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported currency (expected USD)"}))).into_response();
     }
-    // Bevorzugt PayPal OAuth client_credentials mit automatischem Pre-Expiry-Refresh (kein 9h-Ablauf!).
-    let pp_cid = db::get_setting("paypal_client_id");
-    let pp_sec = security::decrypt(Some(&db::get_setting("paypal_client_secret_enc")));
-    let token = if !pp_cid.trim().is_empty() && !pp_sec.is_empty() {
-        let tok_url = db::get_setting("paypal_oauth_url");
-        let t_target = if tok_url.trim().is_empty() {
-            "https://api-m.paypal.com/v1/oauth2/token"
-        } else {
-            tok_url.trim()
-        };
-        match super::oauth_mint::mint_client_credentials(t_target, pp_cid.trim(), &pp_sec, "").await {
-            Ok(t) => t,
-            Err(_) => {
-                return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal oauth token refresh failed"}))).into_response();
-            }
+    if paypal_fail_limited(&parts) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "paypal verification rate limited"}))).into_response();
+    }
+    let _permit = PAYPAL_GATE.acquire().await;
+    // Lokale Prüfung zuerst (kein OAuth/Verify-Call bei jedem Treffer).
+    let local_ok = paypal_cert_spki(&h.cert_url).await.map(|spki| verify_paypal_local(&spki, &h, &webhook_id, &raw));
+    let verified = match local_ok {
+        Some(true) => true,
+        Some(false) => {
+            paypal_note_fail(&parts);
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "paypal signature invalid"}))).into_response();
         }
-    } else {
-        security::decrypt(Some(&db::get_setting("paypal_access_token_enc")))
+        None => {
+            // Zertifikat nicht ladbar → bisheriger Verify-API-Weg (OAuth-Token ist gecacht, s. oauth_mint).
+            let verify_url = db::get_setting("paypal_verify_url");
+            let target_owned;
+            let target = if verify_url.trim().is_empty() {
+                target_owned = "https://api-m.paypal.com/v1/notifications/verify-webhook-signature".to_string();
+                &target_owned
+            } else {
+                target_owned = verify_url.trim().to_string();
+                &target_owned
+            };
+            let Ok(u) = url::Url::parse(target) else {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid verify url"}))).into_response();
+            };
+            if net::public::check_url(&u).is_err() {
+                return (StatusCode::FORBIDDEN, Json(json!({"error": "verify url blocked"}))).into_response();
+            }
+            let pp_cid = db::get_setting("paypal_client_id");
+            let pp_sec = security::decrypt(Some(&db::get_setting("paypal_client_secret_enc")));
+            let token = if !pp_cid.trim().is_empty() && !pp_sec.is_empty() {
+                let tok_url = db::get_setting("paypal_oauth_url");
+                let t_target = if tok_url.trim().is_empty() {
+                    "https://api-m.paypal.com/v1/oauth2/token".to_string()
+                } else {
+                    tok_url.trim().to_string()
+                };
+                match super::oauth_mint::mint_client_credentials(&t_target, pp_cid.trim(), &pp_sec, "").await {
+                    Ok(t) => t,
+                    Err(_) => {
+                        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal oauth token refresh failed"}))).into_response();
+                    }
+                }
+            } else {
+                security::decrypt(Some(&db::get_setting("paypal_access_token_enc")))
+            };
+            if token.is_empty() {
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
+            }
+            let verify_body = json!({
+                "auth_algo": h.auth_algo,
+                "cert_url": h.cert_url,
+                "transmission_id": h.transmission_id,
+                "transmission_sig": h.transmission_sig,
+                "transmission_time": h.transmission_time,
+                "webhook_id": webhook_id,
+                "webhook_event": evt,
+            });
+            let client = net::public::client();
+            let Ok(resp) = client.post(target).timeout(std::time::Duration::from_secs(15)).bearer_auth(&token).json(&verify_body).send().await else {
+                return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify unreachable"}))).into_response();
+            };
+            if !resp.status().is_success() {
+                return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify returned non-2xx"}))).into_response();
+            }
+            let Ok(vb) = read_limited(resp, 64 * 1024).await else {
+                return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify bad response"}))).into_response();
+            };
+            let vj: Value = serde_json::from_slice(&vb).unwrap_or(json!({}));
+            if vj.get("verification_status").and_then(Value::as_str) != Some("SUCCESS") {
+                paypal_note_fail(&parts);
+                return (StatusCode::UNAUTHORIZED, Json(json!({"error": "paypal signature invalid"}))).into_response();
+            }
+            true
+        }
     };
-    if token.is_empty() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "paypal webhook not configured"}))).into_response();
-    }
-    let hdr = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let verify_body = json!({
-        "auth_algo": hdr("paypal-auth-algo"),
-        "cert_url": hdr("paypal-cert-url"),
-        "transmission_id": hdr("paypal-transmission-id"),
-        "transmission_sig": hdr("paypal-transmission-sig"),
-        "transmission_time": hdr("paypal-transmission-time"),
-        "webhook_id": webhook_id,
-        "webhook_event": evt,
-    });
-    let client = net::public::client();
-    let Ok(resp) = client.post(target).timeout(std::time::Duration::from_secs(15)).bearer_auth(&token).json(&verify_body).send().await else {
-        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify unreachable"}))).into_response();
-    };
-    if !resp.status().is_success() {
-        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify returned non-2xx"}))).into_response();
-    }
-    let Ok(vb) = read_limited(resp, 64 * 1024).await else {
-        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "paypal verify bad response"}))).into_response();
-    };
-    let vj: Value = serde_json::from_slice(&vb).unwrap_or(json!({}));
-    if vj.get("verification_status").and_then(Value::as_str) != Some("SUCCESS") {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "paypal signature invalid"}))).into_response();
-    }
+    debug_assert!(verified);
     let eid = evt.get("id").and_then(Value::as_str).unwrap_or("");
     let uid = evt.pointer("/resource/custom_id").and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0);
     let amount_usd = evt.pointer("/resource/amount/value").and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0.0);
@@ -271,7 +541,13 @@ pub async fn paypal_webhook(req: Request) -> Response {
 /// POST /api/v1/webhooks/sepa — ISO-20022/camt.053 XML via `roxmltree` (liest ausschließlich `<Stmt>/<Ntry>`,
 /// niemals Konto-Salden `<Bal><Amt>`; `CRDT`-Pflicht, strikte Währungsprüfung, HMAC, Idempotenz).
 pub async fn sepa_webhook(req: Request) -> Response {
-    let secret = security::decrypt(Some(&db::get_setting("sepa_webhook_secret_enc")));
+    let secret = match security::try_decrypt(Some(&db::get_setting("sepa_webhook_secret_enc"))) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("SEPA-Webhook-Secret: {e}");
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "sepa webhook not configured"}))).into_response();
+        }
+    };
     if secret.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "sepa webhook not configured"}))).into_response();
     }
@@ -303,7 +579,20 @@ pub async fn sepa_webhook(req: Request) -> Response {
     let mut entries: Vec<Entry> = Vec::new();
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut ignored = 0usize;
-    for stmt in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Stmt") {
+    // Strikter Pfad Document/BkToCstmrStmt/Stmt (camt.053), nur direkte Kinder; Namespace
+    // urn:iso:std:iso:20022:tech:xsd:camt.053.* (Versionssuffix erlaubt, fremde/leere NS nicht).
+    let is_camt053 = |n: roxmltree::Node| {
+        n.tag_name().namespace().map(|ns| ns.starts_with("urn:iso:std:iso:20022:tech:xsd:camt.053.")).unwrap_or(false)
+    };
+    let mut stmts: Vec<roxmltree::Node> = Vec::new();
+    if doc.root_element().tag_name().name() == "Document" && is_camt053(doc.root_element()) {
+        for bk in doc.root_element().children().filter(|n| n.is_element() && n.tag_name().name() == "BkToCstmrStmt" && is_camt053(*n)) {
+            for st in bk.children().filter(|n| n.is_element() && n.tag_name().name() == "Stmt" && is_camt053(*n)) {
+                stmts.push(st);
+            }
+        }
+    }
+    for &stmt in stmts.iter() {
         for ntry in stmt.children().filter(|n| n.is_element() && n.tag_name().name() == "Ntry") {
             // Nur direkte Kind-Elemente dieser <Ntry> lesen (niemals Konto-Saldo <Bal><Amt>!).
             let ind = child_named(ntry, "CdtDbtInd").and_then(|n| n.text()).map(str::trim).unwrap_or("");

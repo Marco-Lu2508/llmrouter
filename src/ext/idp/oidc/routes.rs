@@ -13,7 +13,8 @@ use super::claims;
 use super::disc::{self, OidcError};
 use super::verify;
 use crate::db::{self, RowExt};
-use crate::ext::org::{Purpose, provision};
+use crate::ext::org::Purpose;
+use crate::ext::org::provision::{apply_login, resolve_login};
 use crate::security;
 use crate::state::AppState;
 use crate::ui::{self, ReqInfo, go};
@@ -360,20 +361,52 @@ async fn callback_inner(req: &ReqInfo, slug_expected: &str, q: &CallbackQ) -> Re
         Some(uid) => Purpose::Link(uid),
         None => Purpose::Login,
     };
-    match provision(&idp, &ext, purpose) {
-        Ok(user) => {
+    // H1: erst nur lesend entscheiden. Hat der Nutzer 2FA, wird die Identität serverseitig zurückgehalten
+    // und erst nach bestandener Challenge angewendet – vorher ändert sich am Account nichts.
+    match resolve_login(&idp, &ext, purpose) {
+        Ok(resolved) => {
             if is_link {
-                let mut r = ui::redirect("/settings/account?msg=Verkn%C3%BCpft", axum::http::StatusCode::SEE_OTHER);
-                clear_cookie(&mut r);
-                r
+                match apply_login(&idp, &ext, &resolved) {
+                    Ok(_) => {
+                        let mut r = ui::redirect("/settings/account?msg=Verkn%C3%BCpft", axum::http::StatusCode::SEE_OTHER);
+                        clear_cookie(&mut r);
+                        r
+                    }
+                    Err(e) => do_fail(&e),
+                }
+            } else if resolved.is_new {
+                // Neuer Account: kein 2FA möglich → wie bisher sofort anlegen und Session ausstellen.
+                match apply_login(&idp, &ext, &resolved) {
+                    Ok(user) => {
+                        let mut r = crate::pages::set_session(
+                            ui::redirect(&ui::safe_next(Some(&nxt)), axum::http::StatusCode::SEE_OTHER),
+                            &user,
+                        );
+                        clear_cookie(&mut r);
+                        r
+                    }
+                    Err(e) => do_fail(&e),
+                }
             } else {
-                let mut r = if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(req, &user, &ui::safe_next(Some(&nxt))) {
+                let user_row = match db::q1("SELECT * FROM users WHERE id=?", &[&resolved.uid]) {
+                    Some(u) => u,
+                    None => return do_fail("Account nicht gefunden"),
+                };
+                let mut r = if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge_sync(
+                    req,
+                    &user_row,
+                    &ui::safe_next(Some(&nxt)),
+                    Some((idp.id, ext.clone())),
+                ) {
                     ch
                 } else {
-                    crate::pages::set_session(
-                        ui::redirect(&ui::safe_next(Some(&nxt)), axum::http::StatusCode::SEE_OTHER),
-                        &user,
-                    )
+                    match apply_login(&idp, &ext, &resolved) {
+                        Ok(user) => crate::pages::set_session(
+                            ui::redirect(&ui::safe_next(Some(&nxt)), axum::http::StatusCode::SEE_OTHER),
+                            &user,
+                        ),
+                        Err(e) => return do_fail(&e),
+                    }
                 };
                 clear_cookie(&mut r);
                 r

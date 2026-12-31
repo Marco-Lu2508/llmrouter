@@ -25,7 +25,10 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// Events älter als das werden gelöscht; wer länger weg war, leert beim Wiederverbinden ohnehin alle Caches.
+/// Sicherheits-Events leben länger: Abmeldungen so lange wie eine Session (`security::SESSION_TTL`),
+/// Einmal-Tokens bis zu ihrem Ablauf (gedeckelt auf dem Maximum aller Token-Leben), Rest wie bisher 1 h.
 const EVENT_TTL_S: f64 = 3600.0;
+const TOKEN_TTL_S: f64 = 14.0 * 86_400.0;
 /// So viele IDs wird zurückgeschaut: `BIGSERIAL` vergibt IDs vor dem Commit, eine kleinere kann später sichtbar werden.
 const ID_OVERLAP: i64 = 50;
 const MAX_BUCKETS: usize = 10_000;
@@ -152,6 +155,13 @@ async fn serve(url: &str, node_id: &str, rx: &mut tokio::sync::mpsc::Receiver<(S
             }
             apply_invalidation();
             crate::ui::session::reload_revoked(); // im Betrieb kommt jede Abmeldung als eigenes Event
+            // Auch nach einer Trennung die Sicherheits-Events nachladen: Abmeldungen und Einmal-Tokens,
+            // die in der Zwischenzeit entstanden sind, dürfen nicht verloren gehen.
+            for ev in timed(fetch_security_events(&client)).await? {
+                if ev.origin != node_id {
+                    apply_security(&ev);
+                }
+            }
         }
     }
     tracing::info!("PG-Cluster verbunden (Knoten {node_id})");
@@ -480,15 +490,29 @@ pub async fn fetch_events_since(client: &Client, last_id: i64) -> Result<Vec<Eve
 }
 
 async fn fetch_security_events(client: &Client) -> Result<Vec<Event>, String> {
-    let rows = client
-        .query(
-            "SELECT id, ts, origin_node, event_type, payload FROM lr_cluster_events \
-             WHERE event_type IN ('session_revoked', 'token_used', 'mcp_session') ORDER BY id ASC",
-            &[],
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().map(|r| Event { id: r.get(0), ts: r.get(1), origin: r.get(2), kind: r.get(3), payload: r.get(4) }).collect())
+    fetch_security_events_since(client, 0).await
+}
+
+/// Nur Sicherheits-Events, seitenweise. Ohne Obergrenze: Die neuesten Abmeldungen stehen am Ende. Mehrfach anwenden schadet nicht.
+async fn fetch_security_events_since(client: &Client, after_id: i64) -> Result<Vec<Event>, String> {
+    let mut out: Vec<Event> = Vec::new();
+    let mut cur = after_id;
+    loop {
+        let rows = client
+            .query(
+                "SELECT id, ts, origin_node, event_type, payload FROM lr_cluster_events \
+                 WHERE event_type IN ('session_revoked', 'token_used', 'mcp_session') AND id > $1 ORDER BY id ASC LIMIT 500",
+                &[&cur],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if rows.is_empty() {
+            break;
+        }
+        cur = rows.last().map(|r| r.get::<_, i64>(0)).unwrap_or(cur);
+        out.extend(rows.into_iter().map(|r| Event { id: r.get(0), ts: r.get(1), origin: r.get(2), kind: r.get(3), payload: r.get(4) }));
+    }
+    Ok(out)
 }
 
 async fn max_event_id(client: &Client) -> Result<i64, String> {
@@ -497,10 +521,35 @@ async fn max_event_id(client: &Client) -> Result<i64, String> {
 }
 
 /// Alte Events und lange stille Knoten entfernen (sonst wächst die Tabelle unbegrenzt).
+/// `session_revoked` bleibt für die volle Session-Laufzeit (14 Tage), `token_used` bis zum Token-Ablauf
+/// (Payload-`exp`, gedeckelt auf `TOKEN_TTL_S`), alles andere 1 h.
 async fn prune(client: &Client, now: f64) -> Result<(), String> {
-    client.execute("DELETE FROM lr_cluster_events WHERE ts < $1", &[&(now - EVENT_TTL_S)]).await.map_err(|e| e.to_string())?;
+    let sess = now - crate::security::SESSION_TTL as f64;
+    client
+        .execute("DELETE FROM lr_cluster_events WHERE ts < $1 AND event_type NOT IN ('session_revoked', 'token_used')", &[&(now - EVENT_TTL_S)])
+        .await
+        .map_err(|e| e.to_string())?;
+    client
+        .execute("DELETE FROM lr_cluster_events WHERE event_type='session_revoked' AND ts < $1", &[&sess])
+        .await
+        .map_err(|e| e.to_string())?;
+    // `exp` per Muster statt JSON-Cast: Ein kaputter Eintrag ließe sonst das ganze Aufräumen scheitern.
+    client
+        .execute(
+            "DELETE FROM lr_cluster_events WHERE event_type='token_used' \
+             AND LEAST(COALESCE(substring(payload from '\"exp\":([0-9]+[.]?[0-9]*)')::double precision, ts + $1), ts + $1) <= $2",
+            &[&TOKEN_TTL_S, &now],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
     client.execute("DELETE FROM lr_cluster_nodes WHERE last_seen < $1", &[&(now - 86_400.0)]).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Dieselbe Regel wie im `DELETE` von `prune`, hier ohne Postgres prüfbar.
+pub fn token_event_expired(payload: &str, ts: f64, now: f64) -> bool {
+    let exp = serde_json::from_str::<serde_json::Value>(payload).ok().and_then(|v| v["exp"].as_f64()).filter(|e| e.is_finite()).unwrap_or(ts + TOKEN_TTL_S);
+    exp.min(ts + TOKEN_TTL_S) <= now
 }
 
 #[cfg(test)]

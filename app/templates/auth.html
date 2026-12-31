@@ -39,6 +39,7 @@
       <h1>{{ tr('Zwei-Faktor-Bestätigung', 'Two-Factor Verification') }}</h1>
       <p class="fg2 mt-0">{{ tr('Bitte gib den 6-stelligen Code aus deiner Authenticator-App ein – oder einen Backup-Code.', 'Enter the 6-digit code from your authenticator app — or a backup code.') }}</p>
       <form method="post" action="/login/2fa" class="stack">
+        {% if pending_csrf %}<input type="hidden" name="csrf" value="{{ pending_csrf }}">{% endif %}
         <div><label for="code">Code</label><input id="code" type="text" name="code" autocomplete="one-time-code" inputmode="text" required autofocus></div>
         <button class="u-w-100pc u-h-38 btn pri" type="submit">{{ tr('Bestätigen', 'Verify') }}</button>
       </form>

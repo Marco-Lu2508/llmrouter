@@ -2,11 +2,18 @@
 //!
 //! In SQLite, damit die Zuordnung einen Neustart übersteht; über den Cluster-Bus kennen sie auch die anderen Knoten.
 //! Die Session-ID selbst steht nur als Hash in der Tabelle.
+//!
+//! Sub-Keys sind zusätzlich an ihren `key_hash` gebunden (`owner_hash`): Weder der Parent noch ein anderer
+//! Sub-Key dürfen diese Sessions nutzen oder löschen. Altsitzungen normaler Keys haben `owner_hash=''` und
+//! bleiben über `user_id` gebunden.
 
 use serde_json::{Value, json};
 
 use crate::db::{self, RowExt};
 use crate::security;
+
+/// Additive Migration: Sub-Key-Bindung (`''` = normaler Key, Altsitzungen bleiben gültig).
+pub const MIGRATIONS: &[(&str, &str, &str)] = &[("mcp_sessions", "owner_hash", "TEXT NOT NULL DEFAULT ''")];
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mcp_sessions(
   srv_id INTEGER NOT NULL,
@@ -23,24 +30,37 @@ const TOUCH_S: f64 = 600.0;
 /// Je Nutzer; darüber fallen seine eigenen ältesten Sessions weg, nie die anderer Nutzer.
 const MAX_PER_USER: i64 = 500;
 
-pub fn owner(srv_id: i64, sid: &str) -> Option<i64> {
-    let (h, now) = (security::hash_key(sid), db::now());
-    let r = db::q1("SELECT user_id, seen_at FROM mcp_sessions WHERE srv_id=? AND sid_hash=? AND seen_at>?", &[&srv_id, &h, &(now - TTL_S)])?;
+/// Schlüssel, an den eine Session gebunden ist: Sub-Key-Hash oder `""` für normale Keys.
+fn owner_hash_of(key_hash: &str) -> String {
+    if key_hash.is_empty() || db::q1("SELECT 1 FROM ephemeral_keys WHERE key_hash=?", &[&key_hash]).is_none() {
+        String::new()
+    } else {
+        key_hash.to_string()
+    }
+}
+
+/// Nutzer der Session, sofern sie genau diesem Schlüssel gehört.
+pub fn owner(srv_id: i64, sid: &str, key_hash: &str) -> Option<i64> {
+    let (h, oh, now) = (security::hash_key(sid), owner_hash_of(key_hash), db::now());
+    let r = db::q1(
+        "SELECT user_id, seen_at FROM mcp_sessions WHERE srv_id=? AND sid_hash=? AND owner_hash=? AND seen_at>?",
+        &[&srv_id, &h, &oh, &(now - TTL_S)],
+    )?;
     let uid = r.i64("user_id");
     if now - r.f64("seen_at") > TOUCH_S {
-        put(srv_id, &h, uid, now);
-        announce(json!({"srv": srv_id, "h": h, "uid": uid, "at": now}));
+        put(srv_id, &h, uid, &oh, now);
+        announce(json!({"srv": srv_id, "h": h, "uid": uid, "oh": oh, "at": now}));
     }
     Some(uid)
 }
 
-/// Bindet eine Session an `uid`. `false`: Sie gehört schon einem anderen Nutzer.
-pub fn bind(srv_id: i64, sid: &str, uid: i64) -> bool {
-    if owner(srv_id, sid) == Some(uid) {
+/// Bindet eine Session an Nutzer und Schlüssel. `false`: Sie gehört schon jemand anderem.
+pub fn bind(srv_id: i64, sid: &str, uid: i64, key_hash: &str) -> bool {
+    if owner(srv_id, sid, key_hash) == Some(uid) {
         return true;
     }
-    let (h, now) = (security::hash_key(sid), db::now());
-    if !put(srv_id, &h, uid, now) {
+    let (h, oh, now) = (security::hash_key(sid), owner_hash_of(key_hash), db::now());
+    if !put(srv_id, &h, uid, &oh, now) {
         return false;
     }
     db::ex(
@@ -48,24 +68,29 @@ pub fn bind(srv_id: i64, sid: &str, uid: i64) -> bool {
          (SELECT srv_id, sid_hash FROM mcp_sessions WHERE user_id=? ORDER BY seen_at DESC LIMIT -1 OFFSET ?)",
         &[&uid, &MAX_PER_USER],
     );
-    announce(json!({"srv": srv_id, "h": h, "uid": uid, "at": now}));
+    announce(json!({"srv": srv_id, "h": h, "uid": uid, "oh": oh, "at": now}));
     true
 }
 
-fn put(srv_id: i64, h: &str, uid: i64, at: f64) -> bool {
+fn put(srv_id: i64, h: &str, uid: i64, oh: &str, at: f64) -> bool {
     db::ex("DELETE FROM mcp_sessions WHERE seen_at <= ?", &[&(db::now() - TTL_S)]);
     db::ex_count(
-        "INSERT INTO mcp_sessions(srv_id, sid_hash, user_id, seen_at) VALUES(?,?,?,?) \
-         ON CONFLICT(srv_id, sid_hash) DO UPDATE SET seen_at=MAX(seen_at, excluded.seen_at) WHERE user_id=excluded.user_id",
-        &[&srv_id, &h, &uid, &at],
+        "INSERT INTO mcp_sessions(srv_id, sid_hash, user_id, seen_at, owner_hash) VALUES(?,?,?,?,?) \
+         ON CONFLICT(srv_id, sid_hash) DO UPDATE SET seen_at=MAX(seen_at, excluded.seen_at) \
+         WHERE user_id=excluded.user_id AND owner_hash=excluded.owner_hash",
+        &[&srv_id, &h, &uid, &at, &oh],
     ) == 1
 }
 
-/// Session beendet.
-pub fn unbind(srv_id: i64, sid: &str) {
-    let h = security::hash_key(sid);
-    db::ex("DELETE FROM mcp_sessions WHERE srv_id=? AND sid_hash=?", &[&srv_id, &h]);
-    announce(json!({"srv": srv_id, "h": h, "end": true}));
+/// Session beendet. Wirkt nur mit dem Schlüssel, dem sie gehört.
+pub fn unbind(srv_id: i64, sid: &str, key_hash: &str) {
+    let (h, oh) = (security::hash_key(sid), owner_hash_of(key_hash));
+    remove(srv_id, &h, &oh);
+    announce(json!({"srv": srv_id, "h": h, "oh": oh, "end": true}));
+}
+
+fn remove(srv_id: i64, h: &str, oh: &str) {
+    db::ex("DELETE FROM mcp_sessions WHERE srv_id=? AND sid_hash=? AND owner_hash=?", &[&srv_id, &h, &oh]);
 }
 
 /// Server gelöscht oder geändert: alle seine Sessions vergessen.
@@ -82,16 +107,15 @@ fn announce(v: Value) {
 pub fn apply_remote(payload: &str) {
     let Ok(v) = serde_json::from_str::<Value>(payload) else { return };
     let Some(srv) = v["srv"].as_i64() else { return };
+    let oh = v["oh"].as_str().unwrap_or("");
     match (v["h"].as_str(), v["end"] == json!(true)) {
-        (Some(h), true) => {
-            db::ex("DELETE FROM mcp_sessions WHERE srv_id=? AND sid_hash=?", &[&srv, &h]);
-        }
+        (Some(h), true) => remove(srv, h, oh),
         (None, true) => {
             db::ex("DELETE FROM mcp_sessions WHERE srv_id=?", &[&srv]);
         }
         (Some(h), false) => {
             if let (Some(uid), Some(at)) = (v["uid"].as_i64(), v["at"].as_f64()) {
-                put(srv, h, uid, at);
+                put(srv, h, uid, oh, at);
             }
         }
         _ => {}

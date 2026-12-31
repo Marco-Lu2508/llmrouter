@@ -175,8 +175,15 @@ fn parse_attr_path(p: &mut P) -> Result<AttrPath, ()> {
 }
 
 fn parse_sub(s: &str) -> Result<Cond, ()> {
+    if s.len() > 4096 {
+        return Err(());
+    }
     let mut p = P::new(s);
-    let (attr, leaf, _) = parse_attr_path(&mut p)?;
+    let (attr, leaf, sub) = parse_attr_path(&mut p)?;
+    if sub.is_some() {
+        // Verschachtelter Sub-Filter (Tiefe > 1) gibt es in SCIM nicht – als Fehler, statt tief zu rekursieren.
+        return Err(());
+    }
     p.ws();
     let op = p.word("");
     if op.is_empty() {
@@ -207,13 +214,21 @@ fn parse_term(p: &mut P) -> Result<Cond, ()> {
 }
 
 /// `filter`-Parameter parsen. Fehler → ungültiger Filter (400/invalidFilter).
+/// Grenzen (M19): höchstens 4096 Bytes, höchstens 16 Terme, Verschachtelungstiefe (Sub-Filter) höchstens 2 –
+/// ein riesiger Filter darf weder RAM noch eine Schleife über alle Nutzer füttern.
 #[allow(clippy::result_unit_err)]
 pub fn parse_filter(s: &str) -> Result<Vec<Cond>, ()> {
+    if s.len() > 4096 {
+        return Err(());
+    }
     let mut p = P::new(s);
     let mut out = Vec::new();
     loop {
         p.ws();
         if p.eof() {
+            return Err(());
+        }
+        if out.len() >= 16 {
             return Err(());
         }
         out.push(parse_term(&mut p)?);
@@ -236,6 +251,9 @@ pub fn parse_filter(s: &str) -> Result<Vec<Cond>, ()> {
 /// `path` einer PATCH-Operation parsen. Fehler → ungültiger Pfad (400/invalidPath).
 #[allow(clippy::result_unit_err)]
 pub fn parse_path(s: &str) -> Result<PathExpr, ()> {
+    if s.len() > 4096 {
+        return Err(());
+    }
     let mut p = P::new(s);
     let (attr, leaf, sub) = parse_attr_path(&mut p)?;
     p.ws();

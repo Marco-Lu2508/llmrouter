@@ -93,10 +93,10 @@ fn reserve_parallel_never_exceeds_monthly_limit() {
         h.join().expect("Thread");
     }
     let got = tickets.lock();
-    let sum: f64 = got.iter().flatten().map(|t| t.1).sum();
+    let sum: f64 = got.iter().flatten().map(|t| t.cost).sum();
     let n_ok = got.len();
     for t in got.iter().flatten() {
-        limits::release(Some(*t));
+        limits::release(Some(t.clone()));
     }
     assert!(sum <= 1.0 + c + 1e-9, "gebucht {sum} über Limit 1.0 bei {n_ok} Tickets");
     assert!(n_ok <= 11, "zu viele Tickets: {n_ok}");

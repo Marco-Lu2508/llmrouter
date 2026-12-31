@@ -507,7 +507,10 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     let safe_addr = addrs[0];
     let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
     let mut req = url.as_str().into_client_request().map_err(|_| ("InvalidURL".to_string(), None))?;
-    let key = crate::proxy::credentials::fixed_key(c.rt.i64("provider_id"), c.rt.opt_str("api_key_enc")).await;
+    let key = match crate::proxy::credentials::fixed_key(c.rt.i64("provider_id"), c.rt.opt_str("api_key_enc")).await {
+        Ok(k) => k,
+        Err(why) => return Err((why, Some(502))),
+    };
     if let Ok(v) = format!("Bearer {key}").parse() {
         req.headers_mut().insert("Authorization", v);
     }

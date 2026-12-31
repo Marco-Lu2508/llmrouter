@@ -115,6 +115,22 @@ pub enum ReserveGuard {
     Both(core::limits::MediaGuard, crate::ext::v3::ephemeral::EphGuard),
 }
 
+fn join_guards(media: core::limits::MediaGuard, eph: Option<crate::ext::v3::ephemeral::EphGuard>) -> ReserveGuard {
+    match eph {
+        Some(e) => ReserveGuard::Both(media, e),
+        None => ReserveGuard::Media(media),
+    }
+}
+
+/// Geschätzte Kosten der noch nicht abgerechneten Video-Jobs.
+fn open_videos_cost(uid: i64) -> f64 {
+    db::q1(
+        "SELECT COALESCE(SUM(est_cost),0) c FROM videos WHERE user_id=? AND booked=0 AND status NOT IN ('failed','cancelled','expired')",
+        &[&uid],
+    )
+    .map_or(0.0, |r| r.f64("c"))
+}
+
 pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<ReserveGuard>) {
     // Ephemeral-Sub-Key-Kostenlimit IMMER atomar mit In-Flight-Guard prüfen — auch für Admin-Parent-Keys!
     let eph_guard = if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
@@ -126,15 +142,24 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
         None
     };
     if user.str("role") == "admin" {
-        return (true, String::new(), eph_guard.map(ReserveGuard::Eph));
+        // Monatslimit und Budgets gelten für Admins nicht, das Limit ihres Keys schon – wie im Chat-Proxy.
+        let Some(lc) = key.opt_f64("limit_cost").filter(|x| *x != 0.0 && x.is_finite()) else {
+            return (true, String::new(), eph_guard.map(ReserveGuard::Eph));
+        };
+        let uid = user.i64("id");
+        let used = core::key_usage(key).f64("cost") + open_videos_cost(uid);
+        return match core::limits::try_media_reserve_full(uid, true, est_cost, None, None, &[], &[], |media_in, chat_in| {
+            if used + media_in + chat_in + est_cost.max(0.0) > lc {
+                return Err(format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"));
+            }
+            Ok(())
+        }) {
+            Ok(g) => (true, String::new(), Some(join_guards(g, eph_guard))),
+            Err(why) => (false, why, None),
+        };
     }
     let uid = user.i64("id");
-    let pend = db::q1(
-        "SELECT COALESCE(SUM(est_cost),0) c FROM videos WHERE user_id=? AND booked=0 AND status NOT IN ('failed','cancelled','expired')",
-        &[&uid],
-    )
-    .map(|r| r.f64("c"))
-    .unwrap_or(0.0);
+    let pend = open_videos_cost(uid);
     let mcl = user.f64("monthly_cost_limit");
     let mu_cost = if mcl != 0.0 { core::month_usage(uid, None).f64("cost") } else { 0.0 };
     let lc = key.f64("limit_cost");
@@ -152,13 +177,7 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
         }
         Ok(())
     }) {
-        Ok(g) => {
-            let rg = match eph_guard {
-                Some(eg) => ReserveGuard::Both(g, eg),
-                None => ReserveGuard::Media(g),
-            };
-            (true, String::new(), Some(rg))
-        }
+        Ok(g) => (true, String::new(), Some(join_guards(g, eph_guard))),
         Err(why) => (false, why, None),
     }
 }

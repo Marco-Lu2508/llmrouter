@@ -31,7 +31,7 @@ fn schemas() -> [(&'static str, Migrations); 9] {
         (gateway_extra::SCHEMA, gateway_extra::MIGRATIONS),
         (v3::SCHEMA, v3::MIGRATIONS),
         (v3::once::SCHEMA, &[]),
-        (gw_mcp::sessions::SCHEMA, &[]),
+        (gw_mcp::sessions::SCHEMA, gw_mcp::sessions::MIGRATIONS),
     ]
 }
 
@@ -43,6 +43,7 @@ pub fn apply_schema(c: &Connection) -> rusqlite::Result<()> {
         }
         crate::db::init_add_missing_columns(c, migrations)?;
     }
+    c.execute_batch(security_ext::PENDING_SYNC_SCHEMA)?;
     if !idp::scim::SCHEMA.trim().is_empty() {
         c.execute_batch(idp::scim::SCHEMA)?;
     }

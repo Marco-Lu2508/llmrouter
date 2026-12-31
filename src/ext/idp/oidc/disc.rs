@@ -62,6 +62,13 @@ impl reqwest::dns::Resolve for OidcResolver {
             if addrs.is_empty() {
                 return Err("keine Adresse".into());
             }
+            // M3: Cloud-Metadaten-Adressen (169.254.169.254, fd00:ec2::254, Link-Local) sind IMMER verboten –
+            // auch wenn der Host freigegeben ist oder die Freigabe private IdP-Hosts erlaubt. Wie GuardResolver.
+            for a in &addrs {
+                if crate::net::public::is_metadata_ip(a.ip()) {
+                    return Err(format!("verbotene Ziel-IP {} für {host}", a.ip()).into());
+                }
+            }
             if !crate::net::public::allow_private() && !crate::net::public::host_allowed(&host) {
                 for a in &addrs {
                     let ip = a.ip();

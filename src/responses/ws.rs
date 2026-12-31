@@ -368,7 +368,7 @@ impl Sess {
         let cur = match self.current.take() {
             Some(c) if !c.billed => c,
             _ => {
-                core::release(plan.ticket);
+                core::release(plan.ticket.clone());
                 return;
             }
         };
@@ -393,7 +393,8 @@ impl Sess {
             let (pt, ct, st, cb) = bill_f(&plan.route, cur.usage.as_ref(), plan.t0, plan.tier.as_deref(), cur.rtier.as_deref(), 1.0, &asecs);
             (pt, ct, st, cb, "provider")
         } else {
-            let (pt, ct, src) = bill_tokens(&plan.route, false, 0, 0, cur.chars, if clean { 200 } else { 499 }, None, req.get("input"));
+            let prompt = crate::proxy::stream::prompt_obj(req);
+            let (pt, ct, src) = bill_tokens(&plan.route, false, 0, 0, cur.chars, if clean { 200 } else { 499 }, None, prompt.as_ref());
             let cb = core::cost::cost_breakdown_r(&plan.route, pt, ct, 0, 0, 0, Some(plan.t0), false, Some("standard"));
             (pt, ct, "standard".to_string(), cb, src)
         };
@@ -423,7 +424,7 @@ impl Sess {
         row.extend(cost_cols(&cb));
         row.extend(fees.cols());
         core::record_usage(row);
-        core::release(plan.ticket);
+        core::release(plan.ticket.clone());
     }
 
     /// Ein Upstream-Text-Frame: Zähler führen, Slug einsetzen, ggf. cost/cost_details
@@ -543,7 +544,7 @@ impl Plan {
             model: self.model.clone(),
             payload: self.payload.clone(),
             tier: self.tier.clone(),
-            ticket: self.ticket,
+            ticket: self.ticket.clone(),
             eph_guard: self.eph_guard.clone(),
             budget: self.budget.clone(),
             canary_tok: self.canary_tok.clone(),
@@ -631,9 +632,13 @@ async fn step_up(
         }
         return "ok";
     }
-    let (up_tx, up_rx) = up.as_mut().expect("up");
+    // Kein expect (panic=abort): Ohne Upstream-Verbindung ist nichts zu tun.
+    let Some((up_tx, up_rx)) = up.as_mut() else { return "ok" };
     if sess.pending.is_some() && sess.slot.is_none() {
-        let plan = sess.pending.take().expect("pending");
+        let Some(plan) = sess.pending.take() else {
+            let _ = tx.lock().await.send(Message::Text(err_text("Interner Fehler: ausstehender Turn fehlt", "server_error").into())).await;
+            return "upstream";
+        };
         let mut payload = plan.payload.clone();
         if let Err(be) = super::native::bridge_payload(st, &mut payload, &plan.route).await {
             sess.current = Some(TurnAcc::default());
@@ -658,11 +663,12 @@ async fn step_up(
     match up_rx.next().await {
         None | Some(Err(_)) | Some(Ok(TMsg::Close(_))) => "upstream",
         Some(Ok(TMsg::Text(t))) => {
-            let out = if sess.slot.is_some() {
-                let (plan, req) = sess.slot.as_ref().expect("slot").clone_plan_req();
-                sess.on_upstream(&plan, &req, t.as_str())
-            } else {
-                vec![t.to_string()]
+            let out = match sess.slot.as_ref() {
+                Some(slot) => {
+                    let (plan, req) = slot.clone_plan_req();
+                    sess.on_upstream(&plan, &req, t.as_str())
+                }
+                None => vec![t.to_string()],
             };
             for o in out {
                 if tx.lock().await.send(Message::Text(o.into())).await.is_err() {
@@ -681,7 +687,10 @@ async fn step_up(
             }) && sess.slot.is_some()
                 && sess.current.as_ref().is_some_and(|c| matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed")));
     if finished {
-        let (p, r) = sess.slot.take().expect("slot");
+        let Some((p, r)) = sess.slot.take() else {
+            let _ = tx.lock().await.send(Message::Text(err_text("Interner Fehler: Turn-Slot fehlt", "server_error").into())).await;
+            return "upstream";
+        };
         sess.book(&p, &r, true);
         if crate::ext::v3::ephemeral::is_ephemeral_key_row(&sess.key) {
             let kh = sess.key.str("key_hash");
@@ -759,11 +768,12 @@ async fn session(st: AppState, sock: WebSocket, mut sess: Sess) {
                 while tokio::time::Instant::now() < drain_end {
                     match tokio::time::timeout(Duration::from_millis(200), up_rx.next()).await {
                         Ok(Some(Ok(TMsg::Text(t)))) => {
-                            let out = if sess.slot.is_some() {
-                                let (plan, req) = sess.slot.as_ref().expect("slot").clone_plan_req();
-                                sess.on_upstream(&plan, &req, t.as_str())
-                            } else {
-                                vec![t.to_string()]
+                            let out = match sess.slot.as_ref() {
+                                Some(slot) => {
+                                    let (plan, req) = slot.clone_plan_req();
+                                    sess.on_upstream(&plan, &req, t.as_str())
+                                }
+                                None => vec![t.to_string()],
                             };
                             let done = sess.current.as_ref().is_some_and(|c| matches!(c.finish.as_deref(), Some("completed" | "incomplete" | "failed")));
                             for o in out.into_iter().filter(|_| reason != "client") {

@@ -89,11 +89,39 @@ fn trunc(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// `sha256=<hex>` über den exakten Body (Webhook-Signatur).
+/// `sha256=<hex>` über den exakten Body (Webhook-Signatur, unverändert für Bestands-Empfänger).
 pub fn sign(secret: &str, body: &[u8]) -> String {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).expect("hmac key");
     mac.update(body);
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+/// Zeitstempel-Signatur: `sha256=<hex>` über `<timestamp>.<body>` (Replay-Schutz; Empfänger verwerfen alte Zeitstempel).
+/// Header: `x-llmrouter-timestamp` + `x-llmrouter-signature-timestamp`; `x-llmrouter-signature` bleibt bestehen.
+pub fn sign_timestamped(secret: &str, timestamp: &str, body: &[u8]) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).expect("hmac key");
+    mac.update(timestamp.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+/// Stabile Event-ID für Dedupe beim Empfänger: vorhandene Zeilen-ID, sonst Hash aus Inhalt + Zeitstempel.
+pub fn stable_event_id(ev: &Row) -> String {
+    if let Some(id) = ev.get("id") {
+        if let Some(n) = id.as_i64()
+            && n != 0
+        {
+            return n.to_string();
+        }
+        if let Some(s) = id.as_str().filter(|s| !s.is_empty()) {
+            return s.to_string();
+        }
+    }
+    use sha2::Digest as _;
+    let mut h = Sha256::new();
+    h.update(serde_json::to_string(ev).unwrap_or_default().as_bytes());
+    hex::encode(&h.finalize()[..16])
 }
 
 /// Webhook-Body: `{"type", "id", "sent_at", "data"}` ohne Leerzeichen (Python `separators=(",", ":")`).
@@ -113,28 +141,45 @@ pub fn webhook_body(ev: &Row, c: &Cfg, kind: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Webhook: je Ereignis ein Request mit Signatur und Delivery-ID. Erster Fehler bricht ab.
-pub async fn send_webhook(evs: &[Row], c: &Cfg, kind: &str) -> Outcome {
+/// Ergebnis eines Batch-Versands: wie viele Events bis zum Fehler zugestellt wurden.
+#[derive(Debug, Clone)]
+pub struct BatchOutcome {
+    pub delivered: usize,
+    pub outcome: Outcome,
+}
+
+/// Webhook: je Ereignis ein Request mit Signatur, Zeitstempel und Delivery-ID. Erster Fehler bricht ab;
+/// `send_webhook_outcome` meldet, wie viele schon durch sind (nur der Rest wird erneut gesendet).
+pub async fn send_webhook_outcome(evs: &[Row], c: &Cfg, kind: &str) -> BatchOutcome {
     let w = &c.webhook;
     let mut last = Outcome::success();
-    for ev in evs {
+    for (i, ev) in evs.iter().enumerate() {
         let body = webhook_body(ev, c, kind);
+        let ts = crate::db::now() as i64;
+        let ts_s = ts.to_string();
         let mut h = vec![
             ("content-type".to_string(), "application/json".to_string()),
             ("user-agent".to_string(), ua()),
             ("x-llmrouter-event".to_string(), kind.to_string()),
             ("x-llmrouter-delivery".to_string(), uuid::Uuid::new_v4().to_string()),
+            ("x-llmrouter-event-id".to_string(), stable_event_id(ev)),
+            ("x-llmrouter-timestamp".to_string(), ts_s.clone()),
         ];
         if !w.secret.is_empty() {
             h.push(("x-llmrouter-signature".to_string(), sign(&w.secret, &body)));
+            h.push(("x-llmrouter-signature-timestamp".to_string(), sign_timestamped(&w.secret, &ts_s, &body)));
         }
         let (o, _) = post(&w.url, body, &h).await;
         if !o.ok {
-            return o;
+            return BatchOutcome { delivered: i, outcome: o };
         }
         last = o;
     }
-    last
+    BatchOutcome { delivered: evs.len(), outcome: last }
+}
+
+pub async fn send_webhook(evs: &[Row], c: &Cfg, kind: &str) -> Outcome {
+    send_webhook_outcome(evs, c, kind).await.outcome
 }
 
 /// Langfuse: Legacy-Ingestion (207 mit Fehlern je Ereignis → Fehler, nicht wiederholen) oder OTel-Endpoint.

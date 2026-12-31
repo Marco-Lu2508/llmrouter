@@ -9,6 +9,8 @@ pub const COOKIE: &str = "lr_s";
 pub struct Config {
     pub db_path: String,
     pub secret: String,
+    /// Frühere Master-Secrets (LR_SECRET_KEY_PREVIOUS): nur zum Entschlüsseln alter Werte, nie zum Verschlüsseln.
+    pub secret_previous: Vec<String>,
     pub secure_cookies: bool,
     pub proxy_secret: String,
     pub no_background: bool,
@@ -103,11 +105,37 @@ impl Config {
         if !cfg!(debug_assertions) && secret_weak(&secret) {
             return Err("LR_SECRET_KEY ist zu schwach (Empfehlung: openssl rand -base64 48; reines Hex braucht >= 64 Zeichen mit >= 12 verschiedenen Zeichen und >= 3,5 Bit/Zeichen Entropie, sonst >= 16 verschiedene Zeichen)".into());
         }
+        // Frühere Secrets für die Key-Rotation: Komma-getrennt direkt (LR_SECRET_KEY_PREVIOUS) oder aus einer Datei
+        // (LR_SECRET_KEY_PREVIOUS_FILE, eine Zeile je Secret oder Komma-getrennt). Schwache Altwerte werden bewusst
+        // akzeptiert – sie haben die alten Werte verschlüsselt und müssen lesbar bleiben; nur Länge mind. 32.
+        let prev_raw = if let Ok(path) = std::env::var("LR_SECRET_KEY_PREVIOUS_FILE").map(|s| s.trim().to_string())
+            && !path.is_empty()
+        {
+            std::fs::read_to_string(&path)
+                .map_err(|e| format!("LR_SECRET_KEY_PREVIOUS_FILE '{path}' nicht lesbar: {e}"))?
+                .replace('\n', ",")
+        } else {
+            std::env::var("LR_SECRET_KEY_PREVIOUS").unwrap_or_default()
+        };
+        let secret_previous: Vec<String> = prev_raw
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        for prev in &secret_previous {
+            if prev.chars().count() < 32 {
+                return Err("LR_SECRET_KEY_PREVIOUS enthält ein Secret kürzer als 32 Zeichen".into());
+            }
+            if *prev == secret {
+                return Err("LR_SECRET_KEY_PREVIOUS enthält das aktuelle LR_SECRET_KEY – bitte nur frühere, abgelöste Secrets eintragen".into());
+            }
+        }
         let secure_cookies = parse_secure_cookies(std::env::var("LR_SECURE_COOKIES").ok().as_deref())?;
         let tz = std::env::var("TZ").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Europe/Berlin".into());
         Ok(Config {
             db_path: std::env::var("LR_DB_PATH").unwrap_or_else(|_| "/data/llmrouter.db".into()),
             secret,
+            secret_previous,
             secure_cookies,
             proxy_secret: std::env::var("LR_PROXY_SECRET").unwrap_or_default(),
             no_background: std::env::var("LR_NO_BACKGROUND").map(|v| !v.is_empty()).unwrap_or(false),

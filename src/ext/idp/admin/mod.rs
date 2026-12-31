@@ -186,6 +186,7 @@ async fn save_page(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Response {
         Ok(x) => x,
         Err(e) => return e,
     };
+    let admin_uid = u.i64("id");
     let Some(cur) = by_id(id) else {
         return go("/admin/idp", None, Some("Anbieter nicht gefunden"));
     };
@@ -265,6 +266,27 @@ async fn save_page(req: ReqInfo, Path(id): Path<i64>, body: Bytes) -> Response {
     );
     if updated == 0 {
         return go(&back, None, Some("Speichern fehlgeschlagen"));
+    }
+    // M17: „Zertifikat nicht prüfen" ist eine ausdrückliche Admin-Entscheidung (Standard aus) – sie bleibt
+    // erlaubt, wird aber beim Speichern audited, damit ein späterer Blick ins Log zeigt, wer das Risiko eingegangen
+    // ist (und wo ein veralteter Haken noch offen ist). Ein Fehler beim Auditieren darf das Speichern nicht brechen.
+    if cur.kind == "ldap" {
+        let tls_new = config.get("tls_insecure").and_then(Value::as_bool).unwrap_or(false);
+        let tls_old = cur.cfg_bool("tls_insecure");
+        if tls_new != tls_old {
+            db::audit(
+                "ldap_tls_insecure_change",
+                json!({"idp": id, "from": tls_old, "to": tls_new, "slug": cur.slug}),
+                Some(admin_uid),
+            );
+            if tls_new {
+                tracing::warn!(
+                    "LDAP-IdP '{}' ({}): Zertifikat wird NICHT geprüft (tls_insecure) – Passwörter sind im Netz abgreifbar",
+                    cur.slug,
+                    id
+                );
+            }
+        }
     }
     // Neuer Issuer = anderer Aussteller der `sub`-Werte: alte Anmelde-Verknüpfungen gelten nicht mehr
     // (sonst könnte ein anderer Anbieter mit gleichem `sub` fremde Konten übernehmen). SCIM-Datensätze bleiben.

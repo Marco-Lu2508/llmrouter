@@ -64,7 +64,7 @@
 
     <section class="msec" id="apps">
       <div class="sec-h">{{ icon('blocks') }}<h2>{{ tr('Top-Apps', 'Top apps') }}</h2></div><p class="sec-p">{% if is_en %}Apps by tokens, last 7 days. To register your own app: send the <code>X-Title</code> and <code>HTTP-Referer</code> headers.{% else %}Apps nach Tokens, letzte 7 Tage. Eigene App eintragen: Header <code>X-Title</code> und <code>HTTP-Referer</code> mitschicken.{% endif %}</p>
-      <div class="card">{% for a in apps %}<div class="u-p-12-16 lbrow"><span class="rk">{{ loop.index }}.</span>{{ alogo(a.app_name, 26) }}<div class="grow"><b>{{ a.app_name }}</b>{% if a.url %}<div class="xs mut ell">{{ a.url }}</div>{% endif %}</div><span class="num fg2">{{ a.t|tok }} Tokens · {{ a.n }} Req</span></div>
+      <div class="card">{% for a in apps %}<div class="u-p-12-16 lbrow"><span class="rk">{{ loop.index }}.</span>{{ alogo(a.app_name, 24) }}<div class="grow"><b>{{ a.app_name }}</b>{% if a.url %}<div class="xs mut ell">{{ a.url }}</div>{% endif %}</div><span class="num fg2">{{ a.t|tok }} Tokens · {{ a.n }} Req</span></div>
         {% else %}<div class="empty">{{ tr('Noch keine App-Daten.', 'No app data yet.') }}</div>{% endfor %}</div>
     </section>
   </div>

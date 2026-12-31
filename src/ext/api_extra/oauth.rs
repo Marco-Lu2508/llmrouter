@@ -22,6 +22,31 @@ use crate::ui::{self, ReqInfo, req::parse_urlencoded};
 #[derive(Debug)]
 pub struct OAuthError(pub String);
 
+/// Host gegen die erlaubten Callback-Hosts prüfen (Setting `oauth_allowed_hosts`, kommagetrennt,
+/// Glob wie `*.example.org` oder exakt `app.example.org`). Leer = keine Einschränkung (wie bisher).
+/// Nur EXAKTE Hosts oder `*.domain` (ein Label darunter) – kein Präfix-Vergleich auf der ganzen URL.
+fn callback_host_allowed(host: &str) -> bool {
+    let raw = db::get_setting("oauth_allowed_hosts");
+    let host_l = host.trim().trim_end_matches('.').to_lowercase();
+    for part in raw.split([',', '\n', ';']) {
+        let pat = part.trim().trim_start_matches('.').to_lowercase();
+        if pat.is_empty() {
+            continue;
+        }
+        if let Some(suffix) = pat.strip_prefix("*.") {
+            if host_l.ends_with(&format!(".{suffix}")) {
+                let stem = &host_l[..host_l.len() - suffix.len() - 1];
+                if !stem.is_empty() && !stem.contains('.') {
+                    return true;
+                }
+            }
+        } else if pat == host_l {
+            return true;
+        }
+    }
+    raw.trim().is_empty()
+}
+
 /// Callback-Prüfung → (url, host, origin). Nur http(s); http nur für localhost/127.0.0.1; keine Zugangsdaten/Fragmente.
 pub fn check_callback(raw: &str) -> Result<(String, String, String), OAuthError> {
     let url = raw.trim();
@@ -38,6 +63,9 @@ pub fn check_callback(raw: &str) -> Result<(String, String, String), OAuthError>
     }
     if u.scheme() == "http" && !LOCAL.contains(&host.as_str()) {
         return Err(OAuthError("http:// ist nur für localhost, 127.0.0.1 bzw. [::1] erlaubt – sonst https:// verwenden".into()));
+    }
+    if host.is_empty() || (!callback_host_allowed(&host) && !LOCAL.contains(&host.as_str())) {
+        return Err(OAuthError("callback_url-Host ist nicht erlaubt (oauth_allowed_hosts)".into()));
     }
     if !u.username().is_empty() || u.password().is_some() {
         return Err(OAuthError("callback_url darf keine Zugangsdaten enthalten".into()));

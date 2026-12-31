@@ -60,13 +60,55 @@ pub mod translate;
 pub mod vertex;
 
 use axum::Router;
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware;
+use axum::response::IntoResponse;
 use axum::routing::get;
-use tower_http::services::ServeDir;
-use tower_http::set_header::SetResponseHeaderLayer;
 
 use state::AppState;
+
+/// Eingebettetes Favicon (gleiches Zeichen wie das Inline-SVG in base.html), als statische Bytes.
+pub const FAVICON_SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='#2563eb'/><path d='M5.5 14H11c4.2 0 5.2-6 11-6M11 14c4.2 0 5.2 6 11 6' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>";
+
+/// GET /favicon.ico – gleiches Zeichen wie das Inline-Favicon in base.html; Cache-Header, auch ohne Login erreichbar.
+pub async fn favicon() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=604800")),
+        ],
+        FAVICON_SVG,
+    )
+}
+
+/// GET /static/logos/orx/{datei} – nur `{20 Hex}.{svg|png|webp|jpg|gif|ico}` aus dem or_icons-Verzeichnis.
+/// index.json (interne Namen/Quellen/Zeitstempel) und alles andere → 404. Die Dateien liegen im
+/// <DB-Verzeichnis>/or_icons; der Index bleibt dort (bestehende Installationen), ist aber unerreichbar.
+pub async fn orx_file(axum::extract::Path(name): axum::extract::Path<String>) -> impl IntoResponse {
+    if !or_icons::orx_name_ok(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::fs::read(or_icons::dir().join(&name)).await {
+        Ok(bytes) => {
+            let ct = match name.rsplit('.').next().unwrap_or("") {
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "webp" => "image/webp",
+                "jpg" => "image/jpeg",
+                "gif" => "image/gif",
+                _ => "image/x-icon",
+            };
+            let mut resp = axum::body::Body::from(bytes).into_response();
+            resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=604800"),
+            );
+            resp
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 
 /// Router in GENAU der Reihenfolge von app/main.py (include_router) samt Mounts und Middleware.
 pub fn app(state: AppState) -> Router {
@@ -74,9 +116,13 @@ pub fn app(state: AppState) -> Router {
     let _ = std::fs::create_dir_all(&orx);
     let mut r: Router<AppState> = Router::new();
     // Nachgeladene OpenRouter-Icons (fremdgesteuerte SVGs): Sandbox-CSP, damit sie nie Skripte im
-    // eigenen Origin ausführen (R3-3) – die globale CSP greift nur für text/html.
+    // eigenen Origin ausführen (R3-3) – die globale CSP greift nur für text/html. Ausgeliefert wird
+    // ausschließlich über `orx_file` ({20 Hex}.{endung}); index.json bleibt intern (H2).
+    // 'unsafe-inline' bei style-src bleibt nötig: erlaubte style=-Präsentation in Icons braucht es,
+    // <style>-Elemente verbietet svg_ok – ohne sie ist inline-Style hier wirkungslos.
+    use tower_http::set_header::SetResponseHeaderLayer;
     let orx_svc = Router::new()
-        .fallback_service(ServeDir::new(orx))
+        .route("/static/logos/orx/{name}", get(orx_file))
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("content-security-policy"),
             HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
@@ -85,7 +131,7 @@ pub fn app(state: AppState) -> Router {
             HeaderName::from_static("x-content-type-options"),
             HeaderValue::from_static("nosniff"),
         ));
-    r = r.nest_service("/static/logos/orx", orx_svc);
+    r = r.merge(orx_svc);
     r = r.merge(web::static_files::router());
     r = r.merge(batch::router());
     r = r.merge(crate::oai_store::router()); // Vector Stores + Containers (Ownership, nur OpenAI direkt)
@@ -105,6 +151,7 @@ pub fn app(state: AppState) -> Router {
     r = apipaths::finish(r); // falsche Methode bei API-Pfaden → JSON-405 (nur bereits registrierte Routen)
     r = r.merge(pages::router());
     r = r.route("/health", get(web::health));
+    r = r.route("/favicon.ico", get(favicon));
     r = r.route("/ca.crt", get(web::ca_cert));
     r = r.route("/lang/{code}", get(ui::i18n::set_lang));
     r = r.fallback(web::not_found);

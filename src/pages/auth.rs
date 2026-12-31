@@ -137,7 +137,7 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
         if crate::security::has_password_hash(h) { h.to_string() } else { DUMMY_HASH.clone() }
     }).unwrap_or_else(|| DUMMY_HASH.clone());
     let is_legacy = stored.starts_with("scrypt$");
-    let pw_ok = password.chars().count() <= 256 && verify_password_async(password.to_string(), Some(stored)).await;
+    let pw_ok = password.len() <= crate::security::MAX_PW_BYTES && verify_password_async(password.to_string(), Some(stored)).await;
     if is_legacy && !pw_ok {
         let _ = verify_password_async(password.to_string(), Some(DUMMY_HASH.clone())).await;
     }
@@ -160,12 +160,11 @@ pub async fn login(req: &ReqInfo, f: &Form) -> Response {
             u = fresh;
         }
     }
-    db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &u.i64("id")]);
-    // feat-security: Bei aktiver 2FA keine volle Session setzen, sondern Pending-Cookie + Challenge.
-    // (SSO/OIDC/LDAP laufen nicht über diesen Passwort-Login und bleiben unberührt.)
+    // last_login_at erst NACH bestandener 2FA setzen (finish_login schreibt es) – vorher keine Spur am Account.
     if let Some(challenge) = crate::ext::security_ext::totp_handlers::maybe_challenge(req, &u, &next) {
         return challenge;
     }
+    db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&db::now(), &u.i64("id")]);
     set_session(redirect(&safe_next(Some(&next)), StatusCode::SEE_OTHER), &u)
 }
 

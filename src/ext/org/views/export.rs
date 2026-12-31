@@ -135,6 +135,7 @@ pub async fn export_csv(req: ReqInfo) -> Response {
 
     let mut resp = out.into_response();
     resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/csv; charset=utf-8"));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"org-kosten-{month}.csv\"")) {
         resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }

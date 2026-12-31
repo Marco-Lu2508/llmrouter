@@ -311,6 +311,7 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("routes", "price_in_next", "REAL"),
     ("routes", "price_out_next", "REAL"),
     ("routes", "price_cache_read_next", "REAL"),
+    ("routes", "price_cache_write_next", "REAL"),
     ("routes", "price_in_long", "REAL"),
     ("routes", "price_out_long", "REAL"),
     ("routes", "price_cache_read_long", "REAL"),
@@ -345,6 +346,9 @@ pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("bg_jobs", "snap_or_fee", "REAL"),
     ("bg_jobs", "book_tries", "INTEGER NOT NULL DEFAULT 0"),
     ("bg_jobs", "ticket_released_at", "REAL"),
+    // M11: Ticket-Team/-Abteilung des Background-Jobs (Freigabe nach Neustart exakt wie zur Anlage).
+    ("bg_jobs", "res_team", "INTEGER"),
+    ("bg_jobs", "res_dept", "TEXT"),
     // Batch-Idempotenz/Datenresidenz (fix-ba): Host+Pflicht je Batch festhalten, Einreich-Token je Job/Batch,
     // Buchung je Item genau einmal (usage_id) + Claim-Zeitstempel für hängende Claims.
     ("batches", "lr_host", "TEXT NOT NULL DEFAULT ''"),

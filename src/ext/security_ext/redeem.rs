@@ -177,25 +177,20 @@ pub async fn redeem_handler(req: ReqInfo, body: Bytes) -> Response {
                 };
                 go("/settings/credits", Some(&msg), None)
             }
-            RedeemOutcome::Invalid => {
+            // Gutschein-Enumeration: dieselbe Meldung für unbekannt/abgelaufen/deaktiviert/aufgebraucht –
+            // sonst lässt sich aus der Antwort ablesen, ob ein erratener Code existiert. Der genaue Grund
+            // steht im Audit-Log für den Admin. „Schon von dir eingelöst" bleibt, weil der Nutzer das weiß.
+            RedeemOutcome::Invalid | RedeemOutcome::Expired | RedeemOutcome::Disabled | RedeemOutcome::Exhausted => {
+                let reason = match out {
+                    RedeemOutcome::Invalid => "invalid",
+                    RedeemOutcome::Expired => "expired",
+                    RedeemOutcome::Disabled => "disabled",
+                    _ => "exhausted",
+                };
+                db::audit("code_redeem_failed", json!({"reason": reason}), Some(uid));
                 hit(&bucket);
                 hit(&acct_bucket);
                 go("/settings/credits", None, Some("Code ungültig"))
-            }
-            RedeemOutcome::Expired => {
-                hit(&bucket);
-                hit(&acct_bucket);
-                go("/settings/credits", None, Some("Code abgelaufen"))
-            }
-            RedeemOutcome::Disabled => {
-                hit(&bucket);
-                hit(&acct_bucket);
-                go("/settings/credits", None, Some("Code ist deaktiviert"))
-            }
-            RedeemOutcome::Exhausted => {
-                hit(&bucket);
-                hit(&acct_bucket);
-                go("/settings/credits", None, Some("Code bereits vollständig eingelöst"))
             }
             RedeemOutcome::MonthPaid => go("/settings/credits", None, Some("Dieser Monat ist schon vollständig bezahlt – der Code bleibt gültig")),
             RedeemOutcome::AlreadyUsed => {

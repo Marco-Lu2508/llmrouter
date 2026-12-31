@@ -80,6 +80,9 @@ struct Acc {
     final_output: Option<Value>,
     /// (Web-Suche-Preis, Container-GB code_interpreter, Container-GB shell) aus dem Request
     fee_params: (f64, f64, f64),
+    /// Kam schon ein Upstream-Event an? Dann ist der Stream angebrochen trotzdem zu buchen
+    /// (Anbieter hat ggf. generiert) – wie `upstream_seen` im Chat-Stream.
+    upstream_seen: bool,
 }
 
 struct Bill {
@@ -109,14 +112,17 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         let Some(bill) = self.bill.take() else { return };
-        if !self.started {
-            // Client vor dem ersten Byte weg → Generator lief nie
+        let seen = self.acc.lock().upstream_seen;
+        if !self.started && !seen {
+            // Client vor dem ersten Byte weg UND kein Upstream-Event → Generator lief nie:
+            // Reservierung + Live freigeben, keine usage-Zeile (keine falsche 499).
             core::release(bill.ticket);
             core::live::live_end(&bill.local_id, row(&[("status", json!(499))]));
             return;
         }
         let mut acc = self.acc.lock().clone();
-        acc.status = if acc.meter.chars != 0 { 200 } else { 499 }; // was bis hierhin kam, kostet trotzdem
+        // Was bis hierhin kam (oder der Anbieter schon lieferte), kostet trotzdem.
+        acc.status = if acc.meter.chars != 0 || seen { 200 } else { 499 };
         let job = move || run_bill(bill, acc);
         match tokio::runtime::Handle::try_current() {
             Ok(h) => {
@@ -197,6 +203,7 @@ fn on_event(acc: &Mutex<Acc>, live_id: &str, slug: &str, ev: Option<String>, dat
         }
     }
     let mut d: Value = serde_json::from_str(data).ok().filter(Value::is_object)?;
+    acc.lock().upstream_seen = true;
     let t: String = match d.get("type").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         Some(t) => t.to_string(),
         None => ev.clone().unwrap_or_default(),
@@ -363,7 +370,7 @@ async fn finish_json(c: &NativeCall<'_>, resp: reqwest::Response, log: Row, loca
     if background::wants_background(c.body) {
         let st = data.get("status").and_then(Value::as_str).unwrap_or("");
         let asecs = super::native::audio_seconds(c.body);
-        background::create_job_f(&gid, c.user, c.key, route, slug, c.ticket, asecs.iter().sum::<f64>(), background::window_factor(c.body));
+        background::create_job_f(&gid, c.user, c.key, route, slug, c.ticket.clone(), asecs.iter().sum::<f64>(), background::window_factor(c.body));
         if background::is_terminal(st) && let Some(j) = background::job_of(&gid) {
             let _ = background::book_terminal(&j, &data);
         }
@@ -417,7 +424,7 @@ fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, mut log: Row, local_
         log.insert("endpoint".into(), json!(e.slug));
     }
     let acc = Arc::new(Mutex::new(Acc { meter: Meter::new(t0), rid: local_id.clone(), usage: None, rtier: None, status: 200, finish: None, ntools: 0,
-        stream_fees: Default::default(), final_output: None, fee_params: crate::core::fees::oai_fee_params(c.body) }));
+        stream_fees: Default::default(), final_output: None, fee_params: crate::core::fees::oai_fee_params(c.body), upstream_seen: false }));
     let is_bg = background::wants_background(c.body);
     let bg_factor = if is_bg { background::window_factor(c.body) } else { 1.0 };
     let bg_audio: f64 = super::native::audio_seconds(c.body).into_iter().sum();
@@ -426,8 +433,8 @@ fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, mut log: Row, local_
     let bg_slug = slug.clone();
     let bg_user = c.user.clone();
     let bg_key = c.key.clone();
-    let bg_ticket = c.ticket;
-    let bill = Bill { route: route.clone(), log, t0, tier: c.tier.map(String::from), local_id: local_id.clone(), ticket: c.ticket, input: c.body.get("input").cloned() };
+    let bg_ticket = c.ticket.clone();
+    let bill = Bill { route: route.clone(), log, t0, tier: c.tier.map(String::from), local_id: local_id.clone(), ticket: c.ticket.clone(), input: crate::proxy::stream::prompt_obj(c.body) };
     let mut guard = Guard { bill: Some(bill), acc: acc.clone(), started: false };
     let mut src = resp.bytes_stream();
     let mut bg_job_done = false;
@@ -438,12 +445,22 @@ fn stream_resp(c: &NativeCall<'_>, resp: reqwest::Response, mut log: Row, local_
         while let Some(chunk) = src.next().await {
             match chunk {
                 Ok(b) => {
-                    for (ev, data) in p.push(&b) {
+                    let evs = match p.push(&b) {
+                        Ok(evs) => evs,
+                        Err(why) => {
+                            // Über großes Event: Fehler-Event wie bei einem Stream-Abbruch, danach sauber enden.
+                            clean = false;
+                            acc.lock().status = 502;
+                            yield Ok(Bytes::from(tr::sse(&json!({"type": "error", "code": "server_error", "message": why}), Some("error"))));
+                            break;
+                        }
+                    };
+                    for (ev, data) in evs {
                         let frame = on_event(&acc, &local_id, &slug, ev.clone(), &data);
                         // K2: Job beim ersten response.created anlegen (id jetzt in Acc).
                         if is_bg && !bg_job_done
                             && (data.contains("response.created") || ev.as_deref() == Some("response.created"))
-                            && maybe_bg_job_on_created(&acc, &bg_route, &bg_slug, &bg_user, &bg_key, bg_ticket, is_bg, bg_factor, bg_audio)
+                            && maybe_bg_job_on_created(&acc, &bg_route, &bg_slug, &bg_user, &bg_key, bg_ticket.clone(), is_bg, bg_factor, bg_audio)
                         {
                             bg_job_done = true;
                         }

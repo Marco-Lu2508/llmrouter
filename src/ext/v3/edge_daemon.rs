@@ -5,8 +5,9 @@
 //! Liest den API-Key ausschließlich aus `$LLMROUTER_API_KEY` (niemals aus Dateien oder CLI-Args!)
 //! und leitet alle Requests und Antworten gestreamt ans konfigurierte Gateway weiter.
 //!
-//! Im LAN nur mit `LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1`: Dann geht jede IP-Adresse als Host, Namen nur aus
-//! `LLMROUTER_EDGE_HOSTS=pc.lan,edge`.
+//! Im LAN nur mit `LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1` **und** `LLMROUTER_EDGE_TOKEN` (das die Clients als
+//! ihren API-Key senden): Dann geht jede IP-Adresse als Host, Namen nur aus `LLMROUTER_EDGE_HOSTS=pc.lan,edge`.
+//! Der hinterlegte Schlüssel wird nie an Admin-/Management-Pfade gehängt (Pfad-Allowlist, normalisiert).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -30,7 +31,23 @@ struct EdgeState {
     upstream: String,
     api_key: String,
     client: reqwest::Client,
-    lan: Option<Vec<String>>,
+    lan: Option<Lan>,
+}
+
+/// Betrieb im LAN statt nur auf Loopback.
+#[derive(Clone)]
+pub struct Lan {
+    /// Zusätzliche Hostnamen, unter denen der Daemon erreichbar ist.
+    pub hosts: Vec<String>,
+    /// Clients müssen es als API-Key mitschicken – sonst könnte jeder im Netz den hinterlegten Schlüssel benutzen.
+    pub token: String,
+}
+
+/// Bringt der Client das LAN-Token mit (`Authorization: Bearer`, `x-api-key` oder `x-goog-api-key`)?
+fn token_ok(h: &HeaderMap, want: &str) -> bool {
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::trim);
+    let bearer = get("authorization").and_then(|v| v.split_once(' ')).filter(|(s, _)| s.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
+    !want.is_empty() && [bearer, get("x-api-key"), get("x-goog-api-key")].into_iter().flatten().any(|t| crate::security::compare_digest(t.as_bytes(), want.as_bytes()))
 }
 
 /// Darf der Host-Header hierher zeigen? Immer Loopback, mit und ohne Port. Im LAN-Betrieb (`lan`) zusätzlich jede IP-Adresse
@@ -58,12 +75,67 @@ fn forward_response_header(k: &str) -> bool {
     EXACT.contains(&k) || ["anthropic-", "openai-", "mcp-", "x-lr-", "x-ratelimit-"].iter().any(|p| k.starts_with(p))
 }
 
+/// Darf der Pfad durch den Edge-Daemon? Nur Inferenz- und Client-Pfade; Admin, Schlüsselverwaltung und interne Pfade nie.
+/// Kodierte Trenner und Punkt-Segmente lehnen wir ganz ab, statt sie aufzulösen: Das Gateway dekodiert anders oft als wir
+/// und sähe sonst einen anderen Pfad als den geprüften.
+pub fn edge_path_ok(raw_path: &str) -> bool {
+    let mut p = raw_path.split(['?', '#']).next().unwrap_or("").to_string();
+    // Bis zum festen Punkt dekodieren; jede Zwischenstufe muss sauber sein.
+    for _ in 0..4 {
+        if !p.starts_with('/') || p.contains(['\\', '\0']) || p.contains("//") || p.split('/').any(|s| matches!(s, "." | "..")) {
+            return false;
+        }
+        let dec = percent_encoding::percent_decode_str(&p).decode_utf8_lossy().into_owned();
+        if dec == p {
+            return allowed(&p);
+        }
+        p = dec;
+    }
+    false
+}
+
+fn allowed(p: &str) -> bool {
+    const DENY: [&str; 6] = ["/api/v1/admin", "/v1/admin", "/api/v1/keys", "/v1/keys", "/api/v1/auth", "/v1/auth"];
+    const ALLOW: [&str; 7] = ["/v1", "/v1beta", "/api/v1", "/anthropic", "/mcp", "/a2a", "/health"];
+    let under = |base: &str| p.strip_prefix(base).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+    // `/a2a.v1.AgentService/{method}` ist die gRPC-Form
+    !DENY.iter().any(|d| under(d)) && (p.starts_with("/a2a.") || ALLOW.iter().any(|a| under(a)))
+}
+
+/// Begrenzt ein gestreamtes Body-Stream auf `MAX_EDGE_BODY` (Fehler danach statt endlosem Puffer).
+fn limited_stream(body: axum::body::Body) -> axum::body::Body {
+    axum::body::Body::from_stream(async_stream::stream! {
+        use futures::StreamExt;
+        let mut total: usize = 0;
+        let mut s = body.into_data_stream();
+        while let Some(r) = s.next().await {
+            match r {
+                Ok(c) => {
+                    total = total.saturating_add(c.len());
+                    if total > MAX_EDGE_BODY {
+                        yield Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "edge body too large"));
+                        break;
+                    }
+                    yield Ok(c);
+                }
+                Err(e) => {
+                    yield Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, e.to_string()));
+                    break;
+                }
+            }
+        }
+    })
+}
+
 async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     // DNS-Rebinding- & Browser-Cross-Origin-Schutz: sonst kann jede Webseite $LLMROUTER_API_KEY missbrauchen!
     let host = parts.headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !host_ok(host, st.lan.as_deref()) {
+    if !host_ok(host, st.lan.as_ref().map(|l| l.hosts.as_slice())) {
         return (StatusCode::FORBIDDEN, "edge: invalid host header").into_response();
+    }
+    if st.lan.as_ref().is_some_and(|l| !token_ok(&parts.headers, &l.token)) {
+        return (StatusCode::UNAUTHORIZED, "edge: missing or wrong token").into_response();
     }
     if parts.headers.contains_key("origin") {
         return (StatusCode::FORBIDDEN, "edge: browser origin rejected").into_response();
@@ -74,12 +146,13 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
         return (StatusCode::FORBIDDEN, "edge: cross-site request rejected").into_response();
     }
     let method = parts.method.clone();
+    // Nur Inferenz-/Client-Pfade bekommen den Schlüssel; Admin/Management wird nie weitergeleitet.
+    // (Der rohe Pfad erlaubter Anfragen bleibt erhalten – Query inklusive.)
+    if !edge_path_ok(parts.uri.path()) {
+        return (StatusCode::FORBIDDEN, "edge: path not allowed").into_response();
+    }
     let pq = parts.uri.path_and_query().map(|x| x.as_str()).unwrap_or("/");
     let target = format!("{}{pq}", st.upstream.trim_end_matches('/'));
-    let raw = match axum::body::to_bytes(body, MAX_EDGE_BODY).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "edge body too large").into_response(),
-    };
     let mut rb = st.client.request(method, &target);
     if !st.api_key.is_empty() {
         rb = rb.bearer_auth(&st.api_key);
@@ -87,9 +160,8 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     for (k, v) in parts.headers.iter().filter(|(k, _)| forward_request_header(k.as_str())) {
         rb = rb.header(k, v);
     }
-    if !raw.is_empty() {
-        rb = rb.body(raw);
-    }
+    // Body streamen statt puffern (SSE-Antworten bleiben davon unberührt gestreamt).
+    rb = rb.body(reqwest::Body::wrap_stream(limited_stream(body).into_data_stream()));
     let Ok(resp) = rb.send().await else {
         return (StatusCode::BAD_GATEWAY, "edge upstream unreachable").into_response();
     };
@@ -97,8 +169,8 @@ async fn edge_proxy(State(st): State<Arc<EdgeState>>, req: Request) -> Response 
     (resp.status(), headers, axum::body::Body::from_stream(resp.bytes_stream())).into_response()
 }
 
-/// Fertiger Router des Daemons. `lan` = zusätzliche Hostnamen, wenn er nicht nur an Loopback hängt.
-pub fn router(upstream: String, api_key: String, lan: Option<Vec<String>>) -> Result<Router, String> {
+/// Fertiger Router des Daemons. `lan` = Hostnamen und Token, wenn er nicht nur an Loopback hängt.
+pub fn router(upstream: String, api_key: String, lan: Option<Lan>) -> Result<Router, String> {
     if upstream.parse::<Uri>().ok().is_none_or(|u| u.host().is_none() || !matches!(u.scheme_str(), Some("http" | "https"))) {
         return Err(format!("ungültige Upstream-Adresse: {upstream}"));
     }
@@ -134,10 +206,18 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("edge: Verweigert Bind auf nicht-Loopback-Adresse ({addr}) ohne LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1 (würde $LLMROUTER_API_KEY unauthentifiziert exponieren)");
         return 2;
     }
+    // LAN-Modus braucht ein Token, das Clients als ihren API-Key mitbringen – sonst wäre der
+    // hinterlegte Schlüssel für jede LAN-IP ohne jede Prüfung nutzbar.
+    let token = std::env::var("LLMROUTER_EDGE_TOKEN").unwrap_or_default().trim().to_string();
+    if !addr.ip().is_loopback() && token.is_empty() {
+        eprintln!("edge: LAN-Bind ({addr}) verweigert ohne LLMROUTER_EDGE_TOKEN – Clients müssen es als API-Key senden");
+        return 2;
+    }
     let api_key = std::env::var("LLMROUTER_API_KEY").unwrap_or_default();
     let lan = (!addr.ip().is_loopback()).then(|| {
         let names = std::env::var("LLMROUTER_EDGE_HOSTS").unwrap_or_default();
-        names.split(',').map(|n| n.trim().trim_end_matches('.').to_string()).filter(|n| !n.is_empty()).collect()
+        let hosts = names.split(',').map(|n| n.trim().trim_end_matches('.').to_string()).filter(|n| !n.is_empty()).collect();
+        Lan { hosts, token }
     });
     let app = match router(upstream.clone(), api_key, lan) {
         Ok(r) => r,
@@ -188,6 +268,25 @@ mod tests {
         for h in ["evil.example:4141", "pc.lan.evil.example", "x@192.168.1.10"] {
             assert!(!host_ok(h, Some(&names)), "{h}");
         }
+    }
+
+    #[test]
+    fn edge_paths_allowlist() {
+        for ok in ["/v1/chat/completions", "/v1beta/models/x:generateContent", "/api/v1/hub", "/anthropic/v1/messages", "/mcp/github", "/a2a/agent/rpc", "/a2a.v1.AgentService/Invoke", "/health", "/v1/models"] {
+            assert!(edge_path_ok(ok), "{ok}");
+        }
+        for bad in [
+            "/api/v1/admin/enterprise", "/admin", "/admin/keys", "/passthrough/openai/chat", "/internal/cluster/x", "/scim/v2/t/Users",
+            "/metrics", "/v1/keys/ephemeral", "/v1/keys", "/v1/../admin", "/%61dmin", "/api/%76%31/admin/x",
+            "/v1/%2e%2e/admin", "/api/v1/%2e%2e/admin", "/unknown", "/", "/v1x/chat",
+        ] {
+            assert!(!edge_path_ok(bad), "{bad}");
+        }
+        // Doppelt kodiert: Das Gateway sieht hier eine Admin-Route, aufgelöst sähe der Pfad harmlos aus.
+        for bad in ["/api/v1/admin/enterprise/team-keys/1/%252e%252e/%252e%252e/%252e%252e/%252e%252e/models", "/%2561dmin", "//v1//chat", "/v1%2Fkeys", "/v1/a%5c..%5cb", "/api/v1/keys/abc", "/api/v1/auth/keys"] {
+            assert!(!edge_path_ok(bad), "{bad}");
+        }
+        assert!(edge_path_ok("/v1/models/openai%2Fgpt-5") && edge_path_ok("/api/v1/key"));
     }
 
     #[test]

@@ -32,7 +32,7 @@ fn form_missing(field: &str) -> Response {
 
 async fn dummy_check(password: &str) {
     // Gleiche Laufzeit wie eine echte Prüfung – kein Timing-Unterschied zwischen „richtig/falsch/unbekannt“.
-    let pw = if password.chars().count() > 256 { "x".to_string() } else { password.to_string() };
+    let pw = if password.len() > crate::security::MAX_PW_BYTES { "x".to_string() } else { password.to_string() };
     let _ = verify_password_async(pw, Some(DUMMY_HASH.clone())).await;
 }
 

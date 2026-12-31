@@ -11,6 +11,7 @@ use super::client::{self, AuthErr};
 use super::{Cfg, sync};
 use crate::db::{self, RowExt};
 use crate::ext::idp::{self, Idp};
+use crate::ext::org::provision::{apply_login, resolve_login};
 use crate::ext::org::{Purpose, provision};
 use crate::pages::Form;
 use crate::state::AppState;
@@ -72,7 +73,7 @@ pub async fn login(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respo
     if throttled_now(&ip, &slug, &username) {
         return go(&login_url, None, Some("Zu viele Fehlversuche – 15 Minuten warten"));
     }
-    if !valid_username(&username) || password.is_empty() || password.chars().count() > 256 {
+    if !valid_username(&username) || password.is_empty() || password.len() > crate::security::MAX_PW_BYTES {
         throttle_hit(&ip, &slug, &username);
         db::audit("ldap_login_fail", json!({"idp": idp.id, "reason": "invalid_input"}), None);
         return go(&login_url, None, Some(GENERIC_ERR));
@@ -84,14 +85,28 @@ pub async fn login(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respo
             audit_fail(&idp, &username, &e);
             go(&login_url, None, Some(GENERIC_ERR))
         }
-        Ok(ext) => match provision(&idp, &ext, Purpose::Login) {
+        Ok(ext) => match resolve_login(&idp, &ext, Purpose::Login) {
             Err(msg) => go(&login_url, None, Some(&msg)),
-            Ok(user) => {
+            Ok(resolved) => {
                 let dest = safe_next(Some(&next));
-                if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge(&req, &user, &dest) {
-                    return ch;
+                if resolved.is_new {
+                    match apply_login(&idp, &ext, &resolved) {
+                        Ok(user) => crate::pages::set_session(ui::redirect(&dest, StatusCode::SEE_OTHER), &user),
+                        Err(msg) => go(&login_url, None, Some(&msg)),
+                    }
+                } else {
+                    let user_row = match db::q1("SELECT * FROM users WHERE id=?", &[&resolved.uid]) {
+                        Some(u) => u,
+                        None => return go(&login_url, None, Some("Account nicht gefunden")),
+                    };
+                    if let Some(ch) = crate::ext::security_ext::totp_handlers::maybe_challenge_sync(&req, &user_row, &dest, Some((idp.id, ext.clone()))) {
+                        return ch;
+                    }
+                    match apply_login(&idp, &ext, &resolved) {
+                        Ok(user) => crate::pages::set_session(ui::redirect(&dest, StatusCode::SEE_OTHER), &user),
+                        Err(msg) => go(&login_url, None, Some(&msg)),
+                    }
                 }
-                crate::pages::set_session(ui::redirect(&dest, StatusCode::SEE_OTHER), &user)
             }
         },
     }
@@ -114,7 +129,7 @@ pub async fn link(req: ReqInfo, Path(slug): Path<String>, body: Bytes) -> Respon
     if throttled_now(&ip, &slug, &username) {
         return go("/settings/account", None, Some("Zu viele Fehlversuche – 15 Minuten warten"));
     }
-    if !valid_username(&username) || password.is_empty() || password.chars().count() > 256 {
+    if !valid_username(&username) || password.is_empty() || password.len() > crate::security::MAX_PW_BYTES {
         throttle_hit(&ip, &slug, &username);
         return go("/settings/account", None, Some(GENERIC_ERR));
     }

@@ -131,6 +131,15 @@ async fn edge_forwards_what_the_gateway_needs() {
     let t = Instant::now();
     assert_eq!(&r.chunk().await.unwrap().unwrap()[..], b"data: 0\n\n");
     assert!(t.elapsed() < Duration::from_millis(400), "wird gestreamt");
+    // Im LAN zählt nur das Token des Daemons; der hinterlegte Schlüssel geht nie ohne es raus.
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let lan = edge_daemon::Lan { hosts: vec![], token: "lan-token".into() };
+    let app = edge_daemon::router(up.base.trim_end_matches('/').to_string(), "sk-edge".into(), Some(lan)).unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await });
+    for (k, v, want) in [("x-none", "", 401), ("authorization", "Bearer falsch", 401), ("authorization", "Bearer lan-token", 200), ("x-api-key", "lan-token", 200)] {
+        assert_eq!(cl.get(format!("{base}/v1/echo")).header(k, v).send().await.unwrap().status(), want, "{k}: {v}");
+    }
     assert!(edge_daemon::router("kein-url".into(), String::new(), None).is_err());
 }
 

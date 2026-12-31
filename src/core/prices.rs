@@ -84,7 +84,9 @@ pub fn apply_scheduled_cow<'a>(route: &'a Route, ts: Option<f64>) -> std::borrow
     } else if let Some(cr) = route.price_cache_read {
         r.price_cache_read = Some(cr * f);
     }
-    if let Some(cw) = route.price_cache_write {
+    if let Some(cw) = route.price_cache_write_next {
+        r.price_cache_write = Some(cw);
+    } else if let Some(cw) = route.price_cache_write {
         r.price_cache_write = Some(cw * f);
     }
     if let Some(x) = route.price_in_long {

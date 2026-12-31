@@ -86,6 +86,16 @@ fn ctx_for() -> Map<String, Value> {
         }),
     );
     insert_names(&mut ctx);
+    // M2: abgelaufenes IdP-Zertifikat auf der Admin-Seite sichtbar machen (Login bleibt erlaubt, aber der
+    // Admin soll es sehen und ersetzen). Nur lesend, keine Sperre.
+    let saml_cert_expired = {
+        let raw = db::get_setting("saml_idp_pubkey_der_b64");
+        let clean: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, clean.as_bytes())
+            .map(|der| super::saml::cert_expired(&der, db::now() as i64))
+            .unwrap_or(false)
+    };
+    ctx.insert("saml_cert_expired".into(), json!(saml_cert_expired));
     ctx.insert(
         "secrets_set".into(),
         Value::Object(SECRET_FIELDS.iter().map(|(f, k)| (f.to_string(), json!(!db::get_setting(k).trim().is_empty()))).collect()),
@@ -99,7 +109,7 @@ fn ctx_for() -> Map<String, Value> {
             "pii_vault_on": db::get_setting("pii_vault_on") == "1",
             "pii_vault_kinds": super::pii_vault::kinds(),
             "pii_vault_terms": db::get_setting("pii_vault_terms"),
-            "wasm_sandbox_on": db::get_setting("wasm_sandbox_on") != "0",
+            "wasm_sandbox_on": db::get_setting("wasm_sandbox_on") == "1",
             "wasm_max_fuel": db::get_setting("wasm_max_fuel"),
             "admin_private_only": db::get_setting("admin_private_only") == "1",
             "idp_jwt_api_on": db::get_setting("idp_jwt_api_on") == "1",
@@ -120,6 +130,7 @@ fn ctx_for() -> Map<String, Value> {
             "saml_acs_url": db::get_setting("saml_acs_url"),
             "saml_idp_sso_url": db::get_setting("saml_idp_sso_url"),
             "saml_idp_entity_id": db::get_setting("saml_idp_entity_id"),
+            "oauth_allowed_hosts": db::get_setting("oauth_allowed_hosts"),
             "webauthn_rp_id": db::get_setting("webauthn_rp_id"),
             "webauthn_origin": db::get_setting("webauthn_origin"),
             "vault_addr": db::get_setting("vault_addr"),
@@ -162,7 +173,9 @@ fn validate_setting_url(key: &str, raw: &str) -> Result<(), String> {
         return Err(format!("{key}: Host fehlt"));
     }
     let is_loopback = crate::net::public::is_loopback_host(host);
-    let scheme_ok = u.scheme() == "https" || (cfg!(debug_assertions) && u.scheme() == "http" && is_loopback);
+    // http:// ist für Loopback (Tests) und für Hosts der LAN-Allowlist erlaubt – dieselbe Regel wie `net::public`.
+    let lan_ok = is_loopback || crate::net::public::host_allowed(host.trim_start_matches('[').trim_end_matches(']'));
+    let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && (lan_ok || (cfg!(debug_assertions) && is_loopback)));
     if !scheme_ok {
         return Err(format!("{key}: nur https:// erlaubt"));
     }
@@ -249,6 +262,14 @@ pub async fn save(req: Request) -> Response {
         },
         None => None,
     };
+    // Ohne Entity-ID des IdP prüft die Anmeldung den Aussteller nicht. Bestehende Installationen laufen mit Warnung weiter,
+    // neu gespeichert wird nur noch mit.
+    let saml_field = |k: &str| pairs.get(k).map_or_else(|| db::get_setting(k), |v| v.trim().to_string());
+    let cert_stays = pairs.get("saml_idp_cert").is_none_or(|v| v.trim() != "-") && !db::get_setting("saml_idp_pubkey_der_b64").trim().is_empty();
+    let saml_configured = !saml_field("saml_idp_sso_url").is_empty() || saml_cert.is_some() || cert_stays;
+    if saml_configured && saml_field("saml_idp_entity_id").trim().is_empty() {
+        return refuse(&info, &u, &s, "SAML IdP Entity ID fehlt – bitte eintragen (wird beim Login als Issuer geprüft)");
+    }
     let eur = pairs.get("sepa_eur_to_usd_rate").map(|x| x.trim().replace(',', ".")).unwrap_or_default();
     if !eur.is_empty() && !eur.parse::<f64>().is_ok_and(|r| r.is_finite() && r > 0.0 && r < 10.0) {
         return refuse(&info, &u, &s, "sepa_eur_to_usd_rate: ungültiger Kurs");
@@ -264,6 +285,14 @@ pub async fn save(req: Request) -> Response {
     let ret = pairs.get("log_retention_days").map(|x| x.trim()).unwrap_or("");
     if !ret.is_empty() && !ret.parse::<u32>().is_ok_and(|d| d >= super::retention::MIN_DAYS) {
         return refuse(&info, &u, &s, "Log-Aufbewahrung: mindestens 35 Tage oder leer (nie löschen)");
+    }
+    if let Err(why) = super::pii_vault::validate_terms(pairs.get("pii_vault_terms").map(|t| t.trim()).unwrap_or("")) {
+        return refuse(&info, &u, &s, &why);
+    }
+    // Ungültige Einträge ablehnen statt weglassen: Eine dadurch leere Liste hieße „alle Domains erlaubt“.
+    let oauth_hosts: Option<Vec<String>> = pairs.get("oauth_allowed_hosts").map(|v| v.split([',', '\n', ';']).map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect());
+    if let Some(h) = oauth_hosts.iter().flatten().find(|h| h.contains(['/', ':', '@']) || h.contains(char::is_whitespace) || h.len() > 253) {
+        return refuse(&info, &u, &s, &format!("OAuth-Domains: „{h}“ ist kein Hostname (nur z. B. app.example.com oder *.example.com)"));
     }
     db::set_setting("wasm_max_fuel", fuel);
     if pairs.contains_key("cascade_models") {
@@ -328,6 +357,10 @@ pub async fn save(req: Request) -> Response {
         && matches!(rm, "" | "default" | "adaptive")
     {
         db::set_setting("routing_mode", rm);
+    }
+    if let Some(oa) = oauth_hosts {
+        db::set_setting("oauth_allowed_hosts", &oa.join(","));
+        db::audit("oauth_allowed_hosts_update", json!({"hosts": oa}), Some(u.i64("id")));
     }
     if let Some(la) = pairs.get("lan_allowlist") {
         let cleaned: Vec<String> = la

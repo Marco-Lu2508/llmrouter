@@ -12,15 +12,15 @@
 //! - `Conditions`, `Audience`, `Subject`, `NameID`, `SubjectConfirmationData` werden **ausschließlich**
 //!   über **direkte Kind-Pfade** (`children()`) gelesen — niemals `descendants()`!
 //! - `NotOnOrAfter`, `Audience`, `NameID` **zwingend** (Fail-Closed)
-//! - **SP-initiiertes `AuthnRequest` (`GET /auth/saml/login`)** mit HTTP-Redirect-Binding (DEFLATE + Base64)
-//!   und atomarem **`InResponseTo`-Tracking** (TTL 300 s, Einmalverbrauch; optional Pflicht über
-//!   `saml_require_in_response_to = "1"`)
-//! - **Assertion-ID-Replay-Store** (einmalige Verwendung)
+//! - **SP-initiiertes `AuthnRequest` (`GET /auth/saml/login`)** mit HTTP-Redirect-Binding (DEFLATE + Base64).
+//!   Die Request-ID ist zustandslos HMAC-signiert mit Zeitstempel (kein DB-Schreiben pro GET!); verbraucht wird
+//!   sie erst beim ACS über `ext::v3::once` (einmalig). Alte `saml_pending_requests`-Zeilen werden noch
+//!   akzeptiert, bis sie auslaufen (5 min), und laufen dann weg.
+//! - **Assertion-ID-Replay-Store** (einmalige Verwendung, nur SQLite – kein RAM-Cache mehr)
 //! - **2FA-Schutz**: Ist für den Nutzer TOTP aktiv, wird keine Session ohne 2FA ausgestellt (`403`)!
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
-use std::sync::LazyLock;
 
 use axum::Json;
 use axum::extract::Request;
@@ -30,22 +30,16 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
-use parking_lot::Mutex;
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ECDSA_P521_SHA512_FIXED, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
     RSA_PKCS1_2048_8192_SHA512, UnparsedPublicKey, VerificationAlgorithm,
 };
-use roxmltree::{Document, Node, NodeId};
+use roxmltree::{Node, NodeId};
 use serde_json::json;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::db::{self, RowExt};
 
-static SEEN_ASSERTION_IDS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static PENDING_REQUEST_IDS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-const MAX_SEEN_IDS: usize = 50_000;
-const MAX_PENDING_IDS: usize = 20_000;
 const AUTHN_REQUEST_TTL_S: f64 = 300.0;
 
 const C14N_EXC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
@@ -161,7 +155,9 @@ fn spki_key(data: &[u8]) -> Option<IdpKey<'_>> {
 }
 
 /// Akzeptiert X.509-Zertifikate, X.509 `SubjectPublicKeyInfo` (SPKI) und rohes PKCS#1 `RSAPublicKey` DER.
-fn idp_key(der: &[u8]) -> IdpKey<'_> {
+/// Kein stiller Fallback: Was weder SPKI noch Zertifikat ist, zählt nur als rohes PKCS#1, wenn es exakt
+/// als solches parst (siehe `normalize_idp_key`); sonst gilt der Wert als ungültig (M2).
+fn idp_key(der: &[u8]) -> Option<IdpKey<'_>> {
     fn from_cert(der: &[u8]) -> Option<IdpKey<'_>> {
         let (0x30, cert, end) = der_read_tlv(der, 0)? else { return None };
         let (0x30, tbs, _) = der_read_tlv(cert, 0)? else { return None };
@@ -179,7 +175,14 @@ fn idp_key(der: &[u8]) -> IdpKey<'_> {
         let (_, _, spki_end) = der_read_tlv(tbs, pos)?;
         spki_key(&tbs[pos..spki_end])
     }
-    spki_key(der).or_else(|| from_cert(der)).unwrap_or(IdpKey::Rsa(der))
+    spki_key(der).or_else(|| from_cert(der))
+}
+
+/// Ist `der` exakt ein parsbares PKCS#1-`RSAPublicKey` (Modulus ≥ 2048 Bit)?
+fn is_pkcs1_rsa(der: &[u8]) -> bool {
+    matches!(der_read_tlv(der, 0), Some((0x30, seq, end)) if end == der.len()
+        && matches!(der_read_tlv(seq, 0), Some((0x02, modulus, next)) if modulus.len() >= 256
+            && matches!(der_read_tlv(seq, next), Some((0x02, _, e)) if e == seq.len())))
 }
 
 /// Nimmt PEM oder Base64-DER (X.509-Zertifikat, SPKI, PKCS#1) aus dem Admin-Formular und liefert reines Base64-DER.
@@ -187,12 +190,15 @@ pub fn normalize_idp_key(raw: &str) -> Result<String, &'static str> {
     const BAD: &str = "SAML IdP-Zertifikat: kein gültiges Zertifikat bzw. kein Public Key (PEM oder Base64-DER; RSA ab 2048 Bit oder ECDSA P-256/P-384/P-521)";
     let b64: String = raw.lines().filter(|l| !l.trim_start().starts_with("-----")).flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
     let der = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|_| BAD)?;
+    if cert_expired(&der, db::now() as i64) {
+        return Err("SAML IdP-Zertifikat ist abgelaufen – bitte ein gültiges Zertifikat eintragen");
+    }
     let ok = match idp_key(&der) {
-        IdpKey::Ec(..) => true,
-        // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
-        IdpKey::Rsa(key) => matches!(der_read_tlv(key, 0), Some((0x30, seq, end)) if end == key.len()
-            && matches!(der_read_tlv(seq, 0), Some((0x02, modulus, next)) if modulus.len() >= 256
-                && matches!(der_read_tlv(seq, next), Some((0x02, _, e)) if e == seq.len()))),
+        Some(IdpKey::Ec(..)) => true,
+        // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER } (aus SPKI/Zertifikat)
+        Some(IdpKey::Rsa(key)) => is_pkcs1_rsa(key),
+        // Rohes PKCS#1 direkt (kein SPKI, kein Zertifikat): nur akzeptieren, wenn es exakt so parst.
+        None => is_pkcs1_rsa(&der),
     };
     if ok { Ok(b64) } else { Err(BAD) }
 }
@@ -222,6 +228,57 @@ fn verify_saml_req_cookie(val: &str, expected_req_id: &str) -> bool {
     let expected_sig = crate::security::hmac_hex(format!("saml_req:{rid}").as_bytes());
     crate::security::compare_digest(sig.as_bytes(), expected_sig.as_bytes())
         && crate::security::compare_digest(rid.as_bytes(), expected_req_id.as_bytes())
+}
+
+/// Parst eine ASN.1-Zeit (UTCTime `0x17` = `YYMMDDHHMMSSZ`, GeneralizedTime `0x18` = `YYYYMMDDHHMMSSZ`)
+/// in Unix-Sekunden. Nur die in Zertifikaten übliche `Z`-Form; sonst `None`.
+fn asn1_time(tag: u8, val: &[u8]) -> Option<i64> {
+    let s = std::str::from_utf8(val).ok()?.trim();
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let (year, rest) = match tag {
+        0x17 if s.len() == 13 && s.ends_with('Z') && digits(&s[..12]) => {
+            let yy: i64 = s[..2].parse().ok()?;
+            (if yy >= 50 { 1900 + yy } else { 2000 + yy }, &s[2..12])
+        }
+        0x18 if s.len() == 15 && s.ends_with('Z') && digits(&s[..14]) => (s[..4].parse().ok()?, &s[4..14]),
+        _ => return None,
+    };
+    let (mo, d, h, mi, se) = (
+        rest[0..2].parse::<i64>().ok()?,
+        rest[2..4].parse::<i64>().ok()?,
+        rest[4..6].parse::<i64>().ok()?,
+        rest[6..8].parse::<i64>().ok()?,
+        rest[8..10].parse::<i64>().ok()?,
+    );
+    let dt = chrono::NaiveDate::from_ymd_opt(year as i32, mo as u32, d as u32)?.and_hms_opt(h as u32, mi as u32, se as u32)?;
+    Some(dt.and_utc().timestamp())
+}
+
+/// Gültigkeitsfenster (notBefore, notAfter) eines X.509-Zertifikats, sonst `None` (SPKI/rohes PKCS#1).
+fn cert_validity(der: &[u8]) -> Option<(i64, i64)> {
+    let (0x30, cert, end) = der_read_tlv(der, 0)? else { return None };
+    let (0x30, tbs, _) = der_read_tlv(cert, 0)? else { return None };
+    if end != der.len() {
+        return None;
+    }
+    let mut pos = match der_read_tlv(tbs, 0)? {
+        (0xa0, _, next) => next,
+        _ => 0,
+    };
+    // serialNumber, signature, issuer überspringen – dann validity SEQUENCE
+    for _ in 0..3 {
+        pos = der_read_tlv(tbs, pos)?.2;
+    }
+    let (0x30, validity, _) = der_read_tlv(tbs, pos)? else { return None };
+    let (tag1, nb, p1) = der_read_tlv(validity, 0)?;
+    let (tag2, na, _) = der_read_tlv(validity, p1)?;
+    Some((asn1_time(tag1, nb)?, asn1_time(tag2, na)?))
+}
+
+/// Ist das in `der` steckende (X.509-)Zertifikat abgelaufen? `false` für SPKI/PKCS#1 (kein Ablauf-Konzept)
+/// und für nicht parsebare Daten (die lehnt `normalize_idp_key` schon beim Speichern ab).
+pub fn cert_expired(der: &[u8], now_ts: i64) -> bool {
+    cert_validity(der).is_some_and(|(_, na)| now_ts > na)
 }
 
 /// Liest einen strikt eindeutigen Textwert: erlaubt **genau 1 Text-Kindknoten** und lehnt
@@ -410,8 +467,35 @@ pub fn canonicalize_node(xml: &str, root: Node<'_, '_>, exclusive: bool, with_co
     let mut out = String::new();
     let mode = C14nMode { exclusive, with_comments, inclusive_prefixes: inclusive_prefixes.clone() };
     let initial_ns = BTreeMap::new();
-    render_element(xml, root, &mode, &initial_ns, skip_id, &mut out);
+    render_element(xml, root, &mode, &initial_ns, skip_id, true, &mut out);
     out.into_bytes()
+}
+
+/// Geerbte `xml:*`-Attribute (xml:lang/xml:space/xml:base) der Vorfahren des Subset-Roots – bei inklusiver
+/// C14N 1.0 müssen sie am Apex miterscheinen (W3C REC-xml-c14n: "xml:* attributes are inherited").
+/// Nur am Apex, nur wenn der Apex sie nicht selbst trägt (eigenes Attribut gewinnt). Der `xml`-Präfix
+/// selbst ist vordefiniert und wird nie als Namespace-Deklaration ausgegeben.
+fn inherited_xml_attrs(node: Node<'_, '_>) -> Vec<(&'static str, String)> {
+    let own: std::collections::HashSet<&str> = node.attributes().filter(|a| a.namespace() == Some(XML_NS_URI)).map(|a| a.name()).collect();
+    let mut found: Vec<(&'static str, String)> = Vec::new();
+    let mut cur = node.parent();
+    while let Some(par) = cur {
+        if par.is_element() {
+            for a in par.attributes().filter(|a| a.namespace() == Some(XML_NS_URI)) {
+                let (qname, local): (&'static str, &str) = match a.name() {
+                    "lang" => ("xml:lang", "lang"),
+                    "space" => ("xml:space", "space"),
+                    "base" => ("xml:base", "base"),
+                    _ => continue,
+                };
+                if !own.contains(local) && !found.iter().any(|(n, _)| *n == qname) {
+                    found.push((qname, a.value().to_string()));
+                }
+            }
+        }
+        cur = par.parent();
+    }
+    found
 }
 
 fn render_element(
@@ -420,6 +504,7 @@ fn render_element(
     mode: &C14nMode,
     rendered_ns: &BTreeMap<String, String>,
     skip_id: Option<NodeId>,
+    apex: bool,
     out: &mut String,
 ) {
     if Some(node.id()) == skip_id {
@@ -514,7 +599,7 @@ fn render_element(
     }
 
     // Normale Attribute sortiert nach (namespace_uri, local_name)
-    let mut attrs: Vec<(&str, &str, String, &str)> = Vec::new();
+    let mut attrs: Vec<(String, String, String, String)> = Vec::new();
     for attr in node.attributes() {
         let ns_uri = attr.namespace().unwrap_or("");
         let aqname = if ns_uri == XML_NS_URI {
@@ -527,14 +612,21 @@ fn render_element(
         } else {
             attr.name().to_string()
         };
-        attrs.push((ns_uri, attr.name(), aqname, attr.value()));
+        attrs.push((ns_uri.to_string(), attr.name().to_string(), aqname, attr.value().to_string()));
     }
-    attrs.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
+    // C14N 1.0 am Apex: geerbte xml:*-Attribute der Vorfahren mit aufnehmen (Sortierung gilt mit).
+    if apex && !mode.exclusive {
+        for (qname, val) in inherited_xml_attrs(node) {
+            let local = qname.strip_prefix("xml:").unwrap_or(qname);
+            attrs.push((XML_NS_URI.to_string(), local.to_string(), qname.to_string(), val));
+        }
+    }
+    attrs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     for (_, _, aqname, val) in attrs {
         out.push(' ');
         out.push_str(&aqname);
         out.push_str("=\"");
-        out.push_str(&xml_escape_attr(val));
+        out.push_str(&xml_escape_attr(&val));
         out.push('"');
     }
     out.push('>');
@@ -544,7 +636,7 @@ fn render_element(
             continue;
         }
         if child.is_element() {
-            render_element(xml, child, mode, &next_rendered, skip_id, out);
+            render_element(xml, child, mode, &next_rendered, skip_id, false, out);
         } else if child.is_text() {
             if let Some(t) = child.text() {
                 out.push_str(&xml_escape_text(t));
@@ -563,7 +655,8 @@ fn render_element(
     out.push('>');
 }
 
-/// Prüft und verbraucht eine Assertion-ID atomar in SQLite + RAM (Replay-Schutz über Neustarts/Nodes).
+/// Prüft und verbraucht eine Assertion-ID atomar in SQLite (Replay-Schutz über Neustarts/Nodes).
+/// Kein RAM-Cache mehr: Die DB-Zeile IST der Schutz (der Cache wurde nie gelesen, nur beschrieben).
 pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'static str> {
     let clean = id.trim();
     if clean.is_empty() {
@@ -584,43 +677,56 @@ pub fn consume_assertion_id(id: &str, exp_ts: f64, now: f64) -> Result<(), &'sta
         }
         Err(_) => return Err("SAML Replay-Speicher nicht verfügbar"),
     }
-    let mut map = SEEN_ASSERTION_IDS.lock();
-    map.retain(|_, exp| *exp > now);
-    if map.len() >= MAX_SEEN_IDS
-        && let Some(oldest) = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone())
-    {
-        map.remove(&oldest);
-    }
-    map.insert(clean.to_string(), store_exp);
     Ok(())
 }
 
-/// Registriert eine neue SP-initiierte `AuthnRequest`-ID persistent in SQLite + RAM.
-/// Verdrängt bei Überlast keine aktiven legitimen Anfragen anderer Nutzer!
-pub fn register_request_id(id: &str, now: f64) -> Result<(), String> {
-    let exp = now + AUTHN_REQUEST_TTL_S;
-    db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
-    if db::q1("SELECT COUNT(*) n FROM saml_pending_requests", &[]).map(|r| r.i64("n")).unwrap_or(0) >= MAX_PENDING_IDS as i64 {
-        return Err("SAML Request-Speicher ausgelastet, bitte später erneut versuchen".to_string());
-    }
-    db::ex("INSERT OR REPLACE INTO saml_pending_requests(request_id, expires_at) VALUES(?, ?)", &[&id, &exp]);
-    let mut map = PENDING_REQUEST_IDS.lock();
-    map.retain(|_, e| *e > now);
-    if map.len() < MAX_PENDING_IDS {
-        map.insert(id.to_string(), exp);
-    }
-    Ok(())
+/// Zustandslose SP-Request-ID: `_lr_<ts>_<random>_<hmac>` – HMAC über "saml-req:<ts>:<random>" mit dem
+/// Server-Signierschlüssel. Beim Start (GET) wird NICHTS geschrieben (M2: kein unauthentifizierter
+/// DB-Fill); verbraucht wird sie erst beim ACS über `once` ("saml_req"). Wer die ID nicht selbst erzeugt
+/// hat (kein gültiges HMAC / abgelaufen), kann keine fremde InResponseTo einlösen.
+fn mint_request_id(now: f64) -> String {
+    let ts = now as i64;
+    let rnd = crate::security::token_hex(16);
+    let sig = crate::security::hmac_hex(format!("saml-req:{ts}:{rnd}").as_bytes());
+    format!("_lr_{ts}_{rnd}_{sig}")
 }
 
-/// Prüft und verbraucht eine `InResponseTo`-ID atomar in SQLite (einmalige Verwendung, TTL 300 s).
+/// Prüft eine zustandslose Request-ID: HMAC gültig, Zeitstempel frisch (höchstens AUTHN_REQUEST_TTL_S alt,
+/// höchstens 60 s Zukunftstoleranz). Gibt den Zeitstempel zurück (für das once-Ablaufdatum).
+fn verify_request_id(id: &str, now: f64) -> Option<i64> {
+    let mut it = id.strip_prefix("_lr_")?.split('_');
+    let ts: i64 = it.next()?.parse().ok()?;
+    let rnd = it.next()?;
+    let sig = it.next()?;
+    if it.next().is_some() {
+        return None;
+    }
+    if ts < 0 || (now as i64 - ts) > AUTHN_REQUEST_TTL_S as i64 || (ts - now as i64) > 60 {
+        return None;
+    }
+    let want = crate::security::hmac_hex(format!("saml-req:{ts}:{rnd}").as_bytes());
+    crate::security::compare_digest(sig.as_bytes(), want.as_bytes()).then_some(ts)
+}
+
+/// Prüft und verbraucht eine `InResponseTo`-ID einmalig (TTL 300 s).
+/// Neu: zustandslose HMAC-ID – Verbrauch über `once` beim ersten Einlösen.
+/// Alt: Zeile in `saml_pending_requests` (vor diesem Update erzeugt) wird noch akzeptiert, bis sie ausläuft.
 pub fn consume_request_id(id: &str, now: f64) -> Result<(), &'static str> {
     let clean = id.trim();
     if clean.is_empty() {
         return Err("SAML InResponseTo fehlt");
     }
+    if let Some(ts) = verify_request_id(clean, now) {
+        let exp = (ts as f64 + AUTHN_REQUEST_TTL_S).max(now + 60.0);
+        return if crate::ext::v3::once::consume("saml_req", clean, exp + 1.0) {
+            Ok(())
+        } else {
+            Err("SAML InResponseTo bereits verwendet")
+        };
+    }
+    // Altbestand: beim Start früher in saml_pending_requests geschrieben. Nur noch bis zum Ablauf akzeptieren.
     db::ex("DELETE FROM saml_pending_requests WHERE expires_at <= ?", &[&now]);
     let removed = db::ex_count("DELETE FROM saml_pending_requests WHERE request_id=? AND expires_at > ?", &[&clean, &now]);
-    PENDING_REQUEST_IDS.lock().remove(clean);
     if removed > 0 {
         Ok(())
     } else {
@@ -639,7 +745,7 @@ pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_u
     {
         return Err("saml_idp_sso_url muss HTTPS nutzen".to_string());
     }
-    let req_id = format!("_lr_{}", crate::security::token_hex(16));
+    let req_id = mint_request_id(now);
     let issue_instant = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let req_xml = format!(
         r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" Version="2.0" IssueInstant="{ts}" Destination="{dest}" AssertionConsumerServiceURL="{acs}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>{iss}</saml:Issuer><samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/></samlp:AuthnRequest>"#,
@@ -656,7 +762,6 @@ pub fn build_authn_request_redirect(idp_sso_url: &str, sp_entity_id: &str, acs_u
 
     let mut out_url = target;
     out_url.query_pairs_mut().append_pair("SAMLRequest", &saml_req);
-    register_request_id(&req_id, now)?;
     Ok((req_id, out_url.to_string()))
 }
 
@@ -689,7 +794,13 @@ fn verify_enveloped(xml: &str, node: Node<'_, '_>, idp_key_der: &[u8]) -> Result
     };
 
     let sig_method = direct_child_ns(signed_info, NS_DS, "SignatureMethod").ok_or("XMLDSig SignatureMethod fehlt")?;
-    let key = idp_key(idp_key_der);
+    // Kein stiller Fallback mehr (M2): Rohdaten, die weder SPKI noch Zertifikat sind, sind ungültig –
+    // nur ein exakt parsbares PKCS#1-`RSAPublicKey` zählt als roher RSA-Schlüssel.
+    let key = match idp_key(idp_key_der) {
+        Some(k) => k,
+        None if is_pkcs1_rsa(idp_key_der) => IdpKey::Rsa(idp_key_der),
+        None => return Err("SAML IdP-Schlüssel ungültig (kein Zertifikat, kein SPKI, kein RSAPublicKey)"),
+    };
     let (alg, key): (&dyn VerificationAlgorithm, &[u8]) = match (sig_method.attribute("Algorithm").unwrap_or("").strip_prefix(NS_DS_MORE), key) {
         (Some("rsa-sha256"), IdpKey::Rsa(k)) => (&RSA_PKCS1_2048_8192_SHA256, k),
         (Some("rsa-sha384"), IdpKey::Rsa(k)) => (&RSA_PKCS1_2048_8192_SHA384, k),
@@ -770,7 +881,7 @@ pub fn verify_assertion(
     now_ts: f64,
 ) -> Result<VerifiedAssertion, &'static str> {
     super::ext_auth_guards::saml_xml_safe(xml)?;
-    let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
+    let doc = super::ext_auth_guards::parse_xml(xml).map_err(|_| "Ungültiges SAML-XML")?;
 
     // XSW-Abwehr 1: Root muss <samlp:Response> sein, Status muss Success sein,
     // und genau EINE <saml:Assertion> darf als DIREKTES Kind von <Response> existieren!
@@ -994,6 +1105,12 @@ pub async fn acs_handler(req: Request) -> Response {
         .map(|(_, v)| crate::ui::safe_next(Some(v.as_str())))
         .unwrap_or_else(|| "/".to_string());
     let now = db::now();
+    // Abgelaufenes IdP-Zertifikat: warnen, aber NICHT aussperren (viele IdPs signieren mit selbstsignierten
+    // Zertifikaten über ihr Ablaufdatum hinaus weiter – Sichtbarkeit statt Lockout, M2).
+    if cert_expired(&der, now as i64) {
+        tracing::warn!("SAML IdP-Zertifikat ist abgelaufen – bitte ein gültiges Zertifikat eintragen (Login bleibt erlaubt)");
+        db::audit("saml_cert_expired_login", json!({"hint": "cert expired, login allowed"}), None);
+    }
     let assertion = match verify_assertion(&xml, &der, aud.trim(), acs_url.trim(), now) {
         Ok(a) => a,
         Err(m) => {
@@ -1001,7 +1118,10 @@ pub async fn acs_handler(req: Request) -> Response {
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response();
         }
     };
-    if !expected_idp_iss.trim().is_empty() && assertion.issuer.as_deref() != Some(expected_idp_iss.trim()) {
+    if expected_idp_iss.trim().is_empty() {
+        // Bestehende Installation ohne Issuer-Pin: warnen, aber weiterarbeiten (kein Lockout, M2).
+        tracing::warn!("SAML: saml_idp_entity_id ist leer – Issuer wird nicht geprüft. Bitte in den Einstellungen eintragen.");
+    } else if assertion.issuer.as_deref() != Some(expected_idp_iss.trim()) {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "SAML Issuer stimmt nicht überein"}))).into_response();
     }
@@ -1031,22 +1151,49 @@ pub async fn acs_handler(req: Request) -> Response {
         crate::ui::hit(&bucket);
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unbekannter oder gesperrter SAML-Nutzer"}))).into_response();
     };
-    // SAML-Gruppen-Mapping: wenn im IdP-Katalog ein SAML-IdP hinterlegt ist, Gruppen direkt synchronisieren.
-    // Vor der 2FA-Abzweigung, sonst bekämen Nutzer mit 2FA ihre Gruppen nie abgeglichen.
-    if !assertion.groups.is_empty()
-        && let Some(idp) = crate::ext::idp::by_slug("saml")
-    {
-        crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
-    }
-    // 2FA respektieren: wie bei OIDC/LDAP sauber über maybe_challenge() führen!
-    let mut resp = match crate::ext::security_ext::totp_handlers::maybe_challenge(&info_req, &user, &relay_next) {
-        Some(challenge) => challenge,
-        None => {
-            db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
-            let mut r = Redirect::to(&relay_next).into_response();
-            *r.status_mut() = StatusCode::SEE_OTHER;
-            crate::pages::set_session(r, &user)
+    // H1: Vor einer 2FA-Challenge darf der Account NICHT verändert werden (Gruppen, Abteilung, Rolle,
+    // last_login_at). Ohne 2FA bleibt das Verhalten wie bisher (Gruppen sofort anwenden).
+    let has_2fa = crate::ext::security_ext::totp_handlers::is_enabled(user.i64("id"));
+    let mut resp = if has_2fa {
+        // Identität serverseitig zurückhalten; angewendet wird sie erst nach bestandener Challenge.
+        // Gibt es keinen SAML-IdP in der DB (reine Settings-Konfiguration), wird nur last_login_at nach 2FA gesetzt.
+        let sync = crate::ext::idp::by_slug("saml").map(|idp| {
+            (
+                idp.id,
+                crate::ext::org::provision::ExtIdentity {
+                    subject: assertion.name_id.clone(),
+                    email: Some(assertion.name_id.clone()),
+                    email_verified: Some(true),
+                    groups: assertion.groups.clone(),
+                    ..Default::default()
+                },
+            )
+        });
+        match crate::ext::security_ext::totp_handlers::maybe_challenge_sync(&info_req, &user, &relay_next, sync) {
+            Some(challenge) => challenge,
+            None => {
+                // 2FA wurde gerade deaktiviert o. ä. – normaler Login wie ohne 2FA.
+                if !assertion.groups.is_empty()
+                    && let Some(idp) = crate::ext::idp::by_slug("saml")
+                {
+                    crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
+                }
+                db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
+                let mut r = Redirect::to(&relay_next).into_response();
+                *r.status_mut() = StatusCode::SEE_OTHER;
+                crate::pages::set_session(r, &user)
+            }
         }
+    } else {
+        if !assertion.groups.is_empty()
+            && let Some(idp) = crate::ext::idp::by_slug("saml")
+        {
+            crate::ext::org::groups::apply_groups(user.i64("id"), &idp, &assertion.groups, None, None);
+        }
+        db::ex("UPDATE users SET last_login_at=? WHERE id=?", &[&now, &user.i64("id")]);
+        let mut r = Redirect::to(&relay_next).into_response();
+        *r.status_mut() = StatusCode::SEE_OTHER;
+        crate::pages::set_session(r, &user)
     };
     resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     set_saml_req_cookie(&mut resp, "", 0); // Bindung ist verbraucht
@@ -1093,7 +1240,7 @@ pub fn verify_logout_request(
     now_ts: f64,
 ) -> Result<(String, String, u64), &'static str> {
     super::ext_auth_guards::saml_xml_safe(xml)?;
-    let doc = Document::parse(xml).map_err(|_| "Ungültiges SAML-XML")?;
+    let doc = super::ext_auth_guards::parse_xml(xml).map_err(|_| "Ungültiges SAML-XML")?;
     let lrs: Vec<Node> = doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "LogoutRequest")

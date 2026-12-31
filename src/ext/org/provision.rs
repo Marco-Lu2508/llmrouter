@@ -7,6 +7,7 @@
 //!   der Account kein Admin ist. Sonst muss sich der Nutzer mit Passwort anmelden und selbst verknüpfen (Purpose::Link).
 //! - Vom IdP gesperrte Accounts (`deact_src=idp:<id>`) werden bei gültiger Rückkehr wieder aktiv; vom Admin gesperrte
 //!   nie automatisch. Der letzte aktive Admin wird nie gesperrt oder herabgestuft.
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use super::groups::{apply_groups, stale_login};
@@ -15,7 +16,9 @@ use crate::ext::idp::Idp;
 use crate::security;
 
 /// Was ein Identitätsanbieter über einen Nutzer liefert (bereits aus Claims/Attributen gelesen).
-#[derive(Clone, Debug, Default)]
+/// `Serialize`/`Deserialize`: eine vor 2FA zwischengespeicherte Identität wird als JSON in der Pending-Tabelle
+/// gehalten (5 min, einmalig) und nach der Code-Prüfung wieder gelesen – sie muss dunkel überleben.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ExtIdentity {
     /// stabile Kennung beim IdP (OIDC `sub`/`oid`, LDAP objectGUID/entryUUID/DN, SCIM-ID)
     pub subject: String,
@@ -157,31 +160,43 @@ fn create_user(idp: &Idp, email: &str, ext: &ExtIdentity) -> Result<Row, String>
     user_by_id(uid).ok_or_else(|| "Account konnte nicht angelegt werden".to_string())
 }
 
-/// Sperren durch den IdP (nie den letzten aktiven Admin). → true, wenn gesperrt wurde.
-fn deactivate(u: &Row, idp: &Idp, why: &str) -> bool {
-    if !u.bool("active") {
-        return false;
-    }
-    let uid = u.i64("id");
-    if u.str("role") == "admin" && other_active_admins(uid) == 0 {
-        db::audit("idp_keep_last_admin", json!({"idp": idp.id, "why": why}), Some(uid));
-        return false;
-    }
-    db::ex("UPDATE users SET active=0, deact_src=? WHERE id=? AND active=1", &[&idp.source(), &uid]);
-    db::audit("idp_deactivate", json!({"idp": idp.id, "why": why}), Some(uid));
-    true
-}
-
-/// Account zu einer Identität sperren (SCIM DELETE / active=false, LDAP-Sync: nicht mehr gefunden). → gesperrt?
-pub fn deprovision(idp: &Idp, subject: &str, why: &str) -> bool {
-    match identity_user(idp.id, subject) {
-        Some(u) => deactivate(&u, idp, why),
-        None => false,
-    }
-}
-
 /// Externe Identität → Account (anlegen/verknüpfen/aktualisieren) + Gruppen anwenden. → frische users-Zeile.
+/// Interne Aufteilung: `resolve_login` entscheidet nur lesend (welcher Nutzer, darf er sich anmelden),
+/// `apply_login` schreibt danach (Profil, Identitäts-Spiegel, Gruppen, Login-Zeitstempel). Vor einer 2FA-
+/// Challenge darf NICHTS am bestehenden Account geändert werden (H1) – Aufrufer mit 2FA rufen erst
+/// `resolve_login`, merken sich die Identität serverseitig und erst nach bestandener TOTP-Prüfung `apply_login`.
 pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, String> {
+    match resolve_login(idp, ext, purpose) {
+        Ok(resolved) => apply_login(idp, ext, &resolved),
+        Err(msg) => {
+            // Sync-Pfad (SCIM/LDAP-Abgleich, KEINE interaktive Anmeldung): Die Sperr-Seitenwirkung bleibt wie
+            // bisher – ein deaktivierter/ausgeschlossener Nutzer wird hier gesperrt, nicht erst beim Login.
+            // Interaktive Logins (Login/Link) sperren dagegen erst in `apply_login` nach bestandener 2FA.
+            if purpose == Purpose::Sync && (ext.disabled || !(idp.required_groups.is_empty() || ext.groups.iter().any(|g| idp.required_groups.iter().any(|p| group_matches(p, g))))) {
+                let why = if ext.disabled { "beim Identitätsanbieter gesperrt" } else { "in keiner freigegebenen Gruppe" };
+                if let Some(u) = identity_user(idp.id, ext.subject.trim()) {
+                    deactivate(&u, idp, why);
+                }
+            }
+            Err(msg)
+        }
+    }
+}
+
+/// Ergebnis von `resolve_login`: welcher Nutzer, und ob ein neuer Account angelegt/verknüpft werden darf.
+/// `pending_link` trägt die Daten fürs spätere `apply_login` (neue Identität verknüpfen), ohne schon geschrieben zu haben.
+pub struct ResolvedLogin {
+    pub uid: i64,
+    pub is_new: bool,
+    pub pending_link: Option<(String, i64)>,
+    pub purpose: Purpose,
+}
+
+/// Nur lesend entscheiden: welcher Account gehört zu dieser externen Identität, darf er sich anmelden?
+/// Schreibt NICHTS (kein Anlegen, Verknüpfen, Sperren, Aktivieren, Gruppen, Zeitstempel) – aber die
+/// Sperr-Entscheidung des IdP (Gruppe/disabled) wird hier bereits getroffen und ablehnt, damit sie auch
+/// vor einer 2FA-Challenge wirkt. `Purpose::Link` verlangt zusätzlich, dass der Aufrufer schon angemeldet ist.
+pub fn resolve_login(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<ResolvedLogin, String> {
     let subject = ext.subject.trim();
     if subject.is_empty() || subject.len() > 512 {
         return Err(format!("{}: keine eindeutige Nutzerkennung erhalten", idp.label));
@@ -191,23 +206,31 @@ pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, 
     let existing = identity_user(idp.id, subject);
     if ext.disabled || !allowed {
         let why = if ext.disabled { "beim Identitätsanbieter gesperrt" } else { "in keiner freigegebenen Gruppe" };
-        if let Some(u) = &existing {
-            deactivate(u, idp, why);
-        }
+        // Kein Schreiben hier: Sperren/Abbrechen entscheidet `apply_login` bzw. der Aufrufer nach der Challenge.
+        // Die Ablehnung selbst muss aber sofort gelten, sonst wäre ein Gruppe-Entzug erst nach bestandener 2FA wirksam.
+        let _ = &existing;
         return Err(format!("Kein Zugang – Account {why}"));
     }
-    let user = match (existing, purpose) {
+    match (existing, purpose) {
         (Some(u), Purpose::Link(uid)) if u.i64("id") != uid => {
-            return Err("Diese Anmeldung ist schon mit einem anderen Account verknüpft".into());
+            Err("Diese Anmeldung ist schon mit einem anderen Account verknüpft".into())
         }
-        (Some(u), _) => u,
+        (Some(u), _) => {
+            let uid = u.i64("id");
+            if !u.bool("active") && u.str("deact_src") != idp.source() {
+                return Err("Account gesperrt – melde dich beim Admin".into());
+            }
+            Ok(ResolvedLogin { uid, is_new: false, pending_link: None, purpose })
+        }
         (None, Purpose::Link(uid)) => {
             let u = user_by_id(uid).ok_or("Account nicht gefunden")?;
             if identity_of_kind(idp.id, uid, subject.starts_with("scim:")).is_some() {
                 return Err(format!("Dein Account ist schon mit einem anderen {}-Konto verknüpft", idp.label));
             }
-            link(idp, subject, uid, ext)?;
-            u
+            if !u.bool("active") {
+                return Err("Account gesperrt – melde dich beim Admin".into());
+            }
+            Ok(ResolvedLogin { uid, is_new: false, pending_link: Some((subject.to_string(), uid)), purpose })
         }
         (None, _) => {
             let Some(email) = email.clone() else {
@@ -231,8 +254,10 @@ pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, 
                             idp.label
                         ));
                     }
-                    link(idp, subject, u.i64("id"), ext)?;
-                    u
+                    if !u.bool("active") && u.str("deact_src") != idp.source() {
+                        return Err("Account gesperrt – melde dich beim Admin".into());
+                    }
+                    Ok(ResolvedLogin { uid: u.i64("id"), is_new: false, pending_link: Some((subject.to_string(), u.i64("id"))), purpose })
                 }
                 None => {
                     if !idp.autocreate && purpose != Purpose::Sync {
@@ -243,18 +268,53 @@ pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, 
                     if purpose != Purpose::Sync && !email_trusted(idp, ext) {
                         return Err(format!("{} hat die E-Mail-Adresse {email} als nicht bestätigt gemeldet – frag den Admin", idp.label));
                     }
-                    let u = create_user(idp, &email, ext)?;
-                    link(idp, subject, u.i64("id"), ext)?;
-                    u
+                    // uid = 0 bedeutet „beim Anwenden anlegen" (erster Login, noch kein 2FA möglich).
+                    Ok(ResolvedLogin { uid: 0, is_new: true, pending_link: None, purpose })
                 }
             }
         }
+    }
+}
+
+/// Schreibt nach der Entscheidung von `resolve_login`: verknüpfen/anlegen, Profil nachziehen, Gruppen anwenden,
+/// Login-Zeitstempel setzen. Erneutes Prüfen der Sperr-Gründe (disabled/Gruppe) schützt vor Änderungen zwischen
+/// Resolve und Apply. → frische users-Zeile oder Ablehnung (dann darf keine Session ausgestellt werden).
+pub fn apply_login(idp: &Idp, ext: &ExtIdentity, resolved: &ResolvedLogin) -> Result<Row, String> {
+    let subject = ext.subject.trim();
+    if subject.is_empty() || subject.len() > 512 {
+        return Err(format!("{}: keine eindeutige Nutzerkennung erhalten", idp.label));
+    }
+    let email = norm_email(ext.email.as_deref());
+    let purpose = resolved.purpose;
+    let allowed = idp.required_groups.is_empty() || ext.groups.iter().any(|g| idp.required_groups.iter().any(|p| group_matches(p, g)));
+    let existing = identity_user(idp.id, subject);
+    if ext.disabled || !allowed {
+        let why = if ext.disabled { "beim Identitätsanbieter gesperrt" } else { "in keiner freigegebenen Gruppe" };
+        if let Some(u) = &existing {
+            deactivate(u, idp, why);
+        }
+        return Err(format!("Kein Zugang – Account {why}"));
+    }
+    // Verknüpfung nachholen (resolve hat nichts geschrieben).
+    let mut user = if let Some((subj, uid)) = &resolved.pending_link {
+        link(idp, subj, *uid, ext)?;
+        user_by_id(*uid).ok_or("Account nicht gefunden")?
+    } else if resolved.is_new {
+        let Some(mail) = email.clone() else {
+            return Err(format!("{} hat keine gültige E-Mail-Adresse übermittelt", idp.label));
+        };
+        let u = create_user(idp, &mail, ext)?;
+        link(idp, subject, u.i64("id"), ext)?;
+        u
+    } else {
+        user_by_id(resolved.uid).ok_or("Account nicht gefunden")?
     };
     let uid = user.i64("id");
     if !user.bool("active") {
         if user.str("deact_src") == idp.source() {
             db::ex("UPDATE users SET active=1, deact_src=NULL WHERE id=?", &[&uid]);
             db::audit("idp_reactivate", json!({"idp": idp.id}), Some(uid));
+            user = user_by_id(uid).ok_or("Account nicht gefunden")?;
         } else {
             return Err("Account gesperrt – melde dich beim Admin".into());
         }
@@ -287,6 +347,30 @@ pub fn provision(idp: &Idp, ext: &ExtIdentity, purpose: Purpose) -> Result<Row, 
     user_by_id(uid).ok_or_else(|| "Account nicht gefunden".to_string())
 }
 
+/// Sperren durch den IdP (nie den letzten aktiven Admin). → true, wenn gesperrt wurde.
+fn deactivate(u: &Row, idp: &Idp, why: &str) -> bool {
+    if !u.bool("active") {
+        return false;
+    }
+    let uid = u.i64("id");
+    if u.str("role") == "admin" && other_active_admins(uid) == 0 {
+        db::audit("idp_keep_last_admin", json!({"idp": idp.id, "why": why}), Some(uid));
+        return false;
+    }
+    db::ex("UPDATE users SET active=0, deact_src=? WHERE id=? AND active=1", &[&idp.source(), &uid]);
+    db::audit("idp_deactivate", json!({"idp": idp.id, "why": why}), Some(uid));
+    true
+}
+
+/// Account zu einer Identität sperren (SCIM DELETE / active=false, LDAP-Sync: nicht mehr gefunden). → gesperrt?
+pub fn deprovision(idp: &Idp, subject: &str, why: &str) -> bool {
+    match identity_user(idp.id, subject) {
+        Some(u) => deactivate(&u, idp, why),
+        None => false,
+    }
+}
+
+/// Externe Identität → Account (anlegen/verknüpfen/aktualisieren) + Gruppen anwenden. → frische users-Zeile.
 /// Name/E-Mail nachziehen, Login-Zeitstempel setzen.
 fn update_profile(idp: &Idp, user: &Row, ext: &ExtIdentity, email: Option<&str>, purpose: Purpose) {
     let uid = user.i64("id");

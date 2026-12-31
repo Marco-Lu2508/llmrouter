@@ -2,30 +2,63 @@
 #   - Push auf main  → ghcr.io/<owner>/llmrouter:latest und :sha-<kurz>
 #   - Tag v1.2.3     → :1.2.3, :1.2 und :latest
 # Anmeldung nur mit dem kurzlebigen GITHUB_TOKEN des Workflows (keine gespeicherten Secrets).
+# Auslösung nur per workflow_run nach erfolgreichem CI + supply-chain (gleicher SHA) oder manuell;
+# gepublished wird ausschließlich der geprüfte SHA (checkout mit head_sha).
 name: Docker
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  workflow_run:
+    workflows: [CI, supply-chain]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
 concurrency:
-  group: docker-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-${{ github.event.workflow_run.head_branch || github.ref_name }}-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
+  gate:
+    # Je ein Lauf nach CI und nach supply-chain. Der erste findet den anderen noch nicht fertig und überspringt den Bau,
+    # der zweite baut. Pull Requests und der wöchentliche supply-chain-Lauf lösen nichts aus.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          ready=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            for wf in ci.yml supply-chain.yml; do
+              n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/runs?head_sha=${SHA}&status=success&per_page=1" --jq .total_count)
+              if [ "$n" = 0 ]; then echo "${wf}: noch kein erfolgreicher Lauf für ${SHA}"; ready=false; fi
+            done
+          fi
+          echo "ready=${ready}" >> "$GITHUB_OUTPUT"
+
   image:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - name: Image-Name (ghcr verlangt Kleinbuchstaben)
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/llmrouter" >> "$GITHUB_ENV"
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/llmrouter" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -37,10 +70,11 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-,format=short
+            # workflow_run läuft immer auf dem Standard-Branch: Version und SHA kommen deshalb aus dem auslösenden Lauf.
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' || startsWith(github.event.workflow_run.head_branch, 'v') }}
+            type=semver,pattern={{version}},value=${{ github.event.workflow_run.head_branch }},enable=${{ startsWith(github.event.workflow_run.head_branch, 'v') }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ github.event.workflow_run.head_branch }},enable=${{ startsWith(github.event.workflow_run.head_branch, 'v') }}
+            type=raw,value=sha-${{ env.SHORT_SHA }}
           labels: |
             org.opencontainers.image.title=LLM Router
             org.opencontainers.image.description=OpenRouter-kompatibler LLM-Router mit OpenAI- und Anthropic-API, Abrechnung und Firmenfunktionen

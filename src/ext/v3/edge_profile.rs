@@ -20,7 +20,13 @@ pub struct ProfileQuery {
 pub async fn profile_handler(Query(q): Query<ProfileQuery>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let info = ReqInfo::from_parts(&parts);
-    let base = crate::ui::public_base(&info);
+    // Discovery folgt `login_required` wie die anderen Client-Endpunkte (siehe clients/mod.rs).
+    if crate::db::get_setting("login_required") == "1" && crate::ui::current(&info).is_none() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Anmeldung oder API-Key erforderlich"}}))).into_response();
+    }
+    let Some(base) = crate::ui::session::public_base_checked(&info) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": {"message": "Öffentliche URL nicht konfiguriert: bitte public_url setzen, statt einen fremden Host zu spiegeln"}}))).into_response();
+    };
     let client = q.client.unwrap_or_else(|| "claude-code".into()).to_ascii_lowercase();
     let body = match client.as_str() {
         "claude-code" => json!({

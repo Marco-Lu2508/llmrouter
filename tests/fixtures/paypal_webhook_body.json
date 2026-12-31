@@ -1,0 +1,1 @@
+{"id":"WH-TEST-1","event_type":"PAYMENT.CAPTURE.COMPLETED","resource":{"status":"COMPLETED","amount":{"value":"7.50","currency_code":"USD"},"custom_id":"1"}}

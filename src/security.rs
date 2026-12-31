@@ -10,13 +10,21 @@ use sha2::{Digest, Sha256};
 pub const KEY_PREFIX: &str = "sk-lr-";
 pub const SESSION_TTL: i64 = 14 * 24 * 3600;
 
-static FERNET: LazyLock<fernet::Fernet> = LazyLock::new(|| {
-    let secret = &crate::config::get().secret;
-    let mut h = Sha256::new();
-    h.update(b"lr-enc:");
-    h.update(secret.as_bytes());
-    let key = URL_SAFE.encode(h.finalize());
-    fernet::Fernet::new(&key).expect("Fernet-Schlüssel (32 Byte) ist immer gültig")
+static FERNET: LazyLock<fernet::MultiFernet> = LazyLock::new(|| {
+    // Key-Rotation: verschlüsselt wird immer mit dem aktuellen Secret (Transitives Erstes), entschlüsselt zusätzlich
+    // mit den früheren Secrets (LR_SECRET_KEY_PREVIOUS) – das Token-Format bleibt unverändert, ein alter
+    // verschlüsselter Bestand bleibt lesbar und wird beim Neu-Speichern auf den aktuellen Key gehoben.
+    let cfg = crate::config::get();
+    let to_fernet = |secret: &str| {
+        let mut h = Sha256::new();
+        h.update(b"lr-enc:");
+        h.update(secret.as_bytes());
+        let key = URL_SAFE.encode(h.finalize());
+        fernet::Fernet::new(&key).expect("Fernet-Schlüssel (32 Byte) ist immer gültig")
+    };
+    let mut keys = vec![to_fernet(&cfg.secret)];
+    keys.extend(cfg.secret_previous.iter().map(|s| to_fernet(s)));
+    fernet::MultiFernet::new(keys)
 });
 
 static SIGN_KEY: LazyLock<[u8; 32]> = LazyLock::new(|| {
@@ -31,18 +39,21 @@ fn now_f() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// Konstantzeit-Vergleich (hmac.compare_digest): nicht-kurzschließendes XOR-Falten über alle
-/// Bytes, damit die Laufzeit nicht von der Position des ersten Unterschieds abhängt. Die
-/// Längengleichheit wird zuerst geprüft (wie Python) – ohne zusätzliche Krate.
+/// Konstantzeit-Vergleich (hmac.compare_digest): kein Early-Return bei ungleicher Länge – beide Seiten werden
+/// zuerst gehasht (gleiche Länge), danach XOR-gefaltet über alle Bytes. Auch die Längen selbst fließen in den
+/// Hash ein, damit verschieden lange Eingaben nie gleich aussehen.
 pub fn compare_digest(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
+    let mut ha = Sha256::new();
+    ha.update(a.len().to_be_bytes());
+    ha.update(a);
+    let mut hb = Sha256::new();
+    hb.update(b.len().to_be_bytes());
+    hb.update(b);
     let mut acc = 0u8;
-    for i in 0..a.len() {
-        // SAFETY-freies, flüchtiges Lesen: der Compiler darf die Schleife nicht kürzen.
-        let x = std::hint::black_box(a[i]);
-        let y = std::hint::black_box(b[i]);
+    for (x, y) in ha.finalize().iter().zip(hb.finalize().iter()) {
+        // Der Compiler darf die Schleife nicht kürzen: Laufzeit unabhängig von der ersten Differenz.
+        let x = std::hint::black_box(*x);
+        let y = std::hint::black_box(*y);
         acc |= x ^ y;
         acc = std::hint::black_box(acc);
     }
@@ -59,11 +70,25 @@ pub fn encrypt(plain: &str) -> String {
     FERNET.encrypt(plain.as_bytes())
 }
 
-/// Leerer String bei leerem/ungültigem Token (wie Python).
+/// Leerer String bei leerem/ungültigem Token (wie Python). Nur für Anzeige-Zwecke – wo ein leerer Wert die
+/// Sicherheit schwächen oder still falsch verhalten würde, gehört `try_decrypt` hin (Fehler sichtbar machen).
 pub fn decrypt(token: Option<&str>) -> String {
     match token {
         Some(t) if !t.is_empty() => FERNET.decrypt(t).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default(),
         _ => String::new(),
+    }
+}
+
+/// Wie `decrypt`, aber als Fehler statt leerer String: `Err` bei nicht-leerem Token, das nicht entschlüsselbar ist
+/// (falsches/fehlendes Secret, korrupter Bestand). Leeres/fehlendes Token bleibt `Ok("")` – „nicht gesetzt" ist
+/// kein Fehler und muss von „gesetzt, aber unreadbar" unterscheidbar sein.
+pub fn try_decrypt(token: Option<&str>) -> Result<String, &'static str> {
+    match token {
+        Some(t) if !t.is_empty() => {
+            let bytes = FERNET.decrypt(t).map_err(|_| "Entschlüsselung fehlgeschlagen (falsches oder fehlendes LR_SECRET_KEY?)")?;
+            String::from_utf8(bytes).map_err(|_| "Entschlüsselter Wert ist kein gültiges UTF-8")
+        }
+        _ => Ok(String::new()),
     }
 }
 
@@ -132,8 +157,9 @@ fn scrypt_hex(pw: &str, salt: &[u8]) -> Option<String> {
 }
 
 fn argon2id_hex_params(pw: &str, salt: &[u8], m_cost: u32, t_cost: u32, p_cost: u32, out_len: usize) -> Option<String> {
-    // Vernünftige Grenzen gegen manipulierte DB-Einträge (DoS)
-    if !(1024..=1_048_576).contains(&m_cost) || !(1..=16).contains(&t_cost) || !(1..=16).contains(&p_cost) || !(16..=64).contains(&out_len) {
+    // Vernünftige Grenzen gegen manipulierte DB-Einträge (DoS): m höchstens 256 MiB, t höchstens 8, p höchstens 8.
+    // Vorhandene Hashes (65_536/3/1 und die Python-Altlasten) liegen weit darunter, darum bleiben sie verifizierbar.
+    if !(1024..=262_144).contains(&m_cost) || !(1..=8).contains(&t_cost) || !(1..=8).contains(&p_cost) || !(16..=64).contains(&out_len) {
         return None;
     }
     let params = argon2::Params::new(m_cost, t_cost, p_cost, Some(out_len)).ok()?;
@@ -143,7 +169,10 @@ fn argon2id_hex_params(pw: &str, salt: &[u8], m_cost: u32, t_cost: u32, p_cost: 
     Some(hex::encode(&*out))
 }
 
-const MAX_PW_BYTES: usize = 1024;
+/// Obergrenze für Passwort-Längen (Bytes, UTF-8) – EINZIGE Stelle im Code. Logins mit bestehenden längeren
+/// Passwörtern scheitern an `verify_password` (das nutzt dieselbe Grenze) – wer ein längeres Passwort hat,
+/// musste es mit diesem Limit angelegt haben; LDAP-/SSO-Passwörter laufen nicht hierüber.
+pub const MAX_PW_BYTES: usize = 1024;
 /// Begrenzt parallele Argon2id-Berechnungen (je 64 MiB), damit viele gleichzeitige Logins keinen OOM-DoS auslösen.
 static ARGON2_SEM: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(4));
 
@@ -156,7 +185,9 @@ fn argon2id_hex(pw: &str, salt: &[u8]) -> Option<String> {
 
 /// Hasht ein Passwort mit Argon2id. Fehler (zu lang, Speicher) kommen als `Err` zurück – nie als leerer Hash
 /// und nie als Panic, denn im Release-Build (`panic = "abort"`) würde der den ganzen Server beenden.
-pub fn try_hash_password(pw: &str) -> Result<String, &'static str> {
+/// Modul-intern (`pub(crate)`): Nutzereingaben im Request-Pfad gehören ausschließlich über
+/// `hash_password_async` (Semaphore + `spawn_blocking`), damit parallele Logins kein Argon2-DoS sind.
+pub(crate) fn try_hash_password(pw: &str) -> Result<String, &'static str> {
     if pw.len() > MAX_PW_BYTES {
         return Err("Passwort zu lang");
     }
@@ -166,10 +197,14 @@ pub fn try_hash_password(pw: &str) -> Result<String, &'static str> {
 }
 
 /// Nur für feste, eigene Werte (Dummy-Hash, Tests). Nutzereingaben gehen über `hash_password_async`.
+/// Bleibt `pub`, weil Integrationstests (eigener Crate) damit Fixture-Hashes erzeugen; der Request-Pfad nutzt
+/// ausschließlich `hash_password_async` (Semaphore + `spawn_blocking`).
 pub fn hash_password(pw: &str) -> String {
     try_hash_password(pw).expect("Argon2id-Hashing fehlgeschlagen")
 }
 
+/// Rein synchroner Vergleich (Tests/Selfcheck). Request-Pfade nutzen ausschließlich `verify_password_async`.
+/// Bleibt `pub` für Integrationstests; die Semaphore in der Async-Variante begrenzt die Parallelität.
 pub fn verify_password(pw: &str, stored: Option<&str>) -> bool {
     if pw.len() > MAX_PW_BYTES {
         return false;

@@ -22,7 +22,7 @@ pub use self::meter::Meter;
 pub use self::meter::has_input_counters;
 pub use self::oa_to_an::OaToAnStream;
 pub use self::oa_to_oa::{OaOpts, OaToOaStream};
-pub use self::sse_parser::{SseParser, parse_all, sse_frame_raw};
+pub use self::sse_parser::{MAX_EVENT_BYTES, SseParser, parse_all, sse_frame_raw};
 use super::util::sget;
 
 /// Ausgabe eines Schritts: ein Eintrag je Python-`yield` (Chunk-Grenzen bleiben erhalten).

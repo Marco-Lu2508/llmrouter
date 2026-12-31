@@ -502,7 +502,7 @@ pub async fn settings_password(req: ReqInfo, body: Bytes) -> Response {
     if throttled(&b, 10, 900.0) {
         return go("/settings/account", None, Some("Zu viele Versuche – später nochmal"));
     }
-    if old.chars().count() > 256 || !verify_password_async(old.to_string(), Some(u.str("pw_hash").to_string())).await {
+    if old.len() > crate::security::MAX_PW_BYTES || !verify_password_async(old.to_string(), Some(u.str("pw_hash").to_string())).await {
         hit(&b);
         return go("/settings/account", None, Some("Aktuelles Passwort falsch"));
     }

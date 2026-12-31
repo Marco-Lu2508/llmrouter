@@ -31,7 +31,7 @@ fn parse_data(d: &str) -> Value {
 /// Gegenstück zu `sse_split` im Generator: SSE-Bytes → [[event, data]] mit JSON-geparsten Daten.
 fn split_sse(raw: &[u8]) -> Value {
     let mut p = SseParser::new();
-    let mut out: Vec<Value> = p.push(raw).into_iter().map(|(e, d)| json!([e, parse_data(&d)])).collect();
+    let mut out: Vec<Value> = p.push(raw).unwrap().into_iter().map(|(e, d)| json!([e, parse_data(&d)])).collect();
     if let Some((e, d)) = p.finish() {
         out.push(json!([e, parse_data(&d)]));
     }
@@ -115,7 +115,7 @@ fn iter_sse_case(c: &Value) -> Value {
     let mut p = SseParser::new();
     let mut out: Vec<Value> = Vec::new();
     for ch in c["chunks"].as_array().cloned().unwrap_or_default() {
-        for (e, d) in p.push(ch.as_str().unwrap_or("").as_bytes()) {
+        for (e, d) in p.push(ch.as_str().unwrap_or("").as_bytes()).unwrap() {
             out.push(json!([e, d]));
         }
     }
@@ -457,7 +457,7 @@ fn sse_parser_bytewise_and_converter_streams_without_buffering() {
     let mut first_out = 0;
     let mut events = 0;
     for b in raw.as_bytes() {
-        for (e, d) in p.push(&[*b]) {
+        for (e, d) in p.push(&[*b]).unwrap() {
             events += 1;
             let o = conv.push(e.as_deref(), &d, &mut ctx);
             if events == 1 {

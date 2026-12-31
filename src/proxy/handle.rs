@@ -110,6 +110,11 @@ pub fn parse_body(raw: &[u8], fmt: &str) -> Result<Value, Rsp> {
 
 /// Guardrails (PII maskieren/blocken, Wortlisten) → (Body, Fehler).
 async fn guard(st: &AppState, in_fmt: &str, endpoint: &str, key: &Row, user: &Row, body: Value) -> Result<Value, Rsp> {
+    // M13: Kaputte eigene PII-Begriffe heißen, dass mask_if_on den Text nicht schützen kann – fail-closed statt durchlassen.
+    if db::get_setting("pii_vault_on") == "1" && v3::pii_vault::terms_broken() {
+        v3::alerts::emit("guardrail_block".into(), "high".into(), "pii vault terms broken: request blocked".into());
+        return Err(err(in_fmt, 400, v3::pii_vault::TERMS_ERROR, Some("guardrail")));
+    }
     let (body, ge) = hooks::check_input(st, user, key, body, in_fmt, endpoint).await;
     if let Some(ge) = ge {
         let status = if ge.status != 0 { ge.status } else { 400 };
@@ -415,7 +420,13 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                         return err(in_fmt, 403, &format!("Service-Tier '{t}' ist für deinen Account nicht freigeschaltet"), None);
                     }
             }
-            return cache_reply(&hit, &how, in_fmt, key, user, want_stream, t0);
+            // Gespeichert wurde nach den Regeln von damals – hier gelten die von heute, auch neue Sperrbegriffe.
+            let mut stored: Value = serde_json::from_str(hit.str("response")).unwrap_or(Value::Null);
+            if let Err(reason) = stages::Shield::cached(user, key).check_cached(&mut stored) {
+                v3::alerts::emit("guardrail_block".into(), "high".into(), format!("output blocked (cache): {reason}"));
+                return err(in_fmt, 400, &format!("Antwort durch Output-Guardrail blockiert ({reason})"), Some("content_filter"));
+            }
+            return cache_reply(&hit, &how, in_fmt, key, user, want_stream, t0, stored);
             }
         }
         if let Some(o) = body.as_object_mut() {
@@ -496,8 +507,8 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                 return e;
             }
         };
-        let ticket = pr.ticket;
-        let mut slot = core::limits::SlotGuard::new(ticket); // gibt auch bei jedem frühen `return` und beim Abbruch frei
+        let ticket = pr.ticket.clone();
+        let mut slot = core::limits::SlotGuard::new(ticket.clone()); // gibt auch bei jedem frühen `return` und beim Abbruch frei
         if i != 0 {
             let st = last.as_ref().map(|l| l.status().to_string()).unwrap_or_else(|| "?".into());
             pr.decision.note = format!("Modell-Fallback: {} → {slug} ({st}) · {}", cands[0], pr.decision.note);
@@ -516,7 +527,13 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
             }
             return e;
         }
-        let shield = stages::Shield::apply(rq, in_fmt, endpoint, user, key, &mut pr);
+        let shield = match stages::Shield::apply(rq, in_fmt, endpoint, user, key, &mut pr) {
+            Ok(s) => s,
+            Err(why) => {
+                v3::alerts::emit("guardrail_block".into(), "high".into(), format!("pii vault terms broken: {why}"));
+                return err(in_fmt, 400, &why, Some("guardrail"));
+            }
+        };
         let mut eph_guard = None;
         if v3::ephemeral::is_ephemeral_key_row(key) {
             let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
@@ -566,7 +583,10 @@ async fn handle_body(state: &AppState, rq: &Rq, in_fmt: &str, endpoint: &str, ke
                     let booked = db::q1("SELECT cost, route_id FROM usage WHERE gen_id=? ORDER BY id DESC LIMIT 1", &[&gen_id]);
                     let (cost, route_id) = booked.map(|g| (g.f64("cost"), g.i64("route_id"))).unwrap_or_default();
                     if let Some(mut body) = mirror {
-                        shield.hide_pii(&mut body);
+                        if shield.hide_pii(&mut body).is_err() {
+                            // M13: Shadow-Kopie mit kaputten Begriffen nie im Klartext spiegeln.
+                            body = json!({});
+                        }
                         let ms = ((done - started) * 1000.0).max(0.0) as i64;
                         v3::shadow::mirror(state, v3::shadow::Primary { key, user, body, model: &model_slug, served_geo: &served_geo, gen_id: &gen_id, ms, cost });
                     }
@@ -703,14 +723,40 @@ pub async fn embed(state: &AppState, rq: &Rq, key: &Row, user: &Row, text: &str)
         o.insert("_lr_no_fallback".into(), json!(super::prepare::no_fallback_of(&rq.headers)));
     }
     let pr = prepare("openai", "embeddings", key, user, emb_body).ok()?;
+    // H9: Wie ein normaler Embeddings-Request – Budgets/CEL/Projekt über check_policies, Ephemeral-Kosten reservieren.
+    // Verweigert eine Policy, entfällt nur die semantische Suche (None), nie der Nutzer-Request.
+    if stages::check_policies(rq, "openai", key, user, &pr).is_err() {
+        v3::release_budgets();
+        if let Some(t) = pr.ticket.clone() {
+            core::release(Some(t));
+        }
+        return None;
+    }
+    let _eph = if v3::ephemeral::is_ephemeral_key_row(key) {
+        let est = core::limits::est_request_candidates(&pr.body, Some(&pr.routes)).0;
+        match v3::ephemeral::try_reserve_inflight(key.str("key_hash"), est) {
+            Ok(g) => Some(g),
+            Err(_) => {
+                v3::release_budgets();
+                if let Some(t) = pr.ticket.clone() {
+                    core::release(Some(t));
+                }
+                return None;
+            }
+        }
+    } else {
+        None
+    };
     let call = Call { state, rq, in_fmt: "openai", endpoint: "embeddings", key, user, api_label: None };
-    let ticket = pr.ticket;
-    let mut slot = core::limits::SlotGuard::new(ticket);
+    let ticket = pr.ticket.clone();
+    let mut slot = core::limits::SlotGuard::new(ticket.clone());
     let r = handle_routes(&call, &pr.body, &pr.model, pr.routes, ticket, &pr.decision, pr.cctx.as_ref()).await;
     if matches!(r, Rsp::Stream(_)) {
         slot.disarm();
     }
     drop(slot);
+    drop(_eph);
+    v3::release_budgets();
     match r {
         Rsp::Json(r) if r.status < 400 => r.body["data"][0]["embedding"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()),
         _ => None,
@@ -721,8 +767,8 @@ fn sse_chunks(data: &Value, in_fmt: &str) -> Vec<Vec<u8>> {
     if in_fmt == "anthropic" { rcache::sse_anthropic(data) } else { rcache::sse_openai(data) }
 }
 
-fn cache_reply(hit: &Row, how: &str, in_fmt: &str, key: &Row, user: &Row, stream: bool, t0: f64) -> Rsp {
-    let stored: Value = serde_json::from_str(hit.str("response")).unwrap_or(Value::Null);
+#[allow(clippy::too_many_arguments)]
+fn cache_reply(hit: &Row, how: &str, in_fmt: &str, key: &Row, user: &Row, stream: bool, t0: f64, stored: Value) -> Rsp {
     let data = rcache::fresh_ids(&stored, in_fmt);
     let gid = data.get("id").map(pystr).unwrap_or_default();
     let created = hit.f64("created_at");

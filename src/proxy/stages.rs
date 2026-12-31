@@ -16,6 +16,10 @@ use crate::ext::v3::{self, canary, channel_health, channel_tools, ephemeral, fin
 
 /// Zeilen länger als das sind kein sinnvolles SSE mehr – begrenzt den Speicher bei Upstreams ohne Zeilenumbruch.
 const MAX_SSE_LINE: usize = 256 * 1024;
+/// H7: Obergrenzen des StreamFilters – darüber fail-closed wie bei einer Guardrail-Sperre.
+/// 64 Felder decken legitime parallele Tool-Calls und n>1-Choices ab (mehrere Dutzend Tools sind selten).
+const MAX_HELD: usize = 256 * 1024;
+const MAX_FIELDS: usize = 64;
 
 /// Modell im Body austauschen (Kaskade, Shadow), ohne eine Pflicht zu verlieren: `modell:eu` trägt die Geo im Namen –
 /// sie wandert nach `provider.data_residency`.
@@ -97,10 +101,10 @@ pub struct Shield {
 
 impl Shield {
     /// Verändert `pr.body` – Kopien für Kaskade und Shadow müssen vorher gezogen sein.
-    pub fn apply(rq: &Rq, in_fmt: &str, endpoint: &str, user: &Row, key: &Row, pr: &mut Prepared) -> Shield {
+    pub fn apply(rq: &Rq, in_fmt: &str, endpoint: &str, user: &Row, key: &Row, pr: &mut Prepared) -> Result<Shield, String> {
         let mut s = Shield { user_id: user.i64("id"), terms: output_guard::terms(user, key), ..Default::default() };
         if endpoint != "chat" {
-            return s;
+            return Ok(s);
         }
         if db::get_setting("canary_firewall_on") == "1" {
             let t = canary::new_token();
@@ -119,21 +123,43 @@ impl Shield {
         let conv = rq.header("x-lr-conv-id");
         if db::get_setting("pii_vault_on") == "1" && !conv.is_empty() {
             s.vault = Some(conv.to_string());
-            s.hide_pii(&mut pr.body);
+            // M13: Kaputte eigene Begriffe = fail-closed, nichts im Klartext zum Anbieter.
+            s.hide_pii(&mut pr.body).map_err(|e| e.to_string())?;
             pr.cctx = None; // Klartext-Antworten nie im Response-Cache ablegen
         }
-        s
+        Ok(s)
+    }
+
+    /// Nur Output-Begriffe für die Cache-Prüfung (kein Canary, kein Tresor – Cache-Antworten sind nie detokenisiert).
+    pub fn cached(user: &Row, key: &Row) -> Shield {
+        Shield { user_id: user.i64("id"), terms: output_guard::terms(user, key), ..Default::default() }
     }
 
     /// Personenbezogene Daten im Body durch Platzhalter ersetzen (nur mit aktivem Tresor).
-    pub fn hide_pii(&self, body: &mut Value) {
+    pub fn hide_pii(&self, body: &mut Value) -> Result<(), &'static str> {
         if let Some(cid) = &self.vault {
-            pii_vault::tokenize_request_body(self.user_id, cid, body, now());
+            pii_vault::tokenize_request_body(self.user_id, cid, body, now())?;
         }
+        Ok(())
     }
 
     fn guards_output(&self) -> bool {
         output_guard::enabled() || self.canary.is_some()
+    }
+
+    /// Antwort aus dem Response-Cache mit den AKTUELLEN Regeln prüfen (H9): Gesperrte Begriffe, PII-Maske/-Sperre
+    /// und Canary-Muster auf dem gespeicherten Text – ohne Canary-Token der damaligen Anfrage. Err = Grund der Sperre.
+    pub fn check_cached(&self, body: &mut Value) -> Result<(), String> {
+        if crate::ext::v3::output_guard::enabled() {
+            crate::ext::v3::output_guard::check_response_body(
+                body,
+                None,
+                &self.terms,
+                true,
+                crate::ext::v3::output_guard::block_pii(),
+            )?;
+        }
+        Ok(())
     }
 
     /// Fertige Antwort prüfen, danach Platzhalter zurückübersetzen. Err = Grund der Sperre.
@@ -360,9 +386,22 @@ impl StreamFilter {
         }
         if self.windows.values().any(output_guard::StreamWindow::pending) {
             self.held.push_str(&out);
+            if self.held.len() > MAX_HELD {
+                return Err(stream_blocked("stream buffer limit exceeded".into()));
+            }
             return Ok(String::new());
         }
         Ok(std::mem::take(&mut self.held) + &out)
+    }
+
+    /// Neues Fenster/Detokenizer nur bis zum Feld-Limit; darüber fail-closed (sonst RAM-DoS über fremde Indizes).
+    fn check_field_cap(&self, field: &Field) -> Result<(), &'static str> {
+        let known = self.windows.contains_key(field) || self.detoks.contains_key(field);
+        let count = self.windows.len().max(self.detoks.len());
+        if !known && count >= MAX_FIELDS {
+            return Err(stream_blocked("too many stream fields".into()));
+        }
+        Ok(())
     }
 
     /// Ende des Upstreams: letzte Zeile ohne Umbruch und zurückgehaltene Reste.
@@ -394,11 +433,13 @@ impl StreamFilter {
             }
             if let Some(win) = &self.guard {
                 for (field, txt) in text_fields(&mut v) {
+                    self.check_field_cap(&field)?;
                     self.windows.entry(field).or_insert_with(|| win.clone()).push(txt).map_err(stream_blocked)?;
                 }
             }
             if let Some((uid, cid, t)) = &self.vault {
                 for (field, txt) in text_fields(&mut v) {
+                    self.check_field_cap(&field)?;
                     let d = self.detoks.entry(field).or_insert_with(|| pii_vault::StreamDetokenizer::new(*uid, cid, *t));
                     *txt = d.push(txt);
                 }
@@ -502,6 +543,38 @@ mod tests {
         let mut f = filter();
         let ev = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}},{\"index\":1,\"delta\":{\"tool_calls\":[{\"index\":3,\"function\":{\"arguments\":\"lr-cnr-abc\"}}]}}]}\n";
         assert_eq!(f.push(ev), Err("stream blocked by output guardrail"));
+    }
+
+    #[test]
+    fn held_and_field_caps_fail_closed() {
+        // H7: Ein pending Feld (Choice 0 endet auf „cat") hält alle folgenden Zeilen zurück –
+        // held darf dabei nicht unbegrenzt wachsen (Fülltext kommt über Choice 1 herein).
+        let mut f = filter();
+        let first = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "cat"}}]}));
+        assert!(f.push(first.as_bytes()).is_ok());
+        let filler = format!("data: {}\n\n", json!({"choices": [{"index": 1, "delta": {"content": "x"}}]}));
+        let mut blocked = false;
+        for _ in 0..(MAX_HELD / filler.len() + 10) {
+            match f.push(filler.as_bytes()) {
+                Ok(_) => {}
+                Err(_) => { blocked = true; break; }
+            }
+        }
+        assert!(blocked, "held muss bei {MAX_HELD} fail-closed sperren");
+        // H7: Immer neue fremde Indizes dürfen die Feld-Maps nicht unbegrenzt füllen.
+        let mut f = filter();
+        let mut blocked = false;
+        for i in 0..(MAX_FIELDS + 5) {
+            let ev = format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {"content": "x"}}]}));
+            if f.push(ev.as_bytes()).is_err() { blocked = true; break; }
+        }
+        assert!(blocked, "Feld-Cap muss neue Indizes abweisen");
+        // Legitim: 64 Felder (parallele Tools / n>1) gehen noch durch.
+        let mut f = filter();
+        for i in 0..MAX_FIELDS {
+            let ev = format!("data: {}\n\n", json!({"choices": [{"index": i, "delta": {"content": "x"}}]}));
+            assert!(f.push(ev.as_bytes()).is_ok(), "Feld {i} muss gehen");
+        }
     }
 
     #[test]

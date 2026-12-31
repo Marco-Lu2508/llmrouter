@@ -67,9 +67,15 @@ pub async fn simulate_handler(req: Request) -> Response {
 
     let host = request_host_of(&parts.headers);
     let wish_hdr = geo_wish_of(&parts.headers);
-    let wish_body = v.get("geo").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
-    let wish = wish_body.or(wish_hdr.as_deref());
-    let duties = effective_with_host_duties(Some(&user), Some(&key), wish, &host);
+    let wish_body = v.get("geo").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::trim);
+    // Body- und Header-Wunsch gelten beide (wie im echten Pfad): kombinieren statt überschreiben.
+    let combined: Option<String> = match (wish_body, wish_hdr.as_deref()) {
+        (Some(b), Some(h)) => Some(format!("{b},{h}")),
+        (Some(b), None) => Some(b.to_string()),
+        (None, Some(h)) => Some(h.to_string()),
+        (None, None) => None,
+    };
+    let duties = effective_with_host_duties(Some(&user), Some(&key), combined.as_deref(), &host);
     trace.push(json!({"step": "geo_duties", "ok": !duties.unknown && !duties.conflict, "canon": duties.policy(), "unknown": duties.unknown, "conflict": duties.conflict}));
     if duties.unknown || duties.conflict {
         return (StatusCode::OK, Json(json!({"model": slug, "allowed": false, "trace": trace}))).into_response();
@@ -133,25 +139,34 @@ pub async fn simulate_handler(req: Request) -> Response {
     }
     trace.push(json!({"step": "cel_rules", "ok": !cel_blocked, "matches": cel_hits}));
 
+    // Interne Details (Routen-ID, Anbieter, Region, Preise) nur für Admins bzw. wenn Kosten-Datenschutz aus ist.
+    let is_admin_key = super::admin_auth::is_admin_key(&key, &user);
+    let hide = crate::core::features::hide_user_costs() && !is_admin_key;
     let candidates: Vec<Value> = routes
         .iter()
         .map(|r| {
             let pin = r.price_in;
             let pout = r.price_out;
             let est = (in_tok * pin + out_tok * pout) / 1_000_000.0;
-            json!({
-                "route_id": r.route_id,
-                "provider": r.pname,
-                "region": r.pregion.as_deref().unwrap_or(""),
-                "price_in": pin,
-                "price_out": pout,
-                "est_cost_usd": est,
-                "within_max_cost": sla.max_cost.is_none_or(|m| est <= m),
-            })
+            if hide {
+                json!({"est_cost_usd": est, "within_max_cost": sla.max_cost.is_none_or(|m| est <= m)})
+            } else {
+                json!({
+                    "route_id": r.route_id,
+                    "provider": r.pname,
+                    "region": r.pregion.as_deref().unwrap_or(""),
+                    "price_in": pin,
+                    "price_out": pout,
+                    "est_cost_usd": est,
+                    "within_max_cost": sla.max_cost.is_none_or(|m| est <= m),
+                })
+            }
         })
         .collect();
 
-    let allowed = !candidates.is_empty() && !cel_blocked;
+    // SLA-Kostenlimit zählt zum Erlaubt-Sein: keine Route innerhalb von `sla.max_cost` = nicht erlaubt.
+    let within_sla = sla.max_cost.is_none_or(|m| routes.iter().any(|r| (in_tok * r.price_in + out_tok * r.price_out) / 1_000_000.0 <= m));
+    let allowed = !candidates.is_empty() && !cel_blocked && within_sla;
     (
         StatusCode::OK,
         Json(json!({

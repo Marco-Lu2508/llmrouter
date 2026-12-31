@@ -144,6 +144,47 @@ pub fn client_ip(req: &ReqInfo) -> String {
     req.peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "?".into())
 }
 
+/// Darf der Host-Header dieses Requests in eine Client-Konfiguration? Nur wenn `public_url` gesetzt ist
+/// (dann zählt sie, nicht der Header) oder der Host nachweislich zu diesem Request gehört:
+/// Loopback, eine im `lan_allowlist`-Setting/env freigegebene Adresse oder die IP des direkten Peers.
+/// Fremde Host-Namen werden so nie reflektiert (Host-Header-Vergiftung).
+pub fn host_reflection_ok(req: &ReqInfo) -> bool {
+    let pu = db::get_setting("public_url");
+    if !pu.trim().is_empty() {
+        return true;
+    }
+    let host = req.netloc.split('@').next_back().unwrap_or("").trim();
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).trim_end_matches('.');
+    if bare.is_empty() {
+        return false;
+    }
+    if crate::net::public::is_loopback_host(bare) {
+        return true;
+    }
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        if crate::net::public::host_allowed(bare) {
+            return true;
+        }
+        // Direkte Verbindung ohne Proxy: Host-IP == Peer-IP heißt „wirklich von hier".
+        return req.peer.is_some_and(|p| p.ip() == ip);
+    }
+    crate::net::public::host_allowed(bare)
+}
+
+/// Wie `public_base`, aber `None`, wenn weder `public_url` noch ein vertrauenswürdiger Host vorliegt.
+/// Discovery-Endpunkte antworten dann mit einer klaren Fehlermeldung statt einer vergifteten URL.
+pub fn public_base_checked(req: &ReqInfo) -> Option<String> {
+    let pu = db::get_setting("public_url");
+    let pu = pu.trim().trim_end_matches('/');
+    if !pu.is_empty() {
+        return Some(pu.to_string());
+    }
+    if !host_reflection_ok(req) {
+        return None;
+    }
+    Some(public_base(req))
+}
+
 /// Öffentliche Basis-URL für Doku/Client-Konfigs (Einstellung `public_url`, sonst Host + Schema des Reverse Proxys).
 /// `X-Forwarded-Proto` wird nur bei nachgewiesenem Reverse-Proxy (`via_proxy`) akzeptiert.
 pub fn public_base(req: &ReqInfo) -> String {

@@ -1,6 +1,6 @@
 //! Sichere, nicht-Turing-vollständige Expression-Engine für Routing-Regeln & Formel-Preise.
 //!
-//! Bewusst ohne `eval`, ohne Schleifen, ohne Rekursion ohne Tiefenlimit (`MAX_DEPTH = 16`)
+//! Bewusst ohne `eval`, ohne Schleifen, ohne Rekursion ohne Tiefenlimit (`MAX_DEPTH = 32`, nur echte Verschachtelung)
 //! und mit hartem Schrittlimit (`MAX_STEPS = 256`). Fail-Closed bei jedem Parse-/Typfehler.
 //!
 //! Unterstützt:
@@ -13,7 +13,9 @@
 use std::collections::HashMap;
 
 const MAX_EXPR_LEN: usize = 1024;
-const MAX_DEPTH: usize = 16;
+/// Begrenzt nur echte Verschachtelung (Klammern, Unär-Operatoren) – nicht jede Präzedenzebene,
+/// sonst sprengt schon `(((a == 1)))` das Limit. 32 Ebenen reichen für echte Regeln bei weitem.
+const MAX_DEPTH: usize = 32;
 const MAX_STEPS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,90 +212,70 @@ impl<'a> Parser<'a> {
         t
     }
 
-    fn parse_or(&mut self, depth: usize) -> Result<Val, String> {
+    // `skip`: rechte Seite einer entschiedenen &&/||-Kette nur syntaktisch prüfen, nicht auswerten.
+    // `depth` zählt ausschließlich echte Verschachtelung (Klammern, Unär-Operatoren).
+
+    fn parse_or(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
-        if depth > MAX_DEPTH {
-            return Err("Maximale Ausdruckstiefe überschritten".into());
-        }
-        let mut lhs = self.parse_and(depth + 1)?;
+        let mut lhs = self.parse_and(depth, skip)?;
         while matches!(self.peek(), Some(Tok::Or)) {
             self.eat();
-            let rhs = self.parse_and(depth + 1)?;
-            lhs = Val::Bool(as_bool(&lhs)? || as_bool(&rhs)?);
+            let rhs_skip = skip || matches!(lhs, Val::Bool(true));
+            let rhs = self.parse_and(depth, rhs_skip)?;
+            lhs = if rhs_skip { lhs } else { Val::Bool(as_bool(&lhs)? || as_bool(&rhs)?) };
         }
         Ok(lhs)
     }
 
-    fn parse_and(&mut self, depth: usize) -> Result<Val, String> {
+    fn parse_and(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
-        let mut lhs = self.parse_cmp(depth + 1)?;
+        let mut lhs = self.parse_cmp(depth, skip)?;
         while matches!(self.peek(), Some(Tok::And)) {
             self.eat();
-            let rhs = self.parse_cmp(depth + 1)?;
-            lhs = Val::Bool(as_bool(&lhs)? && as_bool(&rhs)?);
+            let rhs_skip = skip || matches!(lhs, Val::Bool(false));
+            let rhs = self.parse_cmp(depth, rhs_skip)?;
+            lhs = if rhs_skip { lhs } else { Val::Bool(as_bool(&lhs)? && as_bool(&rhs)?) };
         }
         Ok(lhs)
     }
 
-    fn parse_cmp(&mut self, depth: usize) -> Result<Val, String> {
+    fn parse_cmp(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
-        let lhs = self.parse_add(depth + 1)?;
-        match self.peek().cloned() {
-            Some(Tok::Eq) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(val_eq(&lhs, &rhs)))
-            }
-            Some(Tok::Ne) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(!val_eq(&lhs, &rhs)))
-            }
-            Some(Tok::Lt) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_num(&lhs)? < as_num(&rhs)?))
-            }
-            Some(Tok::Le) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_num(&lhs)? <= as_num(&rhs)?))
-            }
-            Some(Tok::Gt) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_num(&lhs)? > as_num(&rhs)?))
-            }
-            Some(Tok::Ge) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_num(&lhs)? >= as_num(&rhs)?))
-            }
-            Some(Tok::Kw("contains")) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_str(&lhs)?.contains(as_str(&rhs)?)))
-            }
-            Some(Tok::Kw("startswith")) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_str(&lhs)?.starts_with(as_str(&rhs)?)))
-            }
-            Some(Tok::Kw("endswith")) => {
-                self.eat();
-                let rhs = self.parse_add(depth + 1)?;
-                Ok(Val::Bool(as_str(&lhs)?.ends_with(as_str(&rhs)?)))
-            }
-            _ => Ok(lhs),
+        let lhs = self.parse_add(depth, skip)?;
+        let op = self.peek().cloned();
+        let known = matches!(op, Some(Tok::Eq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge) | Some(Tok::Kw("contains" | "startswith" | "endswith")));
+        if !known {
+            return Ok(lhs);
         }
+        self.eat();
+        let rhs = self.parse_add(depth, skip)?;
+        if skip {
+            return Ok(Val::Bool(false)); // nur Syntax geprüft, Ergebnis vom Aufrufer verworfen
+        }
+        Ok(match op.unwrap() {
+            Tok::Eq => Val::Bool(val_eq(&lhs, &rhs)),
+            Tok::Ne => Val::Bool(!val_eq(&lhs, &rhs)),
+            Tok::Lt => Val::Bool(as_num(&lhs)? < as_num(&rhs)?),
+            Tok::Le => Val::Bool(as_num(&lhs)? <= as_num(&rhs)?),
+            Tok::Gt => Val::Bool(as_num(&lhs)? > as_num(&rhs)?),
+            Tok::Ge => Val::Bool(as_num(&lhs)? >= as_num(&rhs)?),
+            Tok::Kw("contains") => Val::Bool(as_str(&lhs)?.contains(as_str(&rhs)?)),
+            Tok::Kw("startswith") => Val::Bool(as_str(&lhs)?.starts_with(as_str(&rhs)?)),
+            Tok::Kw("endswith") => Val::Bool(as_str(&lhs)?.ends_with(as_str(&rhs)?)),
+            _ => return Err("unbekannter Vergleich".into()),
+        })
     }
 
-    fn parse_add(&mut self, depth: usize) -> Result<Val, String> {
+    fn parse_add(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
-        let mut lhs = self.parse_mul(depth + 1)?;
+        let mut lhs = self.parse_mul(depth, skip)?;
         while let Some(op) = self.peek().filter(|t| matches!(t, Tok::Plus | Tok::Minus)).cloned() {
             self.eat();
-            let rhs = self.parse_mul(depth + 1)?;
+            let rhs = self.parse_mul(depth, skip)?;
+            if skip {
+                lhs = Val::Num(0.0); // Platzhalter, Ergebnis wird verworfen
+                continue;
+            }
             let res = if matches!(op, Tok::Plus) { as_num(&lhs)? + as_num(&rhs)? } else { as_num(&lhs)? - as_num(&rhs)? };
             if !res.is_finite() {
                 return Err("Überlauf bei Addition/Subtraktion".into());
@@ -303,12 +285,16 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_mul(&mut self, depth: usize) -> Result<Val, String> {
+    fn parse_mul(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
-        let mut lhs = self.parse_unary(depth + 1)?;
+        let mut lhs = self.parse_unary(depth, skip)?;
         while let Some(op) = self.peek().filter(|t| matches!(t, Tok::Star | Tok::Slash)).cloned() {
             self.eat();
-            let rhs = self.parse_unary(depth + 1)?;
+            let rhs = self.parse_unary(depth, skip)?;
+            if skip {
+                lhs = Val::Num(0.0);
+                continue;
+            }
             let rn = as_num(&rhs)?;
             let res = if matches!(op, Tok::Star) {
                 as_num(&lhs)? * rn
@@ -326,7 +312,7 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_unary(&mut self, depth: usize) -> Result<Val, String> {
+    fn parse_unary(&mut self, depth: usize, skip: bool) -> Result<Val, String> {
         self.step()?;
         if depth > MAX_DEPTH {
             return Err("Maximale Ausdruckstiefe überschritten".into());
@@ -334,15 +320,17 @@ impl<'a> Parser<'a> {
         match self.peek() {
             Some(Tok::Not) => {
                 self.eat();
-                Ok(Val::Bool(!as_bool(&self.parse_unary(depth + 1)?)?))
+                let v = self.parse_unary(depth + 1, skip)?;
+                Ok(if skip { Val::Bool(false) } else { Val::Bool(!as_bool(&v)?) })
             }
             Some(Tok::Minus) => {
                 self.eat();
-                Ok(Val::Num(-as_num(&self.parse_unary(depth + 1)?)?))
+                let v = self.parse_unary(depth + 1, skip)?;
+                Ok(if skip { Val::Num(0.0) } else { Val::Num(-as_num(&v)?) })
             }
             Some(Tok::LParen) => {
                 self.eat();
-                let v = self.parse_or(depth + 1)?;
+                let v = self.parse_or(depth + 1, skip)?;
                 if !matches!(self.eat(), Some(Tok::RParen)) {
                     return Err("Schließende Klammer ')' fehlt".into());
                 }
@@ -366,7 +354,11 @@ impl<'a> Parser<'a> {
             Some(Tok::Ident(name)) => {
                 let name = name.clone();
                 self.eat();
-                self.ctx.get(&name).cloned().ok_or_else(|| format!("Unbekannte Variable: '{name}'"))
+                if skip {
+                    Ok(Val::Num(0.0)) // nur Syntax: unbekannte Variablen werden hier nicht zum Fehler
+                } else {
+                    self.ctx.get(&name).cloned().ok_or_else(|| format!("Unbekannte Variable: '{name}'"))
+                }
             }
             _ => Err("Unerwartetes Token im Ausdruck".into()),
         }
@@ -410,7 +402,7 @@ pub fn eval(expr: &str, ctx: &HashMap<String, Val>) -> Result<Val, String> {
         return Err("Leerer Ausdruck".into());
     }
     let mut p = Parser { toks, pos: 0, steps: 0, ctx };
-    let val = p.parse_or(0)?;
+    let val = p.parse_or(0, false)?;
     if p.pos != p.toks.len() {
         return Err("Unerwartete Zeichen am Ende des Ausdrucks".into());
     }
@@ -475,6 +467,27 @@ pub fn eval_price(expr: &str, ctx: &HashMap<String, Val>) -> Result<f64, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_circuit_and_depth() {
+        let ctx: std::collections::HashMap<String, Val> = [("num".into(), Val::Num(10.0)), ("denom".into(), Val::Num(0.0)), ("a".into(), Val::Num(1.0))]
+            .into_iter()
+            .collect();
+        // Rechte Seite wird nicht ausgewertet, wenn die linke schon entscheidet (kein Div-durch-0, keine unbekannte Variable).
+        assert!(!eval_bool("denom != 0 && num / denom > 1", &ctx).unwrap());
+        assert!(eval_bool("denom == 0 || num / denom > 1", &ctx).unwrap());
+        assert!(eval_bool("true || unbekannt == 1", &ctx).unwrap());
+        // Ohne Short-Circuit bleibt es fail-closed.
+        assert!(eval_bool("num / denom > 1", &ctx).is_err());
+        assert!(eval_bool("denom == 0 && num / denom > 1", &ctx).is_err());
+        // Syntax der übersprungenen Seite wird trotzdem geprüft.
+        assert!(eval_bool("true || (unbekannt ==", &ctx).is_err());
+        assert!(eval_bool("false && )", &ctx).is_err());
+        // Tiefe zählt nur Klammern/Unär: viele Klammern um einen Vergleich sind ok, tiefe Unär-Kette nicht.
+        assert!(eval_bool("((((((((((a == 1))))))))))", &ctx).unwrap());
+        let deep = format!("{}a{}", "!".repeat(40), " == 1");
+        assert!(eval_bool(&deep, &ctx).is_err());
+    }
 
     #[test]
     fn rule_validation() {

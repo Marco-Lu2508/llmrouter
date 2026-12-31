@@ -333,7 +333,7 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
         b["input"] = inp;
     }
     // gibt frei, auch wenn der Client während des Wartens abbricht (Future wird gedroppt)
-    let mut slot = core::limits::SlotGuard::new(ticket);
+    let mut slot = core::limits::SlotGuard::new(ticket.clone());
     let mut routes = pr.routes;
     let slug = model.str("slug").to_string();
     // Nur OpenAI kann: previous_response_id, custom-/shell-/apply_patch-Tools. store: true bevorzugt OpenAI-Routen
@@ -445,9 +445,9 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
         let Some(route) = routes.iter().find(|r| is_native(r) && !is_azure(r)).cloned() else {
             return bad(400, &format!("`conversation` geht nur bei Anbietern mit nativer Responses-Unterstützung (OpenAI direkt) – für '{slug}' nicht verfügbar"));
         };
-        conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket, &dec).await
+        conv_native_call(st, rq, key, user, &model, &b, &route, cid, ticket.clone(), &dec).await
     } else {
-        run(st, rq, key, user, &model, &b, routes, ticket, &dec).await
+        run(st, rq, key, user, &model, &b, routes, ticket.clone(), &dec).await
     };
     // v3: Output-Guardrails + Canary-Firewall für alle HTTP-Responses-Pfade (nativ, conversation & Chat-Fallback).
     let guard_on = crate::ext::v3::output_guard::enabled() || canary_tok.is_some();
@@ -490,7 +490,14 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
                 while let Some(item) = ds.next().await {
                     match item {
                         Ok(bytes) => {
-                            let events = parser.push(&bytes);
+                            let events = match parser.push(&bytes) {
+                                Ok(evs) => evs,
+                                Err(_) => {
+                                    // Über großes Event: wie eine Sperre behandeln, nichts davon geht zum Client.
+                                    blocked = true;
+                                    Vec::new()
+                                }
+                            };
                             let mut out_bytes: Vec<u8> = Vec::new();
                             for (ev, data) in events {
                                 if let Ok(mut d) = serde_json::from_str::<Value>(&data) {
@@ -825,7 +832,15 @@ async fn conv_native_call(
             match chunk {
                 Ok(bytes) => {
                     let raw = bytes.to_vec();
-                    for (ev, data) in p.push(&bytes) {
+                    let evs = match p.push(&bytes) {
+                        Ok(evs) => evs,
+                        Err(_) => {
+                            // Über großes Event: nicht weiterleiten und nicht als sauber abrechnen.
+                            clean = false;
+                            break;
+                        }
+                    };
+                    for (ev, data) in evs {
                         let name = ev.clone().unwrap_or_default();
                         if let Ok(mut d) = serde_json::from_str::<Value>(&data) {
                             let ty = d.get("type").and_then(Value::as_str).unwrap_or("").to_string();
@@ -896,7 +911,7 @@ async fn run(st: &AppState, rq: &Rq, key: &Row, user: &Row, model: &Row, b: &Val
         || user.opt_i64("no_fallback").unwrap_or(0) != 0;
     let mut i = 0;
     while i < routes.len() && is_native(&routes[i]) {
-        let nc = NativeCall { state: st, body: b, slug: &slug, route: &routes[i], key, user, ticket, tier, app_name: app_name.as_deref(), app_url: app_url.as_deref() };
+        let nc = NativeCall { state: st, body: b, slug: &slug, route: &routes[i], key, user, ticket: ticket.clone(), tier, app_name: app_name.as_deref(), app_url: app_url.as_deref() };
         match native_call(nc).await {
             Native::Done(r) => return r,
             Native::DoneBg(r) => {
@@ -982,7 +997,10 @@ fn check_later_sse(user: &Row, key: &Row, sse: &[u8]) -> Option<Response> {
     check_later(user, key, |t| {
         let mut guard = crate::ext::v3::output_guard::ResponsesGuard::new(None, t);
         let mut parser = crate::translate::SseParser::new();
-        let mut events = parser.push(sse);
+        let mut events = match parser.push(sse) {
+            Ok(evs) => evs,
+            Err(_) => return Err("stream event too large".to_string()),
+        };
         events.extend(parser.finish());
         for (_, data) in events {
             let Ok(mut d) = serde_json::from_str::<Value>(&data) else { continue };

@@ -149,7 +149,7 @@ fn init_db_schema_identical_to_python() {
         "shadow_rules", "shadow_results", "external_guardrails", "team_provider_keys", "access_groups",
         "live_sessions", "user_subscriptions", "user_passkeys", "project_spend",
         "key_carry", "usage_archive_monthly", "saml_seen_assertions", "saml_pending_requests",
-        "model_budget_carry", "once_tokens", "mcp_sessions",
+        "model_budget_carry", "once_tokens", "mcp_sessions", "pending_idp_sync",
     ];
     // je Tabelle: gleich benannte Spalten anderer Tabellen (z. B. departments.allowed_models) dürfen nicht
     // aus dem SQL der Kern-Tabellen herausgerechnet werden
@@ -162,6 +162,8 @@ fn init_db_schema_identical_to_python() {
         .collect();
     // feat-routing: routes.weight kommt per EXTRA_MIGRATIONS (die älteren EXTRA-Einträge stehen schon im Python-SQL).
     added.push(("routes".into(), ", weight INTEGER NOT NULL DEFAULT 1".into()));
+    // a8-money: geplanter Schreibpreis (price_cache_write_next) – additiv, Python-Stand ohne diese Spalte.
+    added.push(("routes".into(), ", price_cache_write_next REAL".into()));
     added.push(("batches".into(), ", lr_no_fallback INTEGER NOT NULL DEFAULT 0".into()));
     added.push(("providers".into(), ", cache_key TEXT".into()));
     added.push(("batches".into(), ", lr_tags TEXT NOT NULL DEFAULT ''".into()));
@@ -360,11 +362,14 @@ async fn or_icons_dir_served_from_disk() {
     let app = TestApp::spawn().await;
     let dir = llmrouter::or_icons::dir();
     std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(dir.join("probe.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").expect("write");
-    let r = app.get("/static/logos/orx/probe.svg").await;
+    // Ausgeliefert wird nur {20 Hex}.{endung} (H2) – SHA-Name wie beim Speichern.
+    let probe = "a87cba1d08bc5397e7f4.svg";
+    std::fs::write(dir.join(probe), b"<svg xmlns='http://www.w3.org/2000/svg'/>").expect("write");
+    let r = app.get(&format!("/static/logos/orx/{probe}")).await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "public, max-age=604800");
     assert_eq!(app.get("/static/logos/orx/nix.svg").await.status(), 404);
+    assert_eq!(app.get("/static/logos/orx/index.json").await.status(), 404);
 }
 
 #[tokio::test]
@@ -428,7 +433,7 @@ fn logos_and_alogo() {
         assert!(!logos::is_mono(logos::logo_file(Some("anthropic"), true).as_deref()));
         assert_ne!(logos::logo_file(Some("google-vertex"), true), logos::logo_file(Some("google"), true));
         let h = ui::alogo_html(Some("anthropic"), 20, false);
-        assert!(h.contains("orimg") && h.contains("al-20") && h.contains("/static/logos/or/"), "{h}");
+        assert!(h.contains("/static/logos/or/") && h.contains("al-20"), "{h}");
     } else {
         let f = logos::logo_file(Some("anthropic"), true).expect("LobeHub-Icon");
         assert!(!f.starts_with("or/") && f.ends_with(".svg"), "{f}");

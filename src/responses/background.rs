@@ -87,14 +87,14 @@ impl OptF64Or for Row {
     }
 }
 
-/// Job anlegen (atomar: nur wenn Response-ID neu). Reservierungs-Ticket wird als
-/// (uid, cost, toks) persistiert, damit der Poller es nach Neustart freigeben kann.
+/// Job anlegen (atomar: nur wenn Response-ID neu). Reservierungs-Ticket wird persistiert
+/// (uid, cost, toks, Team, Abteilungs-Kette), damit der Poller es nach Neustart exakt freigeben kann (M11).
 /// N1: Fensterfaktor MUSS der Aufrufer aus dem Request-Body geben (`window_factor(body)`);
 /// pauschal 1,0 waere eine Fussangel (Rabatt verloren). Signatur zwingt zur korrekten Angabe.
 #[allow(clippy::too_many_arguments)]
 pub fn create_job(
     response_id: &str, user: &Row, key: &Row, route: &Route, slug: &str,
-    ticket: Option<(i64, f64, i64)>, audio_secs: f64, factor: f64,
+    ticket: Option<core::limits::Ticket>, audio_secs: f64, factor: f64,
 ) {
     create_job_f(response_id, user, key, route, slug, ticket, audio_secs, factor);
 }
@@ -103,17 +103,26 @@ pub fn create_job(
 #[allow(clippy::too_many_arguments)]
 pub fn create_job_f(
     response_id: &str, user: &Row, key: &Row, route: &Route, slug: &str,
-    ticket: Option<(i64, f64, i64)>, audio_secs: f64, factor: f64,
+    ticket: Option<core::limits::Ticket>, audio_secs: f64, factor: f64,
 ) {
-    let (ruid, rcost, rtoks) = ticket.unwrap_or((0, 0.0, 0));
+    let (ruid, rcost, rtoks, rteam, rdept) = match &ticket {
+        Some(t) => (
+            t.uid,
+            t.cost,
+            t.toks,
+            t.team_id,
+            (!t.dept_anc.is_empty()).then(|| t.dept_anc.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(",")),
+        ),
+        None => (0, 0.0, 0, None, None),
+    };
     let (pin, pout, pcr, pcw) = snap_of(route);
     db::ex(
-        "INSERT OR IGNORE INTO bg_jobs(response_id, user_id, key_id, route_id, model_id, slug, upstream_model, provider, window_factor, audio_secs, res_uid, res_cost, res_toks, status, created_at, snap_price_in, snap_price_out, snap_price_cache_read, snap_price_cache_write, snap_fee_pct, snap_or_fee) \
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO bg_jobs(response_id, user_id, key_id, route_id, model_id, slug, upstream_model, provider, window_factor, audio_secs, res_uid, res_cost, res_toks, status, created_at, snap_price_in, snap_price_out, snap_price_cache_read, snap_price_cache_write, snap_fee_pct, snap_or_fee, res_team, res_dept) \
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[&response_id, &user.i64("id"), &key.i64("id"), &route.route_id, &route.model_id, &slug,
           &route.upstream_model, &route.pname, &factor, &audio_secs,
           &ruid, &rcost, &rtoks, &"queued", &now(), &pin, &pout, &pcr, &pcw,
-          &route.or_fee.unwrap_or(0.0), &route.or_fee],
+          &route.or_fee.unwrap_or(0.0), &route.or_fee, &rteam, &rdept],
     );
 }
 
@@ -351,7 +360,13 @@ fn release_ticket(job: &Row) {
     }
     let cost = job.opt_f64("res_cost").unwrap_or(0.0);
     let toks = job.opt_i64("res_toks").unwrap_or(0);
-    core::release(Some((uid, cost, toks)));
+    // M11: Team/Abteilung aus den persistierten Spalten (Alt-Jobs ohne Spalten = None/leer).
+    let team_id = job.opt_i64("res_team").filter(|t| *t > 0);
+    let dept_anc: Vec<i64> = job
+        .opt_str("res_dept")
+        .map(|s| s.split(',').filter_map(|x| x.trim().parse::<i64>().ok()).collect())
+        .unwrap_or_default();
+    core::release(Some(core::limits::Ticket::from_parts(uid, cost, toks, team_id, dept_anc)));
 }
 
 /// Ein Poller-Durchlauf: alle offenen Jobs pollen, Terminal buchen. Rückgabe: Anzahl Buchungen.

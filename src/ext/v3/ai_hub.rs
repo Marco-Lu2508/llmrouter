@@ -80,7 +80,10 @@ pub async fn hub_handler(Query(query): Query<HubQuery>, req: Request) -> Respons
         .map(|r| json!({"name": r.str("name"), "label": r.opt_str("label").unwrap_or(r.str("name"))}))
         .collect();
 
-    let agents: Vec<Value> = if is_admin {
+    let is_sub = super::ephemeral::is_ephemeral_key_row(&key);
+    let agents: Vec<Value> = if is_sub {
+        Vec::new()
+    } else if is_admin {
         db::q("SELECT slug, name FROM a2a_agents WHERE enabled=1 ORDER BY slug", &[])
     } else {
         db::q(

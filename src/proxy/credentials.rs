@@ -98,11 +98,25 @@ pub async fn fixed_provider_headers(p: &Row) -> super::upstream::Hdrs {
 }
 
 /// Schlüssel zu `resolve_fixed` für Verbindungen, die ihre Header selbst bauen (Realtime, Video).
-pub async fn fixed_key(provider_id: i64, api_key_enc: Option<&str>) -> String {
+/// Nie Fallback auf das rohe entschlüsselte JSON (Client-Secret!) – Fehler nennt den Anbieter, ohne das Geheimnis.
+pub async fn fixed_key(provider_id: i64, api_key_enc: Option<&str>) -> Result<String, String> {
     let route = Route { provider_id, api_key_enc: api_key_enc.map(str::to_string), ..Default::default() };
     match resolve_fixed(&route).await.key() {
-        Some(k) => k.to_string(),
-        None => crate::security::decrypt(api_key_enc),
+        Some(k) if !k.is_empty() => Ok(k.to_string()),
+        // Primärer Schlüssel ohne Mint (resolve_fixed lässt over=None, weil route_headers_key die
+        // Route selbst liest) – hier explizit, aber NIE das rohe JSON mit Client-Secret zurückgeben.
+        _ if !crate::security::decrypt(api_key_enc).trim_start().starts_with('{')
+            && !crate::security::decrypt(api_key_enc).is_empty() =>
+        {
+            Ok(crate::security::decrypt(api_key_enc))
+        }
+        _ => {
+            let pname = crate::db::q1("SELECT name FROM providers WHERE id=?", &[&provider_id])
+                .map(|r| r.str("name").to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("Provider {provider_id}"));
+            Err(format!("Kein Schlüssel für {pname} verfügbar (Zugangsdaten prüfen)"))
+        }
     }
 }
 

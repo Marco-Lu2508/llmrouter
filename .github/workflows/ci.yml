@@ -1,10 +1,12 @@
 # Prüfung bei jedem Push und Pull Request: Clippy (Warnungen = Fehler) und die komplette Testsuite.
 # Die Tests laufen ausschließlich gegen lokale Fake-Server (127.0.0.1) – keine echten Anbieter-Calls, keine Secrets.
+# workflow_run (Docker) wartet auf genau diesen Workflow + supply-chain für denselben SHA, bevor gepublished wird.
 name: CI
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -23,6 +25,8 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy

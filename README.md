@@ -137,6 +137,29 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   your own servers behind a load balancer, choose the field or a header in the provider settings. A
   client's own `prompt_cache_key` or `session_id` takes precedence. If a provider rejects the field,
   the request is repeated without it.
+- **Scoped ephemeral sub-keys:** a normal key can mint short-lived sub-keys (`POST /v1/keys/ephemeral`)
+  that are strictly narrower than their parent (TTL, request and cost caps, model intersection, geo).
+  They never inherit the parent's A2A agent grants and see no agents in `/api/agents` or the hub.
+  For MCP, `allowed_mcp_tools` defaults to **nothing**: a missing or empty list means no MCP tools at all,
+  `["*"]` allows everything, otherwise glob patterns (`server.tool`, `!negations` win) apply to
+  `tools/call`, and `resource:<glob>` / `prompt:<glob>` (or `"*"`) gate `resources/read` and `prompts/get`.
+  `tools/list` results are filtered to the allowed tools; other methods are refused. MCP sessions of a
+  sub-key stay bound to that sub-key — parent and sibling sub-keys cannot use or delete them.
+- **WASM sandbox (off by default):** hosted WASM modules run only when an admin switches
+  `wasm_sandbox_on` on under *Admin → Enterprise* (`POST /api/v1/sandbox/wasm`); module size
+  (256 KB), structure, memory, and instructions are limited.
+- **Outbound webhooks (observability & alerts):** every delivery carries `X-LLMRouter-Timestamp`
+  (unix seconds) and a stable `X-LLMRouter-Event-ID` for dedupe. With a webhook secret, the legacy
+  `X-LLMRouter-Signature` (`sha256=` over the exact body, alerts: `X-LR-Signature`) is unchanged, and a
+  second signature over `"<timestamp>.<body>"` is sent as `X-LLMRouter-Signature-Timestamp` — verify it
+  and reject timestamps outside ±5 minutes to stop replays. On partial batch failure only the
+  undelivered events are resent.
+- **Local edge daemon:** `llmrouter edge` proxies coding-agent traffic and only forwards its key to
+  inference/client paths (`/v1`, `/v1beta`, `/api/v1` without admin/keys, `/anthropic`, `/mcp`, `/a2a`,
+  `/health`) — never to admin, management, passthrough, internal, SCIM or metrics paths. A non-loopback
+  bind (`LLMROUTER_EDGE_ALLOW_NON_LOOPBACK=1`) additionally requires `LLMROUTER_EDGE_TOKEN`, which
+  clients send as their API key (`Authorization: Bearer` or `x-api-key`); without it the daemon refuses to
+  start.
 - **Data residency for add-on services:** external guardrails, search, MCP servers, and A2A agents run
   outside the router, so the admin states where each of them runs and whether it stores data
   (*Admin → Enterprise*). Requests with a residency or ZDR requirement never reach a service that does
@@ -303,6 +326,7 @@ a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.
 | Variable | Default | Meaning |
 |---|---|---|
 | `LR_SECRET_KEY` | - (**required**, ≥ 32 characters) | Key for sessions, key HMAC, and all encrypted secrets (provider keys, SSO secrets). Never change it again, otherwise stored keys become unreadable; back it up with `.env`. |
+| `LR_SECRET_KEY_PREVIOUS` | empty | Previous master secret(s) for key rotation (comma-separated), or `LR_SECRET_KEY_PREVIOUS_FILE` (one per line). Only used to decrypt old values; new values always use `LR_SECRET_KEY`. Rotate by setting a new `LR_SECRET_KEY`, keeping the old one here, then remove it once all secrets have been re-saved. |
 | `LR_DB_PATH` | `/data/llmrouter.db` | SQLite file (WAL). |
 | `LR_PORT` | `8000` | HTTP port. |
 | `LR_BIND` | `0.0.0.0` | Listen address. Without a container, behind a local reverse proxy: `127.0.0.1`. |
@@ -324,6 +348,9 @@ a default and some of it can be fine-tuned via the UI (*Admin → Settings*) (e.
 | `LR_OR_SITE` | `https://openrouter.ai` | OpenRouter website base (icons/links; tests set a fake server). |
 | `LR_OR_BASE` | `https://openrouter.ai/api/v1` | OpenRouter API base (tests set a fake server). |
 | `LR_OR_MIN_MODELS` | `50` | Minimum number of models for a valid OpenRouter reconciliation (tests lower the value). |
+| `LLMROUTER_EDGE_ALLOW_NON_LOOPBACK` | empty | `1` allows the edge daemon to bind a non-loopback address (LAN mode). |
+| `LLMROUTER_EDGE_TOKEN` | empty | **Required in LAN mode:** token clients send as their API key; the daemon refuses to start without it. |
+| `LLMROUTER_EDGE_HOSTS` | empty | Host names accepted in LAN mode (comma-separated, in addition to any IP host). |
 | `TZ` | `Europe/Berlin` | Time zone for month boundaries and displays. |
 
 **Footnote on `LR_MAX_PARALLEL`:** the active parallel value comes from the admin setting

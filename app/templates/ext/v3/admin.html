@@ -102,6 +102,14 @@
         </span>
         <input class="sw" type="checkbox" name="webhook_require_timestamp" value="1"{% if cfg.webhook_require_timestamp %} checked{% endif %}>
       </label>
+
+      <label class="sw-row">
+        <span class="sw-text">
+          <b>{{ tr('WASM-Sandbox (Standard aus)', 'WASM sandbox (off by default)') }}</b>
+          <span>{{ tr('Führt gastierte WASM-Module unter POST /api/v1/sandbox/wasm aus. Kompilieren kostet CPU – deshalb ist die Sandbox standardmäßig ausgeschaltet; Installationen, die sie nutzen, müssen sie hier einschalten.', 'Runs hosted WASM modules under POST /api/v1/sandbox/wasm. Compiling costs CPU, so the sandbox is off by default; installs that use it must switch it on here.') }}</span>
+        </span>
+        <input class="sw" type="checkbox" name="wasm_sandbox_on" value="1"{% if cfg.wasm_sandbox_on %} checked{% endif %}>
+      </label>
     </div>
     <div class="set-grid mt-16">
       <div class="set-f"><span class="lab" id="pv-kinds">{{ tr('PII-Vault ersetzt', 'PII vault replaces') }}</span>
@@ -179,6 +187,13 @@
       <div class="set-f">
         <label for="ent-saml-idp">{{ tr('SAML IdP Entity ID', 'SAML IdP entity ID') }}</label>
         <input id="ent-saml-idp" type="text" name="saml_idp_entity_id" value="{{ cfg.saml_idp_entity_id }}">
+        {% if saml_cert_expired %}<p class="set-hint u-c-bad">{{ tr('Achtung: Das hinterlegte IdP-Zertifikat ist abgelaufen. Der Login bleibt erlaubt, bitte ein gültiges Zertifikat eintragen.', 'Warning: the stored IdP certificate has expired. Login stays allowed – please enter a valid certificate.') }}</p>{% endif %}
+        <p class="set-hint">{{ tr('Wird beim Login als Issuer geprüft. Leer = keine Prüfung (nur Bestand ohne Eintrag).', 'Checked as issuer at login. Empty = no check (existing installs only).') }}</p>
+      </div>
+      <div class="set-f">
+        <label for="ent-oauth-hosts">{{ tr('OAuth-Callback-Hosts (optional, Glob)', 'OAuth callback hosts (optional, glob)') }}</label>
+        <input id="ent-oauth-hosts" type="text" name="oauth_allowed_hosts" value="{{ cfg.oauth_allowed_hosts }}" placeholder="*.example.org, app.example.org">
+        <p class="set-hint">{{ tr('Leer = jede https-Domain erlaubt. Sonst nur diese Hosts (z. B. *.example.org).', 'Empty = any https host allowed. Otherwise only these hosts (e.g. *.example.org).') }}</p>
       </div>
       <div class="set-f">
         <label for="ent-rp">{{ tr('WebAuthn RP ID', 'WebAuthn RP ID') }}</label>

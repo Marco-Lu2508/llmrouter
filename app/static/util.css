@@ -566,22 +566,22 @@
 /* Logos: Größe (al-), Buchstaben-Avatare je Marke (lg-) und je Farbton (lh-) */
 .al-16{width:16px;height:16px;font-size:9px}
 .al-16.g2{font-size:9px}
-.al-16.img:not(.orimg){padding:2px}
+.al-16.img{padding:2px}
 .al-18{width:18px;height:18px;font-size:9px}
 .al-18.g2{font-size:9px}
-.al-18.img:not(.orimg){padding:3px}
+.al-18.img{padding:3px}
 .al-20{width:20px;height:20px;font-size:11px}
 .al-20.g2{font-size:9px}
-.al-20.img:not(.orimg){padding:3px}
+.al-20.img{padding:3px}
 .al-22{width:22px;height:22px;font-size:12px}
 .al-22.g2{font-size:9px}
-.al-22.img:not(.orimg){padding:3px}
+.al-22.img{padding:3px}
 .al-24{width:24px;height:24px;font-size:13px}
 .al-24.g2{font-size:10px}
-.al-24.img:not(.orimg){padding:3px}
+.al-24.img{padding:3px}
 .al-28{width:28px;height:28px;font-size:15px}
 .al-28.g2{font-size:11px}
-.al-28.img:not(.orimg){padding:4px}
+.al-28.img{padding:4px}
 .alogo.lg-openai{background:#0d0d0d;color:#fff}
 .alogo.lg-anthropic{background:#d4a27f;color:#141413}
 .alogo.lg-google{background:#fff;color:#4285f4;box-shadow:inset 0 0 0 1px rgba(3,8,10,.12)}

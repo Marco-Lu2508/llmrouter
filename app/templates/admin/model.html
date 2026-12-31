@@ -88,6 +88,7 @@
     <div class="set-f"><label for="model-price_in_next-{{ r.id }}">{{ tr('Input neu', 'New input') }} ($/M)</label><input id="model-price_in_next-{{ r.id }}" form="rf{{ r.id }}" name="price_in_next" value="{{ '%g'|format(r.price_in_next) if r.price_in_next is not none else '' }}"></div>
     <div class="set-f"><label for="model-price_out_next-{{ r.id }}">{{ tr('Output neu', 'New output') }} ($/M)</label><input id="model-price_out_next-{{ r.id }}" form="rf{{ r.id }}" name="price_out_next" value="{{ '%g'|format(r.price_out_next) if r.price_out_next is not none else '' }}"></div>
     <div class="set-f"><label for="model-price_cache_read_next-{{ r.id }}">{{ tr('Cache-Read neu', 'New cache-read') }} ($/M)</label><input id="model-price_cache_read_next-{{ r.id }}" form="rf{{ r.id }}" name="price_cache_read_next" value="{{ '%g'|format(r.price_cache_read_next) if r.price_cache_read_next is not none else '' }}"></div>
+    <div class="set-f"><label for="model-price_cache_write_next-{{ r.id }}">{{ tr('Cache-Write neu', 'New cache-write') }} ($/M)</label><input id="model-price_cache_write_next-{{ r.id }}" form="rf{{ r.id }}" name="price_cache_write_next" value="{{ '%g'|format(r.price_cache_write_next) if r.price_cache_write_next is not none else '' }}"></div>
   </div>
   <div class="set-foot"><button type="button" class="btn" data-close-dialog>{{ tr('Schließen', 'Close') }}</button><button class="btn pri" form="rf{{ r.id }}" type="submit">{{ tr('Speichern', 'Save') }}</button></div>
 </dialog>

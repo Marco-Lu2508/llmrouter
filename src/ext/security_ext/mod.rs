@@ -5,10 +5,12 @@
 //! wird hier gesetzt, damit `core::gate` die Client-IP für die Allowlist-Prüfung lesen kann —
 //! `gate` selbst bekommt dadurch die IP über den Request-Kontext (Signatur bleibt rückwärtskompatibel).
 pub mod ip;
+pub mod pending_sync;
 pub mod redeem;
 pub mod sessions;
 pub mod totp;
 pub mod totp_handlers;
+pub use pending_sync::SCHEMA as PENDING_SYNC_SCHEMA;
 
 use axum::Router;
 use axum::extract::Request;
