@@ -124,8 +124,10 @@ pub fn parse_text(raw: &[u8], path: &str) -> Result<Value, String> {
     let value: Value = if json_like {
         serde_json::from_str(text).map_err(|e| err(format!("JSON in '{path}': {e}")))?
     } else {
-        let y: serde_yaml::Value = serde_yaml::from_str(text).map_err(|e| err(format!("YAML in '{path}': {e}")))?;
-        serde_json::to_value(y).map_err(|e| err(format!("YAML in '{path}': {e}")))?
+        // Ohne Dateiausschnitt in der Meldung: Darin könnte ein Geheimnis stehen, und die Meldung landet im Log.
+        // `yes`/`no`/`on`/`off` bleiben Text wie in YAML 1.2.
+        let opt = serde_saphyr::options! { with_snippet: false, strict_booleans: true };
+        serde_saphyr::from_str_with_options(text, opt).map_err(|e| err(format!("YAML in '{path}': {e}")))?
     };
     let mut v = value;
     resolve_secrets(&mut v, path)?;

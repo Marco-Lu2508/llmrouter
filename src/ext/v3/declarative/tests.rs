@@ -29,3 +29,20 @@ fn yaml_and_json_parse() {
     assert_eq!(desired_map(&v).len(), 1);
     assert!(is_yaml_path("a.yml") && !is_yaml_path("a.json"));
 }
+
+/// Fehlermeldungen landen im Log: Sie nennen die Stelle, aber nie den Inhalt der Datei.
+#[test]
+fn yaml_errors_never_quote_the_file() {
+    for bad in ["version: 1\nproviders:\n  - {name: a, api_key: geheimwert-abc\n", "version: 1\nversion: geheimwert-abc\n", "api_key: geheimwert-abc\n  x: [\n"] {
+        let e = parse_text(bad.as_bytes(), "x.yaml").expect_err(bad);
+        assert!(e.contains("x.yaml") && !e.contains("geheimwert"), "{e}");
+    }
+}
+
+/// Typen kommen an wie in YAML 1.2: Zahlen, Wahrheitswerte, Anker; `on` und `no` bleiben Text.
+#[test]
+fn yaml_types_match_yaml_1_2() {
+    let opt = serde_saphyr::options! { with_snippet: false, strict_booleans: true };
+    let v: Value = serde_saphyr::from_str_with_options("a: 1\nb: 0.5\nc: true\nd: no\ne: '1'\nf: ~\ng: &x [1, 2]\nh: *x\n", opt).expect("yaml");
+    assert_eq!(v, json!({"a": 1, "b": 0.5, "c": true, "d": "no", "e": "1", "f": null, "g": [1, 2], "h": [1, 2]}));
+}

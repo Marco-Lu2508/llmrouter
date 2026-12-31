@@ -3,7 +3,7 @@
 Aufruf (aus integrations/blender/):
   python3 scripts/run_fake.py [port]
 
-Der Server läuft auf 127.0.0.1 und bildet TASK-gen-core Punkte 1–2
+Der Server läuft auf 127.0.0.1 und bildet die Medien-API des Routers
 nach (Modelle, Schätzung, Erzeugung, Abbruch, Inhalt). Die Adresse
 wird auf der ersten Zeile ausgegeben, z. B. http://127.0.0.1:8766
 """

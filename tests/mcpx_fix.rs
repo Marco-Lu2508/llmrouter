@@ -1,4 +1,4 @@
-//! Nacharbeits-Tests zur MCP-Gateway-Prüfung (FIX-mcp-gateway.md): jede Funktion hier
+//! Nacharbeits-Tests zur MCP-Gateway-Prüfung: jede Funktion hier
 //! deckt einen Prüfpunkt ab und wäre ohne die jeweilige Korrektur rot.
 //! Läuft gegen zustandsbehaftete Fakes auf 127.0.0.1, keine echten Anbieter.
 mod common;

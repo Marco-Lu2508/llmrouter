@@ -369,7 +369,7 @@ impl GenDriver for RunwayDriver {
                 return Err(DriverError::unclear("Anbieter lieferte keine Upload-URL"));
             }
             let parsed = url::Url::parse(&up_url).map_err(|_| DriverError::bad_request("Ungültige Upload-URL vom Anbieter"))?;
-            // Nur öffentliche Ziele (BRIEF): kein lokales/privates Presign-Ziel.
+            // Nur öffentliche Ziele: kein lokales/privates Presign-Ziel.
             if crate::net::public::check_url(&parsed).is_err() && std::env::var("LR_ALLOW_PRIVATE_FETCH").ok().as_deref() != Some("1") {
                 return Err(DriverError::upstream(502, "Upload-Ziel vom Anbieter ist nicht erlaubt"));
             }

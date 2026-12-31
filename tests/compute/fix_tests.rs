@@ -1,4 +1,4 @@
-//! Regressionstests je Fix-Punkt aus FIX-compute.md: Jeder Test wäre ohne den jeweiligen Fix rot.
+//! Regressionstests je Fix-Punkt: Jeder Test wäre ohne den jeweiligen Fix rot.
 #![allow(dead_code)]
 
 use crate::common::FakeUpstream;
