@@ -28,6 +28,9 @@ static VS_SEQ: AtomicUsize = AtomicUsize::new(0);
 static CN_SEQ: AtomicUsize = AtomicUsize::new(0);
 static FB_SEQ: AtomicUsize = AtomicUsize::new(0);
 static CF_SEQ: AtomicUsize = AtomicUsize::new(0);
+static LIST_NOW: AtomicUsize = AtomicUsize::new(0);
+/// Meiste gleichzeitige Einzelabfragen einer Liste.
+pub static LIST_MAX: AtomicUsize = AtomicUsize::new(0);
 
 pub static BATCHES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
@@ -212,7 +215,7 @@ async fn vs_search(Path(id): Path<String>, axum::Json(body): axum::Json<Value>) 
     CALLS.lock().push(Seen { method: "POST".into(), path: format!("/vs/{id}/search"), body: body.clone(), auth: String::new() });
     (StatusCode::OK, axum::Json(json!({
         "object": "vector_store.search_results.page", "search_query": [body.get("query").cloned().unwrap_or(Value::Null)],
-        "data": [{"file_id": "file-x", "filename": "x.txt", "score": 0.9, "attributes": {}, "content": [{"type": "text", "text": "Fundstelle"}]}],
+        "data": [{"file_id": "file-x", "filename": "x.txt", "score": 0.9, "attributes": {}, "content": [{"type": "text", "text": body.get("query").and_then(Value::as_str).filter(|q| q.contains("Konto")).map_or("Fundstelle", |_| "DE89370400440532013000")}]}],
         "has_more": false, "next_page": null
     }))).into_response()
 }
@@ -333,10 +336,20 @@ async fn cntr_create(axum::Json(body): axum::Json<Value>) -> Response {
         }
     }
     let n = CN_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    (StatusCode::OK, axum::Json(cntr_obj(&format!("cntr_fake{n}"), &body))).into_response()
+    let id = if body["name"] == "böse" { format!("../files/{n}") } else { format!("cntr_fake{n}") };
+    (StatusCode::OK, axum::Json(cntr_obj(&id, &body))).into_response()
 }
 
 async fn cntr_get(Path(id): Path<String>) -> Response {
+    if id.contains("weg") {
+        return err404("Container not found");
+    }
+    if id.contains("lahm") {
+        let now = LIST_NOW.fetch_add(1, Ordering::SeqCst) + 1;
+        LIST_MAX.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        LIST_NOW.fetch_sub(1, Ordering::SeqCst);
+    }
     (StatusCode::OK, axum::Json(cntr_obj(&id, &json!({})))).into_response()
 }
 

@@ -75,11 +75,31 @@ async fn serve_conn(stream: tokio::net::TcpStream) {
                 let rid = format!("resp_{n}_{ns}");
                 let _ = tx.send(t(json!({"type": "response.created", "event_id": format!("e{n}a"), "response": {"id": rid, "status": "in_progress"}}))).await;
                 let _ = tx.send(t(json!({"type": "response.output_audio.delta", "event_id": format!("e{n}b"), "response_id": rid, "delta": "AAAA"}))).await;
+                // `say`: Stücke der Mitschrift, dazu Eintrag und Endstand wie bei OpenAI
+                if let Some(say) = ev["say"].as_array() {
+                    let all: String = say.iter().filter_map(Value::as_str).collect();
+                    let item = format!("item_{n}");
+                    for d in say {
+                        let _ = tx.send(t(json!({"type": "response.output_audio_transcript.delta", "event_id": "ed", "response_id": rid, "item_id": item, "output_index": 0, "content_index": 0, "delta": d}))).await;
+                    }
+                    let content = json!([{"type": "output_audio", "transcript": all}]);
+                    let _ = tx.send(t(json!({"type": "response.output_audio_transcript.done", "event_id": "ef", "response_id": rid, "item_id": item, "output_index": 0, "content_index": 0, "transcript": all}))).await;
+                    let _ = tx.send(t(json!({"type": "conversation.item.done", "event_id": "eg", "item": {"id": item, "type": "message", "role": "assistant", "content": content}}))).await;
+                    let _ = tx.send(t(json!({"type": "response.done", "event_id": "eh", "response": {"id": rid, "status": "completed", "output": [{"id": item, "content": content}], "usage": usage()}}))).await;
+                    continue;
+                }
                 if *HOLD.lock().unwrap() {
                     pending = Some(rid);
                     continue;
                 }
                 let _ = tx.send(t(json!({"event_id": format!("e{n}c"), "type": "response.done", "response": {"id": rid, "status": "completed", "usage": usage()}}))).await;
+            }
+            Some("conversation.item.retrieve") => {
+                let _ = tx.send(t(json!({"type": "conversation.item.retrieved", "event_id": "er", "item": {"id": "i9", "role": "assistant", "content": [
+                    {"type": "output_audio", "audio": "DE89370400440532013000", "transcript": "Konto DE89370400440532013000"}]}}))).await;
+            }
+            Some("translate") => {
+                let _ = tx.send(t(json!({"type": "session.output_transcript.delta", "event_id": "et", "delta": ev["text"]}))).await;
             }
             Some("response.cancel") => {
                 if let Some(rid) = pending.take() {
@@ -369,6 +389,113 @@ async fn test_realtime_limit_disconnect_and_timeout() {
     // Verbindungszähler wird asynchron freigegeben → pollen statt fest schlafen (bis 10 s)
     wait_no_conn(env.user).await;
     let _ = USER;
+}
+
+/// Die Höchstdauer gilt auch, wenn zwischendurch Sperren geprüft werden.
+#[tokio::test]
+async fn test_realtime_max_duration_survives_rechecks() {
+    let _g = LOCK.lock().await;
+    let env = setup().await;
+    let (_rt, _port) = rt_setup(&env).await;
+    let (max, every) = (MAX_SECONDS.swap(3, Ordering::Relaxed), RECHECK_S.swap(1, Ordering::Relaxed));
+    let (mut ws, _) = connect(&env, "openai/gpt-rt", &bearer(&env.ukey), &[]).await;
+    recv_json(&mut ws).await;
+    let t0 = std::time::Instant::now();
+    let ev = recv_json(&mut ws).await;
+    MAX_SECONDS.store(max, Ordering::Relaxed);
+    RECHECK_S.store(every, Ordering::Relaxed);
+    assert!(ev["error"]["code"] == "session_expired" && t0.elapsed() < Duration::from_secs(5), "{ev} nach {:?}", t0.elapsed());
+    drop(ws);
+    wait_no_conn(env.user).await;
+}
+
+#[tokio::test]
+async fn test_realtime_output_guardrails() {
+    const IBAN: &str = "DE89370400440532013000";
+    let _g = LOCK.lock().await;
+    let env = setup().await;
+    let (_rt, _port) = rt_setup(&env).await;
+    db::set_setting("output_guardrails_on", "1");
+    let n0 = count_usage(env.ukey_id).await;
+    let (mut ws, _) = connect(&env, "openai/gpt-rt", &bearer(&env.ukey), &[]).await;
+    assert_eq!(recv_json(&mut ws).await["type"], "session.created");
+    let until_done = async |ws: &mut Ws| {
+        let mut all = vec![];
+        loop {
+            let ev = recv_json(ws).await;
+            let done = ev["type"] == "response.done";
+            all.push(ev);
+            if done {
+                return all;
+            }
+        }
+    };
+    // Harmlos: alles kommt unverändert an
+    send_json(&mut ws, json!({"type": "response.create", "say": ["Hallo ", "Welt"]})).await;
+    let all = until_done(&mut ws).await;
+    assert_eq!(all.iter().filter(|e| e["type"] == "response.output_audio_transcript.delta").count(), 2);
+    assert!(all.iter().any(|e| e["type"] == "conversation.item.done") && all.last().unwrap()["response"]["output"][0]["content"][0]["transcript"] == "Hallo Welt");
+    // Fund über zwei Stücke: Antwort endet, Sitzung läuft weiter, Verbrauch wird gebucht
+    send_json(&mut ws, json!({"type": "response.create", "say": ["Konto DE8937040044", "0532013000 bitte", " und mehr"]})).await;
+    let all = until_done(&mut ws).await;
+    let txt = json!(all).to_string();
+    assert!(!txt.contains("0532013000") && !txt.contains("und mehr") && !all.iter().any(|e| e["type"] == "conversation.item.done"), "{txt}");
+    assert_eq!(all.iter().filter(|e| e["error"]["code"] == "content_filter").count(), 1, "{txt}");
+    let last = all.last().unwrap();
+    assert!(last["response"]["status"] == "incomplete" && last["response"]["output"] == json!([]) && last["response"]["usage"]["total_tokens"] == 1500, "{last}");
+    for _ in 0..50 {
+        if RECV.lock().unwrap().iter().any(|e| e["type"] == "response.cancel") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(RECV.lock().unwrap().iter().any(|e| e["type"] == "response.cancel" && e["response_id"] == last["response"]["id"]));
+    assert_eq!(count_usage(env.ukey_id).await, n0 + 2);
+    // Abgerufener Eintrag: Text maskiert, Ton unangetastet
+    send_json(&mut ws, json!({"type": "conversation.item.retrieve", "item_id": "i9"})).await;
+    let ev = recv_json(&mut ws).await;
+    let c = &ev["item"]["content"][0];
+    assert!(c["audio"] == IBAN && !c["transcript"].as_str().unwrap().contains(IBAN), "{ev}");
+    // Ausgabe ohne Antwort-ID lässt sich nicht einzeln abbrechen: Sitzung endet
+    send_json(&mut ws, json!({"type": "translate", "text": "guten Tag"})).await;
+    assert_eq!(recv_json(&mut ws).await["delta"], "guten Tag");
+    send_json(&mut ws, json!({"type": "translate", "text": format!(" {IBAN} ")})).await;
+    let ev = recv_json(&mut ws).await;
+    assert_eq!(ev["error"]["code"], "content_filter", "{ev}");
+    assert_eq!(recv_close(&mut ws).await, Some(1008));
+    db::set_setting("output_guardrails_on", "0");
+    drop(ws);
+    wait_no_conn(env.user).await;
+}
+
+/// Tool-Ergebnisse, Binär-Frames und maskierte Typen gehen durch dieselben Prüfungen wie gewöhnlicher Text.
+#[tokio::test]
+async fn test_realtime_input_has_no_side_door() {
+    let _g = LOCK.lock().await;
+    let env = setup().await;
+    let (_rt, _port) = rt_setup(&env).await;
+    let scope = format!("user:{}", env.user);
+    llmrouter::ext::gw_guard::store::save(&scope, &json!({"blocked_terms": ["geheimwort"]}), true, None);
+    let (mut ws, _) = connect(&env, "openai/gpt-rt", &bearer(&env.ukey), &[]).await;
+    recv_json(&mut ws).await;
+    let item = |it: Value| json!({"type": "conversation.item.create", "item": it});
+    let bad = [
+        item(json!({"type": "function_call_output", "call_id": "c", "output": "das geheimwort"})),
+        item(json!({"type": "function_call", "name": "f", "arguments": "{\"a\": \"geheimwort\"}"})),
+    ];
+    for b in &bad {
+        send_json(&mut ws, b.clone()).await;
+        assert_eq!(recv_json(&mut ws).await["error"]["code"], "content_filter", "{b}");
+    }
+    ws.send(Message::Binary(bad[0].to_string().into_bytes().into())).await.expect("send");
+    assert_eq!(recv_json(&mut ws).await["error"]["code"], "content_filter", "Binär-Frame");
+    let update = r#"{"type": "session\u002eupdate", "session": {"type": "transcription"}}"#;
+    ws.send(Message::Text(update.into())).await.expect("send");
+    assert_eq!(recv_json(&mut ws).await["error"]["code"], "llmrouter_feature_disabled");
+    assert!(!RECV.lock().unwrap().iter().any(|e| e["type"] == "conversation.item.create" || e["type"] == "session.update"), "nichts davon geht an den Anbieter");
+    llmrouter::ext::gw_guard::store::delete(&scope);
+    drop(ws);
+    wait_no_conn(env.user).await;
 }
 
 #[tokio::test]

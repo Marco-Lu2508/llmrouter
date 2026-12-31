@@ -161,9 +161,9 @@
 ["Anmeldung fehlgeschlagen. Mit Passwort melden sich nur Admins an – alle anderen {who}.", "Sign-in failed. Only admins sign in with a password – everyone else {who}.", 1],
 ["Anmeldung ungültig oder abgelaufen – bitte erneut anmelden", "Sign-in invalid or expired – please sign in again"],
 ["Anteil der Versuche mit HTTP-Status ≥ 400 (inkl. Fallback-Versuche).", "Share of attempts with HTTP status ≥ 400 (incl. fallback attempts)."],
-["Antwort des Anbieters ohne Container-ID", "Provider response without container ID"],
-["Antwort des Anbieters ohne Datei-ID", "Provider response without file ID"],
-["Antwort des Anbieters ohne Store-ID", "Provider response without store ID"],
+["Antwort des Anbieters ohne gültige Container-ID", "Provider response without valid container ID"],
+["Antwort des Anbieters ohne gültige Datei-ID", "Provider response without valid file ID"],
+["Antwort des Anbieters ohne gültige Store-ID", "Provider response without valid store ID"],
 ["Antwort fehlgeschlagen", "Response failed"],
 ["Antwort ist kein JSON", "Response is not JSON"],
 ["Antwort ist kein JSON (HTTP {status})", "Response is not JSON (HTTP {status})", 1],
@@ -1251,8 +1251,8 @@
 ["Upstream lieferte kein JSON", "Upstream returned no JSON"],
 ["Upstream lieferte kein SSE", "Upstream did not return SSE"],
 ["Upstream lieferte keine Antwort", "Upstream returned no response"],
-["Upstream lieferte keine Conversation-ID", "Upstream returned no conversation ID"],
-["Upstream lieferte keine Datei-ID", "Upstream returned no file ID"],
+["Upstream lieferte keine gültige Conversation-ID", "Upstream returned no valid conversation ID"],
+["Upstream lieferte keine gültige Datei-ID", "Upstream returned no valid file ID"],
 ["Upstream nicht erreichbar", "Upstream unreachable"],
 ["Upstream nicht erreichbar: {e}", "Upstream unreachable: {e}", 1],
 ["Upstream {} ({status}) ist gerade nicht verfügbar – bitte später erneut versuchen", "Upstream {} ({status}) is currently unavailable – please try again later", 1],
@@ -1840,6 +1840,8 @@
 ["SAML IdP-Schlüssel ungültig (kein Zertifikat, kein SPKI, kein RSAPublicKey)", "Invalid SAML IdP key (not a certificate, SPKI or RSAPublicKey)"],
 ["SAML IdP-Zertifikat ist abgelaufen – bitte ein gültiges Zertifikat eintragen", "The SAML IdP certificate has expired – please enter a valid one"],
 ["Anmeldung konnte nicht gespeichert werden – bitte erneut versuchen", "The sign-in could not be saved – please try again"],
-["OAuth-Domains: „{h}“ ist kein Hostname (nur z. B. app.example.com oder *.example.com)", "OAuth domains: “{h}” is not a host name (use e.g. app.example.com or *.example.com)", 1]
+["OAuth-Domains: „{h}“ ist kein Hostname (nur z. B. app.example.com oder *.example.com)", "OAuth domains: “{h}” is not a host name (use e.g. app.example.com or *.example.com)", 1],
+["Container-Kontingent erreicht (max. 50 aktive Container pro Account)", "Container quota reached (max. 50 active containers per account)"],
+["Höchstens zwei Listenabfragen gleichzeitig", "At most two list requests at the same time"]
 ]
 }

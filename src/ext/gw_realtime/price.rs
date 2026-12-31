@@ -274,7 +274,8 @@ pub fn sanitize(txt: &str) -> (Option<String>, Option<String>) {
 }
 
 pub fn sanitize_for(txt: &str, token_tariff: bool) -> (Option<String>, Option<String>) {
-    if !txt.contains("session.update") && !txt.contains("transcription_session") {
+    // Mit Backslash immer lesen: `session\u002eupdate` ist dasselbe wie `session.update`.
+    if !txt.contains('\\') && !txt.contains("session.update") && !txt.contains("transcription_session") {
         return (Some(txt.to_string()), None);
     }
     let Ok(mut d) = serde_json::from_str::<Value>(txt) else { return (Some(txt.to_string()), None) };

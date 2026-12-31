@@ -1,6 +1,8 @@
 //! Vector Stores API durchreichen: CRUD, files, file_batches (inkl.
 //! cancel/list), search – laut offizieller Doku
 //! (https://developers.openai.com/api/reference/resources/vector_stores).
+use std::sync::LazyLock;
+
 use axum::extract::{Path, Query, Request, State};
 use axum::response::Response;
 use serde::Deserialize;
@@ -83,38 +85,8 @@ fn urlencoding(s: &str) -> String {
     out
 }
 
-const MAX_STORES_PER_USER: i64 = 50;
-static VS_INFLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, i64>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
-struct VsCreateGuard(i64);
-
-impl VsCreateGuard {
-    fn try_reserve(uid: i64) -> Option<Self> {
-        let mut map = VS_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        let cnt = db::q1("SELECT COUNT(*) n FROM oai_vector_stores WHERE user_id=? AND deleted_at IS NULL", &[&uid])
-            .map(|r| r.i64("n"))
-            .unwrap_or(0);
-        let inflight = map.get(&uid).copied().unwrap_or(0);
-        if cnt.saturating_add(inflight) >= MAX_STORES_PER_USER {
-            return None;
-        }
-        map.insert(uid, inflight.saturating_add(1));
-        Some(Self(uid))
-    }
-}
-
-impl Drop for VsCreateGuard {
-    fn drop(&mut self) {
-        let mut map = VS_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = map.get_mut(&self.0) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                map.remove(&self.0);
-            }
-        }
-    }
-}
+static QUOTA: LazyLock<c::Quota> =
+    LazyLock::new(|| c::Quota::new(50, |uid| db::q1("SELECT COUNT(*) n FROM oai_vector_stores WHERE user_id=? AND deleted_at IS NULL", &[&uid]).map_or(0, |r| r.i64("n"))));
 
 /// POST /v1/vector_stores – neue Route nach Datenresidenz wählen, nur eigene
 /// file_ids anhängen, Ownership-Zeile speichern (Speicher-Abrechnung ab Erstellung).
@@ -134,7 +106,7 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
         return err(status, &why);
     }
     let uid = user.i64("id");
-    let Some(_vs_guard) = VsCreateGuard::try_reserve(uid) else {
+    let Some(_slot) = QUOTA.reserve(uid) else {
         return err(429, "Vector-Store-Kontingent erreicht (max. 50 aktive Stores pro Account)");
     };
     let fids = file_ids_of(&body_v, "file_ids");
@@ -152,8 +124,8 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     match call_json(&st, &route, reqwest::Method::POST, "/vector_stores", Some(&body_v), "").await {
         Ok(up) if up.status < 400 => {
             let vsid = up.json.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            if vsid.is_empty() {
-                return err(502, "Antwort des Anbieters ohne Store-ID");
+            if !c::valid_upstream_id(&vsid) {
+                return err(502, "Antwort des Anbieters ohne gültige Store-ID");
             }
             record_store(user.i64("id"), key.i64("id"), &route, &vsid, core::now_ts());
             ok_json(up.status, &up.json)
@@ -176,7 +148,7 @@ pub async fn list(State(st): State<AppState>, req: Request) -> Response {
     let uid = user.i64("id");
     let created_after = q.after.as_deref().filter(|s| !s.is_empty());
     let mut rows = db::q(
-        "SELECT id FROM oai_vector_stores WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
+        "SELECT id, route_id FROM oai_vector_stores WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
         &[&uid],
     );
     if let Some(after) = created_after
@@ -186,19 +158,13 @@ pub async fn list(State(st): State<AppState>, req: Request) -> Response {
     }
     let has_more = rows.len() as i64 > limit;
     let page: Vec<_> = rows.into_iter().take(limit as usize).collect();
-    // Frische Objekte upstream holen (usage_bytes aktuell); Fehler → gespeicherte ID ohne Detail
+    // Frisch vom Anbieter (usage_bytes aktuell); ohne Antwort nur die gespeicherte ID
+    let Some(_slot) = c::list_slot(uid) else {
+        return err(429, c::LIST_BUSY);
+    };
     let mut data: Vec<Value> = Vec::new();
-    for row in &page {
-        let vsid = row.str("id").to_string();
-        if let Some(route) = own_store(uid, &vsid).and_then(|r| route_by_id(r.i64("route_id"))) {
-            if let Ok(up) = call_json(&st, &route, reqwest::Method::GET, &format!("/vector_stores/{vsid}"), None, "").await
-                && up.status < 400
-            {
-                data.push(up.json);
-            } else {
-                data.push(json!({"id": vsid, "object": "vector_store", "status": "completed"}));
-            }
-        }
+    for (vsid, up) in c::fetch_each(&st, &page, "/vector_stores").await {
+        data.push(up.filter(|u| u.status < 400).map_or_else(|| json!({"id": vsid, "object": "vector_store", "status": "completed"}), |u| u.json));
     }
     let first = data.first().and_then(|d| d.get("id").cloned()).unwrap_or(Value::Null);
     let last = data.last().and_then(|d| d.get("id").cloned()).unwrap_or(Value::Null);
@@ -299,7 +265,14 @@ pub async fn search(State(st): State<AppState>, Path(id): Path<String>, req: Req
     }
     let Some(route) = route_by_id(row.i64("route_id")) else { return not_found() };
     match call_json(&st, &route, reqwest::Method::POST, &format!("/vector_stores/{id}/search"), Some(&body_v), "").await {
-        Ok(up) if up.status < 400 => ok_json(200, &up.json),
+        Ok(mut up) if up.status < 400 => {
+            use crate::ext::v3::{alerts, output_guard};
+            if let Err(why) = output_guard::check_json(&mut up.json, &output_guard::terms(&user, &key)) {
+                alerts::emit("guardrail_block".into(), "high".into(), format!("vector store search blocked: {why}"));
+                return err(502, &format!("Suchergebnis durch Output-Guardrail blockiert ({why})"));
+            }
+            ok_json(200, &up.json)
+        }
         Ok(up) => upstream_err(&up, "Suche fehlgeschlagen"),
         Err(w) => err(502, &crate::proxy::util::redact_cut(&w, 200)),
     }

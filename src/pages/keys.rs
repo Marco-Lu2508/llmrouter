@@ -53,6 +53,7 @@ fn render_keys(req: &ReqInfo, u: &Row, s: &Session, new_key: Option<&str>) -> Re
         .iter()
         .filter(|r| permitted(r.str("slug")) && !core::routing::hidden_for(r.i64("id"), Some(u)))
         .map(|r| r.str("slug").to_string())
+        .chain(crate::ext::v3::active_services())
         .collect();
     let kmodels: Vec<(i64, J)> = keys
         .iter()
@@ -162,7 +163,7 @@ pub fn key_opts(f: &Form) -> Result<Opts, String> {
         reset = "never".into();
     }
     let known: std::collections::HashSet<String> = db::q("SELECT slug FROM models", &[]).iter().map(|r| r.str("slug").to_string()).collect();
-    let models: Vec<&str> = f.getlist("models").into_iter().filter(|m| !m.is_empty() && known.contains(*m)).take(200).collect();
+    let models: Vec<&str> = f.getlist("models").into_iter().filter(|m| known.contains(*m) || crate::ext::v3::is_service(m)).take(200).collect();
     let o = Opts {
         required_geo: {
             let g = f.s("required_geo");

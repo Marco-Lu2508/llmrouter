@@ -123,10 +123,11 @@ pub async fn search_handler(State(st): State<AppState>, req: Request) -> Respons
     if provider.is_empty() || raw_key_stored.is_empty() {
         return fail(503, "Kein Search-Provider konfiguriert (Admin → Enterprise)");
     }
-    // Name in Access Groups, Projekten, Modell-Budgets und CEL-Regeln
+    // Name in erlaubten Modellen, Access Groups, Projekten, Modell-Budgets und CEL-Regeln
     let model = format!("search/{provider}");
-    if !super::access_groups::key_allows_model(&key, &model) {
-        return fail(403, &format!("Die Access Group erlaubt {model} nicht"));
+    let (ok, status, why) = crate::core::key_state(&key, Some(&model), false);
+    if !ok {
+        return fail(status, &crate::brand::msg(&why));
     }
     let base_url = db::get_setting("search_base_url");
     let target = match provider.as_str() {

@@ -406,6 +406,17 @@ async fn an_files_crud_and_ownership() {
     assert_eq!(list["data"].as_array().unwrap().len(), 1, "{list}");
     assert_eq!(list["data"][0]["id"], fid);
 
+    // Abgelaufene Dateien fehlen in der Liste und belegen kein Kontingent
+    use llmrouter::an_files::owner;
+    let now = llmrouter::db::now();
+    owner::set_expiry(&fid, now + 3600.0);
+    let (_, list) = get_j(&app, "/v1/files", an_hdr(&key_a, true)).await;
+    assert!(list["data"][0]["expires_at"].is_string() && owner::usage_of(_ua).0 == 1, "{list}");
+    owner::set_expiry(&fid, now - 1.0);
+    let (_, list) = get_j(&app, "/v1/files", an_hdr(&key_a, true)).await;
+    assert!(list["data"] == json!([]) && owner::usage_of(_ua) == (0, 0), "{list}");
+    owner::set_expiry(&fid, now + 3600.0);
+
     // Fremde ID: 404, nie upstream; fremde Liste leer
     let before = fake::AN_FILE_SEEN.lock().len();
     let (st, _) = get_j(&app, &format!("/v1/files/{fid}"), an_hdr(&key_b, true)).await;

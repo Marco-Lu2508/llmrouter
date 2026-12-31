@@ -200,7 +200,7 @@ async fn submit_upstream(
             return Err(format!("sicher:{st}: {}", upstream_err_text(&raw)));
         }
         let v: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        return v.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "Antwort ohne id".into());
+        return v.get("id").and_then(Value::as_str).filter(|id| crate::oai_store::common::valid_upstream_id(id)).map(str::to_string).ok_or_else(|| "Antwort ohne id".into());
     }
     // OpenAI: JSONL-Datei hochladen, dann Batch anlegen
     let url_path = match endpoint {
@@ -233,7 +233,7 @@ async fn submit_upstream(
     }
     let fid = serde_json::from_slice::<Value>(&fraw)
         .ok()
-        .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+        .and_then(|v| v.get("id").and_then(Value::as_str).filter(|id| crate::oai_store::common::valid_upstream_id(id)).map(str::to_string))
         .ok_or("Upload ohne id")?;
     let mut body = serde_json::Map::new();
     body.insert("input_file_id".into(), json!(fid));
@@ -256,7 +256,7 @@ async fn submit_upstream(
     }
     serde_json::from_slice::<Value>(&braw)
         .ok()
-        .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+        .and_then(|v| v.get("id").and_then(Value::as_str).filter(|id| crate::oai_store::common::valid_upstream_id(id)).map(str::to_string))
         .ok_or_else(|| "Antwort ohne id".into())
 }
 

@@ -8,15 +8,18 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsErr, Message as TMsg};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+use super::guard::{RtGuard, Verdict};
 use super::price::{Prices, cost_of, minute_cost, sanitize_for, transcription_cost};
 use super::{Checked, DRAIN_S, MAX_SECONDS, RECHECK_S, Variant, err_event, limits_ok, ws_url_for};
 use crate::core;
 use crate::db::{Row, RowExt};
+use crate::ext::v3::output_guard;
 
 type Up = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type UpTx = SplitSink<Up, TMsg>;
@@ -47,6 +50,8 @@ struct Shared {
     variant: Variant,
     fee: f64,
     inner: Mutex<Inner>,
+    /// `None`: Output-Guardrails sind aus.
+    guard: Option<Mutex<RtGuard>>,
 }
 
 fn s(v: Option<&Value>) -> String {
@@ -169,29 +174,6 @@ impl Shared {
         core::record_usage(row);
     }
 
-    /// Bereits gebuchte kumulierte Minute-Kosten (bis zum letzten Tick/Delta).
-    fn booked_cost(&self) -> f64 {
-        if !self.is_minute() {
-            return 0.0;
-        }
-        let Ok(i) = self.inner.lock() else { return 0.0 };
-        minute_cost(self.prices.kind, self.prices.per_minute, self.prices.per_standby_minute, i.booked_active_s, i.booked_standby_s, self.fee)
-            .map(|c| c.cost)
-            .unwrap_or(0.0)
-    }
-
-    /// Kumulierte Minute-Kosten bis jetzt (fuer die Limitpruefung im Tick, K1).
-    fn accrued_cost(&self) -> f64 {
-        if !self.is_minute() {
-            return 0.0;
-        }
-        let Ok(mut i) = self.inner.lock() else { return 0.0 };
-        self.accrue(&mut i);
-        minute_cost(self.prices.kind, self.prices.per_minute, self.prices.per_standby_minute, i.active_s, i.standby_s, self.fee)
-            .map(|c| c.cost)
-            .unwrap_or(0.0)
-    }
-
     /// Eine Abrechnung als usage-Zeile schreiben.
     fn book(&self, ev: &Value, response: bool) {
         if self.is_minute() {
@@ -284,6 +266,14 @@ impl Shared {
         }
     }
 
+    /// Was der Client von einem Event des Anbieters bekommt.
+    fn deliver(&self, raw: &str) -> Verdict {
+        match &self.guard {
+            Some(g) => g.lock().unwrap_or_else(|e| e.into_inner()).event(raw),
+            None => Verdict { send: vec![raw.to_string()], ..Default::default() },
+        }
+    }
+
     fn stopped(&self) -> bool {
         self.inner.lock().map(|i| i.stop.is_some()).unwrap_or(false)
     }
@@ -328,7 +318,7 @@ fn check_c2u_guardrails(user: &Row, key: &Row, raw: &str) -> Result<Option<Strin
         match val {
             Value::Object(m) => {
                 for (k, x) in m.iter_mut() {
-                    if matches!(k.as_str(), "text" | "instructions" | "transcript")
+                    if matches!(k.as_str(), "text" | "instructions" | "transcript" | "output" | "arguments")
                         && let Some(s) = x.as_str().map(str::to_string)
                     {
                         *total_chars += s.chars().count();
@@ -395,10 +385,32 @@ async fn reject(tx: &ClTx, msg: &str, code: &str, close: u16) {
 /// Höchstens so viele gleichzeitig offene Antworten je Sitzung (R5-3).
 const MAX_OPEN_RESPONSES: usize = 4;
 
+/// JSON in einem Binär-Frame gilt wie ein Text-Frame, sonst käme es an allen Prüfungen vorbei.
+fn json_text(b: &[u8]) -> Option<&str> {
+    std::str::from_utf8(b).ok().filter(|t| serde_json::from_str::<Value>(t).is_ok_and(|v| v.is_object()))
+}
+
 /// Client → Upstream. Rückgabe immer "client" (Ende, Abbruch oder Sendefehler).
-async fn c2u(rx: &mut SplitStream<WebSocket>, cl_tx: &ClTx, up_tx: &mut UpTx, sh: &Shared) -> &'static str {
+/// `cancels`: Antworten, die der Output-Guard gesperrt hat.
+async fn c2u(rx: &mut SplitStream<WebSocket>, cl_tx: &ClTx, up_tx: &mut UpTx, mut cancels: UnboundedReceiver<String>, sh: &Shared) -> &'static str {
     loop {
-        match rx.next().await {
+        let msg = tokio::select! {
+            m = rx.next() => m,
+            Some(id) = cancels.recv() => {
+                if up_tx.send(TMsg::Text(json!({"type": "response.cancel", "response_id": id}).to_string().into())).await.is_err() {
+                    return "client";
+                }
+                continue;
+            }
+        };
+        let msg = match msg {
+            Some(Ok(Message::Binary(b))) => match json_text(&b) {
+                Some(t) => Some(Ok(Message::Text(t.into()))),
+                None => Some(Ok(Message::Binary(b))),
+            },
+            m => m,
+        };
+        match msg {
             None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return "client",
             Some(Ok(Message::Text(t))) => {
                 // R5-3: offene Antworten pro Sitzung deckeln
@@ -452,23 +464,37 @@ async fn c2u(rx: &mut SplitStream<WebSocket>, cl_tx: &ClTx, up_tx: &mut UpTx, sh
     }
 }
 
-/// Upstream → Client. "upstream" bei Ende/Fehler, "limit" wenn nach einer Abrechnung ein Limit greift.
-async fn u2c(rx: &mut UpRx, cl_tx: &ClTx, sh: &Shared) -> &'static str {
+/// Upstream → Client. "upstream" bei Ende/Fehler, "limit" wenn nach einer Abrechnung ein Limit greift, "guard" wenn der
+/// Output-Guard die Sitzung beendet.
+async fn u2c(rx: &mut UpRx, cl_tx: &ClTx, cancels: UnboundedSender<String>, sh: &Shared) -> &'static str {
     loop {
-        match rx.next().await {
+        let msg = match rx.next().await {
             None | Some(Err(_)) | Some(Ok(TMsg::Close(_))) => return "upstream",
-            Some(Ok(TMsg::Text(t))) => {
-                sh.on_upstream(t.as_str());
-                if cl_tx.lock().await.send(Message::Text(t.as_str().to_string().into())).await.is_err() {
+            Some(Ok(m)) => m,
+        };
+        let raw = match &msg {
+            TMsg::Text(t) => Some(t.as_str()),
+            TMsg::Binary(b) => json_text(b),
+            _ => continue,
+        };
+        if let Some(raw) = raw {
+            sh.on_upstream(raw);
+            let v = sh.deliver(raw);
+            for t in v.send {
+                if cl_tx.lock().await.send(Message::Text(t.into())).await.is_err() {
                     return "upstream";
                 }
             }
-            Some(Ok(TMsg::Binary(b))) => {
-                if cl_tx.lock().await.send(Message::Binary(b)).await.is_err() {
-                    return "upstream";
-                }
+            if let Some(id) = v.cancel {
+                let _ = cancels.send(id);
             }
-            Some(Ok(_)) => {}
+            if v.stop {
+                return "guard";
+            }
+        } else if let TMsg::Binary(b) = msg
+            && cl_tx.lock().await.send(Message::Binary(b)).await.is_err()
+        {
+            return "upstream";
         }
         if sh.stopped() {
             return "limit";
@@ -497,12 +523,9 @@ async fn connect(c: &Checked, beta: bool) -> Result<Up, (String, Option<u16>)> {
     if addrs.is_empty() {
         return Err(("OSError".to_string(), None));
     }
-    if !crate::net::public::allow_private() && !crate::net::public::host_allowed(host) {
-        for a in &addrs {
-            if crate::net::public::ip_blocked(a.ip()) {
-                return Err(("BlockedURL".to_string(), Some(403)));
-            }
-        }
+    let free = crate::net::public::host_allowed(host);
+    if addrs.iter().any(|a| !crate::net::public::addr_ok(a.ip(), free)) {
+        return Err(("BlockedURL".to_string(), Some(403)));
     }
     let safe_addr = addrs[0];
     let url = ws_url_for(base_raw, c.rt.str("upstream_model"), c.variant);
@@ -579,7 +602,8 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
     if c.prices.kind != "tokens" {
         inner.started = Some(Instant::now());
     }
-    let sh = Shared { key: c.key, user: c.user, rt: c.rt, prices: c.prices, variant, fee, inner: Mutex::new(inner) };
+    let guard = output_guard::enabled().then(|| Mutex::new(RtGuard::new(output_guard::terms(&c.user, &c.key))));
+    let sh = Shared { key: c.key, user: c.user, rt: c.rt, prices: c.prices, variant, fee, inner: Mutex::new(inner), guard };
     let (mut up_tx, mut up_rx) = up.split();
     // GPT-Live startet offiziell mit `session.start` (Modell im Body, kein Query-Parameter).
     // Der Client sieht denselben Ablauf wie bei Token-Sitzungen (session.created des Upstreams
@@ -598,9 +622,11 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
         let _ = up_tx.send(TMsg::Text(r#"{"type":"session.update","session":{"type":"transcription"}}"#.into())).await;
     }
     let remaining = Duration::from_secs(MAX_SECONDS.load(std::sync::atomic::Ordering::Relaxed)).saturating_sub(t_start.elapsed()).max(Duration::from_secs(1));
+    let deadline = tokio::time::Instant::now() + remaining; // fest: Die Schleife unten läuft bei jeder Prüfung neu an
     let reason = {
-        let c2u_f = c2u(&mut cl_rx, &cl_tx, &mut up_tx, &sh);
-        let u2c_f = u2c(&mut up_rx, &cl_tx, &sh);
+        let (cancel_tx, cancel_rx) = tokio::sync::mpsc::unbounded_channel();
+        let c2u_f = c2u(&mut cl_rx, &cl_tx, &mut up_tx, cancel_rx, &sh);
+        let u2c_f = u2c(&mut up_rx, &cl_tx, cancel_tx, &sh);
         tokio::pin!(c2u_f);
         tokio::pin!(u2c_f);
         // Sperren gelten auch in laufenden Sitzungen: höchstens alle RECHECK_S Sekunden frisch prüfen
@@ -610,31 +636,11 @@ async fn session(cl_tx: ClTx, mut cl_rx: SplitStream<WebSocket>, c: Checked, bet
             tokio::select! {
                 r = &mut c2u_f => break r,
                 r = &mut u2c_f => break r,
-                _ = tokio::time::sleep(remaining) => break "timeout",
+                _ = tokio::time::sleep_until(deadline) => break "timeout",
                 _ = tick.tick() => {
-                    // K1: aufgelaufene Zeit in die Limitpruefung einbeziehen.
-                    // Delta-Buchung schreibt den Ist-Stand in die DB; limits_ok sieht ihn.
-                    // Zusaetzlich: noch ungebuchte aufgelaufene Kosten (accrued - gebucht)
-                    // explizit gegen Key-/Monatslimit pruefen, falls die DB noch nicht greift.
-                    let accrued = sh.accrued_cost();
-                    if sh.is_minute() {
-                        sh.book_minutes("limit");
-                    }
-                    let (mut ok, mut why) = limits_ok(&sh.key, &sh.user);
-                    if ok && accrued > 0.0 {
-                        let unbooked = accrued - sh.booked_cost();
-                        if unbooked > 0.0 {
-                            let ku = core::key::key_usage(&sh.key);
-                            let spent = ku.f64("cost");
-                            let lim = sh.key.opt_f64("limit_cost").filter(|x| *x != 0.0);
-                            if let Some(l) = lim
-                                && spent + unbooked >= l
-                            {
-                                ok = false;
-                                why = "Key-Kostenlimit erreicht".into();
-                            }
-                        }
-                    }
+                    // Erst buchen, dann prüfen: So sieht `limits_ok` die Zeit bis jetzt, auch bei Sub-Key- und Monatslimit.
+                    sh.book_minutes("limit");
+                    let (ok, why) = limits_ok(&sh.key, &sh.user);
                     if !ok {
                         if let Ok(mut i) = sh.inner.lock() {
                             i.stop = Some(why);
@@ -661,7 +667,9 @@ async fn finish(cl_tx: &ClTx, up_tx: &mut UpTx, up_rx: &mut UpRx, reason: &'stat
                 Ok(Some(Ok(TMsg::Text(t)))) => {
                     sh.on_upstream(t.as_str());
                     if reason != "client" {
-                        let _ = cl_tx.lock().await.send(Message::Text(t.as_str().to_string().into())).await;
+                        for t in sh.deliver(t.as_str()).send {
+                            let _ = cl_tx.lock().await.send(Message::Text(t.into())).await;
+                        }
                     }
                 }
                 Ok(Some(Ok(_))) => {}
@@ -711,6 +719,8 @@ async fn finish(cl_tx: &ClTx, up_tx: &mut UpTx, up_rx: &mut UpRx, reason: &'stat
             let max = MAX_SECONDS.load(std::sync::atomic::Ordering::Relaxed);
             let (msg, code, close) = if reason == "timeout" {
                 (format!("Verbindung nach {} min beendet (Höchstdauer)", (max / 60).max(1)), "session_expired", 1000)
+            } else if reason == "guard" {
+                ("Antwort durch Output-Guardrail blockiert".to_string(), "content_filter", 1008)
             } else {
                 (why, "limit_exceeded", 1008) // Meldung kommt fertig aus der zentralen Prüfung
             };

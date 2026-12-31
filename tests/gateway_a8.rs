@@ -107,6 +107,10 @@ async fn wasm_off_by_default() {
     db::set_setting("wasm_sandbox_on", "1");
     let r = app.client.post(app.url("/api/v1/sandbox/wasm")).bearer_auth(&k).json(&json!({"wasm_b64": "AA=="})).send().await.unwrap();
     assert_ne!(r.status().as_u16(), 403, "mit Opt-in darf es nicht am Schalter scheitern: {}", r.status());
+    db::ex("UPDATE api_keys SET allowed_models='[\"openai/gpt-5\"]' WHERE key_hash=?", &[&security::hash_key(&k)]);
+    let r = app.client.post(app.url("/api/v1/sandbox/wasm")).bearer_auth(&k).json(&json!({"wasm_b64": "AA=="})).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 403, "ein Key mit Modell-Liste braucht sandbox/wasm darin");
+    assert_eq!(llmrouter::ext::v3::active_services(), ["sandbox/wasm"]);
     db::set_setting("wasm_sandbox_on", "0");
 }
 

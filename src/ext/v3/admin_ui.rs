@@ -341,7 +341,7 @@ pub async fn save(req: Request) -> Response {
     db::set_setting("log_retention_days", ret);
     db::set_setting("required_params", pairs.get("required_params").map(|x| x.trim()).unwrap_or(""));
     let sp = pairs.get("search_provider").map(|x| x.trim()).unwrap_or("");
-    if matches!(sp, "" | "tavily" | "brave" | "exa" | "perplexity" | "firecrawl") {
+    if sp.is_empty() || super::SEARCH_PROVIDERS.contains(&sp) {
         db::set_setting("search_provider", sp);
     }
     for k in ["search_geo", "mcp_default_geo", "a2a_default_geo"] {

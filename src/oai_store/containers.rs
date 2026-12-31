@@ -4,6 +4,7 @@
 //! memory_limit (1g $0,03 / 4g $0,12 / 16g $0,48 / 64g $1,92, Preis-Seite)
 //! und spiegelt die ID in `fee_containers`, damit spätere Nutzung im selben
 //! Fenster nicht doppelt zählt.
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, Request, State};
@@ -55,6 +56,19 @@ pub fn mem_gb_of(body: &Value) -> Option<f64> {
     }
 }
 
+/// Aktiv heißt: in den letzten 20 Minuten angelegt oder benutzt. Danach löscht OpenAI den Container von selbst, ohne dass wir
+/// davon erfahren – ältere Zeilen dürfen das Kontingent also nicht belegen.
+static QUOTA: LazyLock<c::Quota> = LazyLock::new(|| {
+    c::Quota::new(50, |uid| {
+        db::q1(
+            "SELECT COUNT(*) n FROM oai_containers c LEFT JOIN fee_containers f ON f.container_id=c.id \
+             WHERE c.user_id=? AND c.deleted_at IS NULL AND MAX(COALESCE(c.created_at,0), COALESCE(f.last_seen,0)) > ?",
+            &[&uid, &(core::now_ts() - core::fees::OAI_CONTAINER_TTL_S)],
+        )
+        .map_or(0, |r| r.i64("n"))
+    })
+});
+
 /// POST /v1/containers – bucht die Session-Gebühr (konservativ volle 20-min-
 /// Session, nie weniger als OpenAI), Registry `fee_containers` mitpflegen.
 pub async fn create(State(st): State<AppState>, req: Request) -> Response {
@@ -75,33 +89,17 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     if let Some(w) = check_files_owned(user.i64("id"), &fids) {
         return err(400, &w);
     }
-    // Budget/Limit vorab (DB-Werte VOR dem Lock laden; kein SQL unter MEDIA_INFLIGHT-Mutex).
+    // Budgets und Limits vorab; die Reservierung hält bis zur Buchung.
     let price = core::fees::oai_container_price(gb);
     if let Err((status, why)) = crate::ext::v3::enforce_media_policies(&user, &key, &parts.headers, &body_v, "container", price) {
         return err(status, &why);
     }
-    let uid = user.i64("id");
-    let is_admin = user.str("role") == "admin";
-    let mcl = user.opt_f64("monthly_cost_limit").unwrap_or(0.0);
-    let mu_used = if mcl > 0.0 && !is_admin { core::month_usage(uid, None).f64("cost") } else { 0.0 };
-    let klc = key.opt_f64("limit_cost").unwrap_or(0.0);
-    let ku_used = if klc > 0.0 && !is_admin { core::key_usage(&key).f64("cost") } else { 0.0 };
-    let tid = Some(key.i64("team_id")).filter(|t| *t > 0);
-    let team_lim = tid.and_then(crate::ext::teams::check::team_limits);
-    let (dept_anc, dept_lims) = if !is_admin { core::limits::load_dept_lims(user.opt_i64("department_id")) } else { (Vec::new(), Vec::new()) };
-    let _reserve = match core::limits::try_media_reserve_full(uid, is_admin, price, tid, team_lim, &dept_anc, &dept_lims, |media_in, chat_in| {
-        if !is_admin {
-            if mcl > 0.0 && mu_used + media_in + chat_in + price > mcl {
-                return Err("Monatliches Kosten-Limit würde mit dieser Gebühr überschritten – bitte Limit erhöhen oder Gebühr später erneut versuchen".into());
-            }
-            if klc > 0.0 && ku_used + media_in + chat_in + price > klc {
-                return Err("Key-Kosten-Limit würde mit dieser Gebühr überschritten".into());
-            }
-        }
-        Ok(())
-    }) {
-        Ok(g) => g,
-        Err(w) => return err(402, &w),
+    let (ok, why, _reserve) = crate::media_api::reserve(&user, &key, price);
+    if !ok {
+        return err(402, &why);
+    }
+    let Some(_slot) = QUOTA.reserve(user.i64("id")) else {
+        return err(429, "Container-Kontingent erreicht (max. 50 aktive Container pro Account)");
     };
     let wish = crate::proxy::prepare::geo_wish_of(&parts.headers);
     let route = match pick_route_wish(&user, &key, &host_of(&parts), wish.as_deref(), "Containers") {
@@ -125,8 +123,8 @@ pub async fn create(State(st): State<AppState>, req: Request) -> Response {
     match call_json(&st, &route, reqwest::Method::POST, "/containers", Some(&body_v), "").await {
         Ok(up) if up.status < 400 => {
             let cid = up.json.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            if cid.is_empty() {
-                return err(502, "Antwort des Anbieters ohne Container-ID");
+            if !c::valid_upstream_id(&cid) {
+                return err(502, "Antwort des Anbieters ohne gültige Container-ID");
             }
             let now_s = core::now_ts();
             record_container(user.i64("id"), key.i64("id"), &route, &cid, gb, now_s);
@@ -201,7 +199,7 @@ pub async fn list(State(st): State<AppState>, req: Request) -> Response {
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
     let uid = user.i64("id");
     let mut rows = db::q(
-        "SELECT id FROM oai_containers WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
+        "SELECT id, route_id FROM oai_containers WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
         &[&uid],
     );
     if let Some(after) = q.after.as_deref().filter(|s| !s.is_empty())
@@ -211,17 +209,18 @@ pub async fn list(State(st): State<AppState>, req: Request) -> Response {
     }
     let has_more = rows.len() as i64 > limit;
     let page: Vec<_> = rows.into_iter().take(limit as usize).collect();
+    let Some(_slot) = c::list_slot(uid) else {
+        return err(429, c::LIST_BUSY);
+    };
     let mut data: Vec<Value> = Vec::new();
-    for row in &page {
-        let cid = row.str("id").to_string();
-        if let Some(route) = own_container(uid, &cid).and_then(|r| route_by_id(r.i64("route_id"))) {
-            if let Ok(up) = call_json(&st, &route, reqwest::Method::GET, &format!("/containers/{cid}"), None, "").await
-                && up.status < 400
-            {
-                data.push(up.json);
-            } else {
-                data.push(json!({"id": cid, "object": "container", "status": "running"}));
+    for (cid, up) in c::fetch_each(&st, &page, "/containers").await {
+        match up {
+            Some(up) if up.status < 400 => data.push(up.json),
+            // Abgelaufen und beim Anbieter gelöscht
+            Some(up) if up.status == 404 => {
+                db::ex("UPDATE oai_containers SET deleted_at=? WHERE id=? AND user_id=?", &[&core::now_ts(), &cid, &uid]);
             }
+            _ => data.push(json!({"id": cid, "object": "container", "status": "running"})),
         }
     }
     let first = data.first().and_then(|d| d.get("id").cloned()).unwrap_or(Value::Null);

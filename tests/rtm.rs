@@ -648,6 +648,32 @@ async fn test_bedrock_import_global_checkbox() {
 
 // --- fix-rt: K1 Minuten ueber mehrere Ticks / Kandidat 1 LIKE / H6 offene Antworten ---
 
+/// Neben dem Key-Limit beenden auch Monatslimit und Sub-Key-Limit eine Minuten-Sitzung.
+#[tokio::test]
+async fn test_minute_session_stops_at_account_and_subkey_limit() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _sc = scenario().await;
+    let port = start_ws_server().await;
+    let pid = rtm_provider("rtm-limits", &format!("http://127.0.0.1:{port}/v1"));
+    rtm_model("openai/gpt-live-1.1", "gpt-live-1.1", pid, &json!({"per_active_minute":0.05,"per_standby_minute":0.02}));
+    let (uid, _kid, raw) = user_key("rtm-limits@example.org");
+    let r = reqwest::Client::new().post(app.url("/v1/keys/ephemeral")).bearer_auth(&raw).json(&json!({"max_cost": 0.001})).send().await.unwrap();
+    let sub = r.json::<Value>().await.unwrap()["key"].as_str().unwrap().to_string();
+    for (key, month) in [(&sub, 0.0), (&raw, 0.004)] {
+        db::ex("UPDATE users SET monthly_cost_limit=? WHERE id=?", &[&month, &uid]);
+        let old = RECHECK_S.swap(1, Ordering::Relaxed);
+        let mut ws = connect_ws(&app, key, "openai/gpt-live-1.1").await;
+        let ev0 = recv_json(&mut ws).await;
+        RECHECK_S.store(old, Ordering::Relaxed);
+        assert_eq!(ev0["type"], "session.started", "{ev0}");
+        let ev = recv_json(&mut ws).await;
+        assert_eq!(ev["error"]["code"], "limit_exceeded", "{ev}");
+        drop(ws);
+        wait_no_conn(uid).await;
+    }
+}
+
 #[tokio::test]
 async fn test_minute_ticks_book_full_session() {
     let _g = serial().await;

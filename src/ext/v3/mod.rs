@@ -657,6 +657,21 @@ pub fn set_tags_and_project(tags: &[String], project_id: i64) {
     }
 }
 
+/// Anbieter der Web-Suche. Am Key, in Access Groups und Regeln heißt die Suche `search/{anbieter}`.
+pub const SEARCH_PROVIDERS: [&str; 5] = ["tavily", "brave", "exa", "perplexity", "firecrawl"];
+
+/// Dienste, die am Key wie ein Modell freigegeben werden.
+pub fn is_service(name: &str) -> bool {
+    name == "sandbox/wasm" || name.strip_prefix("search/").is_some_and(|p| SEARCH_PROVIDERS.contains(&p))
+}
+
+/// Davon gerade eingeschaltet, für die Auswahl am Key.
+pub fn active_services() -> Vec<String> {
+    let search = Some(format!("search/{}", crate::db::get_setting("search_provider"))).filter(|s| is_service(s));
+    let wasm = (crate::db::get_setting("wasm_sandbox_on") == "1").then(|| "sandbox/wasm".to_string());
+    search.into_iter().chain(wasm).collect()
+}
+
 /// Zentrale Usage-Verdrahtung für v3 (Spend-Velocity-Loop-Breaker, Channel-Health,
 /// Ephemeral-Sub-Key-Kosten, Tag-Budgets & Projekt-Budgets) — greift synchron für
 /// **alle** Endpunkte (Chat, Streams inkl. Disconnect, Responses, Images, Audio, Videos, Containers, Realtime).

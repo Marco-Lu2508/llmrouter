@@ -39,12 +39,7 @@ struct AnUploadGuard {
 impl AnUploadGuard {
     fn try_reserve(uid: i64, bytes: i64) -> Option<Self> {
         let mut map = AN_INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        let used = db::q1(
-            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM an_files WHERE user_id=? AND state='active'",
-            &[&uid],
-        );
-        let cur_cnt = used.as_ref().map(|r| r.i64("cnt")).unwrap_or(0);
-        let cur_bytes = used.as_ref().map(|r| r.i64("bytes")).unwrap_or(0);
+        let (cur_cnt, cur_bytes) = owner::usage_of(uid);
         let (in_cnt, in_bytes) = map.get(&uid).copied().unwrap_or((0, 0));
         if cur_cnt.saturating_add(in_cnt) >= MAX_AN_FILES_PER_USER
             || cur_bytes.saturating_add(in_bytes).saturating_add(bytes) > MAX_AN_BYTES_PER_USER
@@ -251,31 +246,27 @@ pub async fn an_upload(State(st): State<AppState>, req: Request) -> Response {
         return json_resp(status, &v);
     }
     let up_id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    if up_id.is_empty() {
-        return err_resp("anthropic", 502, "Upstream lieferte keine Datei-ID");
+    if !crate::oai_store::common::valid_upstream_id(&up_id) {
+        return err_resp("anthropic", 502, "Upstream lieferte keine gültige Datei-ID");
     }
     owner::register_meta(&up_id, uid, key.i64("id"), p.i64("id"), &fname, &ctype, content.len() as i64, now());
+    // Der Anbieter nennt den Ablauf; sonst gilt der gewünschte.
+    let told = v.get("expires_at").and_then(Value::as_str).and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp() as f64);
+    if let Some(at) = told.or_else(|| expires.as_deref().and_then(|s| s.trim().parse::<u32>().ok()).map(|s| now() + f64::from(s))) {
+        owner::set_expiry(&up_id, at);
+    }
     json_resp(status, &v)
 }
 
-/// GET /v1/files (Anthropic-Zweig): Liste – nur eigene IDs, Metadaten frisch vom Anbieter.
-pub async fn an_list(State(st): State<AppState>, req: Request) -> Response {
+/// GET /v1/files (Anthropic-Zweig): eigene Dateien aus der DB; frische Angaben zu einer Datei liefert `an_get`.
+pub async fn an_list(State(_st): State<AppState>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let rq = Rq::from_parts(&parts);
     let (_key, user) = match auth_an(&rq) {
         Ok(a) => a,
         Err(e) => return e,
     };
-    let rows = owner::list_for_user(user.i64("id"));
-    if rows.is_empty() {
-        return ok_json(json!({"data": [], "has_more": false, "next_page": null}));
-    }
-    let _ = &st;
-    // Metadaten je Datei frisch upstream holen (Provider je Eigentümer-Zeile); Fehler → lokale Zeile.
-    let mut data: Vec<Value> = Vec::new();
-    for r in &rows {
-        data.push(owner::meta_of(r));
-    }
+    let data: Vec<Value> = owner::list_for_user(user.i64("id")).iter().map(owner::meta_of).collect();
     ok_json(json!({"data": data, "has_more": false, "next_page": null}))
 }
 
@@ -297,7 +288,12 @@ pub async fn an_get(State(st): State<AppState>, Path(fid): Path<String>, req: Re
     let hdr = crate::proxy::credentials::fixed_provider_headers(&p).await;
     let url = format!("{}/files/{fid}", base_of(&p));
     match upstream_json(&st, reqwest::Method::GET, &url, &hdr, None, None, None).await {
-        Ok((status, v)) => json_resp(status, &with_local_id(v, &fid)),
+        Ok((status, v)) => {
+            if status == 404 {
+                owner::remove(&fid); // beim Anbieter weg, z. B. abgelaufen
+            }
+            json_resp(status, &with_local_id(v, &fid))
+        }
         Err(e) => e,
     }
 }

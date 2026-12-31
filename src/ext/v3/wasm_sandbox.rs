@@ -135,8 +135,9 @@ pub async fn run_wasm_handler(req: Request) -> Response {
     if crate::db::get_setting("wasm_sandbox_on") != "1" {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die WASM-Sandbox ist ausgeschaltet – Admin muss sie unter Admin → Enterprise einschalten"}}))).into_response();
     }
-    if !super::access_groups::key_allows_model(&k, "sandbox/wasm") {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "Die Access Group erlaubt sandbox/wasm nicht"}}))).into_response();
+    let (ok, status, why) = crate::core::key_state(&k, Some("sandbox/wasm"), false);
+    if !ok {
+        return (StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN), Json(json!({"error": {"message": why}}))).into_response();
     }
     let uid = crate::db::RowExt::i64(&user, "id");
     let bucket = format!("wasm:user:{uid}");

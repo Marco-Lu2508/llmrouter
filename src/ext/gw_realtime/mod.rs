@@ -10,6 +10,7 @@
 //!   Translate /realtime/translations, Transkription /realtime?intent=transcription.
 //! * Verbindungen max. 60 min (MAX_SECONDS, Tests dürfen senken).
 mod admin;
+mod guard;
 pub mod price;
 mod session;
 

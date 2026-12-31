@@ -174,8 +174,8 @@ async fn create_handler(State(st): State<AppState>, req: Request) -> Response {
         return json_resp(status, &v);
     }
     let cid = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    if cid.is_empty() {
-        return err("openai", 502, "Upstream lieferte keine Conversation-ID", None).into_response();
+    if !crate::oai_store::common::valid_upstream_id(&cid) {
+        return err("openai", 502, "Upstream lieferte keine gültige Conversation-ID", None).into_response();
     }
     owner::register(&cid, user.i64("id"), key.i64("id"), p.i64("id"), now());
     json_resp(status, &v)

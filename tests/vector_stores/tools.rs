@@ -137,3 +137,82 @@ async fn container_create_sizes_fee_table() {
     assert_eq!(st, 400, "fremde Datei in file_ids muss 400 sein");
     let _ = uid3;
 }
+
+#[tokio::test]
+async fn container_limits_quota_and_ids() {
+    let e = env().await;
+    let body = json!({"name": "L", "memory_limit": "64g"});
+    // Key-Limit gilt auch für Admins; ohne Limit bleiben sie frei
+    let (uid, key, kid) = fresh_user(&e, "adm");
+    db::ex("UPDATE users SET role='admin' WHERE id=?", &[&uid]);
+    db::ex("UPDATE api_keys SET limit_cost=1 WHERE id=?", &[&kid]);
+    assert_eq!(e.post_k("/v1/containers", &body, &key).await.0, 402);
+    db::ex("UPDATE api_keys SET limit_cost=NULL WHERE id=?", &[&kid]);
+    assert_eq!(e.post_k("/v1/containers", &body, &key).await.0, 200);
+    db::ex("UPDATE users SET role='user' WHERE id=?", &[&uid]);
+
+    // 50 aktive; alte zählen nur, wenn sie zuletzt noch benutzt wurden
+    let (uid, key, kid) = fresh_user(&e, "cq");
+    let now = llmrouter::core::now_ts();
+    for i in 0..50 {
+        db::ex("INSERT INTO oai_containers(id,user_id,key_id,mem_gb,created_at) VALUES(?,?,?,1,?)", &[&format!("cntr_q{uid}_{i}"), &uid, &kid, &(now - 3600.0)]);
+    }
+    let small = json!({"name": "Q"});
+    assert_eq!(e.post_k("/v1/containers", &small, &key).await.0, 200, "abgelaufene belegen nichts");
+    for i in 0..49 {
+        db::ex("INSERT INTO fee_containers(container_id,mem_gb,last_seen,first_seen) VALUES(?,1,?,?)", &[&format!("cntr_q{uid}_{i}"), &now, &(now - 3600.0)]);
+    }
+    let (st, b) = e.post_k("/v1/containers", &small, &key).await;
+    assert_eq!(st, 429, "{b}");
+
+    // Eine Kennung, die den Pfad ändern würde, wird nicht gespeichert
+    let (uid, key, _) = fresh_user(&e, "bid");
+    assert_eq!(e.post_k("/v1/containers", &json!({"name": "böse"}), &key).await.0, 502);
+    assert!(db::q1("SELECT 1 FROM oai_containers WHERE user_id=?", &[&uid]).is_none());
+}
+
+#[tokio::test]
+async fn container_list_is_parallel_and_drops_expired() {
+    use std::sync::atomic::Ordering;
+    let e = env().await;
+    let (uid, key, kid) = fresh_user(&e, "cl");
+    let route = db::q1("SELECT r.id FROM routes r JOIN providers p ON p.id=r.provider_id WHERE p.name='openai'", &[]).unwrap().i64("id");
+    let now = llmrouter::core::now_ts();
+    for i in 0..20 {
+        let id = if i == 3 { format!("cntr_weg{uid}") } else { format!("cntr_lahm{uid}_{i:02}") };
+        db::ex("INSERT INTO oai_containers(id,user_id,key_id,route_id,mem_gb,created_at) VALUES(?,?,?,?,1,?)", &[&id, &uid, &kid, &route, &(now - f64::from(i))]);
+    }
+    let t0 = std::time::Instant::now();
+    let (st, l) = e.get_k("/v1/containers?limit=100", &key).await;
+    assert!(st == 200 && t0.elapsed() < std::time::Duration::from_millis(1500), "{st} nach {:?}", t0.elapsed());
+    let max = crate::fake::LIST_MAX.load(Ordering::SeqCst);
+    assert!((2..=8).contains(&max), "höchstens acht gleichzeitig: {max}");
+    let ids: Vec<&str> = l["data"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert!(ids.len() == 19 && ids == sorted, "Reihenfolge bleibt, der abgelaufene fehlt: {ids:?}");
+    assert!(db::q1("SELECT deleted_at FROM oai_containers WHERE id=?", &[&format!("cntr_weg{uid}")]).unwrap().opt_f64("deleted_at").is_some());
+    // Zwei Listen gleichzeitig, die dritte wartet nicht
+    let (a, b, c) = tokio::join!(e.get_k("/v1/containers", &key), e.get_k("/v1/containers", &key), e.get_k("/v1/containers", &key));
+    let mut st = [a.0, b.0, c.0];
+    st.sort_unstable();
+    assert_eq!(st, [200, 200, 429]);
+}
+
+#[tokio::test]
+async fn store_search_results_are_checked() {
+    let e = env().await;
+    let (_, key, _) = fresh_user(&e, "sg");
+    let (_, v) = e.post_k("/v1/vector_stores", &json!({"name": "S"}), &key).await;
+    let path = format!("/v1/vector_stores/{}/search", v["id"].as_str().unwrap());
+    let q = json!({"query": "Konto"});
+    assert!(e.post_k(&path, &q, &key).await.1.to_string().contains("DE89370400440532013000"));
+    db::set_setting("output_guardrails_on", "1");
+    let (st, r) = e.post_k(&path, &q, &key).await;
+    db::set_setting("output_guardrails_pii_mode", "block");
+    let (blocked, _) = e.post_k(&path, &q, &key).await;
+    db::set_setting("output_guardrails_on", "0");
+    db::set_setting("output_guardrails_pii_mode", "");
+    assert!(st == 200 && !r.to_string().contains("DE89370400440532013000"), "{r}");
+    assert_eq!(blocked, 502);
+}

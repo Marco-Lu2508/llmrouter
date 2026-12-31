@@ -95,8 +95,8 @@ async fn upload_upstream(state: &AppState, route: &Route, router_id: &str, purpo
         return Err(crate::proxy::util::redact_cut(&msg, 400));
     }
     let up_id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    if up_id.is_empty() {
-        return Err("Antwort des Anbieters ohne Datei-ID".into());
+    if !super::common::valid_upstream_id(&up_id) {
+        return Err("Antwort des Anbieters ohne gültige Datei-ID".into());
     }
     Ok(up_id)
 }

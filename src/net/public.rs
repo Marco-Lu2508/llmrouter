@@ -82,6 +82,12 @@ fn freed(host: &str, lan: bool) -> bool {
     if lan { host_allowed(host) } else { env_allowed(host) }
 }
 
+/// Darf zu dieser aufgelösten Adresse verbunden werden? `free`: Der Host ist freigegeben – das öffnet private Netze, nie die
+/// Metadaten der Cloud.
+pub fn addr_ok(ip: IpAddr, free: bool) -> bool {
+    allow_private() || !(is_metadata_ip(ip) || (!free && ip_blocked(ip)))
+}
+
 /// Link-Local samt Cloud-Metadaten (169.254.169.254, fd00:ec2::254): bleibt auch hinter einem freigegebenen Namen gesperrt.
 pub fn is_metadata_ip(ip: IpAddr) -> bool {
     match ip {
@@ -236,13 +242,9 @@ impl reqwest::dns::Resolve for GuardResolver {
             if addrs.is_empty() {
                 return Err("keine Adresse".into());
             }
-            if !allow_private() {
-                let free = freed(&host, lan);
-                for a in &addrs {
-                    if is_metadata_ip(a.ip()) || (!free && ip_blocked(a.ip())) {
-                        return Err(format!("verbotene Ziel-IP {} für {host}", a.ip()).into());
-                    }
-                }
+            let free = freed(&host, lan);
+            if let Some(a) = addrs.iter().find(|a| !addr_ok(a.ip(), free)) {
+                return Err(format!("verbotene Ziel-IP {} für {host}", a.ip()).into());
             }
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
@@ -387,6 +389,9 @@ mod unit {
             assert_eq!(Source::of_provider(b, Some("eu")), Source::Foreign, "{b}");
         }
         assert!(is_metadata_ip("169.254.169.254".parse().unwrap()) && is_metadata_ip("fd00:ec2::254".parse().unwrap()) && is_metadata_ip("fe80::1".parse().unwrap()));
+        for (ip, free, want) in [("169.254.169.254", true, false), ("fd00:ec2::254", true, false), ("192.168.1.1", true, true), ("192.168.1.1", false, false), ("8.8.8.8", false, true)] {
+            assert_eq!(addr_ok(ip.parse().unwrap(), free), want, "{ip} {free}");
+        }
         assert!(!is_metadata_ip("192.168.1.1".parse().unwrap()) && !is_metadata_ip("fd00::1".parse().unwrap()));
     }
 

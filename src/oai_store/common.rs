@@ -1,13 +1,18 @@
 //! Gemeinsame Helfer: Auth (Use::Files), native OpenAI-Routenwahl mit
 //! Datenresidenz, Ownership-Tabellen, Upstream-Durchreichen, Lösch-Aufräumen.
+use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
+use futures::StreamExt;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use crate::bounded::{PerUser, Slot};
 use crate::core::{self, Route};
 use crate::db::{self, Row, RowExt};
 use crate::proxy::util::Rq;
@@ -218,6 +223,73 @@ pub async fn call_json(state: &AppState, route: &Route, method: reqwest::Method,
     let text = String::from_utf8_lossy(&raw);
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok(Up { status, json: v })
+}
+
+/// Obergrenze aktiver Objekte je Nutzer. Laufende Anlagen zählen mit, sonst kämen parallele Requests darüber.
+pub struct Quota {
+    max: i64,
+    active: fn(i64) -> i64,
+    running: Mutex<HashMap<i64, i64>>,
+}
+
+pub struct QuotaSlot {
+    of: &'static Quota,
+    uid: i64,
+}
+
+impl Quota {
+    pub fn new(max: i64, active: fn(i64) -> i64) -> Self {
+        Self { max, active, running: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn reserve(&'static self, uid: i64) -> Option<QuotaSlot> {
+        let mut m = self.running.lock();
+        let n = m.get(&uid).copied().unwrap_or(0);
+        if (self.active)(uid) + n >= self.max {
+            return None;
+        }
+        m.insert(uid, n + 1);
+        Some(QuotaSlot { of: self, uid })
+    }
+}
+
+impl Drop for QuotaSlot {
+    fn drop(&mut self) {
+        let mut m = self.of.running.lock();
+        if let Some(n) = m.get_mut(&self.uid) {
+            *n -= 1;
+            if *n <= 0 {
+                m.remove(&self.uid);
+            }
+        }
+    }
+}
+
+pub const LIST_BUSY: &str = "Höchstens zwei Listenabfragen gleichzeitig";
+
+/// Eine Liste fragt beim Anbieter bis zu 100 Objekte einzeln ab, deshalb nur zwei je Nutzer zur selben Zeit.
+pub fn list_slot(uid: i64) -> Option<Slot> {
+    static LISTS: LazyLock<PerUser> = LazyLock::new(|| PerUser::new(2));
+    LISTS.acquire(uid)
+}
+
+/// Holt die Objekte zu `rows` (`id`, `route_id`) frisch vom Anbieter: acht gleichzeitig, zusammen höchstens 20 Sekunden.
+/// Reihenfolge wie `rows`; `None` = keine Antwort.
+pub async fn fetch_each(state: &AppState, rows: &[Row], path: &str) -> Vec<(String, Option<Up>)> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut routes: HashMap<i64, Option<Route>> = HashMap::new();
+    let mut jobs = Vec::with_capacity(rows.len());
+    for r in rows {
+        let route = routes.entry(r.i64("route_id")).or_insert_with_key(|id| route_by_id(*id)).clone();
+        let (id, state) = (r.str("id").to_string(), state.clone());
+        let url = format!("{path}/{id}");
+        jobs.push(async move {
+            let Some(route) = route else { return (id, None) };
+            let up = tokio::time::timeout_at(deadline, call_json(&state, &route, reqwest::Method::GET, &url, None, "")).await;
+            (id, up.ok().and_then(Result::ok))
+        });
+    }
+    futures::stream::iter(jobs).buffered(8).collect().await
 }
 
 /// Kommentar-freie Fehlerweitergabe: Upstream-Fehlertext (geschwärzt) oder eigene Meldung.

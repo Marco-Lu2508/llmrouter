@@ -168,9 +168,10 @@ configuration and DB read-only), `vertex-setup`, `merge-models`.
   API keys, optionally IPs) and your own terms are masked before a prompt goes to an external guardrail or
   to moderation.
 - **Output guardrails (off by default):** answers from chat, messages, responses (including WebSocket and
-  background), stored conversations, MCP servers, A2A agents, and search are checked for PII, leaks, and
+  background), stored conversations, realtime sessions, MCP servers, A2A agents, web search, and vector store search are checked for PII, leaks, and
   the blocked terms from your guardrails (global, account, key). Streams are stopped before a match reaches
-  the client. Realtime, passthrough, and batch results are not checked.
+  the client. In realtime sessions the check uses the text and the transcript, not the sound itself: a hit ends the
+  answer, but audio sent before its transcript has already been played. Passthrough and batch results are not checked.
 - **IdP sign-in for the API (off by default):** text endpoints (chat, messages, responses, completions,
   embeddings, Gemini) accept a JWT (RS256/384/512, ES256/384, EdDSA) from your identity provider instead of an API key. Files, batches,
   WebSockets, and background jobs still need a key.
@@ -235,7 +236,8 @@ Completely optional — each block below is its own switch under *Admin → Sett
 - **Model rules per department/user/key:** allow lists (`allowed_models`) and block lists
   (`blocked_models`, also per user) plus allowed tiers (`allowed_tiers`) — patterns are exact
   or a prefix with `*` (`anthropic/*`). Rules inherit down the department chain, allow lists
-  are intersected, **blocks beat allows** (result `403`).
+  are intersected, **blocks beat allows** (result `403`). On a key, web search and the WASM sandbox count as
+  models too (`search/tavily`, `sandbox/wasm`): a key limited to certain models needs them in its list.
 - **EU-only data residency:** mandatory per key, user, or department (inherited) plus a global
   setting — unknown geo never satisfies a mandate (fail-closed). A **custom endpoint** with a
   residency rule (`/eu/api/v1` or `eu.llm.example.org`) runs only over matching providers; no

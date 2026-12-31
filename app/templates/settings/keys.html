@@ -21,7 +21,7 @@
   </div>
   <input type="hidden" name="tz" data-tzname value="">
   <details class="mt-10"><summary class="small">{{ tr('Nur bestimmte Modelle erlauben', 'Allow only specific models') }}{% if kmods %} <span class="pill">{{ kmods|length }}</span>{% endif %}</summary>
-    <div class="u-m-6-0 small mut">{{ tr('Nichts angehakt = alle Modelle, die dein Account nutzen darf.', 'Nothing checked = all models your account can use.') }}</div>
+    <div class="u-m-6-0 small mut">{{ tr('Nichts angehakt = alle Modelle, die dein Account nutzen darf. Web-Suche und WASM-Sandbox zählen wie Modelle: Wählst du etwas aus, musst du sie mit anhaken.', 'Nothing checked = all models your account can use. Web search and the WASM sandbox count as models: once you select anything, check them too.') }}</div>
     <input type="search" placeholder="{{ tr('Filtern …', 'Filter …') }}" data-filter-rows="[data-models-of='{{ k.id if k else 'new' }}']" class="mb-6">
     <div class="u-maxh-180 u-of-auto u-b-1-solid-line u-br-6 u-p-6">
       {% for m in mlist %}<label class="u-d-flex chk small" data-models-of="{{ k.id if k else 'new' }}" data-id="{{ m|lower }}"><input type="checkbox" name="models" value="{{ m }}" {{ 'checked' if m in kmods }}> <span class="mono">{{ m }}</span></label>

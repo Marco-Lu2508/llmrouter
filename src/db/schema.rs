@@ -335,6 +335,7 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
 ];
 
 pub const EXTRA_MIGRATIONS: &[(&str, &str, &str)] = &[
+    ("an_files", "expires_at", "REAL"),
     ("videos", "result_url", "TEXT"),
     // fix-rt (K5/N2): Preis-Snapshot je Background-Job + Buchungsversuche/Ticket-Claim.
     // In EXTRA_MIGRATIONS, weil bg_jobs erst in EXTRA_SCHEMA entsteht.

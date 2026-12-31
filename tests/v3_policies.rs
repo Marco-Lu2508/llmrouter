@@ -311,6 +311,15 @@ async fn search_follows_policies_and_books_every_sent_request() {
     assert_eq!(status(ask(&key, "x")).await, 200);
     assert_eq!((sent(), booked()), (1, (1, 10)));
 
+    // Erlaubte Modelle am Key gelten auch für die Suche, ebenso für Sub-Keys
+    let limited = sub_key(&app, &free, json!({"allowed_models": ["openai/gpt-5"]})).await;
+    assert_eq!(status(ask(&limited, "x")).await, 403);
+    // 404: Das unbekannte Projekt wird erst nach der Freigabe geprüft, die Suche geht also nicht raus.
+    for (list, want) in [(r#"["openai/gpt-5"]"#, 403), (r#"["search/tavily"]"#, 403), (r#"["openai/gpt-5","search/firecrawl"]"#, 404), ("", 404)] {
+        db::ex("UPDATE api_keys SET allowed_models=? WHERE id=?", &[&list, &kid]);
+        assert_eq!(status(ask(&key, "x").header("x-lr-project", "987654")).await, want, "{list}");
+    }
+
     // CEL, Modell-Budget, Projekt und fehlerhafte Anfragen: kein Aufruf, keine Buchung, kein Kontingent
     let rule = db::ex("INSERT INTO cel_rules(name, expr, action, priority, enabled, created_at) VALUES('pol-search', 'model == \"search/firecrawl\"', 'deny', 1, 1, ?)", &[&db::now()]);
     assert_eq!(status(ask(&sub, "x")).await, 403);
