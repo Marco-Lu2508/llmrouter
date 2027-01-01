@@ -40,10 +40,6 @@ fn json_resp(status: u16, v: &Value) -> Response {
     json_response(status, v, &[])
 }
 
-fn route_row(route_id: i64) -> Option<Row> {
-    worker::route_row(route_id)
-}
-
 
 fn model_info(m: &Row, rs: &[Row]) -> Value {
     let mut endpoints: Vec<Value> = Vec::new();
@@ -301,6 +297,11 @@ pub async fn estimate_generation(State(st): State<AppState>, req: Request) -> Re
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    // Die Schätzung fragt teils beim Anbieter nach, zählt also wie eine Anfrage.
+    let (ok, status, why) = crate::core::key_state(&key, None, true);
+    if !ok {
+        return err_code(status, &crate::brand::msg(&why), "rate_limited");
+    }
     let raw = match axum::body::to_bytes(body, MAX_BODY).await {
         Ok(b) => b,
         Err(_) => return err(413, "Body zu groß"),
@@ -636,7 +637,7 @@ pub async fn webhook_handler(Path(driver_id): Path<String>, req: Request) -> Res
         .unwrap_or("")
         .to_string();
     let job = if up_peek.is_empty() { None } else { store::job_by_upstream(&driver_id_lc, &up_peek) };
-    let Some(route) = job.as_ref().and_then(|j| route_row(j.i64("route_id"))) else {
+    let Some(route) = job.as_ref().map(worker::route_of) else {
         return refuse("unbekannte Auftrags-ID");
     };
     let parsed = if driver_id_lc == "fal" {

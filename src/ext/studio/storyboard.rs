@@ -17,6 +17,7 @@ use super::cast;
 use super::compilebody;
 use super::contract::resolve_ref_for_input;
 use super::library;
+use super::runs;
 
 /// Storyboards je Nutzer und Aufnahmen je Storyboard.
 pub const MAX_PER_USER: i64 = 200;
@@ -321,14 +322,34 @@ pub async fn start_render(state: &AppState, key: &Row, user: &Row, headers: &axu
             return Err((402, "Preis für mindestens eine Aufnahme ist nicht hinterlegt".into()));
         }
     }
-    let stored = crate::ext::studio::runs::capture_ctx(headers);
-    db::ex(
-        "UPDATE studio_storyboards SET status='rendering', est_total=?, error=NULL, lr_host=?, lr_geo=?, lr_tags=?, lr_project=?, updated_at=? WHERE id=? AND user_id=?",
-        &[&total, &stored.host, &stored.wish.clone().unwrap_or_default(), &json!(stored.tags).to_string(), &stored.project_id, &db::now(), &board_id, &uid],
-    );
+    save_ctx(user, headers, board_id)?;
+    db::ex("UPDATE studio_storyboards SET status='rendering', est_total=?, error=NULL, updated_at=? WHERE id=? AND user_id=?", &[&total, &db::now(), &board_id, &uid]);
     advance(state, key, user, headers, board_id).await?;
     let b = own_board(uid, board_id).unwrap_or(board);
     Ok(board_json(&b))
+}
+
+/// Kontext der Anfrage am Storyboard aufheben; alle weiteren Aufnahmen laufen darin.
+fn save_ctx(user: &Row, headers: &axum::http::HeaderMap, board_id: &str) -> Result<(), (u16, String)> {
+    let models: Vec<String> = db::q("SELECT DISTINCT model FROM studio_shots WHERE storyboard_id=? AND status<>'done'", &[&board_id]).iter().map(|r| r.str("model").to_string()).collect();
+    let c = runs::capture_ctx(headers, user, &models)?;
+    db::ex(
+        "UPDATE studio_storyboards SET lr_host=?, lr_geo=?, lr_tags=?, lr_project=?, lr_endpoint=? WHERE id=?",
+        &[&c.host, &c.wish.unwrap_or_default(), &json!(c.tags).to_string(), &c.project_id, &c.endpoint, &board_id],
+    );
+    Ok(())
+}
+
+/// Weiter im Kontext des Starts, egal von welcher Adresse der Anstoß kommt. Gibt es den Endpoint nicht mehr, hält die Sequenz.
+async fn advance_stored(state: &AppState, key: &Row, user: &Row, board: &Row) -> Result<Value, (u16, String)> {
+    let stored = runs::stored_ctx_of(board);
+    match runs::with_stored_ctx(&stored, advance(state, key, user, &stored.headers, board.str("id"))).await {
+        Ok(r) => r,
+        Err(why) => {
+            db::ex("UPDATE studio_storyboards SET status='partial', error=?, updated_at=? WHERE id=?", &[&why, &db::now(), &board.str("id")]);
+            Err((403, why))
+        }
+    }
 }
 
 /// Einzelne Aufnahme wiederholen (Versuchszähler steigt – neuer Idempotenz-Schlüssel).
@@ -342,11 +363,15 @@ pub async fn retry_shot(state: &AppState, key: &Row, user: &Row, headers: &axum:
         "UPDATE studio_shots SET status='pending', job_id=NULL, error=NULL, updated_at=? WHERE id=?",
         &[&db::now(), &shot_id],
     );
+    if board.str("lr_host").is_empty() {
+        save_ctx(user, headers, board.str("id"))?; // noch nie gestartet
+    }
     db::ex(
         "UPDATE studio_storyboards SET status='rendering', error=NULL, updated_at=? WHERE id=?",
         &[&db::now(), &board.str("id")],
     );
-    advance(state, key, user, headers, board.str("id")).await?;
+    let board = own_board(uid, board.str("id")).unwrap_or(board);
+    advance_stored(state, key, user, &board).await?;
     let s = shot_row(shot_id).ok_or((404, "Aufnahme nicht gefunden".into()))?;
     Ok(shot_json(&s))
 }
@@ -595,17 +620,6 @@ pub async fn advance(state: &AppState, key: &Row, user: &Row, headers: &axum::ht
     Ok(board_json(&b2))
 }
 
-/// Fortschritt eines Storyboards (für die Oberfläche; holt frische Job-Stände).
-pub async fn progress(state: &AppState, key: &Row, user: &Row, headers: &axum::http::HeaderMap, board_id: &str) -> Result<Value, (u16, String)> {
-    let uid = user.i64("id");
-    let board = own_board(uid, board_id).ok_or((404, "Storyboard nicht gefunden".into()))?;
-    if board.str("status") == "rendering" {
-        advance(state, key, user, headers, board_id).await?;
-    }
-    let b = own_board(uid, board_id).unwrap_or(board);
-    Ok(board_json(&b))
-}
-
 /// Hintergrund-Lauf: rendernde Storyboards weiterführen (Aufnahme-Jobs pollen).
 /// Kontext wie bei den Skill-Pipelines speichern/wiederherstellen (Punkt 11):
 /// aktiver Playground-Key + gespeicherte Kopfzeilen statt leerer Map.
@@ -618,17 +632,18 @@ pub fn start(state: AppState) {
     });
 }
 
-async fn tick(state: &AppState) {
-    let boards = db::q("SELECT id, user_id, lr_host, lr_geo, lr_tags, lr_project FROM studio_storyboards WHERE status='rendering' ORDER BY updated_at LIMIT 20", &[]);
-    for b in boards {
+/// Ein Takt (öffentlich für Tests).
+pub async fn tick(state: &AppState) {
+    for b in db::q("SELECT * FROM studio_storyboards WHERE status='rendering' ORDER BY updated_at LIMIT 20", &[]) {
         // Ein Knoten je Board und Takt: Zwei würden dieselben Aufträge doppelt nachfragen.
         let uid = b.i64("user_id");
-        let Some(user) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else { continue };
+        let Some(user) = db::q1("SELECT * FROM users WHERE id=? AND active=1", &[&uid]) else {
+            db::ex("UPDATE studio_storyboards SET status='partial', error='Konto gesperrt', updated_at=? WHERE id=?", &[&db::now(), &b.str("id")]);
+            continue;
+        };
         let Some(key_raw) = db::q1("SELECT * FROM api_keys WHERE user_id=? AND name='Playground'", &[&uid]) else { continue };
         let key = super::auth::activate_playground(&key_raw);
-        let stored = crate::ext::studio::runs::stored_ctx_of(&b);
-        let headers = stored.headers.clone();
-        if let Err((st, m)) = crate::ext::studio::runs::with_stored_ctx(&stored, advance(state, &key, &user, &headers, b.str("id"))).await {
+        if let Err((st, m)) = advance_stored(state, &key, &user, &b).await {
             tracing::warn!("Storyboard {}: {st} {m}", b.str("id"));
         }
     }

@@ -36,6 +36,7 @@ use crate::db::{self, Row, RowExt};
 use crate::ext::compute::billing as cbilling;
 use crate::ext::compute::external;
 use crate::ext::compute::store as cstore;
+use crate::ext::mcpx::upstream;
 use crate::state::AppState;
 
 /// Standard-Host des Colab-MCP-Servers (aus der Doku).
@@ -500,7 +501,7 @@ async fn hard_stop_colab(st: &AppState, cs: &Row, reason: &str) -> bool {
     };
     let kh = sess.opt_i64("key_id").and_then(|kid| db::q1("SELECT key_hash FROM api_keys WHERE id=?", &[&kid]))
         .map(|r| r.str("key_hash").to_string()).unwrap_or_default();
-    match crate::ext::mcpx::upstream::call_upstream(st, &srv, &user, &kh, None, "tools/call", serde_json::json!({"name": "delete_runtime", "arguments": {"name": runtime, "allowMissing": true}}), 99, None).await {
+    match call_tool(st, &srv, &user, &kh, "delete_runtime", serde_json::json!({"name": runtime, "allowMissing": true})).await {
         Ok(reply) if reply.error.is_none() && !reply.tool_error => {
             // Erfolg: DB-Ende (letzte Buchung) und Verfolgungszeile entfernen.
             external::external_stop(&sid, reason);
@@ -535,10 +536,16 @@ async fn hard_stop_colab(st: &AppState, cs: &Row, reason: &str) -> bool {
     }
 }
 
+/// Werkzeug im Hintergrund aufrufen. Viele Server nehmen einen Aufruf nur in einer angemeldeten MCP-Sitzung an.
+async fn call_tool(st: &AppState, srv: &Row, user: &Row, kh: &str, tool: &str, args: Value) -> Result<upstream::Reply, upstream::UpErr> {
+    let sid = upstream::init_session(st, srv, user, kh, None).await.ok().flatten();
+    upstream::call_upstream(st, srv, user, kh, None, "tools/call", serde_json::json!({"name": tool, "arguments": args}), 99, sid.as_deref()).await
+}
+
 /// `get_runtime` über den MCP-Server (Doku-Form {name}).
 /// Some(true)=existiert, Some(false)=NOT_FOUND, None=anderer Fehler.
 async fn probe_runtime(state: &AppState, srv: &Row, user: &Row, kh: &str, runtime: &str) -> Option<bool> {
-    match crate::ext::mcpx::upstream::call_upstream(state, srv, user, kh, None, "tools/call", serde_json::json!({"name": "get_runtime", "arguments": {"name": runtime}}), 98, None).await {
+    match call_tool(state, srv, user, kh, "get_runtime", serde_json::json!({"name": runtime})).await {
         Ok(reply) if reply.error.is_none() && !reply.tool_error => Some(true),
         Ok(reply) => {
             let t = reply.result.as_ref().map(|r| r.to_string()).unwrap_or_default() + reply.error.as_deref().unwrap_or("");
@@ -609,8 +616,7 @@ pub async fn tick(state: &crate::state::AppState) {
         let mut reason: Option<&str> = None;
         // Sperre: Nutzer deaktiviert oder Key gesperrt.
         let user_dead = db::q1("SELECT active FROM users WHERE id=?", &[&sess.i64("user_id")]).is_none_or(|u| u.i64("active") == 0);
-        let key_dead = sess.opt_i64("key_id").and_then(|kid| db::q1("SELECT active,admin_disabled,org_disabled,team_disabled FROM api_keys WHERE id=?", &[&kid]))
-            .is_some_and(|k| k.i64("active") == 0 || k.i64("admin_disabled") != 0 || k.i64("org_disabled") != 0 || k.i64("team_disabled") != 0);
+        let key_dead = sess.opt_i64("key_id").and_then(|kid| db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid])).is_some_and(|k| crate::core::key::locked(&k));
         if user_dead || key_dead {
             reason = Some("locked");
         }
@@ -642,7 +648,10 @@ pub async fn tick(state: &crate::state::AppState) {
                 reason = Some("idle");
             }
         }
-        let Some(r) = reason else { continue };
+        // Stopp-Knopf, Not-Aus oder Budget-Ende aus dem Compute-Reaper. Zuletzt, damit eine BYOT-Sitzung trotzdem ihre
+        // Höchstdauer erreicht.
+        let asked = (sess.str("status") == "stopping").then(|| sess.opt_str("stop_reason").filter(|r| !r.is_empty()).unwrap_or("user"));
+        let Some(r) = reason.or(asked) else { continue };
         if hard_stoppable {
             // Ergebnis ist im Sitzungszustand sichtbar (Fehlschlag wird wiederholt).
             hard_stop_colab(state, &cs, r).await;

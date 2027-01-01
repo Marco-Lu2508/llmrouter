@@ -82,12 +82,13 @@ pub fn purge_expired() {
     db::ex("UPDATE mcp_approvals SET args_enc='' WHERE args_enc<>'' AND status IN ('used','denied','expired')", &[]);
 }
 
-/// Freigegebene (noch nicht verbrauchte) Freigabe laden.
-pub fn get_approved(id: &str, user_id: i64) -> Option<Row> {
+/// Liegt eine unverbrauchte Freigabe für genau diesen Aufruf vor? Verbraucht sie nicht.
+pub fn is_approved(id: &str, user_id: i64, srv_id: i64, tool: &str, args: &Value) -> bool {
     db::q1(
-        "SELECT * FROM mcp_approvals WHERE id=? AND user_id=? AND status='approved' AND expires_at>?",
-        &[&id, &user_id, &db::now()],
+        "SELECT 1 FROM mcp_approvals WHERE id=? AND user_id=? AND srv_id=? AND tool=? AND args_hash=? AND status='approved' AND expires_at>?",
+        &[&id, &user_id, &srv_id, &tool, &args_hash(args), &db::now()],
     )
+    .is_some()
 }
 
 /// Offene Freigabe laden (nur für ihren Nutzer sichtbar).

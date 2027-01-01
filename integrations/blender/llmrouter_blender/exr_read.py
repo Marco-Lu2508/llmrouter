@@ -67,7 +67,7 @@ def _channel_list(raw):
     return channels
 
 
-_SIZEOF = {0: 2, 1: 2, 2: 4}  # UINT/HALF/FLOAT
+_SIZEOF = {0: 4, 1: 2, 2: 4}  # UINT/HALF/FLOAT
 
 
 def _half_to_float(bits):
@@ -187,8 +187,8 @@ def read_parts(path):
                     for i, bits in enumerate(vals):
                         plane[base + i] = _half_to_float(bits)
                 else:
-                    vals = struct.unpack(f"<{width}H", chunk[cur:cur + width * 2])
-                    cur += width * 2
+                    vals = struct.unpack(f"<{width}I", chunk[cur:cur + width * 4])
+                    cur += width * 4
                     for i, v in enumerate(vals):
                         plane[base + i] = float(v)
         result[name] = (planes, width, height)

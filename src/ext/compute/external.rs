@@ -104,6 +104,11 @@ pub fn reconcile_external(now: f64) -> usize {
         if is_colab {
             continue;
         }
+        if s.str("status") == "stopping" {
+            external_stop(s.str("id"), s.opt_str("stop_reason").filter(|r| !r.is_empty()).unwrap_or("user"));
+            n += 1;
+            continue;
+        }
         if let Some(exp) = s.opt_f64("expires_at")
             && exp > 0.0
             && now >= exp

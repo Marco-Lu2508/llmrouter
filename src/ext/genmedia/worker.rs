@@ -43,6 +43,23 @@ pub fn route_row(route_id: i64) -> Option<Row> {
     db::q1(&sql, &[&route_id])
 }
 
+/// Route eines Auftrags, auch wenn sie inzwischen gelöscht ist: Dann zählt der Anbieter, mit dem er gestartet wurde. Ist auch
+/// der weg, bleiben nur die Angaben im Auftrag. Abschließen und buchen muss immer gehen, sonst bliebe der Betrag reserviert.
+pub fn route_of(job: &Row) -> Row {
+    if let Some(r) = route_row(job.i64("route_id")) {
+        return r;
+    }
+    let sql = "SELECT p.name pname, p.label plabel, p.type ptype, p.base_url, COALESCE(pv.api_key_enc, p.api_key_enc) api_key_enc, p.extra_headers, p.webhook_secret_enc, COALESCE(pv.fee_pct, p.fee_pct) or_fee, p.type pkind, p.type type, p.id provider_id FROM providers p LEFT JOIN providers pv ON pv.id=p.via_id WHERE p.id=? AND p.type=?";
+    let mut r = db::q1(sql, &[&job.i64("provider_id"), &job.str("driver")]).unwrap_or_else(|| {
+        let mut bare = Row::new();
+        bare.insert("pname".into(), json!(job.str("driver")));
+        bare
+    });
+    r.insert("route_id".into(), json!(job.i64("route_id")));
+    r.insert("upstream_model".into(), json!(job.str("upstream_model")));
+    r
+}
+
 fn driver_of(v: &Row) -> Option<std::sync::Arc<dyn GenDriver>> {
     driver_for(v.str("driver"))
 }
@@ -255,14 +272,7 @@ pub async fn apply_update_mode(job: &Row, upd: StatusUpdate, from_webhook: bool)
         store::touch_status(&job_id, status, upd.progress, upd.error.as_deref(), None);
         return true;
     }
-    let Some(route) = route_row(job.i64("route_id")) else {
-        // Route weg: ohne Route keine Buchung möglich — als expired schließen und
-        // die Reservierung als refunded beenden (kein stiller Verlust: Fehler steht da).
-        let row = usage_row_for(job, &route_row(job.i64("route_id")).unwrap_or_default(), 0.0, None, false, Some("Route nicht mehr vorhanden"), 0);
-        let _ = row;
-        store::finalize_tx(&job_id, JobStatus::Expired, "refunded", Some(0.0), None, upd.units, upd.error.as_deref().or(Some("Route nicht mehr vorhanden")), None, None);
-        return true;
-    };
+    let route = route_of(job);
     if status == JobStatus::Completed {
         // Vor der Buchung in den eigenen Speicher kopieren (Anbieter löscht schnell!).
         // Schlägt das Kopieren endgültig fehl, buchen wir trotzdem und zeigen den
@@ -321,7 +331,7 @@ pub async fn poll_job(job: Row) -> bool {
         return true;
     };
     let Some(driver) = driver_of(&job) else { return false };
-    let Some(route) = route_row(job.i64("route_id")) else { return false };
+    let route = route_of(&job);
     match driver.status(&route, &up_id).await {
         Ok(upd) => {
             let age = db::now() - job.opt_f64("created_at").filter(|c| *c != 0.0).unwrap_or_else(db::now);
@@ -352,7 +362,6 @@ pub async fn poll_job(job: Row) -> bool {
                         error: Some("Auftrag beim Anbieter nicht mehr auffindbar — Schätzung wird abgerechnet".into()),
                         ..Default::default()
                     };
-                    let Some(route) = route_row(job.i64("route_id")) else { return false };
                     let est = job.opt_f64("est_cost").filter(|x| *x > 0.0).unwrap_or(0.0);
                     let usage = usage_row_for(&job, &route, est, None, false, upd.error.as_deref(), 0);
                     return store::finalize_tx(&job_id, JobStatus::Expired, if est > 0.0 { "booked" } else { "refunded" }, Some(est), None, None, upd.error.as_deref(), None, usage.as_ref());
@@ -408,7 +417,7 @@ pub async fn resubmit_pending() {
         let idempotent = driver_id == "higgsfield";
         let age = now - v.opt_f64("created_at").filter(|c| *c != 0.0).unwrap_or(now);
         if !idempotent && age > 600.0 {
-            let Some(route) = route_row(v.i64("route_id")) else { continue };
+            let route = route_of(&v);
             let est = v.opt_f64("est_cost").filter(|x| *x > 0.0).unwrap_or(0.0);
             let msg = "Einreichung beim Anbieter unklar — Schätzung wird abgerechnet";
             let usage = usage_row_for(&v, &route, est, None, false, Some(msg), 0);
@@ -421,7 +430,7 @@ pub async fn resubmit_pending() {
             continue;
         }
         // Higgsfield: erneut mit job_id als Idempotency-Key senden.
-        let Some(route) = route_row(v.i64("route_id")) else { continue };
+        let route = route_of(&v);
         let Some(driver) = driver_of(&v) else { continue };
         let req = crate::ext::genmedia::api::rebuild_request(&v, &route);
         let Some(req) = req else { continue };
@@ -449,7 +458,7 @@ pub async fn resubmit_pending() {
 pub async fn retry_copies() {
     for v in store::copy_pending(20) {
         let jid = v.str("id").to_string();
-        let Some(route) = route_row(v.i64("route_id")) else { continue };
+        let route = route_of(&v);
         let outs = store::outputs_of(&v);
         if outs.is_empty() {
             store::set_copy_state(&jid, "failed", None, Some("Keine Anbieter-URL mehr gespeichert"));
@@ -486,7 +495,7 @@ pub async fn process_cancel_requests() {
     );
     for v in rows {
         let jid = v.str("id").to_string();
-        let Some(route) = route_row(v.i64("route_id")) else { continue };
+        let route = route_of(&v);
         let Some(driver) = driver_of(&v) else { continue };
         let up = v.str("upstream_id").to_string();
         match driver.cancel(&route, &up).await {
@@ -531,7 +540,7 @@ pub async fn run_once() {
         &[&(now - 4.0 * 86400.0)],
     );
     for v in old {
-        let Some(route) = route_row(v.i64("route_id")) else { continue };
+        let route = route_of(&v);
         let est = v.opt_f64("est_cost").filter(|x| *x > 0.0).unwrap_or(0.0);
         let msg = "Zeitüberschreitung — Schätzung wird abgerechnet";
         let jid = v.str("id").to_string();

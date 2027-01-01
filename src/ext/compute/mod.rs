@@ -12,6 +12,7 @@ pub mod pages;
 pub mod providers;
 pub mod reaper;
 pub mod sessions;
+pub mod start;
 pub mod store;
 
 use axum::Router;
@@ -56,6 +57,8 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("compute_sessions", "delete_done", "INTEGER NOT NULL DEFAULT 0"),
     ("compute_sessions", "ready_at", "REAL"),
     ("compute_sessions", "snap_startup_seconds", "INTEGER NOT NULL DEFAULT 900"),
+    ("compute_sessions", "snap_geo", "TEXT NOT NULL DEFAULT ''"),
+    ("compute_sessions", "snap_zdr", "INTEGER NOT NULL DEFAULT 0"),
     ("compute_sessions", "snap_svc_key_env", "TEXT NOT NULL DEFAULT 'LR_SESSION_KEY'"),
 ];
 

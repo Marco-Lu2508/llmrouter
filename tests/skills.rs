@@ -996,3 +996,46 @@ async fn skill_page_and_save_form_csrf() {
     let html2 = app.get_text("/skills").await;
     assert!(html2.contains("seiten-skill"), "gespeicherter Skill muss auf der Seite stehen");
 }
+
+/// Gesperrter Key beendet den Lauf sofort. Eine zu große Datei wird vor der Prüfung abgelehnt, nicht erst nach dem Lesen.
+#[tokio::test]
+async fn pipeline_stops_for_locked_keys_and_huge_files() {
+    let _g = SERIAL.lock().await;
+    let (env, _, fake) = video_env("sk-pipe10@example.org").await;
+    let body = json!({"draft_model": "sk/video", "check_model": "sk/siehtvideo", "final_model": "sk/video", "prompt": "ein Fuchs", "max_attempts": 1});
+    let (st, v) = jbody(env.post("/v1/media/pipelines", &body).await).await;
+    assert_eq!(st, 201, "{v}");
+    db::ex("UPDATE api_keys SET org_disabled=1 WHERE user_id=?", &[&env.uid]);
+    let id = v["id"].as_str().expect("id").to_string();
+    let n = submits(&fake);
+    for _ in 0..3 {
+        db::ex("UPDATE skill_pipelines SET next_at=NULL, lease_owner=NULL, lease_until=NULL WHERE id=?", &[&id]);
+        llmrouter::ext::skills::pipeline::run_once(env.app.state.clone()).await;
+    }
+    assert_eq!(db::q1("SELECT phase FROM skill_pipelines WHERE id=?", &[&id]).expect("p").str("phase"), "failed");
+    assert_eq!(submits(&fake), n);
+    db::ex("UPDATE api_keys SET org_disabled=0 WHERE user_id=?", &[&env.uid]);
+
+    // 300 MB ohne Inhalt auf der Platte; eingesetzt, sobald der Entwurf fertig ist.
+    let (st, v) = jbody(env.post("/v1/media/pipelines", &body).await).await;
+    assert_eq!(st, 201, "{v}");
+    let id = v["id"].as_str().expect("id").to_string();
+    let path = gen_dir().join("riesig.mp4");
+    std::fs::File::create(&path).expect("datei").set_len(300 << 20).expect("len");
+    let row = || db::q1("SELECT * FROM skill_pipelines WHERE id=?", &[&id]).expect("p");
+    for _ in 0..40 {
+        if row().str("phase") == "checking" {
+            break;
+        }
+        db::ex("UPDATE skill_pipelines SET next_at=NULL, lease_owner=NULL, lease_until=NULL WHERE id=?", &[&id]);
+        db::ex("UPDATE genmedia_jobs SET next_poll_at=0", &[]);
+        llmrouter::ext::genmedia::worker::run_once().await;
+        llmrouter::ext::skills::pipeline::run_once(env.app.state.clone()).await;
+        small_sleep().await;
+    }
+    assert_eq!(row().str("phase"), "checking");
+    db::ex("UPDATE genmedia_outputs SET file_path=?", &[&path.to_string_lossy().to_string()]);
+    let fin = drive_pipeline(&env, &id, 6).await;
+    assert!(row().str("error").contains("zu groß"), "{fin}");
+    let _ = std::fs::remove_file(&path);
+}

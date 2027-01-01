@@ -269,7 +269,7 @@ async fn tools_call_sse(ctx: &catalog::Ctx, name: &str, args: Value, token: Valu
                         }
                         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     }
-                    out = aggregate::call(&ctx2, &b, "router__get_generation", json!({"id": job})).await;
+                    out = gate::counted(aggregate::call(&ctx2, &b, "router__get_generation", json!({"id": job}))).await;
                 }
                 out
             } else {

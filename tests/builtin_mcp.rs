@@ -913,3 +913,33 @@ async fn fix_e_admin_mcp_switches_and_colab_rate_edit_delete() {
     let _ = client.post(app.url("/admin/compute/colab/delete")).form(&[("csrf", csrf4.as_str()), ("rate_id", &rate.i64("id").to_string())]).send().await.expect("delete rate");
     assert!(db::q1("SELECT 1 FROM mcpx_colab_rates WHERE id=?", &[&rate.i64("id")]).is_none(), "rate deleted");
 }
+
+/// Eingebaute Werkzeuge zählen wie fremde auf das Limit des Keys, jeder Aufruf genau einmal, und ihre Antwort wird geprüft.
+#[tokio::test]
+async fn builtin_tools_are_counted_once_and_checked() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let (_fake, _up) = setup_media().await;
+    let env = new_env("bi-rpm@example.com", "user", None).await;
+    let sid = env.init("/mcp/router", &env.key).await;
+    // Zählte der bezahlte Aufruf doppelt, wäre er selbst schon der dritte.
+    db::ex("UPDATE api_keys SET rpm=2 WHERE id=?", &[&env.kid]);
+    let (_st, v) = env.call("/mcp/router", &env.key, &sid, "list_models", &json!({})).await;
+    assert!(!is_err(&v), "{v}");
+    let (_st, v) = env.call("/mcp/router", &env.key, &sid, "generate_video", &json!({"model": "test/hf-video", "prompt": "Fuchs"})).await;
+    assert!(!is_err(&v), "{v}");
+    let (_st, v) = env.call("/mcp/router", &env.key, &sid, "list_prompts", &json!({})).await;
+    assert!(is_err(&v) && v.to_string().contains("Rate-Limit"), "{v}");
+    db::ex("UPDATE api_keys SET rpm=NULL WHERE id=?", &[&env.kid]);
+    let pid = db::ex("INSERT INTO prompts(user_id,slug,name,is_public,created_at) VALUES(?,?,?,?,?)", &[&env.uid, &"kontakt", &"K", &0i64, &now()]);
+    db::ex("INSERT INTO prompt_versions(prompt_id,version,template,is_prod,created_at) VALUES(?,1,?,1,?)", &[&pid, &"Mail an a@example.org", &now()]);
+    db::set_setting("output_guardrails_on", "1");
+    let (_st, v) = env.call("/mcp/router", &env.key, &sid, "get_prompt", &json!({"id": "kontakt"})).await;
+    db::set_setting("output_guardrails_on", "0");
+    assert!(!is_err(&v) && !v.to_string().contains("a@example.org"), "{v}");
+    // Zu große eigene Audio-Datei: abgelehnt, bevor sie geladen wird.
+    db::ex("INSERT INTO files(id, user_id, purpose, filename, bytes, content, created_at) VALUES('file_gross',?,'user_data','a.mp3',27000000,zeroblob(27000000),?)", &[&env.uid, &now()]);
+    let (_st, v) = env.call("/mcp/router", &env.key, &sid, "transcribe_audio", &json!({"model": "test/hf-video", "file_id": "file_gross"})).await;
+    db::ex("DELETE FROM files WHERE id='file_gross'", &[]);
+    assert!(is_err(&v) && v.to_string().contains("zu groß"), "{v}");
+}

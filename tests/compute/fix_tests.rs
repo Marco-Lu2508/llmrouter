@@ -731,3 +731,92 @@ async fn silent_stream_ends_when_the_ip_is_no_longer_allowed() {
     assert!(!matches!(end, Ok(Some(_))));
     clean();
 }
+
+/// Der Start-Knopf unter `/settings/compute` geht durch dieselben Prüfungen wie die API und rechnet über den Playground-Key ab.
+#[tokio::test]
+async fn start_form_runs_every_check() {
+    let _g = serial().await;
+    clean();
+    let rp = spawn_fake(runpod_router()).await;
+    set_provider(&rp.base, "runpod");
+    let env = Env::new("ui-start@example.test").await;
+    let u = db::q1("SELECT id, pw_hash, session_epoch FROM users WHERE id=?", &[&env.uid]).expect("u");
+    let cookie = format!("{}={}", llmrouter::ui::COOKIE, llmrouter::security::make_session(env.uid, u.str("pw_hash"), u.i64("session_epoch")));
+    let web = env.app.new_client(false);
+    let html = web.get(env.app.url("/settings/compute")).header("cookie", &cookie).send().await.expect("seite").text().await.expect("html");
+    let csrf = crate::common::TestApp::csrf_of(&html).expect("csrf");
+    let tid = make_template("runpod", "NVIDIA GeForce RTX 4090-1-GPU", "test-image:latest", 1.0, 3600, "{}");
+    let start = async || {
+        let r = web.post(env.app.url("/settings/compute/start")).header("cookie", &cookie).form(&[("csrf", csrf.as_str()), ("template_id", &tid.to_string())]).send().await.expect("start");
+        r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string()
+    };
+    let n = || db::q1("SELECT COUNT(*) n FROM compute_sessions", &[]).expect("n").i64("n");
+    let pg = "user_id=? AND name='Playground'";
+    for (what, on, off) in [
+        ("Budget", "UPDATE users SET monthly_cost_limit=0.001 WHERE id=?", "UPDATE users SET monthly_cost_limit=NULL WHERE id=?"),
+        ("Geo", "UPDATE users SET required_geo='eu' WHERE id=?", "UPDATE users SET required_geo='' WHERE id=?"),
+    ] {
+        db::ex(on, &[&env.uid]);
+        let to = start().await;
+        assert!(to.contains("err=") && n() == 0, "{what}: {to}");
+        db::ex(off, &[&env.uid]);
+    }
+    for (what, on, off) in [("Sperre", "admin_disabled=1", "admin_disabled=0"), ("Modelle", "allowed_models='[\"openai/*\"]'", "allowed_models=NULL"), ("IP", "ip_allowlist='10.9.9.9'", "ip_allowlist=''")] {
+        assert_eq!(db::ex_count(&format!("UPDATE api_keys SET {on} WHERE {pg}"), &[&env.uid]), 1);
+        let to = start().await;
+        assert!(to.contains("err=") && n() == 0, "{what}: {to}");
+        db::ex(&format!("UPDATE api_keys SET {off} WHERE {pg}"), &[&env.uid]);
+    }
+    let to = start().await;
+    assert!(!to.contains("err=") && n() == 1, "{to}");
+    let s = db::q1("SELECT s.*, k.name kname FROM compute_sessions s JOIN api_keys k ON k.id=s.key_id", &[]).expect("sitzung");
+    assert_eq!(s.str("kname"), "Playground");
+    // Der Playground-Key ist absichtlich inaktiv; das ist keine Sperre.
+    llmrouter::ext::compute::reaper::run_once(&env.app.state).await;
+    let s = db::q1("SELECT status, stop_reason FROM compute_sessions", &[]).expect("sitzung");
+    assert!(matches!(s.str("status"), "starting" | "running"), "{s:?}");
+    clean();
+}
+
+/// Die Geo-Zusage gilt nur für die Region der Vorlage; Projekt und Tags stehen vor dem Anbieter-Aufruf an der Sitzung.
+#[tokio::test]
+async fn promised_region_is_fixed_and_context_is_stored() {
+    let _g = serial().await;
+    clean();
+    let rp = spawn_fake(runpod_router()).await;
+    set_provider(&rp.base, "runpod");
+    let env = Env::new("region@example.test").await;
+    let tid = make_template_geo("runpod", "NVIDIA GeForce RTX 4090-1-GPU", "test-image:latest", 1.0, 3600, "{}", "eu", 1, "");
+    let r = env.post("/v1/compute/sessions", &json!({"template_id": tid, "region": "US-TX-3"})).await;
+    assert_eq!(r.status().as_u16(), 400);
+    let project = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'gpu-proj', 50.0, ?)", &[&env.uid, &db::now()]);
+    let r = env.http.post(env.app.url("/v1/compute/sessions")).bearer_auth(&env.key).header("x-lr-project", "gpu-proj").header("x-lr-tags", "team-a").json(&json!({"template_id": tid})).send().await.expect("start");
+    assert_eq!(r.status().as_u16(), 201, "{}", r.text().await.unwrap_or_default());
+    let s = db::q1("SELECT * FROM compute_sessions", &[]).expect("sitzung");
+    assert_eq!((s.i64("project_id"), s.str("snap_geo"), s.i64("snap_zdr")), (project, "eu", 1));
+    assert!(s.str("tags").contains("team-a"));
+    db::ex("DELETE FROM projects WHERE id=?", &[&project]);
+    clean();
+}
+
+/// Die eigene Katalog-Route trägt die Zusage der Vorlage und ist sofort da, auch wenn die Liste schon im Cache lag.
+#[test]
+fn catalog_route_keeps_geo_and_zdr() {
+    let _g = serial_sync_guard();
+    clean();
+    let (uid, _kid, _raw) = user_key("routegeo@example.test", "user");
+    let mid = db::ex("INSERT INTO models(slug, name, enabled, created_at) VALUES('geo/modell','Geo',1,?)", &[&db::now()]);
+    let u = db::q1("SELECT * FROM users WHERE id=?", &[&uid]).expect("u");
+    assert!(llmrouter::core::routing::routes_for(mid, None, Some(&u)).is_empty());
+    let now = llmrouter::core::now_ts();
+    db::ex(
+        "INSERT INTO compute_sessions(id, mark, user_id, provider, gpu, status, model_slug, snap_model, snap_geo, snap_zdr, created_at, started_at) VALUES('cmp_geo1','lr_geo1',?,'runpod','G','running','geo/modell','m','eu',1,?,?)",
+        &[&uid, &now, &now],
+    );
+    let s = db::q1("SELECT * FROM compute_sessions WHERE id='cmp_geo1'", &[]).expect("s");
+    llmrouter::ext::compute::sessions::ensure_catalog_route(&s, "http://127.0.0.1:9").expect("route");
+    let rs = llmrouter::core::routing::routes_for(mid, None, Some(&u));
+    assert_eq!(rs.iter().map(|r| r.pgeo.as_deref()).collect::<Vec<_>>(), [Some("eu")]);
+    assert_eq!(db::q1("SELECT zdr FROM providers WHERE name='compute-cmp_geo1'", &[]).expect("p").i64("zdr"), 1);
+    clean();
+}

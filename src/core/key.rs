@@ -70,6 +70,13 @@ pub fn key_usage(key: &Row) -> Row {
     o
 }
 
+/// Abgeschaltet oder gesperrt? Der interne Playground-Key der Web-Oberfläche ist absichtlich inaktiv und gilt nicht als
+/// abgeschaltet; was damit gestartet wurde, liefe sonst sofort in die Sperre.
+pub fn locked(key: &Row) -> bool {
+    let internal = key.str("name") == "Playground" && key.str("prefix").starts_with("(Web-");
+    (!internal && !key.bool("active")) || ["admin_disabled", "org_disabled", "team_disabled"].iter().any(|f| key.bool(f))
+}
+
 /// → (ok, http_status, Grund). Prüft Ablauf, Key-Limit, erlaubte Modelle, Requests/Minute, Tokens/Minute.
 pub fn key_state(key: &Row, model_slug: Option<&str>, count_rpm: bool) -> (bool, u16, String) {
     if let Some(exp) = key.opt_f64("expires_at").filter(|e| *e != 0.0)
@@ -108,7 +115,7 @@ pub fn key_state(key: &Row, model_slug: Option<&str>, count_rpm: bool) -> (bool,
         return (false, 403, format!("Modell '{slug}' ist durch die zugewiesene Access Group gesperrt"));
     }
     let rpm = key.opt_i64("rpm").filter(|x| *x != 0);
-    if let (Some(rpm), true) = (rpm, count_rpm) {
+    if let (Some(rpm), true) = (rpm, count_rpm && !super::gate::is_counted()) {
         let r = super::limits::rpm_check(key.i64("id"), rpm);
         if !r {
             return (false, 429, format!("Rate-Limit des Keys: max. {rpm} Requests/Minute"));

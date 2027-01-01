@@ -89,17 +89,25 @@ pub fn snapshot_into_session(sid: &str, t: &Row, spec: &StartSpec) {
     let svc_env_name = t.opt_str("svc_key_env").filter(|v| !v.is_empty()).unwrap_or("LR_SESSION_KEY");
     db::ex(
         "UPDATE compute_sessions SET snap_provider=?, snap_gpu=?, snap_image=?, snap_command=?, snap_env_enc=?, \
-         snap_ports=?, snap_disk_gb=?, snap_health_path=?, snap_max_seconds=?, snap_idle_seconds=?, snap_startup_seconds=?, snap_svc_key_env=?, snap_model=?, snap_extra=?, snap_region=? \
+         snap_ports=?, snap_disk_gb=?, snap_health_path=?, snap_max_seconds=?, snap_idle_seconds=?, snap_startup_seconds=?, snap_svc_key_env=?, snap_model=?, snap_extra=?, snap_region=?, snap_geo=?, snap_zdr=? \
          WHERE id=?",
         &[
             &t.str("provider"), &spec.gpu, &spec.image, &spec.command, &env_enc, &ports, &spec.disk_gb,
             &t.opt_str("health_path").unwrap_or("/health"), &spec.max_seconds, &t.i64("idle_seconds"), &startup, &svc_env_name,
-            &t.opt_str("model").unwrap_or(""), &t.str("extra"), &spec.region, &sid,
+            &t.opt_str("model").unwrap_or(""), &t.str("extra"), &spec.region, &t.opt_str("geo").unwrap_or(""), &t.i64("zdr"), &sid,
         ],
     );
 }
 
-/// Laufende Sitzung starten. Der Aufrufer (`api`) hat authentifiziert, Rechte/Geo geprüft, das Angebot
+/// Woher der Start kam: Endpoint, Projekt und Tags gelten für die ganze Sitzung.
+#[derive(Default)]
+pub struct StartCtx {
+    pub endpoint: String,
+    pub project: i64,
+    pub tags: Vec<String>,
+}
+
+/// Laufende Sitzung starten. Der Aufrufer (`start::start`) hat authentifiziert, Rechte/Geo geprüft, das Angebot
 /// mit echtem Preis geholt und reserviert. Hier: Sitzungszeile mit Snapshot + Sitzungs-Schlüssel, dann Anbieter.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_session(
@@ -108,9 +116,8 @@ pub async fn start_session(
     key: &Row,
     template: &Row,
     region: &str,
-    offer_price: f64,
-    storage_rate: f64,
-    traffic_rate: f64,
+    (offer_price, storage_rate, traffic_rate): (f64, f64, f64),
+    from: &StartCtx,
 ) -> Result<StartOutcome, (u16, String)> {
     let (sid, mark) = new_mark();
     let mut spec = spec_of_template(template, &mark, region);
@@ -139,7 +146,11 @@ pub async fn start_session(
         expires,
     });
     snapshot_into_session(&sid, template, &spec);
-    db::ex("UPDATE compute_sessions SET svc_key_enc=? WHERE id=?", &[&crate::security::encrypt(&svc_key), &sid]);
+    // Vor dem Anbieter-Aufruf: Legt der Client währenddessen auf, liefe die Sitzung sonst ohne Projekt und Tags.
+    db::ex(
+        "UPDATE compute_sessions SET svc_key_enc=?, endpoint_slug=?, project_id=?, tags=? WHERE id=?",
+        &[&crate::security::encrypt(&svc_key), &from.endpoint, &from.project, &crate::pyjson::dumps(&json!(from.tags)), &sid],
+    );
     // Start in eigener Task: Legt der Client auf, geht die Antwort nicht verloren – der Task setzt
     // upstream_id (oder failed) in die DB, auch ohne laufende Verbindung.
     let drv2 = drv.clone();
@@ -497,6 +508,11 @@ pub fn ensure_catalog_route(s: &Row, endpoint_url: &str) -> Option<i64> {
             kw.insert("base_url".into(), json!(endpoint_url));
             kw.insert("owner_user_id".into(), json!(s.i64("user_id")));
             kw.insert("enabled".into(), json!(1));
+            // Zusage der Vorlage: Ohne sie gälte der Dienst als `global` und wäre an EU- und ZDR-Endpoints gesperrt.
+            if let Some(geo) = s.opt_str("snap_geo").filter(|g| !g.is_empty() && *g != "global") {
+                kw.insert("geo".into(), json!(geo));
+            }
+            kw.insert("zdr".into(), json!(s.i64("snap_zdr")));
             kw.insert("created_at".into(), json!(core::now_ts()));
             if !svc_key.is_empty() {
                 kw.insert("api_key_enc".into(), json!(crate::security::encrypt(&svc_key)));
@@ -568,6 +584,9 @@ pub fn remove_catalog_route(s: &Row) {
 
 /// Treiber aus dem Snapshot der Sitzung (Vorlage darf geloescht sein – der Stopp muss trotzdem gehen).
 pub fn driver_for_session(_st: &crate::state::AppState, s: &Row) -> Option<std::sync::Arc<dyn Driver>> {
+    if s.i64("external") != 0 {
+        return None; // beendet das Modul, das sie gemeldet hat (`colab::tick`, `external::reconcile_external`)
+    }
     let mut extra: std::collections::HashMap<String, String> = serde_json::from_str::<Value>(s.opt_str("snap_extra").unwrap_or("{}"))
         .ok()
         .and_then(|v| v.as_object().cloned())

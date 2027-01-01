@@ -172,7 +172,7 @@ async fn tick_inner(state: &AppState, s: &Row, now: f64, stopping_only: bool) ->
 
     let user = db::q1("SELECT * FROM users WHERE id=?", &[&fresh.i64("user_id")]);
     let key = fresh.opt_i64("key_id").and_then(|kid| db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid]));
-    let key_locked = key.as_ref().is_some_and(|k| k.i64("active") == 0 || k.i64("admin_disabled") != 0 || k.i64("org_disabled") != 0 || k.i64("team_disabled") != 0);
+    let key_locked = key.as_ref().is_some_and(crate::core::key::locked);
     let mut reason: Option<&'static str> = if user.is_none() || user.as_ref().is_some_and(|u| u.i64("active") == 0) || key_locked {
         Some("locked")
     } else if let (Some(u), k) = (&user, &key) {

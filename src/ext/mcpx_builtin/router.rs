@@ -353,6 +353,9 @@ async fn plain_speech(ctx: &Ctx, tool: &str, args: &Value) -> ToolOutcome {
     }
 }
 
+/// Größte Audio-Datei für `transcribe_audio`.
+const MAX_AUDIO: usize = 25 << 20;
+
 async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
     match tool {
         "list_models" => {
@@ -449,6 +452,8 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
                 if !crate::oai_store::common::own_file(ctx.user.i64("id"), &f) {
                     return err(404, "Unbekannte oder fremde Datei-ID");
                 }
+                let size = db::q1("SELECT LENGTH(content) n FROM files WHERE id=?", &[&f]).map_or(0, |r| r.i64("n"));
+                if size > MAX_AUDIO as i64 { return err(413, format!("Audio-Datei zu groß (max. {} MB)", MAX_AUDIO >> 20)); }
                 let bytes: Vec<u8> = db::with_conn(|c| {
                     Ok(c.query_row("SELECT content FROM files WHERE id=? AND user_id=?", rusqlite::params![f, ctx.user.i64("id")], |r| {
                         Ok(r.get_ref(0)?.as_bytes().ok().map(<[u8]>::to_vec))
@@ -467,7 +472,7 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
                     Err(_) => return err(502, "Audio-URL nicht erreichbar"),
                 };
                 if !resp.status().is_success() { return err(502, format!("Audio-URL antwortete mit HTTP {}", resp.status().as_u16())); }
-                let bytes = match crate::proxy::util::read_limited(resp, 25 * 1024 * 1024).await {
+                let bytes = match crate::proxy::util::read_limited(resp, MAX_AUDIO).await {
                     Ok(b) => b,
                     Err(e) => return err(502, e),
                 };

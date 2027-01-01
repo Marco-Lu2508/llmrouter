@@ -1074,3 +1074,17 @@ async fn connect_needs_the_form_and_cleans_up() {
     let page = c.get(app.url("/settings/connections")).send().await.expect("seite").text().await.expect("text");
     assert!(page.contains("action=\"/settings/connections/fakeform/disconnect\""), "Trennen-Formular");
 }
+
+/// Passt der Issuer nicht zur Einrichtung, bleibt keine Sperre zurück.
+#[tokio::test]
+async fn issuer_mismatch_releases_the_refresh_lock() {
+    let _serial = allow_private().await;
+    common::init_env();
+    mkserver("fakelock", "https://mcp.example.org/mcp", "oauth_user");
+    let uid = mkuser("locked-refresh@example.org", "user");
+    let srv = server_row("fakelock").i64("id");
+    db::ex("UPDATE mcpx_server_auth SET issuer='https://login.example.org' WHERE server_id=?", &[&srv]);
+    conn_insert(srv, uid, "https://anders.example.org", "https://mcp.example.org/mcp", "a", "r", &json!(1.0));
+    assert!(matches!(credentials::try_refresh(srv, uid).await, Err(CredError::NeedsLogin { .. })));
+    assert_eq!(credentials::connection_label(srv, uid).expect("conn").opt_f64("refresh_locked_at"), None);
+}

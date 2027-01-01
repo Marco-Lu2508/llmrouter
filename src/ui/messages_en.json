@@ -2040,6 +2040,11 @@
 ["Origin nicht erlaubt", "Origin not allowed"],
 ["Höchstens {} Einträge in der Besetzung", "At most {} cast entries", 1],
 ["Höchstens {} Looks", "At most {} looks", 1],
-["Höchstens {} Storyboards", "At most {} storyboards", 1]
+["Höchstens {} Storyboards", "At most {} storyboards", 1],
+["Die Region dieser Vorlage ist fest", "The region of this template is fixed"],
+["Der Endpoint dieses Laufs ist gelöscht oder ausgeschaltet", "The endpoint of this run was deleted or switched off"],
+["Konto gesperrt", "Account locked"],
+["Die Antwort des Modells ist zu groß", "The model's answer is too large"],
+["template_id fehlt", "template_id is missing"]
 ]
 }

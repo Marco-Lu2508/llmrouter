@@ -196,6 +196,7 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("studio_storyboards", "lr_geo", "TEXT NOT NULL DEFAULT ''"),
     ("studio_storyboards", "lr_tags", "TEXT NOT NULL DEFAULT '[]'"),
     ("studio_storyboards", "lr_project", "INTEGER NOT NULL DEFAULT 0"),
+    ("studio_storyboards", "lr_endpoint", "TEXT NOT NULL DEFAULT ''"),
 ];
 
 pub const ADMIN_LINKS: &[(&str, &str, &str)] = &[("Studio", "/admin/studio", "message")];

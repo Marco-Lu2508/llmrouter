@@ -70,7 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/studio/storyboards/{id}", get(get_board).delete(delete_board_h))
         .route("/api/studio/storyboards/{id}/estimate", post(estimate_board_h))
         .route("/api/studio/storyboards/{id}/render", post(render_board_h))
-        .route("/api/studio/storyboards/{id}/progress", get(progress_board_h))
+        .route("/api/studio/storyboards/{id}/progress", get(get_board))
         .route("/api/studio/shots/{id}/retry", post(retry_shot_h))
         .route("/api/studio/shots/{id}/frame", post(set_frame_h))
         .route("/api/studio/looks", get(list_looks).post(upsert_look_h))
@@ -199,6 +199,10 @@ async fn chat_handler(State(st): State<AppState>, req: Request) -> Response {
     if runs::running_count(uid) >= runs::MAX_RUNS_PER_USER {
         return fail(429, "Zu viele laufende Antworten – bitte warten oder eine abbrechen");
     }
+    let stored = match runs::capture_ctx(&headers, &user, std::slice::from_ref(&model)) {
+        Ok(s) => s,
+        Err((s, m)) => return fail(s, &m),
+    };
     // Vor dem Start: Ein abgelehnter Strom ließe sonst einen Lauf zurück, der kostet und den niemand sieht.
     let watch = match auth::Watch::open(&info, uid) {
         Ok(w) => w,
@@ -207,7 +211,6 @@ async fn chat_handler(State(st): State<AppState>, req: Request) -> Response {
     let conv = Some(text("conversation_id")).filter(|c| !c.is_empty());
     let run_id = runs::create_run(uid, key.i64("id"), &model, &json!(msgs), &tools, max_steps, max_cost, conv);
     runs::append_event(&run_id, "run", &json!({"run_id": run_id, "model": model, "max_steps": max_steps.min(runs::MAX_STEPS_HARD), "max_cost_usd": max_cost, "conversation_id": conv}));
-    let stored = runs::capture_ctx(&headers);
     let opts = runs::RunOpts {
         skill_text,
         extra: ["temperature", "max_tokens", "reasoning", "service_tier"].iter().filter_map(|k| Some((k.to_string(), body.get(*k).filter(|v| !v.is_null())?.clone()))).collect(),
@@ -893,7 +896,7 @@ async fn upsert_board_h(req: Request) -> Response {
     }
 }
 
-/// GET /api/studio/storyboards/{id}
+/// GET /api/studio/storyboards/{id} und …/progress: nur der gespeicherte Stand. Weiter geht es in `storyboard::tick`.
 async fn get_board(Path(id): Path<String>, req: ReqInfo) -> Response {
     let user = match auth::session_only(&req) {
         Ok(u) => u,
@@ -947,22 +950,6 @@ async fn render_board_h(State(st): State<AppState>, Path(id): Path<String>, req:
         Err(e) => return e,
     };
     match storyboard::start_render(&st, &key, &user, &headers, &id).await {
-        Ok(v) => no_store(json_resp(200, &v)),
-        Err((s, m)) => fail(s, &m),
-    }
-}
-
-/// GET /api/studio/storyboards/{id}/progress
-async fn progress_board_h(State(st): State<AppState>, Path(id): Path<String>, req: ReqInfo) -> Response {
-    let user = match auth::session_only(&req) {
-        Ok(u) => u,
-        Err(e) => return e,
-    };
-    let key = match auth::pg_key(&user) {
-        Some(k) => auth::activate_playground(&k),
-        None => return fail(500, "Playground-Key fehlt"),
-    };
-    match storyboard::progress(&st, &key, &user, &req.headers, &id).await {
         Ok(v) => no_store(json_resp(200, &v)),
         Err((s, m)) => fail(s, &m),
     }

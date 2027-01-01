@@ -178,7 +178,7 @@ async fn test_google_direct_media() {
     // Stichtag-Preis (3.8 Flash TTS: ab 2027 doppelt)
     let rt = rt_of(pid, "gemini-3.8-flash-tts");
     let mp = md::media_pricing_of(&rt);
-    assert_eq!(md::gtok(&mp, Some(now()))["audio_out"], 9.0);
+    assert_eq!(md::gtok(&mp, Some(md::JAN_2027 - 1.0))["audio_out"], 9.0);
     assert_eq!(md::gtok(&mp, Some(md::JAN_2027 + 1.0))["audio_out"], 18.0);
     // Bild: Bild-Tokens 120 $, Text+Denken 12 $, Eingabe 2 $ / 1M; Referenzbild als inlineData
     let im = rt_of(pid, "gemini-3-pro-image-preview");

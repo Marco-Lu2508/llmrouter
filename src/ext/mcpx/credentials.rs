@@ -344,6 +344,7 @@ pub async fn try_refresh(server_id: i64, user_id: i64) -> Result<(), CredError> 
     {
         let bound = row.str("issuer").trim().trim_end_matches('/').to_string();
         if !bound.is_empty() && bound != issuer.trim_end_matches('/') {
+            db::ex("UPDATE mcpx_connections SET refresh_locked_at=NULL WHERE server_id=? AND user_id=? AND refresh_locked_at=?", &[&server_id, &user_id, &now]);
             return Err(CredError::NeedsLogin { url: String::new() });
         }
     }

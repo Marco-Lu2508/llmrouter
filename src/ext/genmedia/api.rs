@@ -60,7 +60,8 @@ fn model_routes(ctx: &Ctx, slug: &str) -> Result<(Row, Vec<Row>), ApiError> {
     if let Err(d) = crate::core::models::model_rule(Some(&ctx.user), &mslug) {
         return Err((403, d.message, "forbidden".into()));
     }
-    let (ok, st, why) = crate::core::key_state(&ctx.key, Some(&mslug), true);
+    // Zählt nicht: Das macht `start` beim Zulassen. Sonst kostete eine Generierung zwei Anfragen des Limits.
+    let (ok, st, why) = crate::core::key_state(&ctx.key, Some(&mslug), false);
     if !ok {
         return Err((st, crate::brand::msg(&why).to_owned(), if why.contains("Minute") { "rate_limited".to_string() } else { "limit_exceeded".to_string() }));
     }
@@ -644,8 +645,8 @@ pub async fn cancel(ctx: &Ctx, id: &str) -> Result<Row, ApiError> {
         return Ok(v);
     }
     let up_id = v.opt_str("upstream_id").map(str::to_string).filter(|s| !s.is_empty());
-    let (route, driver) = (worker::route_row(v.i64("route_id")), crate::ext::genmedia::driver::driver_for(v.str("driver")));
-    if let (Some(up), Some(route), Some(driver)) = (&up_id, &route, &driver) {
+    let (route, driver) = (worker::route_of(&v), crate::ext::genmedia::driver::driver_for(v.str("driver")));
+    if let (Some(up), route, Some(driver)) = (&up_id, &route, &driver) {
         match driver.cancel(route, up).await {
             Ok(()) => {
                 // Anbieter hat bestätigt — Endzustand abfragen (kann trotzdem fertig sein).

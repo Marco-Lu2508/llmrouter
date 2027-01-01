@@ -286,9 +286,13 @@ pub struct StoredCtx {
     pub wish: Option<String>,
     pub tags: Vec<String>,
     pub project_id: i64,
+    /// Slug des eigenen Endpoints, leer ohne.
+    pub endpoint: String,
 }
 
-pub fn capture_ctx(headers: &HeaderMap) -> StoredCtx {
+/// Kontext dieser Anfrage zum Aufheben. Das Projekt muss dem Nutzer offenstehen und alle `models` erlauben, sonst ließe sich
+/// auf ein fremdes Projekt buchen.
+pub fn capture_ctx(headers: &HeaderMap, user: &Row, models: &[String]) -> Result<StoredCtx, (u16, String)> {
     let host = crate::proxy::prepare::request_host_of(headers);
     let wish = crate::proxy::prepare::geo_wish_of(headers);
     let tags: Vec<String> = headers
@@ -296,14 +300,19 @@ pub fn capture_ctx(headers: &HeaderMap) -> StoredCtx {
         .and_then(|v| v.to_str().ok())
         .map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
         .unwrap_or_default();
-    let project_id = headers.get("x-lr-project").and_then(|v| v.to_str().ok()).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let project_ref = headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let mut project_id = 0;
+    for m in models {
+        project_id = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin", project_ref, m)?.unwrap_or(0);
+    }
+    let endpoint = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
     let mut hdrs = headers.clone();
     if !hdrs.contains_key("host")
         && let Ok(v) = HeaderValue::from_str(&host)
     {
         hdrs.insert("host", v);
     }
-    StoredCtx { headers: hdrs, host, wish, tags, project_id }
+    Ok(StoredCtx { headers: hdrs, host, wish, tags, project_id, endpoint })
 }
 
 pub fn stored_ctx_of(r: &Row) -> StoredCtx {
@@ -332,19 +341,39 @@ pub fn stored_ctx_of(r: &Row) -> StoredCtx {
     {
         headers.insert("x-lr-project", v);
     }
-    StoredCtx { headers, host, wish: geo, tags, project_id }
+    // Der interne Kopf wie bei einem Aufruf über `/<slug>/…`: So gelten die Regeln auch, wenn der Endpoint umgezogen ist.
+    let endpoint = r.str("lr_endpoint").to_string();
+    if !endpoint.is_empty()
+        && let Ok(v) = HeaderValue::from_str(&endpoint)
+    {
+        headers.insert(crate::core::endpoints::HEADER, v);
+    }
+    StoredCtx { headers, host, wish: geo, tags, project_id, endpoint }
 }
 
-/// Lauf im gespeicherten Kontext ausführen (Endpoint-Regeln, Geo, Tags, Projekt wie im Request).
-pub async fn with_stored_ctx<Fut: std::future::Future>(sc: &StoredCtx, fut: Fut) -> Fut::Output {
-    let ep = crate::core::endpoints::by_host(&sc.host);
+/// Im gespeicherten Kontext ausführen (Endpoint-Regeln, Geo, Tags, Projekt wie im Request). `Err`, wenn es den Endpoint nicht
+/// mehr gibt: Ohne ihn liefe der Rest ohne seine Geo- und ZDR-Regeln weiter.
+pub async fn with_stored_ctx<Fut: std::future::Future>(sc: &StoredCtx, fut: Fut) -> Result<Fut::Output, String> {
+    use crate::core::endpoints;
+    let ep = if sc.endpoint.is_empty() { endpoints::by_host(&sc.host) } else { endpoints::by_slug(&sc.endpoint).filter(|e| e.enabled) };
+    if ep.is_none() && !sc.endpoint.is_empty() {
+        return Err("Der Endpoint dieses Laufs ist gelöscht oder ausgeschaltet".into());
+    }
     let v3ctx = crate::ext::v3::ctx_of(sc.tags.clone(), sc.project_id);
-    crate::core::endpoints::scope(ep, crate::ext::v3::scope_with(v3ctx, fut)).await
+    Ok(endpoints::scope(ep, crate::ext::v3::scope_with(v3ctx, fut)).await)
 }
+
+/// Längste Zeile im Antwort-Strom; ein Bild steht als Base64 in einer Zeile.
+const MAX_LINE: usize = 32 << 20;
+/// So viel Text, Denkprozess und Werkzeug-Argumente nimmt ein Schritt an. Alles davon landet im gespeicherten Lauf.
+const MAX_ANSWER: usize = 4 << 20;
 
 /// Eine Modell-Antwort gestreamt einlesen.
+#[derive(Default)]
 struct StepOut {
     text: String,
+    /// Bytes aus Text, Denkprozess und Werkzeug-Argumenten
+    size: usize,
     calls: Vec<Value>, // {id, name, arguments, bad_args?}
     usage_in: i64,
     usage_out: i64,
@@ -358,7 +387,7 @@ async fn ask_model_stream<Fut>(run_id: &str, fut: Fut) -> StepOut
 where
     Fut: std::future::Future<Output = Rsp>,
 {
-    let mut out = StepOut { text: String::new(), calls: Vec::new(), usage_in: 0, usage_out: 0, error: None, gen_id: String::new() };
+    let mut out = StepOut::default();
     match fut.await {
         Rsp::Json(rep) => {
             if rep.status >= 400 {
@@ -389,7 +418,7 @@ where
             let mut body = body.into_data_stream();
             let (mut text, mut reason, mut calls) = (String::new(), String::new(), BTreeMap::new());
             // Erst ganze Zeilen in Text wandeln: Ein Stück kann mitten in einem Umlaut enden.
-            let mut buf: Vec<u8> = Vec::new();
+            let (mut buf, mut scanned): (Vec<u8>, usize) = (Vec::new(), 0);
             let mut last = std::time::Instant::now();
             loop {
                 let chunk = body.next().await;
@@ -398,8 +427,9 @@ where
                     Some(Err(_)) => out.error = Some((502, "Die Verbindung zum Anbieter ist abgerissen".into())),
                     None => buf.push(b'\n'),
                 }
-                while let Some(nl) = buf.iter().position(|c| *c == b'\n') {
-                    let line: Vec<u8> = buf.drain(..=nl).collect();
+                while let Some(nl) = buf[scanned..].iter().position(|c| *c == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=scanned + nl).collect();
+                    scanned = 0;
                     let line = String::from_utf8_lossy(&line);
                     let Some(d) = line.trim().strip_prefix("data:").map(str::trim).filter(|d| !d.is_empty() && *d != "[DONE]") else { continue };
                     let Ok(v) = serde_json::from_str::<Value>(d) else { continue };
@@ -408,6 +438,10 @@ where
                         out.error = Some((e.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok()).unwrap_or(502), crate::proxy::util::redact_cut(msg, 1000)));
                     }
                     absorb_delta(&v, &mut out, &mut calls, &mut text, &mut reason);
+                }
+                scanned = buf.len();
+                if out.error.is_none() && (buf.len() > MAX_LINE || out.size > MAX_ANSWER) {
+                    out.error = Some((502, "Die Antwort des Modells ist zu groß".into()));
                 }
                 let end = out.error.is_some() || !matches!(chunk, Some(Ok(_)));
                 if end || last.elapsed() >= Duration::from_millis(60) {
@@ -442,15 +476,21 @@ fn absorb_delta(v: &Value, out: &mut StepOut, by_index: &mut BTreeMap<i64, Value
     let Some(choice) = v.pointer("/choices/0") else { return };
     let delta = choice.get("delta").cloned().unwrap_or(Value::Null);
     if let Some(c) = delta.get("content").and_then(Value::as_str) {
+        out.size += c.len();
         out.text.push_str(c);
         buf_text.push_str(c);
     }
     // Beide Felder tragen denselben Text, je nach Anbieter ist eins davon gesetzt.
     if let Some(t) = ["reasoning_content", "reasoning"].iter().find_map(|k| delta.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())) {
+        out.size += t.len();
         buf_reason.push_str(t);
     }
     if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
         for (n, tc) in tcs.iter().enumerate() {
+            out.size += 64 + tc.to_string().len();
+            if out.size > MAX_ANSWER {
+                return; // der Aufrufer bricht ab
+            }
             let idx = tc.get("index").and_then(Value::as_i64).unwrap_or(n as i64);
             let e = by_index.entry(idx).or_insert_with(|| json!({"id": "", "name": "", "arguments": ""}));
             if let Some(id) = tc.get("id").and_then(Value::as_str)
@@ -463,9 +503,8 @@ fn absorb_delta(v: &Value, out: &mut StepOut, by_index: &mut BTreeMap<i64, Value
             {
                 e["name"] = json!(n);
             }
-            if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
-                let cur = e["arguments"].as_str().unwrap_or("").to_string();
-                e["arguments"] = json!(format!("{cur}{a}"));
+            if let (Some(a), Value::String(s)) = (tc.pointer("/function/arguments").and_then(Value::as_str), &mut e["arguments"]) {
+                s.push_str(a);
             }
         }
     }

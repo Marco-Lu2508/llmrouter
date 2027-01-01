@@ -420,7 +420,19 @@ async fn call_local(ctx: &Ctx, _bundle: &Bundle, fq: &str, args: Value) -> Optio
             return Some(ToolOutcome::NeedsApproval { approval_id: id, args_hash: hash, tool: fq.to_string() });
         }
     }
-    Some(srv_impl.call(ctx.clone(), tool, args).await)
+    // Zählt den Aufruf wie bei externen Servern. Bezahlte Werkzeuge gehen dahinter durch die üblichen Eingänge; dort zählt
+    // derselbe Aufruf nicht noch einmal.
+    use crate::core::gate;
+    if let Err(d) = gate::gate(&ctx.key, &ctx.user, gate::Use::Infer, None, true) {
+        return Some(ToolOutcome::Err { message: d.why, status: d.status });
+    }
+    Some(match gate::counted(srv_impl.call(ctx.clone(), tool, args)).await {
+        ToolOutcome::Ok { result, cost } => match guard_reply(ctx, Some(result)).await {
+            Ok(result) => ToolOutcome::Ok { result, cost },
+            Err(o) => o,
+        },
+        other => other,
+    })
 }
 
 async fn guard_args(ctx: &Ctx, args: Value) -> Result<Value, ToolOutcome> {
@@ -526,12 +538,13 @@ async fn run_plan(ctx: &Ctx, b: &Bundle, args: &Value) -> ToolOutcome {
         Some(s) if !s.is_empty() && s.len() <= 20 => s.clone(),
         _ => return ToolOutcome::Err { message: "steps muss 1 bis 20 Schritte haben".into(), status: 400 },
     };
-    let prior = args.get("prior").cloned().unwrap_or(Value::Null);
-    let mut results: Vec<Value> = prior.as_array().cloned().unwrap_or_default();
+    let mut results: Vec<Value> = args.get("prior").and_then(Value::as_array).cloned().unwrap_or_default();
+    let known = results.len();
+    let too_big = |i: usize| ToolOutcome::Err { message: format!("Schritt {i}: Argumente nach dem Einsetzen zu groß (max. {} MB)", MAX_PLAN_ARGS >> 20), status: 413 };
 
     // Phase 1: Freigaben aller Schritte VORAB prüfen (ohne Ausführung, ohne Kosten).
-    // Verweise auf frühere Ergebnisse können hier noch nicht aufgelöst werden – sie werden
-    // beim Ausführen aufgelöst; die Freigabe bindet an die aufgelösten Argumente des Durchgangs.
+    // Eine Freigabe gilt genau diesem Werkzeug mit genau diesen Argumenten. Hängen sie vom Ergebnis eines Schritts aus
+    // demselben Plan ab, gibt es noch nichts freizugeben: ablehnen, bevor etwas läuft und kostet.
     for (i, step) in steps.iter().enumerate() {
         let tool = step.get("tool").and_then(Value::as_str).unwrap_or("");
         if tool.is_empty() {
@@ -540,7 +553,6 @@ async fn run_plan(ctx: &Ctx, b: &Bundle, args: &Value) -> ToolOutcome {
         if let Some(t) = b.find(tool) {
             let Some(srv) = db::q1("SELECT * FROM mcp_servers WHERE id=?", &[&t.srv_id]) else { continue };
             let raw_args = step.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let resolved = resolve_refs(&raw_args, &results);
             let mode = rules::approval_mode(&srv);
             if mode == "off" {
                 continue;
@@ -550,8 +562,15 @@ async fn run_plan(ctx: &Ctx, b: &Bundle, args: &Value) -> ToolOutcome {
                 // Phase 1 PRÜFT nur (kein Verbrauch): die Freigabe wird in Phase 2 durch
                 // `call()` mit derselben ID verbraucht. Sonst wäre sie nach Phase 1 weg
                 // und Phase 2 legte eine neue an, ohne je auszuführen.
+                if refers_to(&raw_args, known..known + i) {
+                    return ToolOutcome::Err {
+                        message: format!("Schritt {i} ({tool}) braucht eine Freigabe und nutzt das Ergebnis eines früheren Schritts – die Schritte davor zuerst einzeln ausführen und ihre Ergebnisse als `prior` mitgeben"),
+                        status: 400,
+                    };
+                }
+                let Some(resolved) = resolve_refs(&raw_args, &results) else { return too_big(i) };
                 let provided = step_approval(args, i);
-                let ok = provided.as_deref().is_some_and(|id| approval::get_approved(id, ctx.user.i64("id")).is_some());
+                let ok = provided.as_deref().is_some_and(|id| approval::is_approved(id, ctx.user.i64("id"), t.srv_id, &t.name, &resolved));
                 if !ok {
                     let (id, hash) = approval::create_with_cost(ctx.user.i64("id"), t.srv_id, &t.name, &resolved, 0.0);
                     return ToolOutcome::NeedsApproval { approval_id: id, args_hash: hash, tool: tool.to_string() };
@@ -563,11 +582,11 @@ async fn run_plan(ctx: &Ctx, b: &Bundle, args: &Value) -> ToolOutcome {
     // Phase 2: ausführen. Jeder Schritt läuft durch `call()`; die Schritt-Freigabe wird
     // dort (mit `ctx.approval_id` je Schritt) genau einmal verbraucht. Phase 1 hat sie
     // nur geprüft, nicht verbraucht.
-    let mut total = 0.0f64;
+    let (mut total, mut size) = (0.0f64, 0usize);
     for (i, step) in steps.iter().enumerate() {
         let tool = step.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
         let raw_args = step.get("arguments").cloned().unwrap_or_else(|| json!({}));
-        let resolved = resolve_refs(&raw_args, &results);
+        let Some(resolved) = resolve_refs(&raw_args, &results) else { return too_big(i) };
         let step_ctx = ctx.with_approval(step_approval(args, i));
         match call(&step_ctx, b, &tool, resolved).await {
             ToolOutcome::Ok { result, cost } => {
@@ -575,6 +594,10 @@ async fn run_plan(ctx: &Ctx, b: &Bundle, args: &Value) -> ToolOutcome {
                     return ToolOutcome::Err { message: format!("Schritt {i} ({tool}): Werkzeug-Fehler"), status: 502 };
                 }
                 total += cost;
+                size += result.to_string().len();
+                if size > MAX_PLAN_RESULTS {
+                    return ToolOutcome::Err { message: format!("Schritt {i} ({tool}): Ergebnisse des Plans zu groß (max. {} MB)", MAX_PLAN_RESULTS >> 20), status: 413 };
+                }
                 results.push(result);
             }
             ToolOutcome::NeedsApproval { approval_id, args_hash, tool } => {
@@ -593,71 +616,98 @@ fn step_approval(args: &Value, i: usize) -> Option<String> {
     args.get("approvals").and_then(Value::as_array).and_then(|a| a.get(i)).and_then(Value::as_str).map(str::to_string)
 }
 
-/// Ersetzt Verweise in einem Durchgang (Ergebnis-Texte werden nicht erneut gescannt):
-/// ganzes Argument `$N`, Teilersetzung `$N.text`, `$N.structuredContent/<pointer>`.
-fn resolve_refs(v: &Value, results: &[Value]) -> Value {
+/// Argumente eines Schritts nach dem Einsetzen. Ohne Grenze macht eine kleine Anfrage mit vielen Verweisen auf ein großes
+/// Ergebnis daraus Gigabytes.
+const MAX_PLAN_ARGS: usize = 4 << 20;
+
+/// Alle Ergebnisse eines Plans zusammen; sie bleiben bis zum Schluss im Speicher.
+const MAX_PLAN_RESULTS: usize = 32 << 20;
+
+/// Verweis am Anfang von `s`: Nummer, Ziel (`None` = Text, sonst JSON-Pointer) und Länge im Text.
+/// `$N.text`, `$N.structuredContent/<pointer>`, `$N.structuredContent.text` (nur am Ende).
+fn reference(s: &str) -> Option<(usize, Option<String>, usize)> {
+    let rest = s.strip_prefix('$')?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let n = rest[..digits].parse().ok()?;
+    let after = &rest[digits..];
+    if after.starts_with(".text") {
+        return Some((n, None, 1 + digits + 5));
+    }
+    let ptr = after.strip_prefix(".structuredContent")?;
+    let head = 1 + digits + ".structuredContent".len();
+    if ptr == ".text" {
+        return Some((n, None, head + 5));
+    }
+    let p = ptr.strip_prefix('/')?;
+    let len = p.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ']' | '$')).unwrap_or(p.len());
+    Some((n, Some(format!("/structuredContent/{}", &p[..len])), head + 1 + len))
+}
+
+/// Ganzes Argument `$N`.
+fn whole_ref(s: &str) -> Option<usize> {
+    s.strip_prefix('$')?.trim().parse().ok()
+}
+
+/// Verweist `v` auf eines der Ergebnisse in `range`?
+fn refers_to(v: &Value, range: std::ops::Range<usize>) -> bool {
     match v {
         Value::String(s) => {
-            if let Some(n) = s.strip_prefix('$').and_then(|r| r.trim().parse::<usize>().ok())
-                && let Some(r) = results.get(n)
-            {
-                return r.clone();
-            }
-            resolve_in_string(s, results)
+            whole_ref(s).is_some_and(|n| range.contains(&n)) || s.match_indices('$').any(|(i, _)| reference(&s[i..]).is_some_and(|(n, ..)| range.contains(&n)))
         }
-        Value::Array(a) => Value::Array(a.iter().map(|x| resolve_refs(x, results)).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), resolve_refs(x, results))).collect()),
-        other => other.clone(),
+        Value::Array(a) => a.iter().any(|x| refers_to(x, range.clone())),
+        Value::Object(o) => o.values().any(|x| refers_to(x, range.clone())),
+        _ => false,
     }
 }
 
-fn resolve_in_string(s: &str, results: &[Value]) -> Value {
-    // Ein Durchgang: wir scannen s einmal und ersetzen gefundene $N.text / $N.structuredContent/…,
-    // ohne den eingesetzten Text erneut zu durchsuchen.
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let rest = &s[i + 1..];
-            let ndigits = rest.chars().take_while(|c| c.is_ascii_digit()).map(|c| c.len_utf8()).sum::<usize>();
-            if ndigits > 0
-                && let Ok(n) = rest[..ndigits].parse::<usize>()
+/// Ersetzt Verweise in einem Durchgang (Ergebnis-Texte werden nicht erneut gescannt):
+/// ganzes Argument `$N`, Teilersetzung siehe `reference`. `None`, wenn mehr als `MAX_PLAN_ARGS` herauskäme.
+fn resolve_refs(v: &Value, results: &[Value]) -> Option<Value> {
+    // Länge jedes Ergebnisses nur einmal messen.
+    let sizes: Vec<std::cell::OnceCell<usize>> = results.iter().map(|_| std::cell::OnceCell::new()).collect();
+    let mut left = MAX_PLAN_ARGS;
+    resolve_in(v, results, &sizes, &mut left)
+}
+
+fn resolve_in(v: &Value, results: &[Value], sizes: &[std::cell::OnceCell<usize>], left: &mut usize) -> Option<Value> {
+    let mut take = |n: usize| -> Option<()> {
+        *left = left.checked_sub(n)?;
+        Some(())
+    };
+    match v {
+        Value::String(s) => {
+            if let Some(n) = whole_ref(s)
                 && let Some(r) = results.get(n)
             {
-                let after = &rest[ndigits..];
-                        if let Some(ptr) = after.strip_prefix(".structuredContent") {
-                            // $N.structuredContent/<pointer> oder $N.structuredContent.text
-                            let (val, consumed) = if let Some(p) = ptr.strip_prefix('/') {
-                                let plen = p.chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | '}' | ']' | '$')).map(|c| c.len_utf8()).sum::<usize>();
-                                (r.pointer(&format!("/structuredContent/{}", &p[..plen])).cloned(), 1 + plen)
-                            } else if ptr == ".text" {
-                                (r.pointer("/content/0/text").cloned(), 5)
-                            } else {
-                                (None, 0)
-                            };
-                            if let Some(val2) = val.clone() {
-                                let t = match &val2 {
-                                    Value::String(x) => x.clone(),
-                                    Value::Number(x) => x.to_string(),
-                                    Value::Bool(x) => x.to_string(),
-                                    _ => val2.to_string(),
-                                };
-                                out.push_str(&t);
-                                i += 1 + ndigits + ".structuredContent".len() + consumed;
-                                continue;
-                            }
-                        } else if after.starts_with(".text") {
-                            let txt = r.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("");
-                            out.push_str(txt);
-                            i += 1 + ndigits + 5;
-                            continue;
-                        }
+                take(*sizes[n].get_or_init(|| r.to_string().len()))?;
+                return Some(r.clone());
             }
+            let mut out = String::new();
+            let mut i = 0;
+            while i < s.len() {
+                let next = s[i..].find('$').map_or(s.len(), |p| i + p);
+                take(next - i)?;
+                out.push_str(&s[i..next]);
+                i = next;
+                if i == s.len() {
+                    break;
+                }
+                let found = reference(&s[i..]).and_then(|(n, ptr, len)| {
+                    let r = results.get(n)?;
+                    match ptr {
+                        None => Some((r.pointer("/content/0/text").and_then(Value::as_str).map_or(std::borrow::Cow::Borrowed(""), Into::into), len)),
+                        Some(p) => Some((r.pointer(&p).map(|v| v.as_str().map_or_else(|| v.to_string().into(), Into::into))?, len)),
+                    }
+                });
+                let (text, len): (std::borrow::Cow<str>, usize) = found.unwrap_or(("$".into(), 1));
+                take(text.len())?;
+                out.push_str(&text);
+                i += len;
+            }
+            Some(Value::String(out))
         }
-        let ch = s[i..].chars().next().unwrap_or('$');
-        out.push(ch);
-        i += ch.len_utf8();
+        Value::Array(a) => a.iter().map(|x| resolve_in(x, results, sizes, left)).collect::<Option<Vec<_>>>().map(Value::Array),
+        Value::Object(o) => o.iter().map(|(k, x)| Some((k.clone(), resolve_in(x, results, sizes, left)?))).collect::<Option<serde_json::Map<_, _>>>().map(Value::Object),
+        other => Some(other.clone()),
     }
-    Value::String(out)
 }

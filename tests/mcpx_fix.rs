@@ -816,3 +816,51 @@ fn open_call_is_booked_when_the_runtime_stops() {
     drop(inner);
     assert_eq!(usage_n(user, "mcp/fxs/rm_file"), before + 1);
 }
+
+/// Ein Plan bleibt klein, egal wie oft er auf ein großes Ergebnis verweist.
+#[tokio::test]
+async fn plan_references_cannot_explode() {
+    let _g = LOCK.lock().await;
+    let (app, _fake, _user, key) = setup().await;
+    let plan = async |steps: Value, prior: Value| {
+        rpc(&app, &key, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_plan", "arguments": {"steps": steps, "prior": prior}}})).await.1.to_string()
+    };
+    let big = json!([{"content": [{"type": "text", "text": "x".repeat(1_000_000)}]}]);
+    for args in [json!({"text": "$0.text".repeat(50_000)}), json!({"text": "a", "l": vec!["$0"; 50_000]}), json!({"text": "$0.structuredContent/a$0.text".repeat(20_000)})] {
+        let t0 = std::time::Instant::now();
+        let out = plan(json!([{"tool": "fxa__echo", "arguments": args}]), big.clone()).await;
+        assert!(out.contains("zu groß") && out.len() < 10_000, "{}", &out[..out.len().min(300)]);
+        assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
+    }
+    // Was hineinpasst, geht weiter; unbekannte Verweise bleiben stehen.
+    let out = plan(json!([{"tool": "fxa__echo", "arguments": {"text": "ä$0.text $0.structuredContent/n $7.text $ 5$"}}]), json!([{"content": [{"type": "text", "text": "ü"}], "structuredContent": {"n": 3}}])).await;
+    assert!(out.contains("äü 3 $7.text $ 5$"), "{out}");
+}
+
+/// Ohne passende Freigabe läuft kein Schritt des Plans, auch keiner davor.
+#[tokio::test]
+async fn plan_needs_the_right_approval_before_anything_runs() {
+    let _g = LOCK.lock().await;
+    let (app, _fake, user, key) = setup().await;
+    let srv = db::q1("SELECT id FROM mcp_servers WHERE name='fxa'", &[]).expect("srv").i64("id");
+    db::ex("UPDATE mcp_servers SET approval_suggest='suggested' WHERE id=?", &[&srv]);
+    let before = (calls_of("pay"), calls_of("rm_file"));
+    let plan = async |args: Value, more: Value| {
+        let mut a = json!({"steps": [{"tool": "fxa__pay", "arguments": {}}, {"tool": "fxa__rm_file", "arguments": args}]});
+        for (k, v) in more.as_object().into_iter().flatten() {
+            a[k] = v.clone();
+        }
+        rpc(&app, &key, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_plan", "arguments": a}})).await.1
+    };
+    for (srv_id, tool, args) in [(srv, "echo", json!({"path": "x"})), (srv, "rm_file", json!({"path": "anders"})), (srv + 999, "rm_file", json!({"path": "x"}))] {
+        let (id, _) = approval::create(user, srv_id, tool, &args);
+        assert!(approval::decide(&id, user, true));
+        let v = plan(json!({"path": "x"}), json!({"approvals": [null, id]})).await;
+        assert!(v["result"]["approval_id"].is_string(), "{v}");
+    }
+    // Hängt vom Ergebnis des ersten Schritts ab: klare Absage statt halb bezahltem Plan.
+    let v = plan(json!({"path": "$0.text"}), json!({})).await;
+    assert!(v.to_string().contains("prior"), "{v}");
+    assert_eq!((calls_of("pay"), calls_of("rm_file")), before, "nichts darf gelaufen sein");
+    db::ex("UPDATE mcp_servers SET approval_suggest='admin' WHERE id=?", &[&srv]);
+}

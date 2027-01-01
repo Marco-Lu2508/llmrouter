@@ -23,7 +23,7 @@ use crate::media_api;
 use crate::proxy::handle::{admit, authenticate_check};
 use crate::proxy::util::{Rq, read_limited};
 use crate::state::AppState;
-use crate::{core, net, proxy};
+use crate::{core, net};
 
 use super::billing;
 use super::reaper;
@@ -106,72 +106,8 @@ async fn start_session(State(st): State<AppState>, req: axum::extract::Request) 
         Ok(v) => v,
         Err(r) => return r,
     };
-    let template_id = v.get("template_id").and_then(Value::as_i64).unwrap_or(0);
-    let region = v.get("region").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect::<String>();
-    if template_id <= 0 {
-        return fail(400, "template_id fehlt");
-    }
-    let Some(t) = db::q1("SELECT * FROM compute_templates WHERE id=?", &[&template_id]) else {
-        return fail(404, "Vorlage nicht gefunden");
-    };
-    if !store::may_use_template(&user, &t) {
-        return fail(403, "Vorlage für diesen Nutzer nicht freigegeben");
-    }
-    // Datenresidenz: Pflicht von Key/Nutzer/Host gegen die Zusage der Vorlage (fail-closed).
-    let host = proxy::prepare::request_host_of(&parts.headers);
-    let wish = proxy::prepare::geo_wish_of(&parts.headers);
-    let duties = proxy::prepare::effective_with_host_duties(Some(&user), Some(&key), wish.as_deref(), &host);
-    if let Err(why) = sessions::template_geo_ok(&t, &duties) {
-        return fail(403, &why);
-    }
-    let model_name = billing::usage_model(t.str("provider"), t.str("gpu"));
-    let (ok, status, why) = core::key_state(&key, Some(&model_name), false);
-    if !ok {
-        return fail(status, &crate::brand::msg(&why));
-    }
-    // Erst das Angebot mit ECHTEM Preis holen, dann Policies+Reserve mit diesem Preis
-    // (nie mit dem Hoechstpreis schätzen und nie mit 0 reservieren).
-    let spec = sessions::spec_of_template(&t, "", &region);
-    let drv = sessions::driver_for(&t, &st);
-    let (price, storage_rate, traffic_rate) = match sessions::fetch_offer(&t, &spec, drv.as_ref()).await {
-        Ok(Some(p)) => p,
-        Ok(None) => return fail(422, "Kein Angebot mit bekanntem Preis für diese Vorlage – Start abgelehnt"),
-        Err(e) => {
-            let (st2, msg) = sessions::map_driver_err(&e);
-            return fail(st2, &msg);
-        }
-    };
-    if price <= 0.0 || !price.is_finite() {
-        return fail(422, "Kein Angebot mit bekanntem Preis für diese Vorlage – Start abgelehnt");
-    }
-    let est = billing::start_estimate(price, t.i64("max_seconds"), storage_rate, t.opt_f64("disk_gb").unwrap_or(20.0));
-    if let Err(e) = media_api::policies(&parts.headers, &user, &key, &v, &model_name, est) {
-        return e;
-    }
-    let (ok2, why2, _guard) = media_api::reserve(&user, &key, est);
-    if !ok2 {
-        return fail(429, &crate::brand::msg(&why2));
-    }
-    if let Err(e) = admit(&key, &user, "openai") {
-        return e.into_response();
-    }
-    // Guardrails auf den Start-Wunsch (region/template_id sind harmlos; trotzdem gleiche Tür wie überall).
-    let probe = json!({"input": format!("compute {} {}", t.str("provider"), t.str("gpu")), "_lr_host": host});
-    let (_checked, ge) = proxy::hooks::check_input(&st, &user, &key, probe, "openai", "compute").await;
-    if let Some(ge) = ge {
-        let code = u16::try_from(ge.status).unwrap_or(400);
-        return fail(code, &ge.message);
-    }
-    match sessions::start_session(&st, &user, &key, &t, &region, price, storage_rate, traffic_rate).await {
+    match super::start::start(&st, &user, &key, &parts.headers, &v).await {
         Ok(outcome) => {
-            // Start-Kontext fuer die Buchung sichern (Reaper hat keinen Request): Endpoint, Projekt, Tags.
-            let ep_slug = crate::core::endpoints::current().map(|e| e.slug.clone()).unwrap_or_default();
-            let proj = crate::ext::v3::finops::check_project_access(user.i64("id"), user.str("role") == "admin", parts.headers.get("x-lr-project").and_then(|v| v.to_str().ok()).unwrap_or(""), &model_name).ok().flatten().unwrap_or(0);
-            let tags = crate::ext::v3::finops::extract_tags(&parts.headers, &v);
-            db::ex(
-                "UPDATE compute_sessions SET endpoint_slug=?, project_id=?, tags=? WHERE id=?",
-                &[&ep_slug, &proj, &crate::pyjson::dumps(&json!(tags)), &outcome.session_id],
-            );
             let Some(s) = store::session_by_id(&outcome.session_id) else {
                 return fail(500, "Sitzung konnte nicht angelegt werden");
             };
@@ -181,7 +117,10 @@ async fn start_session(State(st): State<AppState>, req: axum::extract::Request) 
             }
             (StatusCode::CREATED, Json(body)).into_response()
         }
-        Err((status, msg)) => fail(status, &msg),
+        Err(r) => match r.code {
+            Some(code) => fail_code(r.status, &r.why, code),
+            None => fail(r.status, &r.why),
+        },
     }
 }
 
@@ -318,9 +257,6 @@ async fn stop_session(State(_st): State<AppState>, Path(id): Path<String>, req: 
         Ok(s) => s,
         Err(r) => return r,
     };
-    if s.i64("external") != 0 {
-        return fail(409, "Externe Sitzung: Stopp meldet das auslösende Modul");
-    }
     if !matches!(s.str("status"), "starting" | "running") {
         return Json(store::session_json(&s)).into_response();
     }

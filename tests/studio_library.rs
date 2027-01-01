@@ -422,6 +422,7 @@ async fn storyboard_render_retry_and_restart_no_double() {
     // Fortschritt pollen, bis die erste Aufnahme fertig und die zweite fehlgeschlagen ist.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
+        llmrouter::ext::studio::storyboard::tick(&app.state).await;
         let r = c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("progress");
         let (_s, pb) = json_of(r).await;
         let shots = pb["shots"].as_array().cloned().unwrap_or_default();
@@ -663,6 +664,7 @@ async fn fix10_done_shot_not_repaid_on_edit() {
     // Warten bis done.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
+        llmrouter::ext::studio::storyboard::tick(&app.state).await;
         let (_ps, pb) = json_of(c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("progress")).await;
         if pb["shots"].as_array().is_some_and(|a| a.first().is_some_and(|s| s["status"] == "done")) {
             break;
@@ -681,6 +683,7 @@ async fn fix10_done_shot_not_repaid_on_edit() {
     let calls_after = MEDIA_CALLS.lock().expect("lock").len();
     assert_eq!(calls_after, calls_before, "fertige Aufnahme darf beim Re-Render nicht erneut bezahlt werden");
     // Board-Status nie "rendering" ohne laufende/wartende Aufnahme (Punkt 14).
+    llmrouter::ext::studio::storyboard::tick(&app.state).await;
     let (_s3, pb) = json_of(c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("progress2")).await;
     assert_ne!(pb["status"], "rendering", "done-Board darf nicht auf rendering stehen: {pb}");
 }
@@ -702,6 +705,7 @@ async fn fix13_chain_video_needs_frame() {
     let _ = json_of(c.post(app.url(&format!("/api/studio/storyboards/{bid}/render"))).header("x-csrf-token", &csrf).json(&json!({})).send().await.expect("render")).await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
+        llmrouter::ext::studio::storyboard::tick(&app.state).await;
         let (_ps, pb) = json_of(c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("progress")).await;
         let shots = pb["shots"].as_array().cloned().unwrap_or_default();
         if shots.len() == 2 && shots[1]["status"] == "needs_frame" {
@@ -729,6 +733,7 @@ async fn fix13_chain_video_needs_frame() {
 }
 
 async fn pb_board_status(c: &reqwest::Client, app: &TestApp, bid: &str) -> String {
+    llmrouter::ext::studio::storyboard::tick(&app.state).await;
     let (_s, v) = json_of(c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("progress status")).await;
     v["status"].as_str().unwrap_or("").to_string()
 }
@@ -1091,4 +1096,70 @@ async fn studio_rows_and_chats_are_limited() {
     for t in ["studio_cast", "studio_looks", "studio_storyboards", "studio_conversations"] {
         db::ex(&format!("DELETE FROM {t} WHERE user_id=?"), &[&uid]);
     }
+}
+
+/// `progress` liest nur. Weiter geht es im Kontext des Starts; ist dessen Endpoint weg, startet nichts mehr.
+#[tokio::test]
+async fn storyboard_keeps_its_endpoint_and_get_starts_nothing() {
+    use llmrouter::ext::studio::storyboard;
+    let _g = serial().await;
+    let (app, _up, uid, _b) = setup().await;
+    let (c, csrf) = client_for(&app, "lib-a@example.org").await;
+    db::ex("UPDATE studio_storyboards SET status='partial' WHERE status='rendering'", &[]);
+    db::ex("DELETE FROM endpoints WHERE slug='sbep'", &[]);
+    db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at) VALUES('sbep','SB','127.0.0.1','',1,1,0,0,0)", &[]);
+    llmrouter::core::endpoints::invalidate();
+    let post = async |path: String, body: Value| json_of(c.post(app.url(&path)).header("x-csrf-token", &csrf).json(&body).send().await.expect("post")).await;
+    let (st, board) = post("/api/studio/storyboards".into(), json!({"title": "EP", "shots": [{"prompt": "Eins", "model": "studio/bild"}, {"prompt": "Zwei", "model": "studio/bild"}]})).await;
+    assert_eq!(st, 200, "{board}");
+    let bid = board["id"].as_str().expect("id").to_string();
+    let (st, v) = post(format!("/api/studio/storyboards/{bid}/render"), json!({})).await;
+    assert_eq!(st, 200, "{v}");
+    let row = || storyboard::own_board(uid, &bid).expect("board");
+    assert_eq!(row().str("lr_endpoint"), "sbep");
+    // Erste Aufnahme fertig: Der Aufruf per GET darf die zweite nicht starten.
+    db::ex("UPDATE studio_shots SET status='done' WHERE storyboard_id=? AND status='running'", &[&bid]);
+    let jobs = || db::q1("SELECT COUNT(*) n FROM genmedia_jobs WHERE user_id=?", &[&uid]).expect("n").i64("n");
+    let before = jobs();
+    let (st, v) = json_of(c.get(app.url(&format!("/api/studio/storyboards/{bid}/progress"))).send().await.expect("get")).await;
+    assert!(st == 200 && v["status"] == "rendering" && v["shots"][1]["status"] == "pending" && jobs() == before, "{v}");
+    db::ex("UPDATE endpoints SET enabled=0 WHERE slug='sbep'", &[]);
+    llmrouter::core::endpoints::invalidate();
+    storyboard::tick(&app.state).await;
+    assert!(row().str("status") == "partial" && row().str("error").contains("Endpoint") && jobs() == before, "{:?}", row());
+    db::ex("UPDATE endpoints SET enabled=1, host='' WHERE slug='sbep'", &[]);
+    llmrouter::core::endpoints::invalidate();
+    // Endpoint wieder da, auch unter anderer Adresse: geht weiter, und der Auftrag läuft über ihn.
+    db::ex("UPDATE studio_storyboards SET status='rendering' WHERE id=?", &[&bid]);
+    storyboard::tick(&app.state).await;
+    assert_eq!(jobs(), before + 1);
+    let job = db::q1("SELECT lr_endpoint FROM genmedia_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 1", &[&uid]).expect("job");
+    assert_eq!(job.opt_str("lr_endpoint"), Some("sbep"));
+    db::ex("DELETE FROM endpoints WHERE slug='sbep'", &[]);
+    llmrouter::core::endpoints::invalidate();
+    db::ex("DELETE FROM studio_storyboards WHERE id=?", &[&bid]);
+}
+
+/// Ein fremdes Projekt im Header wird abgelehnt, das eigene geht auch mit Namen.
+#[tokio::test]
+async fn studio_checks_the_project_header() {
+    use llmrouter::ext::studio::runs::capture_ctx;
+    let _g = serial().await;
+    let (app, _up, uid, other) = setup().await;
+    let mine = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'studio-mein', 50.0, ?)", &[&uid, &now()]);
+    let foreign = db::ex("INSERT INTO projects(owner_user_id, name, budget_monthly, created_at) VALUES(?, 'studio-fremd', 50.0, ?)", &[&other, &now()]);
+    let user = db::q1("SELECT * FROM users WHERE id=?", &[&uid]).expect("user");
+    let ctx = |p: &str| {
+        let mut h = HeaderMap::new();
+        h.insert("x-lr-project", p.parse().expect("h"));
+        capture_ctx(&h, &user, &["studio/bild".to_string()]).map(|c| c.project_id).map_err(|e| e.0)
+    };
+    assert_eq!((ctx("studio-mein"), ctx(&mine.to_string()), ctx(&foreign.to_string()), ctx("studio-fremd")), (Ok(mine), Ok(mine), Err(404), Err(404)));
+    let (c, csrf) = client_for(&app, "lib-a@example.org").await;
+    let runs = || db::q1("SELECT COUNT(*) n FROM studio_runs WHERE user_id=?", &[&uid]).expect("n").i64("n");
+    let before = runs();
+    let r = c.post(app.url("/api/studio/chat")).header("x-csrf-token", &csrf).header("x-lr-project", foreign.to_string())
+        .json(&json!({"model": "studio/chat", "messages": [{"role": "user", "content": "Hallo"}]})).send().await.expect("chat");
+    assert!(r.status().is_client_error() && runs() == before, "{}", r.status());
+    db::ex("DELETE FROM projects WHERE id IN (?,?)", &[&mine, &foreign]);
 }

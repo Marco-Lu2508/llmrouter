@@ -1871,3 +1871,55 @@ async fn webhook_secret_is_stored_encrypted() {
     save("/admin/genmedia/provider/save", &[("clear_webhook_secret", "1")]).await;
     assert_eq!(webhook_secret(&row(old)), "");
 }
+
+/// Route gelöscht, während ein Auftrag läuft: Er wird beim Anbieter weiter verfolgt und gebucht. Ist auch der Anbieter weg,
+/// schließt ihn die Frist; sein Betrag bleibt nicht für immer reserviert.
+#[tokio::test]
+async fn deleted_route_does_not_block_the_budget() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let fake = std::sync::Arc::new(HfFake::default());
+    let up = FakeUpstream::spawn(hf_router(fake.clone())).await;
+    let pid = provider("hf-test", "higgsfield", &up.base, "test-key-id:test-secret", &json!({}));
+    let rid = model_route("test/hf-video", "video", pid, "higgsfield-ai/soul/standard", &caps_hf_video(), Some(json!({"amount": 0.10, "per": "request"})));
+    let env = Env::new("gone-route@example.com").await;
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let (st, v) = jbody(env.post("/v1/media/generations", &json!({"model": "test/hf-video", "prompt": format!("Weg {i}")})).await).await;
+        assert_eq!(st, 201, "{v}");
+        ids.push(v["id"].as_str().expect("id").to_string());
+    }
+    db::ex("UPDATE genmedia_jobs SET next_poll_at=9999999999 WHERE id=?", &[&ids[1]]);
+    db::ex("DELETE FROM routes WHERE id=?", &[&rid]);
+    let state = |id: &str| db::q1("SELECT booking_state FROM genmedia_jobs WHERE id=?", &[&id]).expect("job").str("booking_state").to_string();
+    for _ in 0..4 {
+        db::ex("UPDATE genmedia_jobs SET next_poll_at=0 WHERE id=?", &[&ids[0]]);
+        llmrouter::ext::genmedia::worker::run_once().await;
+    }
+    assert_eq!(state(&ids[0]), "booked");
+    assert!(usage_of(&ids[0]).is_some_and(|u| u.f64("cost") > 0.0 && u.str("provider") == "hf-test"));
+    db::ex("DELETE FROM providers WHERE id=?", &[&pid]);
+    db::ex("UPDATE genmedia_jobs SET created_at=? WHERE id=?", &[&(now() - 5.0 * 86400.0), &ids[1]]);
+    assert_eq!(state(&ids[1]), "open");
+    llmrouter::ext::genmedia::worker::run_once().await;
+    assert_eq!(state(&ids[1]), "booked", "der Anbieter kann erzeugt haben");
+}
+
+/// Eine Generierung zählt als eine Anfrage des Key-Limits, nicht als zwei.
+#[tokio::test]
+async fn one_generation_counts_as_one_request() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let fake = std::sync::Arc::new(HfFake::default());
+    let up = FakeUpstream::spawn(hf_router(fake.clone())).await;
+    let pid = provider("hf-test", "higgsfield", &up.base, "test-key-id:test-secret", &json!({}));
+    model_route("test/hf-video", "video", pid, "higgsfield-ai/soul/standard", &caps_hf_video(), Some(json!({"amount": 0.10, "per": "request"})));
+    let env = Env::new("gen-rpm@example.com").await;
+    db::ex("UPDATE api_keys SET rpm=2 WHERE user_id=?", &[&env.uid]);
+    let body = json!({"model": "test/hf-video", "prompt": "x"});
+    let mut got = Vec::new();
+    for path in ["/v1/media/generations", "/v1/media/estimate", "/v1/media/generations", "/v1/media/estimate"] {
+        got.push(jbody(env.post(path, &body).await).await.0);
+    }
+    assert_eq!(got, [201, 200, 429, 429]);
+}

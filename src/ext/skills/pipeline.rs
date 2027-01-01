@@ -540,6 +540,11 @@ async fn read_output_bytes(job_id: &str, idx: i64) -> Result<(Vec<u8>, String), 
     let Some(o) = outs.iter().find(|x| x.i64("idx") == idx) else {
         return Err(pe(410, &format!("Ergebnis {idx} des Jobs {job_id} ist nicht verfügbar"), "invalid_request_error"));
     };
+    // Vor dem Lesen: Ein Video kann Hunderte MB haben.
+    let size = tokio::fs::metadata(o.str("file_path")).await.map_or(0, |m| m.len());
+    if size > MAX_CHECK_IMAGE_BYTES as u64 {
+        return Err(pe(413, &format!("Ergebnis {idx} ist zu groß für die Vision-Prüfung (max. {} MB)", MAX_CHECK_IMAGE_BYTES >> 20), "invalid_request_error"));
+    }
     let bytes = tokio::fs::read(o.str("file_path")).await.map_err(|_| pe(410, "Ergebnisdatei ist nicht lesbar", "invalid_request_error"))?;
     Ok((bytes, o.str("content_type").to_string()))
 }
@@ -601,7 +606,7 @@ fn has_chat_permission(ctx: &PipeCtx, model: &str) -> Result<(), PipeError> {
     if let Err(d) = crate::core::models::model_rule(Some(&ctx.user), mrow.str("slug")) {
         return Err(pe(403, &d.message, "forbidden"));
     }
-    let (ok, st, why) = crate::core::key_state(&ctx.key, Some(mrow.str("slug")), true);
+    let (ok, st, why) = crate::core::key_state(&ctx.key, Some(mrow.str("slug")), false);
     if !ok {
         return Err(pe(st, &crate::brand::msg(&why), "limit_exceeded"));
     }
@@ -877,7 +882,7 @@ fn key_user_alive(r: &Row) -> Result<(), PipeError> {
     let Some(key) = db::q1("SELECT * FROM api_keys WHERE id=?", &[&r.i64("key_id")]) else {
         return Err(pe(403, "Der auslösende API-Key existiert nicht mehr — Pipeline beendet", "forbidden"));
     };
-    if key.i64("active") != 1 {
+    if crate::core::key::locked(&key) {
         return Err(pe(403, "Der auslösende API-Key ist deaktiviert — Pipeline beendet", "forbidden"));
     }
     if let Some(exp) = key.opt_f64("expires_at").filter(|x| *x != 0.0)

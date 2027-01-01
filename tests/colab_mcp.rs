@@ -36,6 +36,7 @@ struct ColabState {
     unreadable_list: bool,      // list_runtimes nur als Prosa-Text
     get_calls: i64,
     gone: bool,                 // get_runtime -> NOT_FOUND
+    need_session: bool,         // tools/call nur mit Sitzungs-ID aus initialize
 }
 
 fn state() -> std::sync::MutexGuard<'static, ColabState> {
@@ -76,10 +77,19 @@ fn user_key(email: &str, role: &str) -> (i64, i64, String) {
 }
 
 async fn fake_colab(req: Request) -> Response {
-    let (_parts, body) = req.into_parts();
+    let (parts, body) = req.into_parts();
     let raw: Bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
     let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let m = v["method"].as_str().unwrap_or("");
+    if state().need_session {
+        if m == "initialize" {
+            let result = json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "colab-fake", "version": "1"}});
+            return ([("mcp-session-id", "colab-s1")], axum::Json(json!({"jsonrpc": "2.0", "id": v["id"], "result": result}))).into_response();
+        }
+        if parts.headers.get("mcp-session-id").is_none_or(|h| h != "colab-s1") {
+            return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "Mcp-Session-Id fehlt"}))).into_response();
+        }
+    }
     let id = v["id"].clone();
     let reply = |result: Value| axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response();
     match m {
@@ -683,4 +693,44 @@ async fn shared_account_finds_foreign_runtimes_in_any_field() {
     sub.insert("parent_key_id".into(), json!(kid));
     let e = llmrouter::ext::mcpx_builtin::colab::admit(&row, &user, &sub, "create_runtime", &serde_json::from_str(SPEC).expect("spec")).err();
     assert_eq!(e.map(|e| e.0), Some(403));
+}
+
+/// Stopp-Knopf und Not-Aus löschen die Runtime bei Google wirklich, auch bei Servern mit Sitzungspflicht, und lösen keinen
+/// Fehlalarm aus. Eine Runtime aus dem Web-Studio gilt nicht als gesperrt.
+#[tokio::test]
+async fn stop_button_and_kill_all_delete_the_runtime() {
+    let _g = SERIAL.lock().await;
+    clean();
+    let fake = spawn_fake().await;
+    db::set_setting("mcp_colab_host", &fake.addr.ip().to_string());
+    let srv_id = colab_server("colabstop", &fake.base, "none");
+    free_tools(srv_id);
+    state().need_session = true;
+    let env = new_env("colab-stop@example.com").await;
+    let user = db::q1("SELECT * FROM users WHERE id=?", &[&env.uid]).expect("user");
+    let srv = db::q1("SELECT * FROM mcp_servers WHERE id=?", &[&srv_id]).expect("srv");
+    let pg = llmrouter::ext::studio::auth::pg_key(&user).expect("playground");
+    let sid = |rt: &str| db::q1("SELECT session_id FROM mcpx_colab_sessions WHERE runtime=?", &[&rt]).expect("eingetragen").str("session_id").to_string();
+    let row = |id: &str| db::q1("SELECT * FROM compute_sessions WHERE id=?", &[&id]).expect("sitzung");
+    for (i, all) in [false, true].into_iter().enumerate() {
+        let rt = format!("runtimes/stop{i}");
+        state().runtimes.push(rt.clone());
+        llmrouter::ext::mcpx_builtin::colab::on_success(&srv, &user, &pg, "create_runtime", &json!({}), &json!({"name": rt}));
+        let id = sid(&rt);
+        llmrouter::ext::mcpx_builtin::colab::tick(&env.app.state).await;
+        assert_eq!(row(&id).str("status"), "running", "Playground-Key ist keine Sperre");
+        if all {
+            db::ex("UPDATE compute_sessions SET status='stopping', stop_reason='admin' WHERE status='running'", &[]);
+        } else {
+            assert!(llmrouter::ext::compute::sessions::request_stop(&row(&id), "user"));
+        }
+        llmrouter::ext::compute::reaper::run_once(&env.app.state).await;
+        let s = row(&id);
+        assert!(s.str("status") == "stopping" && s.i64("alarm_sent") == 0 && s.i64("stop_attempts") <= 1, "{s:?}");
+        llmrouter::ext::mcpx_builtin::colab::tick(&env.app.state).await;
+        let s = row(&id);
+        assert_eq!((s.str("status"), s.str("stop_reason")), ("stopped", if all { "admin" } else { "user" }));
+        assert!(!state().runtimes.contains(&rt), "{rt} läuft noch");
+    }
+    assert_eq!(state().delete_calls, 2);
 }

@@ -328,32 +328,17 @@ async fn settings_start(State(st): State<AppState>, req: ReqInfo, body: Bytes) -
         Ok(x) => x,
         Err(e) => return e,
     };
-    let tid: i64 = g(&f, "template_id").parse().unwrap_or(0);
     let err = |m: &str| ui::go("/settings/compute", None, Some(m));
-    if tid <= 0 {
-        return err("Vorlage fehlt");
+    // Abgerechnet wird über den internen Playground-Key, wie bei allem aus der Oberfläche.
+    use crate::ext::studio::auth;
+    let Some(key) = auth::pg_key(&u) else { return err("Playground-Key fehlt") };
+    if crate::ext::security_ext::ip_deny(&key, &ui::client_ip(&req)).is_some() {
+        return err("IP-Adresse nicht in der Allowlist dieses API-Keys");
     }
-    let Some(t) = db::q1("SELECT * FROM compute_templates WHERE id=?", &[&tid]) else {
-        return err("Vorlage nicht gefunden");
-    };
-    if !store::may_use_template(&u, &t) {
-        return err("Vorlage für dich nicht freigegeben");
-    }
-    // Interner Key des Nutzers für die Abrechnung: erster aktiver eigener Key, sonst ohne Key buchen.
-    let key = db::q1("SELECT * FROM api_keys WHERE user_id=? AND active=1 ORDER BY id LIMIT 1", &[&u.i64("id")]).unwrap_or_else(|| {
-        let mut r = Row::new();
-        r.insert("id".into(), json!(0));
-        r
-    });
-    let spec0 = sessions::spec_of_template(&t, "", "");
-    let drv0 = sessions::driver_for(&t, &st);
-    let (p0, s0, t0) = match sessions::fetch_offer(&t, &spec0, drv0.as_ref()).await {
-        Ok(Some(p)) if p.0 > 0.0 => p,
-        _ => return err("Kein Angebot mit bekanntem Preis für diese Vorlage"),
-    };
-    match sessions::start_session(&st, &u, &key, &t, "", p0, s0, t0).await {
+    let body = json!({"template_id": g(&f, "template_id").parse::<i64>().unwrap_or(0)});
+    match super::start::start(&st, &u, &auth::activate_playground(&key), &req.headers, &body).await {
         Ok(_) => ui::go("/settings/compute", Some("Sitzung gestartet – sie ist gleich unter deinen Sitzungen sichtbar"), None),
-        Err((_st2, msg)) => err(&msg),
+        Err(r) => err(&r.why),
     }
 }
 

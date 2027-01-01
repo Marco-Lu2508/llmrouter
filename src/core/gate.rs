@@ -44,8 +44,26 @@ pub fn is_expired(key: &Row) -> bool {
 /// des Nutzers, Management-Key-Verbot, Team-Sperre/-Budget und Abteilungs-Sperre/-Budget.
 pub fn gate(key: &Row, user: &Row, u: Use, model: Option<&str>, track_rpm: bool) -> Result<(), Deny> {
     check(key, user, u, model, track_rpm)?;
+    if is_counted() {
+        return Ok(());
+    }
     // Erst GANZ AM ENDE konsumieren, damit abgelehnte Team-/Org-Requests kein Sub-Key-Kontingent verbrennen!
     if matches!(u, Use::Infer | Use::Files | Use::Pass | Use::Playground) { consume(key) } else { Ok(()) }
+}
+
+tokio::task_local! {
+    static COUNTED: ();
+}
+
+/// Läuft gerade ein schon gezählter Request (`counted`)?
+pub fn is_counted() -> bool {
+    COUNTED.try_with(|()| ()).is_ok()
+}
+
+/// Führt `f` als Teil eines schon gezählten Requests aus: `gate` und `key_state` prüfen darin weiter alles, zählen aber nicht
+/// noch einmal.
+pub async fn counted<F: std::future::Future>(f: F) -> F::Output {
+    COUNTED.scope((), f).await
 }
 
 /// Zählt den Request auf das Kontingent eines Ephemeral-Sub-Keys (bei normalen Keys ohne Wirkung).

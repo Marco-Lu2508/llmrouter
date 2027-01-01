@@ -33,6 +33,39 @@ def free_port():
     return port
 
 
+class ExrTypes(unittest.TestCase):
+    """Ganzzahl-Kanäle (UINT) haben im EXR-Format 4 Bytes."""
+
+    def test_uint_channel_next_to_float(self):
+        import struct
+        import tempfile
+
+        from llmrouter_blender import exr_read
+
+        def attr(name, kind, raw):
+            return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<I", len(raw)) + raw
+
+        def channel(name, kind):
+            return name.encode() + b"\0" + struct.pack("<iiii", kind, 0, 1, 1)
+
+        head = struct.pack("<II", 20000630, 2 | 0x1000)
+        head += attr("channels", "chlist", channel("Id", 0) + channel("Z", 2) + b"\0")
+        head += attr("chunkCount", "int", struct.pack("<i", 1))
+        head += attr("compression", "compression", b"\0")
+        head += attr("dataWindow", "box2i", struct.pack("<4i", 0, 0, 1, 0))
+        head += attr("name", "string", b"teil") + b"\0" + b"\0"
+        pixels = struct.pack("<2I", 70000, 5) + struct.pack("<2f", 1.5, 2.5)
+        chunk = struct.pack("<iiI", 0, 0, len(pixels)) + pixels
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.exr")
+            with open(path, "wb") as fh:
+                fh.write(head + struct.pack("<Q", len(head) + 8) + chunk)
+            planes, width, height = exr_read.read_parts(path)["teil"]
+        self.assertEqual((width, height), (2, 1))
+        self.assertEqual(planes["Id"], [70000.0, 5.0])
+        self.assertEqual(planes["Z"], [1.5, 2.5])
+
+
 class CammathTests(unittest.TestCase):
     def test_look_at_straight_ahead(self):
         e = cammath.look_at_euler_xyz((0, -5, 1), (0, 0, 1))
