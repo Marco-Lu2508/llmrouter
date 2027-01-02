@@ -142,3 +142,36 @@ async fn test_overview_shows_gaps() {
     assert!(html.contains("Provider-Abgleich") && html.contains("m-noprice") && html.contains("kein offizieller Preis"), "{html}");
     ds::EXTRA_PLAN.lock().remove("ds-test");
 }
+
+/// Wer nichts zahlt, hat nichts offen. Was für Admins nicht gilt, steht nicht als Einstellung da, geht beim Speichern aber nicht verloren.
+#[tokio::test]
+async fn test_free_users_have_nothing_open() {
+    let _g = fix::serial().await;
+    let app = TestApp::spawn().await;
+    reset_db();
+    let (c, _t) = admin(&app).await;
+    db::set_setting("billing_mode", "postpaid");
+    let uid = user_id();
+    let last = core::prev_month(&core::month_of(None));
+    db::ex("DELETE FROM payments WHERE user_id=?", &[&uid]); // aus anderen Tests
+    db::ex("UPDATE users SET exempt=0, role='user', monthly_cost_limit=5, allowed_tiers='[\"standard\",\"fast\"]' WHERE id=?", &[&uid]);
+    db::ex("INSERT INTO usage(ts,month,user_id,model,status,cost) VALUES(?,?,?,'acme/alt',200,20)", &[&(db::now() - 40.0 * 86400.0), &last, &uid]);
+    let path = format!("/admin/users/{uid}");
+    let row = || db::q1("SELECT * FROM users WHERE id=?", &[&uid]).unwrap();
+    let h = text(&c, &app, &path).await;
+    assert!(h.contains("bcell open") && core::open_months(&row()).contains(&last));
+    for (role, exempt) in [("user", 1i64), ("admin", 0)] {
+        db::ex("UPDATE users SET role=?, exempt=? WHERE id=?", &[&role, &exempt, &uid]);
+        let h = text(&c, &app, &path).await;
+        assert!(!h.contains("bcell open") && !h.contains("bcell run") && h.contains("<span>frei</span>"), "{role}/{exempt}");
+        assert!(core::open_months(&row()).is_empty(), "{role}/{exempt}");
+    }
+    // Ausgeblendete Felder schickt der Browser weiter mit: unverändert speichern ändert nichts.
+    let t = csrf(&text(&c, &app, &path).await);
+    let f = [("csrf", t.as_str()), ("name", "N"), ("role", "admin"), ("active", "1"), ("monthly_cost_limit", "5"), ("allowed_tiers", "fast")];
+    assert!(loc(&post(&c, &app, &path, &f).await).contains("msg="));
+    assert_eq!((row().f64("monthly_cost_limit"), row().str("allowed_tiers").contains("fast")), (5.0, true));
+    db::set_setting("billing_mode", "prepaid");
+    db::ex("UPDATE users SET role='user', monthly_cost_limit=NULL, allowed_tiers=NULL WHERE id=?", &[&uid]);
+    db::ex("DELETE FROM usage WHERE model='acme/alt'", &[]);
+}

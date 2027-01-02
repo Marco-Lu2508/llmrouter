@@ -19,12 +19,12 @@
 <tr><td><a class="link" href="/admin/users/{{ x.id }}">{{ x.name or x.email }}</a>{% if not x.active %} <span class="pill">{{ tr('inaktiv', 'inactive') }}</span>{% endif %}{% if x.exempt %} <span class="pill">{{ tr('frei', 'exempt') }}</span>{% endif %}{% if x.monthly_fee %}<div class="small mut">+ {{ x.monthly_fee|fee }}/Monat</div>{% endif %}</td>
 {% for m in months %}{% set p = paid.get((x.id, m)) %}{% set b = bills[(x.id, m)] %}
 <td class="u-ta-center mcell">
-  {% if post and m == now_month %}
+  {% if x.exempt and not p %}<span class="bcell"><b>–</b></span>
+  {% elif post and m == now_month %}
     <div class="bcell run" title="{% if is_en %}Still running – so far {{ b.usd|usd }} = {{ b.net|fee }} net{% if b.vat %} + {{ b.vat|fee }} VAT{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}Läuft noch – bisher {{ b.usd|usd }} = {{ b.net|fee }} netto{% if b.vat %} + {{ b.vat|fee }} MwSt{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('läuft', 'running') }}</span></div>
   {% else %}
   <form method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ x.id }}"><input type="hidden" name="month" value="{{ m }}">
   {% if p %}<button class="bcell paid" type="submit" title="{% if is_en %}Paid on {{ p.created_at|tsplain }}{{ ' · ' ~ p.note if p.note }} – click to undo{% else %}Bezahlt am {{ p.created_at|tsplain }}{{ ' · ' ~ p.note if p.note }} – klicken zum Zurücknehmen{% endif %}"><b>✓ {{ p.amount|fee }}</b><span>{{ tr('bezahlt', 'paid') }}</span></button>
-  {% elif x.exempt %}<span class="bcell"><b>–</b></span>
   {% elif post and b.total <= 0 %}<span class="bcell"><b>{{ 0|fee }}</b><span>{{ tr('nichts', 'nothing') }}</span></span>
   {% else %}<button class="bcell open" type="submit" data-confirm="{% if is_en %}Mark {{ x.name or x.email }}: {{ m|month }} ({{ b.total|fee }}) as paid?{% else %}{{ x.name or x.email }}: {{ m|month }} ({{ b.total|fee }}) als bezahlt markieren?{% endif %}" title="{% if is_en %}Usage {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + VAT {{ b.vat|fee }}{% endif %}{% if b.fee %} + fee {{ b.fee|fee }}{% endif %}{% else %}Verbrauch {{ b.usd|usd }} = {{ b.net|fee }}{% if b.vat %} + MwSt {{ b.vat|fee }}{% endif %}{% if b.fee %} + Beitrag {{ b.fee|fee }}{% endif %}{% endif %}"><b>{{ b.total|fee }}</b><span>{{ tr('offen', 'open') }}</span></button>{% endif %}
   </form>

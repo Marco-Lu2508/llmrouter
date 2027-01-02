@@ -199,7 +199,7 @@ pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("studio_storyboards", "lr_endpoint", "TEXT NOT NULL DEFAULT ''"),
 ];
 
-pub const ADMIN_LINKS: &[(&str, &str, &str)] = &[("Studio", "/admin/studio", "message")];
+pub const ADMIN_LINKS: &[(&str, &str, &str)] = &[("Studio", "/admin/studio", "chat")];
 pub const SETTINGS_LINKS: &[(&str, &str, &str)] = &[];
 
 pub fn router() -> Router<AppState> {

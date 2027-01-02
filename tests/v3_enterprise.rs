@@ -842,7 +842,10 @@ async fn prompts_a2a_ssrf_payment_webhook_and_rotation() {
     let u_row = db::q1("SELECT * FROM users WHERE id=?", &[&user_id]).unwrap();
     let mb_arch = llmrouter::core::month_bill(&u_row, "2026-01");
     assert!(mb_arch.f64("usd") >= 3.5);
-    assert!(llmrouter::core::open_months(&u_row).contains(&"2026-01".to_string()));
+    let mut payer = u_row.clone();
+    payer.insert("role".into(), json!("user"));
+    payer.insert("exempt".into(), json!(0));
+    assert!(llmrouter::core::open_months(&payer).contains(&"2026-01".to_string()));
 
     // v2.9.22:
     // 1) model_budget_carry überträgt Tagesverbrauch über Key-Rotationen hinweg!

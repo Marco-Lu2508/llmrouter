@@ -122,6 +122,7 @@ pub async fn detail(req: ReqInfo, Path(uid): Path<i64>) -> Response {
         ("ok", json!(ok)),
         ("why", json!(why)),
         ("months", json!(months)),
+        ("first", json!(core::month_of(x.opt_f64("created_at")))),
         ("paid", Value::Object(paid)),
         ("hist", arr(hist)),
         ("bills", Value::Object(bills)),

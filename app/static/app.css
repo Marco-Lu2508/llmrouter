@@ -514,6 +514,13 @@ dialog.dlg::backdrop{background:rgba(3,8,10,.5)}
 .bcell b{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
 .bcell span{font-size:10.5px;color:var(--mut)}
 button.bcell{cursor:pointer}
+.months{display:flex;flex-wrap:wrap;gap:12px}
+.months>div{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12.5px;color:var(--mut)}
+.months .bcell{min-width:92px}
+/* Nutzer bearbeiten: Was für die gewählte Rolle nicht gilt, verschwindet sofort. Die Werte bleiben im Formular. */
+.only-admin{display:none}
+.set-form:has(#r option[value="admin"]:checked) .not-admin,.set-form:has([name="exempt"]:checked) .pays{display:none}
+.set-form:has(#r option[value="admin"]:checked) .only-admin{display:block}
 button.bcell:hover{border-color:var(--acc)}
 .bcell.paid span{color:rgba(255,255,255,.85)}
 .bcell.open{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
@@ -1478,8 +1485,10 @@ details form[data-ent-api]+.tbl-wrap{margin-top:16px}
 .lr-sel-opt.on::after{content:"✓";font-size:12px}
 .lr-msel{border:1px solid var(--line);border-radius:9px;background:var(--card);padding:8px}
 .lr-msel-q{width:100%;height:32px;margin-bottom:6px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);font:inherit;font-size:13px}
-.lr-msel-list{max-height:210px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:4px 8px}
-.lr-msel-item{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--fg2);padding:4px 6px;border-radius:6px;cursor:pointer}
+.lr-msel-list{max-height:236px;overflow:hidden auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:2px 8px}
+.lr-msel-item{display:flex;align-items:center;gap:7px;min-width:0;margin:0;font-weight:450;font-size:13px;color:var(--fg2);padding:4px 6px;border-radius:6px;cursor:pointer}
+.lr-msel-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr-msel-item:has(input:checked){color:var(--fg);background:var(--acc-bg)}
 .lr-msel-item:hover{background:var(--hover);color:var(--fg)}
 .lr-msel-item input{margin:0;accent-color:var(--acc-fill)}
 /* Stellwerk Utility-Klassen (ersetzen wiederkehrende Inline-Styles in Templates) */
@@ -1711,7 +1720,7 @@ body:has(.savebar) .totop{bottom:80px}
 .oax-k{text-transform:none;letter-spacing:0}
 /* Überschriften ohne eigenen Abschnitt: Luft zur Karte davor und danach (Abstandsklassen haben Vorrang) */
 :where(main h2)+:where(.card,.tbl-card,.grid,.set-form){margin-top:12px}
-:where(main .card,main .grid,main .tbl-card,main form)+:where(h2){margin-top:32px}
+:where(main .card,main .grid,main .tbl-card,main form)+h2{margin-top:32px}
 /* Feste Breiten und Kennzahlen statt Inline-Styles */
 .w-num{width:110px}
 .w-key{width:170px}

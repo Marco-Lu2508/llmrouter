@@ -30,7 +30,7 @@
   <aside class="hx-side card" aria-label="{{ tr('Dein Monat', 'Your month') }}" data-live-me data-rev="{{ live_rev(me.id) }}">
     <div id="live-me" class="livestrip" hidden aria-live="polite"></div>
     <div id="sw-home" data-swap>
-      {% if not personal_billing %}
+      {% if not personal_billing or me.exempt or me.role == 'admin' %}
       <div class="row between"><span class="hx-k">{{ tr('Mein Verbrauch', 'My spend') }} · {{ now_month|month }}</span>{% if mine.ok %}<span class="pill ok">{{ tr('Zugang aktiv', 'Access active') }}</span>{% else %}<span class="pill bad">{{ tr('gesperrt', 'blocked') }}</span>{% endif %}</div>
       <div class="hx-big num">{{ mine.use.cost|usd }}</div>
       <div class="small fg2">{{ tr('dein persönlicher Verbrauch in diesem Monat', 'your personal usage this month') }}{% if not mine.ok %}. {{ mine.why }}{% endif %}</div>

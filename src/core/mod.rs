@@ -194,8 +194,16 @@ pub fn month_bill(user: &Row, month: &str) -> Row {
     m
 }
 
+/// Zahlt dieser Nutzer selbst? Admins und ausgenommene Nutzer nicht.
+pub fn pays(user: &Row) -> bool {
+    user.str("role") != "admin" && !user.bool("exempt")
+}
+
 /// Abgeschlossene Monate (vor dem aktuellen), die etwas kosten und noch nicht bezahlt sind – älteste zuerst.
 pub fn open_months(user: &Row) -> Vec<String> {
+    if !pays(user) {
+        return Vec::new();
+    }
     let uid = user.i64("id");
     let cur = month_of(None);
     let mut months: std::collections::BTreeSet<String> = db::q(
@@ -228,7 +236,7 @@ pub fn access_state_lang(user: &Row, en: bool) -> (bool, String) {
     if !user.bool("active") {
         return (false, if en { "Account blocked or not yet activated".into() } else { "Account gesperrt oder noch nicht freigeschaltet".into() });
     }
-    if user.str("role") == "admin" || user.bool("exempt") {
+    if !pays(user) {
         return (true, if en { "unlimited access".into() } else { "unbegrenzt freigeschaltet".into() });
     }
     if billing_mode() == "internal" {
