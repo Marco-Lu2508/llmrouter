@@ -77,7 +77,7 @@ pub fn an_caps(upstream_model: &str, caps_json: Option<&str>) -> Value {
                 }
                 return c;
             }
-    let (major, minor) = parse_claude_version(upstream_model).unwrap_or((5, 0));
+    let (major, minor) = parse_claude_version(&upstream_model.replace('.', "-")).unwrap_or((5, 0));
     match model_kind(upstream_model) {
         ModelKind::Sonnet55 => return json!({"enabled": false, "adaptive": true, "disabled": false, "between_tools": true, "efforts": EFFORTS}),
         ModelKind::AdaptiveOnly => {

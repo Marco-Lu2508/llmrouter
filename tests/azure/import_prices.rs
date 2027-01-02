@@ -67,7 +67,7 @@ async fn test_azure_arm_import_and_retail_prices() {
     assert_eq!(g["price_source"], "Retail-API");
     assert_eq!(dz["pin"].as_f64().unwrap(), 2.75);
     assert_eq!(dz["pout"].as_f64().unwrap(), 11.0);
-    assert_eq!(reg["pin"].as_f64().unwrap(), 2.75, "Regional ohne eigenen Meter: DataZone-Obergrenze (nie zu niedrig, kein Global-Preis)");
+    assert!((reg["pin"].as_f64().unwrap() - 3.025).abs() < 1e-9, "Regional ohne eigenen Eintrag: Data Zone + 10 %, wie in Azures Preisliste: {reg}");
 
     // Batch-Meter getrennt (eigene price_key-Felder), PTU/PP ignoriert.
     let own = &g["own"];
@@ -88,7 +88,7 @@ async fn test_azure_arm_import_and_retail_prices() {
     let cl = find(&items, "claude-main");
     assert_eq!(cl["match_id"], "anthropic/claude-sonnet-4-5");
     assert!(cl["pin"].is_null(), "Claude ohne Meter: {cl}");
-    assert!(cl["price_reason"].as_str().unwrap_or("").contains("manuell"), "{cl}");
+    assert!(cl["price_source"] == "Anthropic" && cl["catalog_factor"] == 1.0, "Claude zum Listenpreis von Anthropic: {cl}");
 
     // ARM-Token-Scope war management, Daten-Scope ai.azure.com.
     let hits = st.authority_hits();
@@ -118,32 +118,80 @@ async fn test_azure_arm_import_and_retail_prices() {
     let _ = app;
 }
 
+/// Echte Einträge aus Microsofts Preisliste (swedencentral, 02.01.2027): [Produkt, skuName, Einheit, Preis].
+fn real_table() -> llmrouter::azure::prices::PriceTable {
+    let raw: Vec<(String, String, String, f64)> = serde_json::from_str(include_str!("retail_swedencentral.json")).expect("Preisliste");
+    let items: Vec<Value> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, (p, s, u, v))| serde_json::json!({"productName": p, "skuName": s, "unitOfMeasure": u, "retailPrice": v, "meterId": format!("m{i}")}))
+        .collect();
+    let mut t = Default::default();
+    llmrouter::azure::prices::ingest(&mut t, &items);
+    t
+}
+
+#[test]
+fn test_azure_real_price_names() {
+    use llmrouter::azure::{MeterScope as S, prices::prices_for};
+    let t = real_table();
+    let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
+    for (name, version, scope, pin, pout, cached) in [
+        ("gpt-6.2-sol", "2026-11-17", S::Global, 2.0, 10.0, Some(0.1)),
+        ("gpt-6.2-sol", "2026-11-17", S::DataZone, 2.4, 12.0, Some(0.12)),
+        ("gpt-5.6-luna", "2026-06-25", S::Global, 0.2, 1.2, None),
+        // Das Datum entscheidet: 0513 kostet doppelt so viel wie 1120. Ohne Datum zählt der höhere Preis.
+        ("gpt-4o", "2024-11-20", S::Global, 2.5, 10.0, Some(1.25)),
+        ("gpt-4o", "2024-05-13", S::Global, 5.0, 15.0, None),
+        ("gpt-4o", "", S::Global, 5.0, 15.0, None),
+        ("gpt-4o", "2024-11-20", S::Regional, 3.025, 12.1, Some(1.513)),
+        ("o4-mini", "2025-04-16", S::Global, 1.1, 4.4, Some(0.275)),
+        ("grok-4.7", "1", S::Global, 2.0, 6.0, Some(0.5)),
+        ("DeepSeek-V4.1-Flash", "1", S::Global, 0.3, 1.2, Some(0.006)),
+        ("DeepSeek-V4.1-Flash-1017", "1", S::DataZone, 0.36, 1.44, Some(0.0072)),
+        ("DeepSeek-V4-Flash-0731", "1", S::Global, 0.44, 1.32, Some(0.014)),
+        ("Mistral-Large-4", "1", S::Global, 0.7, 2.1, Some(0.07)),
+        ("Kimi-K3.1-Pro", "1", S::DataZone, 2.76, 13.8, Some(0.276)),
+        ("Kimi-K2.5", "1", S::Global, 0.6, 3.0, Some(0.1)),
+        ("FW-GLM-5.3", "1", S::DataZone, 2.1, 6.6, Some(0.39)),
+        ("text-embedding-3-small", "1", S::DataZone, 0.022, 0.0, None),
+    ] {
+        let c = prices_for(&t, name, version, scope, false).unwrap_or_else(|| panic!("{name}: kein Preis"));
+        assert!(near(c.get("input"), pin) && near(c.get("output"), pout), "{name} {scope:?}: {c:?}");
+        if let Some(x) = cached {
+            assert!(near(c.get("cache_read"), x), "{name}: {c:?}");
+        }
+    }
+    let gpt = prices_for(&t, "gpt-6.2-sol", "", S::Global, false).expect("Preis");
+    assert_eq!((gpt.long_threshold, gpt.get("input_long"), gpt.get("output_long")), (Some(272_000), Some(4.0), Some(15.0)));
+    // Der 12-Stunden-Cache kostet mehr und darf nicht als normaler Preis gelten.
+    assert!(near(gpt.get("cache_write"), 2.5), "{gpt:?}");
+    let grok = prices_for(&t, "grok-4.7", "", S::Global, false).expect("Preis");
+    assert_eq!((grok.long_threshold, grok.get("input_long")), (Some(200_000), Some(4.0)));
+    // Batch nur, wenn es einen Batch-Preis gibt; unbekannte Modelle nie raten.
+    assert!(near(prices_for(&t, "gpt-4o", "2024-11-20", S::Global, true).expect("Batch").get("input"), 1.25));
+    for n in ["gpt-6.2", "gpt-6.2-sol-pro", "grok-4", "GLM-5.3", "gpt-5.6"] {
+        assert!(prices_for(&t, n, "", S::Global, false).is_none(), "{n}");
+    }
+}
+
+/// Eine abgebrochene Preisliste ist keine Preisliste, und ohne Region wird nichts als EU ausgegeben.
 #[tokio::test]
-async fn test_azure_retail_meter_mapping_unit() {
+async fn test_azure_partial_price_list_and_unknown_region() {
     let _g = serial().await;
-    #[allow(unused_imports)]
-    use llmrouter::azure as az;
-    // Direkte Meter-Analyse: Richtung/Typ/Batch/LongCo/PTU/PP aus skuName+unitOfMeasure.
-    let parse = |sku: &str, unit: &str, price: f64| az::parse_meter(sku, "gpt 4o 1120 Inp glbl Tokens", unit, price);
-    let m = parse("gpt 4o 1120 Inp glbl", "1K", 0.0025);
-    assert_eq!(m.kind, az::MeterKind::Input);
-    assert_eq!(m.scope, az::MeterScope::Global);
-    assert!(!m.batch && !m.long);
-    assert_eq!(m.per_m(), 2.5);
-    let m = parse("gpt 4o 1120 cached Inp Data Zone", "1K", 0.001375);
-    assert_eq!(m.kind, az::MeterKind::Cached);
-    assert_eq!(m.scope, az::MeterScope::DataZone);
-    assert_eq!(m.per_m(), 1.375);
-    let m = parse("gpt 4o 1120 Batch Outp glbl", "1K", 0.005);
-    assert_eq!(m.kind, az::MeterKind::Output);
-    assert!(m.batch);
-    let m = parse("5.6 luna LongCo Inp Std DZ", "1K", 0.02);
-    assert!(m.long);
-    let m = parse("gpt 4o 1120 Provisioned Managed Unit", "1/Hour", 0.10);
-    assert_eq!(m.kind, az::MeterKind::Ignore);
-    let m = parse("gpt 4o 1120 PP Inp glbl", "1K", 0.005);
-    assert_eq!(m.kind, az::MeterKind::Ignore, "PP (Priority) ignorieren");
-    // Modell-Schlüssel: Datum weg, normalisiert gegen Slug-Kern.
-    assert_eq!(az::meter_model_key("gpt 4o 1120"), "gpt4o");
-    assert_eq!(az::meter_model_key("gpt 5 mini"), "gpt5mini");
+    let (up, _st) = spawn().await;
+    llmrouter::azure::clear_caches();
+    unsafe { std::env::set_var("LR_AZURE_TOKEN_BASE", &up.base) };
+    let client = reqwest::Client::builder().no_proxy().build().expect("client");
+    let broken = |u: &str| if u.contains("page=2") { format!("{}/gibtsnicht", up.base) } else { u.replace("https://prices.azure.com", &up.base) };
+    let t = llmrouter::azure::prices::price_table_via(&client, "germanywestcentral", &broken).await;
+    assert!(t.is_empty(), "halbe Liste: {} Modelle", t.len());
+    let map = |u: &str| u.replace("https://management.azure.com", &up.base).replace("https://login.microsoftonline.com", &up.base).replace("https://prices.azure.com", &up.base);
+    let t = llmrouter::azure::prices::price_table_via(&client, "germanywestcentral", &map).await;
+    assert!(!t.is_empty(), "der Fehler bleibt nicht hängen");
+    let (items, _) = llmrouter::azure::list_deployments_via(&client, &entra_arm(), "", &map).await;
+    assert_eq!(find(&items, "gpt-eu")["geo"], "global", "unbekannte Region: keine Zusage, nie EU");
+    assert_eq!(find(&items, "gpt-main")["geo"], "global");
+    assert_eq!(llmrouter::azure::deployments::resource_region(&client, &entra_arm(), &map).await.as_deref(), Some("eastus2"));
+    llmrouter::azure::clear_caches();
 }

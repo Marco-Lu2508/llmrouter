@@ -134,3 +134,40 @@ async fn test_azure_cred_form_detection() {
     let key_lookalike = az::Creds::parse(r#"{"tenant_id":"x"}"#);
     assert!(!key_lookalike.is_entra(), "unvollständiges JSON kein Entra");
 }
+
+/// Der Deployment-Name ist frei wählbar: Denkstufe, Token-Feld und Tools richten sich nach dem echten Modell.
+#[tokio::test]
+async fn test_azure_uses_the_real_model_not_the_deployment_name() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let (up, st) = spawn().await;
+    let (_u, _k, key) = user_key("az-real@example.org");
+    let pid = entra_provider("az-real", &up.base, "swedencentral", AZ_KEY);
+    for (slug, dep) in [("openai/gpt-6.2-sol", "team-a"), ("openai/gpt-5.6-luna", "team-b"), ("openai/gpt-oss-120b", "team-c")] {
+        route(model(slug), pid, dep, None, Some("global"), 2.0, 10.0);
+    }
+    let tools = json!([{"type": "function", "function": {"name": "f", "parameters": {"type": "object", "properties": {}}}}]);
+    let call = async |m: &str, extra: Value| {
+        st.clear();
+        let mut b = chat_body(m);
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let r = post_json(&app, "/v1/chat/completions", &key, &b).await;
+        assert_eq!(r.status(), 200, "{m}: {}", r.text().await.unwrap_or_default());
+        st.data_calls_on("/openai/v1/").remove(0)
+    };
+    // Denkstufe kommt an, max_tokens wird übersetzt (GPT-5 und neuer lehnen es ab).
+    let c = call("openai/gpt-5.6-luna", json!({"reasoning_effort": "high", "max_tokens": 500})).await;
+    assert_eq!((c.path.as_str(), &c.body["model"], &c.body["reasoning_effort"], &c.body["max_completion_tokens"]), ("/openai/v1/chat/completions", &json!("team-b"), &json!("high"), &json!(500)));
+    assert!(c.body.get("max_tokens").is_none());
+    // Tools mit Denken gibt es bei diesen Modellen nur über Responses.
+    let c = call("openai/gpt-6.2-sol", json!({"tools": tools})).await;
+    assert_eq!((c.path.as_str(), &c.body["model"]), ("/openai/v1/responses", &json!("team-a")));
+    let c = call("openai/gpt-5.6-luna", json!({"tools": tools, "reasoning_effort": "low"})).await;
+    assert_eq!(c.path, "/openai/v1/responses");
+    let c = call("openai/gpt-5.6-luna", json!({"tools": tools})).await;
+    assert_eq!(c.path, "/openai/v1/chat/completions");
+    // Offene Modelle behalten max_tokens.
+    let c = call("openai/gpt-oss-120b", json!({"max_tokens": 50})).await;
+    assert_eq!(c.body["max_tokens"], 50);
+    db::ex("UPDATE providers SET enabled=0 WHERE id=?", &[&pid]);
+}

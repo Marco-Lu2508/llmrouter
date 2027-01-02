@@ -258,7 +258,7 @@ fn anthropic_capabilities(m: &Row, rs: &[Route]) -> Value {
     });
     if let Some(b) = best {
         if b.ptype == "anthropic" || b.ptype == "bedrock" || b.ptype == "azure" {
-            let c = crate::translate::an_caps(&b.upstream_model, b.reasoning_caps.as_deref());
+            let c = crate::translate::an_caps(&crate::azure::real_model(b), b.reasoning_caps.as_deref());
             let truthy = |k: &str| crate::proxy::util::truthy(c.get(k));
             let types = json!({
                 "adaptive": {"supported": truthy("adaptive")},

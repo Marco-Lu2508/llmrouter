@@ -94,7 +94,10 @@ pub async fn import_form(State(state): State<AppState>, req: ReqInfo, Path(pid):
         if id.is_empty() {
             continue;
         }
-        let mut c = catalog::match_in(&cat, &id);
+        // Azure: Der Deployment-Name ist frei wählbar und sagt nichts über das Modell.
+        let azure = p.str("type") == "azure";
+        let real = it.get("model_id").and_then(Value::as_str).filter(|_| azure).unwrap_or(&id).to_string();
+        let mut c = catalog::match_in(&cat, &real);
         if c.is_none()
             && let Some(mid) = it.get("match_id").and_then(Value::as_str)
         {
@@ -107,6 +110,7 @@ pub async fn import_form(State(state): State<AppState>, req: ReqInfo, Path(pid):
         let mut slug = match &c {
             Some(c) => c.str("slug").to_string(),
             None if p.str("type") == "vertex" => it.get("match_id").and_then(Value::as_str).unwrap_or(&id).to_string(),
+            None if azure => real.clone(),
             None => format!("{author}/{}", id.rsplit('/').next().unwrap_or(&id)),
         };
         let mut it = it.clone();
@@ -137,8 +141,11 @@ pub async fn import_form(State(state): State<AppState>, req: ReqInfo, Path(pid):
             .and_then(|c| c.opt_str("name").map(str::to_string))
             .or_else(|| it.get("name").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| pretty_name(&id, &author));
-        let pin = it.get("pin").and_then(Value::as_f64).or_else(|| c_local.as_ref().and_then(|c| c.opt_f64("price_in"))).unwrap_or(0.0);
-        let pout = it.get("pout").and_then(Value::as_f64).or_else(|| c_local.as_ref().and_then(|c| c.opt_f64("price_out"))).unwrap_or(0.0);
+        // Katalogpreise gelten bei Azure nur für Claude; sonst wäre eine Data-Zone-Route 10–20 % zu billig.
+        let cf = if azure { it.get("catalog_factor").and_then(Value::as_f64) } else { Some(1.0) };
+        let from_cat = |k: &str| c_local.as_ref().and_then(|c| c.opt_f64(k)).zip(cf).map(|(v, f)| v * f);
+        let pin = it.get("pin").and_then(Value::as_f64).or_else(|| from_cat("price_in")).unwrap_or(0.0);
+        let pout = it.get("pout").and_then(Value::as_f64).or_else(|| from_cat("price_out")).unwrap_or(0.0);
         let ctx_len = it.get("ctx").and_then(Value::as_i64).or_else(|| c_local.as_ref().and_then(|c| c.opt_i64("context_length")));
         let max_out = it.get("max_out").and_then(Value::as_i64).or_else(|| c_local.as_ref().and_then(|c| c.opt_i64("max_output")));
         let kind = it.get("kind").and_then(Value::as_str).map(str::to_string);
@@ -292,12 +299,19 @@ pub async fn import(State(state): State<AppState>, req: ReqInfo, Path(pid): Path
                 lg_cr = None;
                 lg_cw = None;
             }
+            if p.str("type") == "azure" {
+                let f = u2.get("catalog_factor").and_then(Value::as_f64);
+                for v in [&mut pcr, &mut pcw, &mut lg_in, &mut lg_out, &mut lg_cr, &mut lg_cw] {
+                    *v = v.zip(f).map(|(v, f)| v * f);
+                }
+                lg_thr = lg_thr.filter(|_| f.is_some());
+            }
             if let Some(o) = u2.get("own").filter(|v| v.is_object()) {
                 // Bedrock/Azure: Anbieter-Preisliste ist maßgeblich (eigenes Format wie bedrock::route_prices)
                 pcr = o.get("price_cache_read").and_then(Value::as_f64);
                 pcw = o.get("price_cache_write").and_then(Value::as_f64);
                 let has_long = o.get("price_in_long").is_some_and(|v| !v.is_null());
-                lg_thr = if has_long { Some(lg_thr.unwrap_or(100_000)) } else { None };
+                lg_thr = if has_long { Some(o.get("long_threshold").and_then(Value::as_i64).or(lg_thr).unwrap_or(100_000)) } else { None };
                 lg_in = if has_long { o.get("price_in_long").and_then(Value::as_f64) } else { None };
                 lg_out = if has_long { o.get("price_out_long").and_then(Value::as_f64) } else { None };
                 lg_cr = if has_long { o.get("price_cache_read_long").and_then(Value::as_f64) } else { None };

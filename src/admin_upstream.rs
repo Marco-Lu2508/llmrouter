@@ -83,7 +83,7 @@ pub async fn fetch_upstream_models(state: &AppState, p: &Row) -> (Vec<Value>, Op
     }
     if ptype == "azure" {
         let plain = crate::security::decrypt(p.opt_str("api_key_enc"));
-        let region = crate::azure::deployments::provider_region(p);
+        let region = crate::azure::deployments::provider_region(client, p, &plain).await.unwrap_or_default();
         return crate::azure::list_deployments(client, &plain, &region).await;
     }
     if ptype == "kiro" {

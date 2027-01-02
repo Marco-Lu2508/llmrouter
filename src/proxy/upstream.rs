@@ -274,7 +274,7 @@ fn build_inner(in_fmt: &str, body: &Value, route: &Route, endpoint: &str) -> Res
         return Ok((format!("{base}/embeddings"), p));
     }
     if route.ptype == "anthropic" {
-        let mut caps = tr::an_caps(&up, route.reasoning_caps.as_deref());
+        let mut caps = tr::an_caps(&crate::azure::real_model(route), route.reasoning_caps.as_deref());
         caps["max_output"] = route.max_output.map(Value::from).unwrap_or(Value::Null);
         let mut betas = client_betas(body, route);
         // Compaction ausdrücklich angefordert (Edit `compact_*` bzw. Feld `compaction`), aber ohne die zugehörige
@@ -383,7 +383,8 @@ fn build_inner(in_fmt: &str, body: &Value, route: &Route, endpoint: &str) -> Res
     {
         return Err(msg);
     }
-    let tf = route.token_field.as_deref().unwrap_or("max_tokens");
+    // GPT-5 und neuer lehnen `max_tokens` ab; alle OpenAI-Modelle auf Azure nehmen das neue Feld.
+    let tf = if crate::azure::is_openai_model(route) { "max_completion_tokens" } else { route.token_field.as_deref().unwrap_or("max_tokens") };
     let mut p;
     if in_fmt == "anthropic" {
         if let Some(f) = an_only_feature(body) {
@@ -503,30 +504,32 @@ pub fn via_responses(route: &Route, tier: Option<&str>, body: Option<&Value>) ->
     }
     // Exakter Host (kein Substring in Pfad/Query): nur api.openai.com selbst zählt als OpenAI direkt.
     let host_is_openai = url::Url::parse(&route.base_url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).is_some_and(|h| h == "api.openai.com");
-    if route.ptype != "openai" || !(host_is_openai || route.pname == "openai") {
+    if route.ptype != "openai" || !(host_is_openai || route.pname == "openai" || crate::azure::is_openai_model(route)) {
         return false;
     }
     if tier == Some("ultrafast") || RESP_ONLY.lock().contains(&route.route_id) || route.upstream_api.as_deref() == Some("responses") {
         return true;
     }
-    let up = route.upstream_model.to_lowercase();
+    let up = crate::azure::real_model(route);
     let Some(body) = body.filter(|b| b.as_object().is_some_and(|o| !o.is_empty())) else { return false };
     let fmt = body.get("_lr_fmt").filter(|v| truthy(Some(v))).map(pystr).unwrap_or_else(|| "openai".into());
     if reasoning::needs_responses(route, body, &fmt) {
         return true;
     }
-    if truthy(body.get("tools")) && (CHAT_NO_TOOLS.contains(&up.as_str()) || CHAT_TOOLS_ONLY_OFF.contains(&up.as_str())) {
-        if CHAT_TOOLS_ONLY_OFF.contains(&up.as_str()) {
-            return !reasoning::spec(body, "openai").off;
-        }
-        return true;
+    if !truthy(body.get("tools")) {
+        return false;
     }
-    false
+    // auch datierte Namen wie gpt-6-luna-2026-09-22
+    let is = |l: &[&str]| l.iter().any(|m| up == *m || up.strip_prefix(*m).is_some_and(|r| r.starts_with("-20")));
+    let s = reasoning::spec(body, &fmt);
+    is(CHAT_NO_TOOLS) || (is(CHAT_TOOLS_ONLY_OFF) && !s.off) || (is(CHAT_TOOLS_NO_EFFORT) && !s.off && s.effort.is_some())
 }
 
-/// OpenAI-Doku: Function Calling über Chat Completions.
-pub const CHAT_NO_TOOLS: &[&str] = &["gpt-6-astra", "gpt-6.1-sol"];
-pub const CHAT_TOOLS_ONLY_OFF: &[&str] = &["gpt-6-sol", "gpt-6-luna"];
+/// Tools über Chat Completions (OpenAI „Function calling“, Azure „Tool calling with reasoning models“): nie, nur mit
+/// abgeschaltetem Denken, oder nur ohne Angabe einer Denkstufe.
+pub const CHAT_NO_TOOLS: &[&str] = &["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"];
+pub const CHAT_TOOLS_ONLY_OFF: &[&str] = &["gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"];
+pub const CHAT_TOOLS_NO_EFFORT: &[&str] = &["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"];
 
 /// Betas für den Header (aus `_lr_betas` im Body): Bedrock-Invoke liefert leer
 /// (Body-Feld stattdessen), Vertex/Anthropic-nativ nur erlaubte Werte.

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::creds::Creds;
-use super::prices::{MeterScope, price_table_via};
+use super::prices::{MeterScope, price_table_via, prices_for};
 use super::token::{self, UrlMap};
 
 pub const ARM_API_VERSION: &str = "2025-06-01";
@@ -74,10 +74,14 @@ pub async fn warm_arm_scope(c: &Creds) {
     let _ = token::token(c, token::SCOPE_ARM).await;
 }
 
-/// Slug-Vorschlag aus `model.format/name/version` (Format-Autor), NIE der Deployment-Name.
-fn guess_slug(format: &str, model_name: &str, _version: &str) -> Option<String> {
-    let fmt_lower = format.trim().to_ascii_lowercase();
-    let author = fmt_lower.as_str();
+/// Slug-Vorschlag aus `model.format/name` (Format = Hersteller), NIE der Deployment-Name.
+fn guess_slug(format: &str, model_name: &str) -> Option<String> {
+    let fmt_lower = format.trim().to_ascii_lowercase().replace(' ', "");
+    let author = match fmt_lower.as_str() {
+        "xai" => "x-ai",
+        "meta" => "meta-llama",
+        a => a,
+    };
     // „gpt 4o“ → openai/gpt-4o (Versionsdatum NICHT anhängen – resolve_model findet per norm();
     // ein Datum im Slug wäre nie der kanonische Slug).
     let tail = model_name.trim().to_lowercase().replace(' ', "-");
@@ -90,10 +94,28 @@ pub async fn list_deployments(client: &reqwest::Client, creds_plain: &str, regio
     list_deployments_via(client, creds_plain, region, &|u: &str| u.to_string()).await
 }
 
-/// Aktive Region eines Azure-Providers für Preise/Geo (`providers.region`).
-pub fn provider_region(p: &crate::db::Row) -> String {
+/// Region des Anbieters. Fehlt sie, kommt sie aus der Azure-Resource und wird gespeichert; None = unbekannt.
+/// Nie raten: Eine falsche Region machte aus einem US-Deployment ein EU-Deployment.
+pub async fn provider_region(client: &reqwest::Client, p: &crate::db::Row, creds_plain: &str) -> Option<String> {
     use crate::db::RowExt;
-    p.opt_str("region").filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| "germanywestcentral".to_string())
+    if let Some(r) = p.opt_str("region").map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(r.to_string());
+    }
+    let r = resource_region(client, creds_plain, &|u: &str| u.to_string()).await?;
+    crate::db::ex("UPDATE providers SET region=?, geo=COALESCE(NULLIF(geo,''), ?) WHERE id=?", &[&r, &crate::core::geo::geo_of_region(&r), &p.i64("id")]);
+    Some(r)
+}
+
+/// `location` der Resource über ARM.
+pub async fn resource_region(client: &reqwest::Client, creds_plain: &str, map: UrlMap<'_>) -> Option<String> {
+    let c = Creds::parse(creds_plain);
+    let arm = c.arm()?.clone();
+    let tok = token::token_via(&c, token::SCOPE_ARM, map).await.ok()?;
+    let url = arm_url(&arm.subscription_id, &arm.resource_group, &arm.account_name).replace("/deployments?", "?");
+    let r = client.get(map(&url)).bearer_auth(&tok).timeout(Duration::from_secs(30)).send().await.ok()?;
+    let b = crate::proxy::util::read_limited(r, 1024 * 1024).await.ok()?;
+    let loc = serde_json::from_slice::<Value>(&b).ok()?.get("location")?.as_str()?.to_lowercase().replace(' ', "");
+    (!loc.is_empty() && loc.len() < 40 && loc.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(loc)
 }
 
 /// Wie `list_deployments`, mit URL-Umschreiber + Region (Resource-Region für Geo/Preise).
@@ -149,43 +171,23 @@ pub async fn list_deployments_via(
         let geo = sku_geo(&sku, region);
         let scope = sku_scope(&sku);
         let batch = is_batch_sku(&sku);
-        let (prices, reason) = match crate::azure::prices::prices_for_batch(&table, &mname, scope.clone(), batch) {
-            Some(c) => (Some(c), None),
-            None => {
-                // Claude-Foundry: keine Retail-Meter → eigener Grund (Import zeigt „manuell setzen“).
-                let r = if format.eq_ignore_ascii_case("anthropic") || mname.to_ascii_lowercase().contains("claude") {
-                    Some("Claude ohne Retail-Meter".to_string())
-                } else {
-                    None
-                };
-                (None, r)
-            }
-        };
-        let guess = guess_slug(&format, &mname, &mver);
+        let claude = format.eq_ignore_ascii_case("anthropic") || mname.to_ascii_lowercase().contains("claude");
+        let embed = mname.to_ascii_lowercase().contains("embed");
+        let prices = if claude { None } else { prices_for(&table, &mname, &mver, scope, batch) };
+        let guess = guess_slug(&format, &mname);
         // Katalog-Treffer bevorzugen (resolve_model über Slug/Version), sonst Vorschlag anzeigen.
         let match_id = guess
             .as_ref()
             .filter(|g| crate::core::models::resolve_model(g).is_some())
             .map(|g| json!(g.clone()))
             .unwrap_or(Value::Null);
-        let (pin, pout, pcr, own) = match &prices {
-            Some(p) => (
-                json!(p.entry().get("input")),
-                json!(p.entry().get("output")),
-                json!(p.entry().get("cache_read")),
-                p.route_json(),
-            ),
-            None => (Value::Null, Value::Null, Value::Null, Value::Null),
-        };
-        let price_reason = if prices.is_none() {
-            match reason.as_deref() {
-                Some(r) if r.contains("Claude") || format.eq_ignore_ascii_case("anthropic") => {
-                    "kein automatischer Preis – manuell setzen".to_string()
-                }
-                _ => "kein Preis gefunden".to_string(),
-            }
-        } else {
-            String::new()
+        // Claude rechnet Azure zu Anthropics Listenpreis ab (claude-models-billing), in der Data Zone US 10 % darüber.
+        let catalog_factor = claude.then_some(if scope == MeterScope::Global { 1.0 } else { 1.1 });
+        let (price_source, price_reason) = match (&prices, claude) {
+            (Some(_), _) => ("Retail-API", ""),
+            (None, true) => ("Anthropic", "Claude steht nicht in Azures Preisliste, es gilt Anthropics Listenpreis"),
+            (None, false) if table.is_empty() => ("manuell", "Azure-Preisliste gerade nicht abrufbar – später erneut versuchen"),
+            (None, false) => ("manuell", "kein Preis gefunden – bitte eintragen"),
         };
         items.push(json!({
             "id": name,
@@ -195,21 +197,23 @@ pub async fn list_deployments_via(
             "desc": Value::Null,
             "tags": Value::Null,
             "discount": Value::Null,
-            "kind": "chat",
+            "kind": if embed { "embed" } else { "chat" },
             "match_id": match_id,
+            "model_id": guess,
+            "catalog_factor": catalog_factor,
             "max_out": Value::Null,
             "modalities": "text",
-            "pin": pin,
-            "pout": pout,
-            "pcr": pcr,
-            "own": if prices.is_some() { own } else { Value::Null },
+            "pin": prices.as_ref().and_then(|p| p.get("input")),
+            "pout": prices.as_ref().and_then(|p| p.get("output")),
+            "pcr": prices.as_ref().and_then(|p| p.get("cache_read")),
+            "own": prices.as_ref().map(|p| p.route_json()),
             "price_key": prices.as_ref().and_then(|p| p.price_key.clone()).map(Value::String).unwrap_or(Value::Null),
             "sku": sku,
-            "geo": geo,
-            "price_source": if prices.is_some() { "Retail-API" } else { "manuell" },
+            "geo": if geo.is_empty() { Value::Null } else { json!(geo) },
+            "price_source": price_source,
             "price_reason": price_reason,
             "format": format,
-            "upstream_api": if format.eq_ignore_ascii_case("anthropic") { "azure-anthropic" } else if batch { "azure-batch-openai" } else { "azure-openai" },
+            "upstream_api": if claude { "azure-anthropic" } else if batch { "azure-batch-openai" } else { "azure-openai" },
         }));
     }
     (items, None)

@@ -247,10 +247,12 @@ fn test_gpt6_tools_route_via_responses_and_12h_cache() {
     let tools = json!({"tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}], "messages": [{"role": "user", "content": "x"}]});
     assert!(via_responses(&with_model("gpt-6.1-sol"), None, Some(&tools)));
     assert!(!via_responses(&with_model("gpt-6.1-sol"), None, Some(&json!({"messages": []}))));
-    assert!(!via_responses(&with_model("gpt-6.2-sol"), None, Some(&tools)));
+    // OpenAI-Changelog zu 6.2: „Tool calling requires the Responses API.“ Bei 5.6 nur, wenn eine Denkstufe gesetzt ist.
+    assert!(via_responses(&with_model("gpt-6.2-sol"), None, Some(&tools)) && via_responses(&with_model("gpt-6.3-astra"), None, Some(&tools)));
+    assert!(!via_responses(&with_model("gpt-5.6-terra"), None, Some(&tools)));
     let mut t_high = tools.clone();
     t_high["reasoning_effort"] = json!("high");
-    assert!(via_responses(&with_model("gpt-6-sol"), None, Some(&t_high)));
+    assert!(via_responses(&with_model("gpt-6-sol"), None, Some(&t_high)) && via_responses(&with_model("gpt-5.6-terra"), None, Some(&t_high)));
     let mut t_none = tools.clone();
     t_none["reasoning_effort"] = json!("none");
     assert!(!via_responses(&with_model("gpt-6-sol"), None, Some(&t_none)));

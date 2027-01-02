@@ -22,13 +22,17 @@ fn parse_json(raw: Option<&str>) -> Option<Value> {
 
 /// Python `_g(route, "upstream_model") or ""`, kleingeschrieben.
 fn up_lower(route: &Route) -> String {
-    route.upstream_model.to_lowercase()
+    crate::azure::real_model(route)
 }
 
 /// Dialekt-Name der Route (Python `style`). Unbekannte Hosts → "generic".
 pub fn style(route: &Route) -> &'static str {
     if route.ptype == "openrouter" {
         return "openrouter";
+    }
+    // Azure: Der Resource-Name im Host ist frei wählbar und darf nichts entscheiden.
+    if crate::azure::is_azure_route(route) {
+        return if crate::azure::is_openai_model(route) { "openai" } else { "generic" };
     }
     let host = Url::parse(&route.base_url)
         .ok()
@@ -154,7 +158,7 @@ pub fn needs_responses(route: &Route, body: &Value, in_fmt: &str) -> bool {
     };
     // Chat-Sicht: nur die Felder, die Python übergibt (keine params/reasoning_caps/ptype)
     let chat_route = Route {
-        upstream_model: route.upstream_model.clone(),
+        upstream_model: up_lower(route),
         reasoning_info: route.reasoning_info.clone(),
         base_url: route.base_url.clone(),
         upstream_api: route.upstream_api.clone(),

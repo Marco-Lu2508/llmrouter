@@ -34,7 +34,7 @@ fn effort_levels(lv: &[&str]) -> Value {
 
 /// Anthropic-Zweig (`ptype == "anthropic"`): Fähigkeiten aus `reasoning_caps`/Version.
 fn anthropic_levels(route: &Route) -> Option<Value> {
-    let c = crate::translate::an_caps(&route.upstream_model, route.reasoning_caps.as_deref());
+    let c = crate::translate::an_caps(&crate::azure::real_model(route), route.reasoning_caps.as_deref());
     let d = info_dict(route.reasoning_info.as_deref());
     let dflt = d.get("default_effort").cloned().unwrap_or(Value::Null);
     if truthy(c.get("adaptive")) {
@@ -66,8 +66,8 @@ pub fn levels(route: Option<&Route>) -> Option<Value> {
         return None;
     }
     let d = info_dict(route.reasoning_info.as_deref());
-    let up = route.upstream_model.as_str();
-    let up_lc = up.to_lowercase();
+    let up_lc = crate::azure::real_model(route);
+    let up = up_lc.as_str();
     if st == "qwen"
         && let Some((lv, can_off, dflt)) = lookup(QWEN_LEVELS, &up_lc)
     {

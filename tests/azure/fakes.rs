@@ -328,10 +328,12 @@ pub fn router(st: std::sync::Arc<State>) -> Router {
             "/management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CognitiveServices/accounts/{acct}/deployments",
             get(arm_deployments),
         )
+        .route("/management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CognitiveServices/accounts/{acct}", get(|| async { resp(200, json!({"location": "East US 2"})) }))
         .route(
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CognitiveServices/accounts/{acct}/deployments",
             get(arm_deployments),
         )
+        .route("/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CognitiveServices/accounts/{acct}", get(|| async { resp(200, json!({"location": "East US 2"})) }))
         .route("/prices.azure.com/api/retail/prices", get(retail))
         .route("/api/retail/prices", get(retail))
         .route("/openai/v1/chat/completions", post(oa_chat))

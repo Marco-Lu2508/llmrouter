@@ -448,11 +448,23 @@ pub async fn test_provider(state: &AppState, p: &db::Row) -> ProviderTest {
     // Azure: Entra-Token bzw. Key-Config prüfen, KEIN Inferenz-Call.
     if ptype == "azure" {
         let plain = security::decrypt(p.opt_str("api_key_enc"));
-        let region = crate::azure::deployments::provider_region(p);
         if plain.trim().is_empty() {
             return finish(false, 0, 0, "Kein Key eingetragen".into());
         }
+        // Nur ein Key: kostenlose Modell-Liste der Resource.
+        if crate::azure::Creds::parse(&plain).arm().is_none() {
+            let mut rq = state.0.client.get(format!("{}/openai/v1/models", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(20));
+            for (k, v) in crate::azure::azure_provider_headers(p) {
+                rq = rq.header(k, v);
+            }
+            return match rq.send().await.map(|r| r.status().as_u16()) {
+                Ok(200) => finish(true, 200, 0, "Key gültig. Deployments bitte als Route anlegen: Die Liste braucht die Entra-Anmeldung".into()),
+                Ok(st) => finish(false, st, 0, format!("HTTP {st}")),
+                Err(e) => finish(false, 0, 0, crate::proxy::util::redact_cut(&e.without_url().to_string(), 300)),
+            };
+        }
         // Deployment-Liste ist kostenlos (ARM/Data-Plane-Liste, keine Inferenz).
+        let region = crate::azure::deployments::provider_region(&state.0.client, p, &plain).await.unwrap_or_default();
         let (items, err) = crate::azure::list_deployments(&state.0.client, &plain, &region).await;
         return match err {
             None => finish(true, 200, items.len() as i64, format!("{} Deployments gefunden", items.len())),

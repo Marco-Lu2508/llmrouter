@@ -20,7 +20,7 @@ pub mod token;
 
 pub use creds::{ArmTarget, Creds};
 pub use deployments::{list_deployments, list_deployments_via, sku_geo, warm_arm_scope};
-pub use prices::{MeterKind, MeterScope, ParsedMeter, meter_model_key, parse_meter, sync_prices, sync_prices_via};
+pub use prices::{MeterScope, sync_prices, sync_prices_via};
 pub use token::{UrlMap, bearer_sync, invalidate, token_via, warm};
 
 /// Test-Umschreibungen aller festen Azure-Hosts (Login, ARM, Retail) auf einen Fake-Server.
@@ -78,6 +78,19 @@ pub fn data_path(dialect: &str, endpoint: &str) -> &'static str {
         (_, "responses") => "/openai/v1/responses",
         _ => "/openai/v1/chat/completions",
     }
+}
+
+/// Das echte Modell einer Route. Bei Azure steht in `upstream_model` nur der frei gewählte Deployment-Name, dort zählt
+/// der Slug („openai/gpt-6.2-sol“ → „gpt-6.2-sol“).
+pub fn real_model(route: &crate::core::Route) -> String {
+    let name = if is_azure_route(route) && !route.mslug.is_empty() { route.mslug.rsplit('/').next().unwrap_or("") } else { route.upstream_model.as_str() };
+    name.to_lowercase()
+}
+
+/// GPT, o-Serie oder Codex auf Azure: gleiche Regeln wie bei OpenAI selbst.
+pub fn is_openai_model(route: &crate::core::Route) -> bool {
+    let m = real_model(route);
+    is_azure_route(route) && route.ptype == "openai" && !m.starts_with("gpt-oss") && ["gpt-", "o1", "o3", "o4", "codex"].iter().any(|p| m.starts_with(p))
 }
 
 /// Azure-Header für eine Route (der EINZIGE Hook in `proxy/upstream.rs`).

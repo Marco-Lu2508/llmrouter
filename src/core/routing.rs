@@ -84,13 +84,13 @@ fn routes_for_uncached(model_id: i64, provider_type: Option<&str>, uid: i64) -> 
 /// sonst OpenAI-v1); Vertex: nach der Modell-ID (s. `crate::vertex`) – bestehende Werte (`responses`) kollidieren nicht. BASE = Host + /openai/v1 bzw. /anthropic/v1.
 pub const PTYPE_SQL: &str = "CASE WHEN p.type='bedrock' AND r.upstream_model LIKE '%anthropic.%' THEN 'anthropic' \
      WHEN p.type='bedrock' THEN 'openai' \
-     WHEN p.type='azure' AND r.upstream_api='azure-anthropic' THEN 'anthropic' \
+     WHEN p.type='azure' AND (r.upstream_api='azure-anthropic' OR (r.upstream_api IS NULL AND r.upstream_model LIKE '%claude%')) THEN 'anthropic' \
      WHEN p.type='azure' THEN 'openai' \
      WHEN p.type='vertex' AND r.upstream_model LIKE 'claude-%' THEN 'anthropic' \
      WHEN p.type='vertex' THEN 'openai' ELSE p.type END";
 pub const BASE_SQL: &str = "CASE WHEN p.type='bedrock' AND r.upstream_model LIKE '%anthropic.%' THEN p.base_url || '/anthropic/v1' \
      WHEN p.type='bedrock' THEN p.base_url || '/openai/v1' \
-     WHEN p.type='azure' AND r.upstream_api='azure-anthropic' THEN p.base_url || '/anthropic/v1' \
+     WHEN p.type='azure' AND (r.upstream_api='azure-anthropic' OR (r.upstream_api IS NULL AND r.upstream_model LIKE '%claude%')) THEN p.base_url || '/anthropic/v1' \
      WHEN p.type='azure' THEN p.base_url || '/openai/v1' \
      WHEN p.type='vertex' AND r.upstream_model LIKE 'claude-%' THEN p.base_url || '/publishers/anthropic' \
      WHEN p.type='vertex' AND r.upstream_model LIKE 'muse-%' THEN p.base_url || '/publishers/meta/v1' \
