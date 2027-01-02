@@ -555,6 +555,10 @@ fn ant_caps_between_tools_heuristik() {
     let c = tr::an_caps("claude-opus-5-5", None);
     assert_eq!(c["between_tools"], json!(false), "Opus 5.5 kann between_tools nicht: {c}");
     assert_eq!(c["disabled"], json!(false));
+    for m in ["claude-opus-5-6", "claude-sonnet-5-6", "anthropic.claude-sonnet-5-6"] {
+        let c = tr::an_caps(m, None);
+        assert!(c["disabled"] == json!(false) && c["between_tools"] == json!(false) && c["adaptive"] == json!(true), "{m}: {c}");
+    }
     let c = tr::an_caps("claude-sonnet-5", None);
     assert_eq!(c["disabled"], json!(true), "Sonnet 5 kann disabled: {c}");
 }

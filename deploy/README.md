@@ -13,7 +13,7 @@ embedded) and runs as uid 10001 without a shell (distroless). On disk there is o
 
 Subcommands: `serve` (default), `health` (for the Docker health check), `selfcheck` (checks
 `.env` and DB read-only: decryptable secrets, password hashes, sessions — exit 0 = everything
-OK), `vertex-setup` (creates/updates Vertex AI providers from a service-account JSON passed on
+OK), `vertex-setup` (creates/updates the Vertex AI provider from a service-account JSON passed on
 stdin).
 
 ## Reverse proxy

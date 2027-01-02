@@ -263,7 +263,7 @@ async fn test_google_aistudio_and_vertex_are_distinct_providers() {
     // Beide existieren getrennt in DB und UI mit unterschiedlichen Badges & Logos!
     assert!(db::q1("SELECT id FROM providers WHERE name='google-ai-studio'", &[]).is_some());
     assert!(db::q1("SELECT id FROM providers WHERE name='vertex-eu'", &[]).is_some());
-    assert!(db::q1("SELECT id FROM providers WHERE name='vertex-claude-eu'", &[]).is_some());
+    assert_eq!(db::q("SELECT type FROM providers WHERE name LIKE 'vertex%-eu'", &[]).iter().map(|r| r.str("type").to_string()).collect::<Vec<_>>(), ["vertex"], "ein Eintrag für alles");
     assert_ne!(
         llmrouter::logos::logo_file(Some("google-ai-studio"), true),
         llmrouter::logos::logo_file(Some("vertex-eu"), true),

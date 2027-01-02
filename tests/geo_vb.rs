@@ -46,32 +46,16 @@ fn prov_geo(name: &str) -> Option<(Option<String>, Option<String>)> {
 
 #[test]
 fn test_vertex_bases_multi_region_and_names() {
-    let g = vertex::bases("proj", "global");
-    assert_eq!(g[0].0, "vertex");
-    assert_eq!(g[1].0, "vertex-claude");
-    assert_eq!(g[2].0, "vertex-meta");
-    assert!(g[0].3.starts_with("https://aiplatform.googleapis.com/"), "{}", g[0].3);
-    assert!(g[0].3.contains("/locations/global/"), "{}", g[0].3);
-
-    let eu = vertex::bases("proj", "eu");
-    assert_eq!((eu[0].0.as_str(), eu[1].0.as_str(), eu[2].0.as_str()), ("vertex-eu", "vertex-claude-eu", "vertex-meta-eu"));
-    assert!(eu[0].3.starts_with("https://aiplatform.eu.rep.googleapis.com/"), "{}", eu[0].3);
-    assert!(eu[0].3.contains("/locations/eu/"), "{}", eu[0].3);
-    assert!(eu[1].3.contains("/locations/eu/publishers/anthropic"), "{}", eu[1].3);
-
-    let us = vertex::bases("proj", "us");
-    assert_eq!(us[0].0, "vertex-us");
-    assert!(us[0].3.starts_with("https://aiplatform.us.rep.googleapis.com/"), "{}", us[0].3);
-
-    let w3 = vertex::bases("proj", "europe-west3");
-    assert_eq!(w3[0].0, "vertex-europe-west3");
-    assert!(w3[0].3.starts_with("https://europe-west3-aiplatform.googleapis.com/"), "{}", w3[0].3);
-    assert!(w3[0].3.contains("/locations/europe-west3/"), "{}", w3[0].3);
-
-    // zwei Einrichtungen nebeneinander: keine Namenskollision
-    let names: Vec<&str> = g.iter().chain(eu.iter()).chain(us.iter()).chain(w3.iter()).map(|b| b.0.as_str()).collect();
-    let uniq: std::collections::HashSet<&&str> = names.iter().collect();
-    assert_eq!(names.len(), uniq.len(), "{names:?}");
+    for (region, name, host) in [
+        ("global", "vertex", "aiplatform.googleapis.com"),
+        ("eu", "vertex-eu", "aiplatform.eu.rep.googleapis.com"),
+        ("us", "vertex-us", "aiplatform.us.rep.googleapis.com"),
+        ("europe-west3", "vertex-europe-west3", "europe-west3-aiplatform.googleapis.com"),
+    ] {
+        assert_eq!(vertex::provider_name(region), name);
+        assert_eq!(vertex::base("proj", region), format!("https://{host}/v1/projects/proj/locations/{region}"));
+        assert_eq!(vertex::normalize_base(&vertex::base("proj", region)), Some(vertex::base("proj", region)));
+    }
 }
 
 #[test]
@@ -91,7 +75,10 @@ fn test_vertex_availability_and_non_global_prices() {
     assert!(!vertex::available("google/gemini-3.1-pro-preview", "eu"), "3.1 Pro nur global");
     assert!(vertex::available("anthropic/claude-haiku-5.5", "eu"));
     assert!(vertex::available("anthropic/claude-sonnet-5.5", "us"));
-    assert!(!vertex::available("anthropic/claude-haiku-5.5", "europe-west3"), "Claude keine Einzelregionen");
+    assert!(!vertex::available("anthropic/claude-haiku-5.5", "europe-west3"), "Claude nicht in Frankfurt");
+    assert!(vertex::available("anthropic/claude-haiku-4.5", "europe-west1") && !vertex::available("anthropic/claude-haiku-4.5", "eu"));
+    assert!(vertex::available("google/gemini-helium", "us") && !vertex::available("google/gemini-helium", "eu"), "Helium nicht in der EU");
+    assert!(!vertex::available("meta-llama/llama-4-scout", "global") && vertex::available("meta-llama/llama-4-scout", "us-east5"));
     assert!(vertex::available("x-ai/grok-4.7", "us"));
     assert!(!vertex::available("x-ai/grok-4.7", "eu"), "Grok 4.7/4.6 nur US multi-region");
     assert!(!vertex::available("deepseek/deepseek-v4.1-flash", "eu"), "Open-MaaS nur global");
@@ -109,33 +96,27 @@ fn test_vertex_availability_and_non_global_prices() {
     assert!((ng3.pin - 2.20).abs() < 1e-9 && (ng3.long.unwrap().1 - 4.40).abs() < 1e-9, "3.1 Pro +10 % inkl. Long");
     let same = vertex::scaled(neon, false);
     assert_eq!(same.pin, neon.pin);
-    // Partner (Claude/Grok/Muse): keine Non-global-Zeile auf der Preisseite → Faktor 1,0 bleibt
-    let cl = base.iter().find(|e| e.slug == "anthropic/claude-haiku-5.5").unwrap();
-    assert_eq!(vertex::scaled(cl, true).pin, cl.pin);
+    // Claude und GPT: eigene Zeilen für US/EU, ebenfalls +10 %; Grok ohne Aufschlag
+    let pick = |s: &str| base.iter().find(|e| e.slug == s).unwrap();
+    let opus = vertex::scaled(pick("anthropic/claude-opus-5.6"), true);
+    assert!((opus.pin - 4.4).abs() < 1e-9 && (opus.pout - 22.0).abs() < 1e-9 && (opus.cache_write.unwrap() - 5.5).abs() < 1e-9);
+    assert!((vertex::scaled(pick("openai/gpt-6.2-sol"), true).long.unwrap().2 - 16.5).abs() < 1e-9);
+    assert_eq!(vertex::scaled(pick("x-ai/grok-4.7"), true).pin, 2.0);
 }
 
 #[tokio::test]
 async fn test_vertex_sync_two_setups_and_backfill() {
     let _g = serial().await;
     // Einrichtung global (Bestandsnamen) + Einrichtung eu nebeneinander
-    for (name, _, ptype, base) in vertex::bases("p", "global") {
-        let id = provider(&name, ptype, &base);
+    for region in ["global", "eu", "europe-west3"] {
+        let id = provider(&vertex::provider_name(region), "vertex", &vertex::base("p", region));
         db::ex("UPDATE providers SET region=NULL, geo=NULL WHERE id=?", &[&id]);
     }
-    for (name, _, ptype, base) in vertex::bases("p", "eu") {
-        let id = provider(&name, ptype, &base);
-        db::ex("UPDATE providers SET region=NULL, geo=NULL WHERE id=?", &[&id]);
-    }
-    // eine einzelne Region ohne geo (Backfill-Pfad)
-    let w3 = vertex::bases("p", "europe-west3")[0].clone();
-    let wid = provider(&w3.0, w3.2, &w3.3);
-    db::ex("UPDATE providers SET region=NULL, geo=NULL WHERE id=?", &[&wid]);
 
     let (mg, mc, mm) = (model("google/gemini-3.5-flash"), model("anthropic/claude-haiku-5.5"), model("meta/muse-ember-1.1"));
     let res = vertex::sync();
     // Nur die drei eigenen Modelle zählen (andere Tests derselben Binary legen weitere Katalog-Modelle an):
-    // Gemini: vertex, vertex-eu, vertex-europe-west3 (3) · Claude Haiku: vertex-claude, vertex-claude-eu (2) ·
-    // Muse: nur vertex-meta (global; nicht in eu) (1) → 6
+    // Gemini: global, eu, europe-west3 (3) · Claude Haiku: global, eu (2) · Muse: nur global (1) → 6
     let own = db::q1(
         "SELECT COUNT(*) n FROM routes r JOIN providers p ON p.id=r.provider_id WHERE p.name LIKE 'vertex%' AND r.model_id IN (?,?,?)",
         &[&mg, &mc, &mm],
@@ -163,16 +144,15 @@ async fn test_vertex_sync_two_setups_and_backfill() {
     assert!((re.f64("price_in") - 1.65).abs() < 1e-9 && (re.f64("price_out") - 9.9).abs() < 1e-9, "EU +10 %: {}", re.f64("price_in"));
     let rw = route("vertex-europe-west3", mg).expect("Frankfurt Gemini");
     assert!((rw.f64("price_in") - 1.65).abs() < 1e-9, "Region +10 %");
-    // Claude eu: Preis unverändert (kein Non-global-Aufschlag Partner), Route existiert
-    let rc = route("vertex-claude-eu", mc).expect("eu Claude");
-    assert!((rc.f64("price_in") - 0.10).abs() < 1e-9);
+    let rc = route("vertex-eu", mc).expect("eu Claude");
+    assert!((rc.f64("price_in") - 0.11).abs() < 1e-9 && (rc.f64("price_in_long") - 0.55).abs() < 1e-9, "Claude in der EU +10 %");
     // Muse nur global: in eu kein Eintrag, in europe-west3 kein Eintrag
-    assert!(route("vertex-meta", mm).is_some());
-    assert!(route("vertex-meta-eu", mm).is_none(), "Muse-Verfügbarkeit unklar → keine EU-Route");
+    assert!(route("vertex", mm).is_some());
+    assert!(route("vertex-eu", mm).is_none(), "Muse-Verfügbarkeit unklar → keine EU-Route");
     assert!(route("vertex-europe-west3", mm).is_none());
     // Provider ohne Routen-Treffer in dieser Einrichtung bleiben leer (kein Crash)
     let _ = vertex::sync();
-    assert!(route("vertex-meta-eu", mm).is_none());
+    assert!(route("vertex-eu", mm).is_none());
 }
 
 // --- Bedrock: Fake-Control-Plane + Preislisten ----------------------------------------------------------------------

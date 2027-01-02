@@ -81,15 +81,21 @@ fn routes_for_uncached(model_id: i64, provider_type: Option<&str>, uid: i64) -> 
 
 /// SQL-Fragmente (wie core.py): Provider-Typ, Basis-URL, Zugang aktiv, Konto mit Guthaben.
 /// Azure: Dialekt je Route über `routes.upstream_api` (Marker `azure-anthropic` für Messages,
-/// sonst OpenAI-v1) – bestehende Werte (`responses`) kollidieren nicht. BASE = Host + /openai/v1 bzw. /anthropic/v1.
+/// sonst OpenAI-v1); Vertex: nach der Modell-ID (s. `crate::vertex`) – bestehende Werte (`responses`) kollidieren nicht. BASE = Host + /openai/v1 bzw. /anthropic/v1.
 pub const PTYPE_SQL: &str = "CASE WHEN p.type='bedrock' AND r.upstream_model LIKE '%anthropic.%' THEN 'anthropic' \
      WHEN p.type='bedrock' THEN 'openai' \
      WHEN p.type='azure' AND r.upstream_api='azure-anthropic' THEN 'anthropic' \
-     WHEN p.type='azure' THEN 'openai' ELSE p.type END";
+     WHEN p.type='azure' THEN 'openai' \
+     WHEN p.type='vertex' AND r.upstream_model LIKE 'claude-%' THEN 'anthropic' \
+     WHEN p.type='vertex' THEN 'openai' ELSE p.type END";
 pub const BASE_SQL: &str = "CASE WHEN p.type='bedrock' AND r.upstream_model LIKE '%anthropic.%' THEN p.base_url || '/anthropic/v1' \
      WHEN p.type='bedrock' THEN p.base_url || '/openai/v1' \
      WHEN p.type='azure' AND r.upstream_api='azure-anthropic' THEN p.base_url || '/anthropic/v1' \
-     WHEN p.type='azure' THEN p.base_url || '/openai/v1' ELSE p.base_url END";
+     WHEN p.type='azure' THEN p.base_url || '/openai/v1' \
+     WHEN p.type='vertex' AND r.upstream_model LIKE 'claude-%' THEN p.base_url || '/publishers/anthropic' \
+     WHEN p.type='vertex' AND r.upstream_model LIKE 'muse-%' THEN p.base_url || '/publishers/meta/v1' \
+     WHEN p.type='vertex' AND r.upstream_model LIKE 'gpt-%' THEN p.base_url || '/publishers/openai/v1' \
+     WHEN p.type='vertex' THEN REPLACE(p.base_url, '/v1/projects/', '/v1beta1/projects/') || '/endpoints/openapi' ELSE p.base_url END";
 pub const VIA_OK: &str = "(p.via_id IS NULL OR (pv.enabled=1 AND pv.api_key_enc IS NOT NULL))";
 pub const FUNDS_OK: &str = "(COALESCE(p.funds_ok, 1)=1 AND (p.via_id IS NULL OR COALESCE(pv.funds_ok, 1)=1))";
 
@@ -117,6 +123,9 @@ pub const PUBLIC_USAGE: &str = " AND COALESCE(provider,'') NOT IN (SELECT name F
 pub fn pkeys(r: &Route) -> HashSet<String> {
     let mut ks = HashSet::new();
     ks.insert(r.pname.to_lowercase());
+    if r.pkind == "vertex" {
+        ks.extend(crate::vertex::old_name(&r.pname.to_lowercase(), &r.upstream_model));
+    }
     if r.ptype == "openrouter"
         && let Some((_, tag)) = r.upstream_model.split_once('@') {
             let tag = tag.to_lowercase();

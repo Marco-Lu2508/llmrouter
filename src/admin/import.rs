@@ -106,6 +106,7 @@ pub async fn import_form(State(state): State<AppState>, req: ReqInfo, Path(pid):
         };
         let mut slug = match &c {
             Some(c) => c.str("slug").to_string(),
+            None if p.str("type") == "vertex" => it.get("match_id").and_then(Value::as_str).unwrap_or(&id).to_string(),
             None => format!("{author}/{}", id.rsplit('/').next().unwrap_or(&id)),
         };
         let mut it = it.clone();
@@ -142,6 +143,7 @@ pub async fn import_form(State(state): State<AppState>, req: ReqInfo, Path(pid):
         let max_out = it.get("max_out").and_then(Value::as_i64).or_else(|| c_local.as_ref().and_then(|c| c.opt_i64("max_output")));
         let kind = it.get("kind").and_then(Value::as_str).map(str::to_string);
         let suggest = match &kind {
+            _ if it.get("suggest") == Some(&json!(false)) => false,
             Some(k) => k == "chat",
             None => !SKIP_HINTS.iter().any(|h| id.to_lowercase().contains(h)),
         };
@@ -358,6 +360,9 @@ pub async fn import(State(state): State<AppState>, req: ReqInfo, Path(pid): Path
         }
     }
     db::audit("models_import", json!({"provider": p.str("name"), "count": n}), Some(u.i64("id")));
+    if p.str("type") == "vertex" {
+        let _ = crate::vertex::sync(); // Preisstufen und Protokoll der neuen Routen
+    }
     if p.str("type") == "anthropic" {
         let _ = crate::admin::sync_reasoning_caps(&state, &p).await;
     }

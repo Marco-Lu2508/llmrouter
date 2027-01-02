@@ -2045,6 +2045,9 @@
 ["Der Endpoint dieses Laufs ist gelöscht oder ausgeschaltet", "The endpoint of this run was deleted or switched off"],
 ["Konto gesperrt", "Account locked"],
 ["Die Antwort des Modells ist zu groß", "The model's answer is too large"],
-["template_id fehlt", "template_id is missing"]
+["template_id fehlt", "template_id is missing"],
+["Vertex-Base-URL: https://aiplatform.googleapis.com/v1/projects/<projekt>/locations/global", "Vertex base URL: https://aiplatform.googleapis.com/v1/projects/<project>/locations/global"],
+["Vertex braucht als Key das Service-Account-JSON", "Vertex needs the service account JSON as its key"],
+["{} Vertex-Preise nach Googles Preisliste gesetzt", "{} Vertex prices set from Google's price list", 1]
 ]
 }

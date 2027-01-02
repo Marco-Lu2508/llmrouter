@@ -469,7 +469,7 @@ pub async fn test_provider(state: &AppState, p: &db::Row) -> ProviderTest {
         };
     }
     // Vertex: Service-Account-JSON → Token holen (keine Inferenz). Ohne SA-JSON: Config-Fehler.
-    if crate::vertex::is_sa(&security::decrypt(p.opt_str("api_key_enc"))) {
+    if ptype == "vertex" || crate::vertex::is_sa(&security::decrypt(p.opt_str("api_key_enc"))) {
         let plain = security::decrypt(p.opt_str("api_key_enc"));
         return match crate::vertex::bearer(&plain) {
             Ok(tok) if !tok.is_empty() => finish(true, 200, 0, "Token gültig (kein Modell-Call)".into()),

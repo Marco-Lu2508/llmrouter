@@ -181,7 +181,7 @@ impl Route {
             cache_key: r.opt_str("cache_key").filter(|s| !s.is_empty()).map(str::to_string),
             kiro_profile_arn: r.opt_str("kiro_profile_arn").map(str::to_string),
             reasoning_caps: r.opt_str("reasoning_caps").map(str::to_string),
-            upstream_api: r.opt_str("upstream_api").map(str::to_string),
+            upstream_api: r.opt_str("upstream_api").or(crate::vertex::responses_only(r.str("base_url")).then_some("responses")).map(str::to_string),
             media_pricing: r.opt_str("media_pricing").map(str::to_string),
             price_key: r.opt_str("price_key").map(str::to_string),
             time_pricing_route: r.opt_str("time_pricing_route").map(str::to_string),

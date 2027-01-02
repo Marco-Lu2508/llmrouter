@@ -1,30 +1,21 @@
-//! Google Vertex AI als direkter Anbieter.
+//! Google Vertex AI als ein Anbieter (`type="vertex"`).
 //!
 //! - **Auth:** Der „API-Key“ der Provider-Zeile ist die Service-Account-JSON (verschlüsselt wie jeder Key). Daraus wird
 //!   per signiertem JWT (RS256) ein OAuth-Token geholt (1 h gültig, hier bis 5 min vor Ablauf gecacht).
-//! - **Drei Zugänge, drei Protokolle** (alle `https://aiplatform.googleapis.com`, Region `global`):
-//!   - `vertex` – OpenAI-kompatibel (`…/endpoints/openapi/chat/completions`): Gemini + Partner-/Open-Modelle (MaaS).
-//!   - `vertex-claude` – Anthropic Messages über `…/publishers/anthropic/models/<m>:streamRawPredict`.
-//!   - `vertex-meta` – Muse über die Responses-API (`…/publishers/meta/v1/responses`; Chat Completions gibt es dort nicht).
-//! - **Preise:** Vertex hat keine Preis-API → feste Tabelle nach der offiziellen Preisseite (Global-Endpoint,
-//!   Stand 10.12.2026). Aktionspreise (Gemini 3.7/3.8 Flash „50 % Credits zurück“, Muse Ember 1.1 bis 15.12. gratis)
-//!   werden NICHT weitergegeben – abgerechnet wird der reguläre Preis (wir zahlen nie mehr als der Nutzer).
-//!   Wo Audio-Input teurer ist als Text, gilt der höhere Preis für alles. **Non-global-Endpunkte** (Multi-Region
-//!   `eu`/`us` und Einzelregionen) kosten laut Preisseite für Google-Modelle (Gemini 3+) **+10 %** gegenüber
-//!   Global (seit 01.07.2026) – die Tabelle wird dafür mit ×1,1 skaliert; Partner-Modelle haben keine
-//!   Non-global-Zeile, dort bleibt der Global-Preis (sicherer Fall, nie weniger als der Anbieter kostet).
-//! - **Mehrere Einrichtungen nebeneinander:** Die bestehende globale Einrichtung behält ihre Namen
-//!   (`vertex`/`vertex-claude`/`vertex-meta`, keine stille Umbenennung). Weitere Einrichtungen (Region ≠
-//!   `global`) bekommen den Suffix `-<region>` (z. B. `vertex-eu`, `vertex-claude-eu`), damit global und
-//!   EU/Region parallel laufen können. `providers.region`/`geo` werden je Einrichtung gesetzt.
-//! - **Verfügbarkeit:** Nicht jedes Modell gibt es auf jedem Endpunkt (Locations-Doc). `sync` legt nur Routen
-//!   an, wo das Modell dort angeboten wird; unklar (z. B. Muse-Modelle stehen nicht in der Locations-Doc)
-//!   → nicht anlegen und im Ergebnis als `unavailable` melden (fail-closed, kein Preis = keine Route).
-//! - **Abgleich:** `sync` legt die Routen der Tabelle je Einrichtung an, aktualisiert Preise und schaltet
-//!   Routen ab, die nicht (mehr) zum Endpunkt passen. Modelle, die es bei uns (noch) nicht gibt oder die
-//!   abgeschaltet sind, werden übersprungen.
+//! - **Ein Zugang, mehrere Protokolle:** `base_url` endet nach `/locations/<region>`. Den Rest bestimmt die Modell-ID
+//!   (`PTYPE_SQL`/`BASE_SQL` in `core::routing`):
+//!   - `claude-…` – Anthropic Messages über `…/publishers/anthropic/models/<m>:streamRawPredict`
+//!   - `muse-…` und `gpt-…` – Responses-API unter `…/publishers/{meta,openai}/v1` (Chat Completions gibt es dort nicht)
+//!   - alles andere – OpenAI-kompatibel über `…/endpoints/openapi`: Gemini, Grok und offene Modelle (MaaS)
+//! - **Preise:** Vertex hat keine Preis-API → feste Tabelle nach der offiziellen Preisseite (Stand 02.01.2027).
+//!   Aktionspreise werden NICHT weitergegeben (wir zahlen nie mehr als der Nutzer). Wo Audio-Input teurer ist als Text,
+//!   gilt der höhere Preis für alles. Non-global-Endpunkte kosten für Gemini, Claude und GPT **+10 %**.
+//! - **Mehrere Einrichtungen nebeneinander:** je Region ein Anbieter, `vertex` für global, sonst `vertex-<region>`.
+//! - **Verfügbarkeit:** `sync` legt nur Routen an, wo das Modell laut Locations-Doc angeboten wird; der Rest steht im
+//!   Ergebnis unter `unavailable`. Modelle, die Google erst auf Antrag freischaltet (GPT), legt nur der Admin an.
+//! - **Altbestand:** Früher waren es drei Anbieter (`vertex`, `vertex-claude`, `vertex-meta`). `migrate` legt sie zusammen;
+//!   wo das nicht geht, arbeiten sie weiter wie bisher.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -32,77 +23,70 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::bounded::Bounded;
-use crate::db::{self, RowExt};
+use crate::db::{self, Row, RowExt};
 
 pub const HOST: &str = "aiplatform.googleapis.com";
 pub const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 pub const CLAUDE_VERSION: &str = "vertex-2023-10-16";
 
-/// Gastgeber der drei Zugänge für Projekt/Region: `(Name, Label, Typ, Basis-URL)` je Zugang.
-///
-/// Hosts laut Locations-Doc: `global` → `aiplatform.googleapis.com`, Multi-Region `us`/`eu` →
-/// `aiplatform.{us,eu}.rep.googleapis.com`, Einzelregionen → `{region}-aiplatform.googleapis.com`.
-/// Namen: Die globale Einrichtung behält `vertex`/`vertex-claude`/`vertex-meta`; jede andere Region
-/// bekommt den Suffix `-<region>` (z. B. `vertex-eu`, `vertex-claude-europe-west3`), damit mehrere
-/// Einrichtungen nebeneinander bestehen können (keine stille Umbenennung des Bestands).
-pub fn bases(project: &str, region: &str) -> [(String, &'static str, &'static str, String); 3] {
-    let region = region.trim().to_ascii_lowercase();
-    let region = if region.is_empty() { "global" } else { region.as_str() };
+/// Kennzeichen (`routes.price_key`) der Routen, die `sync` pflegt. Von Hand angelegte Routen schaltet es nie ab.
+const SYNCED: &str = "vertex";
+
+/// Die drei früheren Zugänge: Ende der Basis-URL → Modellfamilie.
+const LEGACY: [(&str, &str); 3] = [("/endpoints/openapi", ""), ("/publishers/anthropic", "claude"), ("/publishers/meta/v1", "meta")];
+
+/// Familie einer Modell-ID: bestimmt Protokoll und Pfad (wie in `core::routing`).
+fn family(up: &str) -> &'static str {
+    [("claude-", "claude"), ("muse-", "meta"), ("gpt-", "openai")].iter().find(|(p, _)| up.starts_with(p)).map_or("", |(_, f)| f)
+}
+
+/// Anbietername einer Einrichtung: `vertex` für global, sonst `vertex-<region>`.
+pub fn provider_name(region: &str) -> String {
+    if region == "global" { "vertex".into() } else { format!("vertex-{region}") }
+}
+
+/// Basis-URL für Projekt und Region. Hosts laut Locations-Doc: `global` → `aiplatform.googleapis.com`, Multi-Region
+/// `us`/`eu` → `aiplatform.{us,eu}.rep.googleapis.com`, Einzelregionen → `{region}-aiplatform.googleapis.com`.
+pub fn base(project: &str, region: &str) -> String {
     let host = match region {
         "global" => HOST.to_string(),
         "us" | "eu" => format!("aiplatform.{region}.rep.googleapis.com"),
         other => format!("{other}-{HOST}"),
     };
-    let root = format!("https://{host}");
-    let suffix = if region == "global" { String::new() } else { format!("-{region}") };
-    let name = |base: &str| format!("{base}{suffix}");
-    [
-        (name("vertex"), "Google Vertex AI", "openai", format!("{root}/v1beta1/projects/{project}/locations/{region}/endpoints/openapi")),
-        (name("vertex-claude"), "Google Vertex AI · Claude", "anthropic", format!("{root}/v1/projects/{project}/locations/{region}/publishers/anthropic")),
-        (name("vertex-meta"), "Google Vertex AI · Meta", "openai", format!("{root}/v1/projects/{project}/locations/{region}/publishers/meta/v1")),
-    ]
+    format!("https://{host}/v1/projects/{project}/locations/{region}")
 }
 
-/// Endpunkt-Klasse eines Zugangs: `global`, Multi-Region (`us`/`eu`) oder Einzelregion.
-/// Bestimmt Preisaufschlag und Verfügbarkeitsprüfung in `sync`.
-pub enum Endpoint {
-    Global,
-    MultiRegion,
-    Region(String),
+/// Früherer Zugang → (gemeinsame Basis-URL, Familie).
+fn split_legacy(url: &str) -> Option<(String, &'static str)> {
+    let u = url.trim().trim_end_matches('/');
+    LEGACY.iter().find_map(|(end, fam)| u.strip_suffix(end).map(|b| (b.replacen("/v1beta1/projects/", "/v1/projects/", 1), *fam)))
 }
 
-/// Klasse aus dem Provider-Namen ableiten (`vertex`→global, `vertex-eu`→MultiRegion,
-/// `vertex-claude-europe-west3`→Region). Unbekannt (eigene Namen) → None: dann gilt die
-/// Tabelle ohne Verfügbarkeitsfilter (Bestand per Hand angelegter Zugänge bleibt nutzbar),
-/// aber region/geo kommen aus der `base_url` (Backfill).
-pub fn endpoint_of(name: &str) -> Option<Endpoint> {
-    let rest = name.strip_prefix("vertex").map(|r| {
-        for base in ["-claude", "-meta"] {
-            if let Some(x) = r.strip_prefix(base) {
-                return x;
-            }
-        }
-        r
-    })?;
-    let suffix = rest.strip_prefix('-').unwrap_or(rest);
-    match suffix {
-        "" | "global" => Some(Endpoint::Global),
-        "us" | "eu" => Some(Endpoint::MultiRegion),
-        other => Some(Endpoint::Region(other.to_string())),
-    }
+/// Eingabe des Admins (auch eine alte URL mit Zusatz) auf die Basis-URL kürzen. None = keine Vertex-Adresse.
+pub fn normalize_base(url: &str) -> Option<String> {
+    let b = split_legacy(url).map_or_else(|| url.trim().trim_end_matches('/').replacen("/v1beta1/projects/", "/v1/projects/", 1), |(b, _)| b);
+    let u = url::Url::parse(&b).ok()?;
+    let host = u.host_str()?;
+    let google = u.scheme() == "https" && (host == HOST || host.ends_with(&format!("-{HOST}")) || matches!(host, "aiplatform.us.rep.googleapis.com" | "aiplatform.eu.rep.googleapis.com"));
+    let segs: Vec<&str> = u.path_segments()?.collect();
+    let path_ok = matches!(segs.as_slice(), ["v1", "projects", p, "locations", r] if !p.is_empty() && !r.is_empty());
+    (google && path_ok && u.query().is_none()).then_some(b)
 }
 
-/// Zugehörige Region zu einem Zugangsnamen (`vertex`→`global`, `vertex-eu`→`eu`,
-/// `vertex-claude-europe-west3`→`europe-west3`); unbekannte Namen → None.
-pub fn region_of_name(name: &str) -> Option<String> {
-    match endpoint_of(name)? {
-        Endpoint::Global => Some("global".to_string()),
-        Endpoint::MultiRegion => {
-            let suffix = name.rsplit('-').next().unwrap_or("");
-            Some(suffix.to_string())
-        }
-        Endpoint::Region(r) => Some(r),
-    }
+/// OpenAI-kompatibler Pfad zur Basis-URL (wie `BASE_SQL`).
+pub fn openapi_base(base_url: &str) -> String {
+    format!("{}/endpoints/openapi", base_url.replacen("/v1/projects/", "/v1beta1/projects/", 1))
+}
+
+/// Unter dieser Adresse gibt es nur die Responses-API.
+pub fn responses_only(route_base: &str) -> bool {
+    is_vertex_base(route_base) && ["/publishers/meta/v1", "/publishers/openai/v1"].iter().any(|e| route_base.trim_end_matches('/').ends_with(e))
+}
+
+/// Früherer Anbietername dieser Route, damit `provider.only: ["vertex-claude"]` der Clients weiter greift.
+pub fn old_name(pname: &str, up: &str) -> Option<String> {
+    let suffix = pname.strip_prefix("vertex")?;
+    matches!(family(up), "claude" | "meta").then(|| format!("vertex-{}{suffix}", family(up)))
 }
 
 /// Region/Geo einer Einrichtung aus ihrer Basis-URL ableiten (Backfill für Bestandszeilen).
@@ -131,13 +115,12 @@ pub fn region_of_base(base_url: &str) -> Option<String> {
     None
 }
 
-/// `providers.region`/`geo` einer Vertex-Einrichtung setzen (aus dem Namen, sonst aus der
-/// `base_url`). Bereits gesetzte Werte werden nicht überschrieben; unbekannt → NULL bleibt.
-pub fn stamp_geo(id: i64, name: &str, base_url: &str, current: Option<&str>) {
+/// `providers.region`/`geo` aus der `base_url` setzen. Gesetzte Werte bleiben; unbekannt → NULL.
+fn stamp_geo(id: i64, base_url: &str, current: Option<&str>) {
     if current.is_some_and(|s| !s.trim().is_empty()) {
         return;
     }
-    let Some(region) = region_of_name(name).or_else(|| region_of_base(base_url)) else { return };
+    let Some(region) = region_of_base(base_url) else { return };
     db::ex("UPDATE providers SET region=?, geo=? WHERE id=?", &[&region, &crate::core::geo::geo_of_region(&region), &id]);
 }
 
@@ -279,93 +262,54 @@ async fn mint(sa: &Value) -> Result<(String, f64), String> {
 /// Langkontext-Stufe: (ab Prompt-Tokens >, in, out, cache_read, cache_write)
 pub type Long = (i64, f64, f64, Option<f64>, Option<f64>);
 
-/// Endpunkt-Angebot eines Modells laut Locations-Doc (Stand 16.12.2026).
-/// `multi`: Multi-Region `us`+`eu` (je einzeln über die Region des Zugangs geprüft);
-/// `regions`: Einzelregionen, in denen das Modell angeboten wird. Global ist der Bestand
-/// (alle Tabellenmodelle sind dort gelistet) und wird nicht eigens geführt.
-#[derive(Clone, Copy, Default)]
-pub struct Offer {
-    pub multi: bool,
-    pub regions: &'static [&'static str],
-}
-
-const GLOBAL_ONLY: Offer = Offer { multi: false, regions: &[] };
-const MULTI: Offer = Offer { multi: true, regions: &[] };
-
-/// Verfügbarkeit eines Tabellenmodells auf einem Endpunkt (`global`, Multi-Region `eu`/`us`
-/// oder Einzelregion), nach den Locations-Tabellen (Google-/Partner-/Open-Modelle getrennt).
-/// Was dort nicht steht (z. B. Muse-Modelle, Grok 4.3 in den Partner-Tabellen), gilt als
-/// nicht verfügbar → keine Route (fail-closed: kein Preisbeleg = keine Route).
-pub fn available(slug: &str, region: &str) -> bool {
-    let region = region.trim().to_ascii_lowercase();
-    if region == "global" {
-        return true;
-    }
-    let offer = offer_of(slug);
-    if region == "us" || region == "eu" {
-        match slug {
-            // Partner-Tabelle: nur US-Multi-Region (EU nicht unterstützt)
-            "x-ai/grok-4.7" | "x-ai/grok-4.6" => region == "us",
-            _ => offer.multi,
-        }
-    } else {
-        offer.regions.contains(&region.as_str())
-    }
-}
-
-/// Angebot je Tabellen-Slug (Locations-Doc, 16.12.2026; nur geprüfte Endpunkte, s. `available`).
-pub fn offer_of(slug: &str) -> Offer {
+/// Regionen eines Modells laut Locations-Doc (Stand 02.01.2027). Was dort nicht steht (z. B. Muse), gilt nur global.
+fn regions_of(slug: &str) -> &'static [&'static str] {
+    const MULTI: &[&str] = &["global", "us", "eu"];
     match slug {
-        // Google-Modelle: Multi-Region us+eu für den Kern; Einzelregionen wie im Doc geprüft.
-        "google/gemini-4-neon" | "google/gemini-4-hydrogen" | "google/gemini-4-carbon" => MULTI,
-        "google/gemini-4-argon" => Offer { multi: true, regions: &["europe-west2", "asia-southeast1", "australia-southeast1"] },
-        "google/gemini-3.8-flash" | "google/gemini-3.7-flash" => MULTI,
-        "google/gemini-3.5-flash" => Offer {
-            multi: true,
-            regions: &["europe-west2", "europe-west3", "northamerica-northeast1", "asia-east1", "asia-northeast1", "asia-south1", "asia-southeast1", "australia-southeast1"],
-        },
-        "google/gemini-3.5-flash-lite" => Offer { multi: true, regions: &["asia-south1"] },
-        "google/gemini-3.1-flash-lite" | "google/gemini-3.1-pro-preview" | "google/gemini-omni-1.2-flash" => GLOBAL_ONLY,
-        // Partner: Claude über Multi-Region us+eu; Grok nur US (s. `available`).
-        "anthropic/claude-opus-5.5" | "anthropic/claude-sonnet-5.5" | "anthropic/claude-haiku-5.5" => MULTI,
-        "x-ai/grok-4.7" | "x-ai/grok-4.6" => Offer { multi: true, regions: &[] },
-        // Unklar/nicht gelistet (Open-MaaS ohne Multi-Region-Eintrag, Grok 4.3, Muse):
-        // nur global anlegen, sonst keine Route.
-        _ => GLOBAL_ONLY,
+        "google/gemini-helium" | "x-ai/grok-4.7" | "x-ai/grok-4.6" => &["global", "us"],
+        "google/gemini-4-argon" => &["global", "us", "eu", "europe-west2", "asia-southeast1", "australia-southeast1"],
+        "google/gemini-3.5-flash" => &[
+            "global", "us", "eu", "europe-west2", "europe-west3", "northamerica-northeast1", "asia-east1", "asia-northeast1", "asia-south1", "asia-southeast1",
+            "australia-southeast1",
+        ],
+        "google/gemini-3.5-flash-lite" => &["global", "us", "eu", "asia-south1"],
+        "google/gemini-4-neon" | "google/gemini-4-hydrogen" | "google/gemini-4-carbon" | "google/gemini-3.8-flash" | "google/gemini-3.7-flash" => MULTI,
+        "anthropic/claude-opus-5.5" | "anthropic/claude-sonnet-5.5" | "anthropic/claude-haiku-5.5" => &["global", "us", "eu", "asia-northeast1"],
+        "anthropic/claude-opus-4.6" | "anthropic/claude-sonnet-4.6" => &["global", "us-east5", "europe-west1", "asia-southeast1"],
+        "anthropic/claude-haiku-4.5" => &["global", "us-east5", "europe-west1"],
+        s if s.starts_with("anthropic/") => MULTI,
+        s if s.starts_with("openai/gpt-6") => &["global", "us"],
+        s if s.starts_with("meta-llama/") => &["us-east5"],
+        _ => &["global"],
     }
 }
 
-/// Non-global-Preisaufschlag laut Preisseite: **nur Google-eigene Modelle** (Gemini 3+) haben
-/// eine „Non-global“-Zeile (+10 % ggü. Global, seit 01.07.2026). Partner-/Open-/Meta-Modelle
-/// haben keine solche Zeile → Faktor 1,0 (Global-Preis ist der sichere Fall: wir berechnen nie
-/// weniger, als der Anbieter für den Endpunkt verlangt).
-pub fn non_global_factor(slug: &str) -> f64 {
-    if slug.starts_with("google/gemini-") { 1.1 } else { 1.0 }
+/// Gibt es das Tabellenmodell auf diesem Endpunkt?
+pub fn available(slug: &str, region: &str) -> bool {
+    regions_of(slug).contains(&region.trim().to_ascii_lowercase().as_str())
 }
 
-/// Tabellen-Eintrag für einen Endpunkt skalieren (Non-global: Google-Modelle ×1,1).
+/// Aufschlag der Non-global-Endpunkte laut Preisseite: Gemini, Claude und GPT +10 %, sonst keiner.
+fn non_global_factor(slug: &str) -> f64 {
+    if ["google/gemini-", "anthropic/", "openai/gpt-6"].iter().any(|p| slug.starts_with(p)) { 1.1 } else { 1.0 }
+}
+
+/// Tabellen-Eintrag mit den Preisen für einen Endpunkt.
 pub fn scaled(en: &Entry, non_global: bool) -> Entry {
-    if !non_global {
-        return Entry { prov: en.prov, slug: en.slug, up: en.up, pin: en.pin, pout: en.pout, cache_read: en.cache_read, cache_write: en.cache_write, long: en.long };
-    }
-    let f = non_global_factor(en.slug);
+    let f = if non_global { non_global_factor(en.slug) } else { 1.0 };
     let m = |v: Option<f64>| v.map(|x| x * f);
     Entry {
-        prov: en.prov,
-        slug: en.slug,
-        up: en.up,
         pin: en.pin * f,
         pout: en.pout * f,
         cache_read: m(en.cache_read),
         cache_write: m(en.cache_write),
         long: en.long.map(|(t, a, b, c, d)| (t, a * f, b * f, m(c), m(d))),
+        ..*en
     }
 }
 
 /// Eine Route der Vertex-Tabelle. Preise $/1M (Global-Endpoint, regulär).
 pub struct Entry {
-    /// Zugang: "vertex" | "vertex-claude" | "vertex-meta"
-    pub prov: &'static str,
     /// Modell bei uns
     pub slug: &'static str,
     /// Modell-ID bei Vertex
@@ -376,169 +320,295 @@ pub struct Entry {
     pub cache_write: Option<f64>,
     /// (ab Prompt-Tokens >, in, out, cache_read, cache_write)
     pub long: Option<Long>,
+    /// Google schaltet das Modell erst auf Antrag frei: nie von selbst anlegen.
+    pub on_request: bool,
 }
 
-const fn e(prov: &'static str, slug: &'static str, up: &'static str, pin: f64, pout: f64, cr: Option<f64>) -> Entry {
-    Entry { prov, slug, up, pin, pout, cache_read: cr, cache_write: None, long: None }
+const fn e(slug: &'static str, up: &'static str, pin: f64, pout: f64, cr: Option<f64>) -> Entry {
+    Entry { slug, up, pin, pout, cache_read: cr, cache_write: None, long: None, on_request: false }
 }
 
-/// Offizielle Vertex-Preise (cloud.google.com/model-garden/pricing + partner-models/pricing, Global, 10.12.2026).
-/// Nur Modell-IDs, die in Vertex AI regulär buchbar sind (Stand 09.12.2026).
+/// GPT: `[in, out, cache_read, cache_write]`, ab 272K Input gilt `long` für alles.
+const fn gpt(slug: &'static str, up: &'static str, p: [f64; 4], long: [f64; 4]) -> Entry {
+    Entry {
+        cache_write: Some(p[3]),
+        long: Some((272_000, long[0], long[1], Some(long[2]), Some(long[3]))),
+        on_request: true,
+        ..e(slug, up, p[0], p[1], Some(p[2]))
+    }
+}
+
+/// Offizielle Vertex-Preise (Preisseiten „Generative AI“ und „Partner Models“, Global, 02.01.2027).
 pub fn table() -> Vec<Entry> {
-    let g = "vertex";
-    let mut t = vec![
-        // Gemini (keine Cache-Write-Gebühr; Speicher fällt bei implizitem Cache nicht an)
-        e(g, "google/gemini-4-neon", "google/gemini-4-neon", 3.0, 15.0, Some(0.15)),
-        e(g, "google/gemini-4-hydrogen", "google/gemini-4-hydrogen", 1.5, 7.5, Some(0.075)),
-        e(g, "google/gemini-4-carbon", "google/gemini-4-carbon", 4.0, 20.0, Some(0.20)),
-        e(g, "google/gemini-4-argon", "google/gemini-4-argon", 4.0, 20.0, Some(0.20)),
-        // 3.8/3.7 Flash: 0,75/3,75 nur als 50 % Gutschrift im Folgemonat → regulär 1,50/7,50 abrechnen
-        e(g, "google/gemini-3.8-flash", "google/gemini-3.8-flash", 1.5, 7.5, Some(0.15)),
-        e(g, "google/gemini-3.7-flash", "google/gemini-3.7-flash", 1.5, 7.5, Some(0.15)),
-        e(g, "google/gemini-3.5-flash", "google/gemini-3.5-flash", 1.5, 9.0, Some(0.15)),
-        e(g, "google/gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", 0.30, 2.50, Some(0.03)),
-        // 3.1 Flash-Lite: Audio-Input 0,50 statt 0,25 → immer den höheren Preis
-        e(g, "google/gemini-3.1-flash-lite", "google/gemini-3.1-flash-lite", 0.50, 1.50, Some(0.05)),
-        Entry { long: Some((200_000, 4.0, 18.0, Some(0.40), None)), ..e(g, "google/gemini-3.1-pro-preview", "google/gemini-3.1-pro-preview", 2.0, 12.0, Some(0.20)) },
-        e(g, "google/gemini-omni-1.2-flash", "google/gemini-omni-1.2-flash", 1.5, 9.0, None),
+    vec![
+        // Gemini
+        e("google/gemini-4-neon", "google/gemini-4-neon", 3.0, 15.0, Some(0.15)),
+        e("google/gemini-4-hydrogen", "google/gemini-4-hydrogen", 1.5, 7.5, Some(0.075)),
+        e("google/gemini-helium", "google/gemini-helium", 1.5, 7.5, Some(0.075)),
+        e("google/gemini-4-carbon", "google/gemini-4-carbon", 4.0, 20.0, Some(0.20)),
+        e("google/gemini-4-argon", "google/gemini-4-argon", 4.0, 20.0, Some(0.20)),
+        e("google/gemini-3.8-flash", "google/gemini-3.8-flash", 1.5, 7.5, Some(0.15)),
+        e("google/gemini-3.7-flash", "google/gemini-3.7-flash", 1.5, 7.5, Some(0.15)),
+        e("google/gemini-3.5-flash", "google/gemini-3.5-flash", 1.5, 9.0, Some(0.15)),
+        e("google/gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", 0.30, 2.50, Some(0.03)),
+        // 3.1 Flash-Lite und 3 Flash: Audio-Input kostet doppelt → immer den höheren Preis
+        e("google/gemini-3.1-flash-lite", "google/gemini-3.1-flash-lite", 0.50, 1.50, Some(0.05)),
+        e("google/gemini-3-flash-preview", "google/gemini-3-flash-preview", 1.0, 3.0, Some(0.10)),
+        Entry { long: Some((200_000, 4.0, 18.0, Some(0.40), None)), ..e("google/gemini-3.1-pro-preview", "google/gemini-3.1-pro-preview", 2.0, 12.0, Some(0.20)) },
+        e("google/gemini-omni-1.2-flash", "google/gemini-omni-1.2-flash", 1.5, 9.0, None),
         // xAI (> 200K: doppelt)
-        Entry { long: Some((200_000, 4.0, 12.0, Some(1.0), None)), ..e(g, "x-ai/grok-4.7", "xai/grok-4.7", 2.0, 6.0, Some(0.5)) },
-        Entry { long: Some((200_000, 4.0, 12.0, Some(1.0), None)), ..e(g, "x-ai/grok-4.6", "xai/grok-4.6", 2.0, 6.0, Some(0.5)) },
-        Entry { long: Some((200_000, 2.5, 5.0, Some(0.4), None)), ..e(g, "x-ai/grok-4.3", "xai/grok-4.3", 1.25, 2.5, Some(0.2)) },
-        // Open/Partner-MaaS
-        e(g, "deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash-maas", 0.30, 1.20, Some(0.03)),
-        e(g, "z-ai/glm-5.2", "zai-org/glm-5.2-maas", 1.40, 4.40, Some(0.14)),
-        e(g, "openai/gpt-oss-120b", "openai/gpt-oss-120b-maas", 0.09, 0.36, None),
-    ];
-    let c = "vertex-claude";
-    t.extend([
-        Entry { cache_write: Some(5.0), ..e(c, "anthropic/claude-opus-5.5", "claude-opus-5-5", 4.0, 20.0, Some(0.20)) },
-        Entry { cache_write: Some(2.5), ..e(c, "anthropic/claude-sonnet-5.5", "claude-sonnet-5-5", 2.0, 10.0, Some(0.10)) },
+        Entry { long: Some((200_000, 4.0, 12.0, Some(1.0), None)), ..e("x-ai/grok-4.7", "xai/grok-4.7", 2.0, 6.0, Some(0.5)) },
+        Entry { long: Some((200_000, 4.0, 12.0, Some(1.0), None)), ..e("x-ai/grok-4.6", "xai/grok-4.6", 2.0, 6.0, Some(0.5)) },
+        Entry { long: Some((200_000, 2.5, 5.0, Some(0.4), None)), ..e("x-ai/grok-4.3", "xai/grok-4.3", 1.25, 2.5, Some(0.2)) },
+        Entry { long: Some((200_000, 2.5, 5.0, Some(0.4), None)), ..e("x-ai/grok-4.20", "xai/grok-4.20-reasoning", 1.25, 2.5, Some(0.2)) },
+        // Offene Modelle (MaaS)
+        e("deepseek/deepseek-v4.1-flash-1017", "deepseek-ai/deepseek-v4.1-flash-1017-maas", 0.30, 1.20, Some(0.006)),
+        e("deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash-maas", 0.30, 1.20, Some(0.03)),
+        e("z-ai/glm-5.2", "zai-org/glm-5.2-maas", 1.40, 4.40, Some(0.14)),
+        e("openai/gpt-oss-120b", "openai/gpt-oss-120b-maas", 0.09, 0.36, None),
+        e("google/gemma-4-26b-a4b-it", "google/gemma-4-26b-a4b-it-maas", 0.15, 0.60, Some(0.015)),
+        e("meta-llama/llama-4-maverick", "meta/llama-4-maverick-17b-128e-instruct-maas", 0.35, 1.15, None),
+        e("meta-llama/llama-4-scout", "meta/llama-4-scout-17b-16e-instruct-maas", 0.25, 0.70, None),
+        // Claude
+        Entry { cache_write: Some(5.0), ..e("anthropic/claude-opus-5.6", "claude-opus-5-6", 4.0, 20.0, Some(0.20)) },
+        Entry { cache_write: Some(5.0), ..e("anthropic/claude-opus-5.5", "claude-opus-5-5", 4.0, 20.0, Some(0.20)) },
+        Entry { cache_write: Some(6.25), ..e("anthropic/claude-opus-5", "claude-opus-5", 5.0, 25.0, Some(0.50)) },
+        Entry { cache_write: Some(6.25), ..e("anthropic/claude-opus-4.8", "claude-opus-4-8", 5.0, 25.0, Some(0.50)) },
+        Entry { cache_write: Some(6.25), ..e("anthropic/claude-opus-4.7", "claude-opus-4-7", 5.0, 25.0, Some(0.50)) },
+        Entry { cache_write: Some(6.25), ..e("anthropic/claude-opus-4.6", "claude-opus-4-6", 5.0, 25.0, Some(0.50)) },
+        Entry { cache_write: Some(2.5), ..e("anthropic/claude-sonnet-5.6", "claude-sonnet-5-6", 2.0, 10.0, Some(0.10)) },
+        Entry { cache_write: Some(2.5), ..e("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5", 2.0, 10.0, Some(0.10)) },
+        Entry { cache_write: Some(2.5), ..e("anthropic/claude-sonnet-5", "claude-sonnet-5", 2.0, 10.0, Some(0.20)) },
+        Entry { cache_write: Some(3.75), ..e("anthropic/claude-sonnet-4.6", "claude-sonnet-4-6", 3.0, 15.0, Some(0.30)) },
+        Entry { cache_write: Some(10.0), ..e("anthropic/claude-fable-5.2", "claude-fable-5-2", 8.0, 40.0, Some(0.20)) },
+        Entry { cache_write: Some(12.5), ..e("anthropic/claude-fable-5.1", "claude-fable-5-1", 10.0, 50.0, Some(0.25)) },
+        Entry { cache_write: Some(12.5), ..e("anthropic/claude-fable-5", "claude-fable-5", 10.0, 50.0, Some(1.0)) },
+        Entry { cache_write: Some(1.25), ..e("anthropic/claude-haiku-4.5", "claude-haiku-4-5", 1.0, 5.0, Some(0.10)) },
         // Haiku 5.5: ab 100K Input (≥ 100 000) alles zum Langkontext-Preis
         Entry {
             cache_write: Some(0.125),
             long: Some((99_999, 0.50, 2.50, Some(0.05), Some(0.625))),
-            ..e(c, "anthropic/claude-haiku-5.5", "claude-haiku-5-5", 0.10, 0.50, Some(0.01))
+            ..e("anthropic/claude-haiku-5.5", "claude-haiku-5-5", 0.10, 0.50, Some(0.01))
         },
-    ]);
-    let m = "vertex-meta";
-    t.extend([
-        e(m, "meta/muse-spark-1.3", "muse-spark-1.3", 1.25, 4.25, Some(0.15)),
-        // bis 15.12. bei Google gratis – regulär abrechnen
-        e(m, "meta/muse-ember-1.1", "muse-ember-1.1", 0.07, 0.35, Some(0.002)),
-        Entry { long: Some((200_000, 0.30, 1.50, Some(0.012), None)), ..e(m, "meta/muse-ember-1.0", "muse-ember-1.0", 0.10, 0.50, Some(0.004)) },
-        e(m, "meta/muse-wonder-1.0", "muse-wonder-1.0", 4.0, 20.0, Some(0.20)),
-    ]);
-    t
+        // Meta Muse
+        e("meta/muse-wonder-1.0", "muse-wonder-1.0", 4.0, 20.0, Some(0.20)),
+        e("meta/muse-spark-1.3", "muse-spark-1.3", 1.25, 4.25, Some(0.15)),
+        e("meta/muse-ember-1.1", "muse-ember-1.1", 0.07, 0.35, Some(0.002)),
+        Entry { long: Some((200_000, 0.30, 1.50, Some(0.012), None)), ..e("meta/muse-ember-1.0", "muse-ember-1.0", 0.10, 0.50, Some(0.004)) },
+        // OpenAI
+        gpt("openai/gpt-6.3-astra", "gpt-6.3-astra", [8.0, 40.0, 0.40, 10.0], [16.0, 60.0, 0.80, 20.0]),
+        gpt("openai/gpt-6.2-astra", "gpt-6.2-astra", [8.0, 40.0, 0.40, 10.0], [16.0, 60.0, 0.80, 20.0]),
+        gpt("openai/gpt-6-astra", "gpt-6-astra", [10.0, 50.0, 1.0, 12.5], [20.0, 75.0, 2.0, 25.0]),
+        gpt("openai/gpt-6.2-sol", "gpt-6.2-sol", [2.0, 10.0, 0.10, 2.5], [4.0, 15.0, 0.20, 5.0]),
+        gpt("openai/gpt-6.1-sol", "gpt-6.1-sol", [2.0, 10.0, 0.10, 2.5], [4.0, 15.0, 0.20, 5.0]),
+        gpt("openai/gpt-6.1-terra", "gpt-6.1-terra", [1.0, 5.0, 0.05, 1.25], [2.0, 7.5, 0.10, 2.5]),
+        gpt("openai/gpt-6-luna", "gpt-6-luna", [0.10, 0.50, 0.01, 0.125], [0.20, 0.75, 0.02, 0.25]),
+    ]
 }
 
-/// Routen der Tabelle je Einrichtung anlegen/aktualisieren, Fremdes abschalten.
-/// Jede Vertex-Einrichtung (global wie Multi-Region/Region nebeneinander) wird einzeln
-/// versorgt: Name → Endpunkt-Klasse → Region für Preisaufschlag (+10 % Non-global,
-/// Google-Modelle) und Verfügbarkeitsfilter. → {neu, aktualisiert, aus, übersprungen, unavailable}
+/// Modellliste für den Import (Format wie `bedrock`/`azure`): die Tabelle mit den Preisen dieser Region.
+pub fn list_models(base_url: &str) -> Vec<Value> {
+    let region = region_of_base(base_url).unwrap_or_else(|| "global".into());
+    table()
+        .iter()
+        .filter(|en| available(en.slug, &region))
+        .map(|en| {
+            let en = scaled(en, region != "global");
+            let long = en.long;
+            json!({"id": en.up, "match_id": en.slug, "pin": en.pin, "pout": en.pout, "price_key": SYNCED, "suggest": !en.on_request,
+                "own": {"price_cache_read": en.cache_read, "price_cache_write": en.cache_write, "price_in_long": long.map(|l| l.1),
+                    "price_out_long": long.map(|l| l.2), "price_cache_read_long": long.and_then(|l| l.3), "price_cache_write_long": long.and_then(|l| l.4)}})
+        })
+        .collect()
+}
+
+/// Routen der Tabelle je Einrichtung anlegen und aktualisieren; selbst angelegte, die es am Endpunkt nicht mehr gibt,
+/// abschalten. → {new, updated, off, skipped, unavailable}
 pub fn sync() -> Value {
-    let mut res = json!({"new": 0, "updated": 0, "off": 0, "skipped": [], "unavailable": []});
+    let (mut new, mut updated, mut off) = (0i64, 0i64, 0i64);
+    let (mut skipped, mut unavailable) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
     let now = crate::core::now_ts();
-    let mut wanted: HashMap<i64, Vec<String>> = HashMap::new();
-    // Alle Vertex-Einrichtungen: Bestands-Namensschema (`vertex*`) wie neue (`vertex*-<region>`);
-    // per Hand benannte Zeilen mit Vertex-Host werden über ihre base_url erkannt (Backfill), aber
-    // ohne Namensschema gilt kein Verfügbarkeitsfilter (Admin hat sie bewusst so angelegt).
-    let providers = db::q(
-        "SELECT * FROM providers WHERE via_id IS NULL AND (name LIKE 'vertex%' OR base_url LIKE '%aiplatform%')",
-        &[],
-    );
-    for p in &providers {
-        let pname = p.str("name").to_string();
-        let pid = p.i64("id");
-        stamp_geo(pid, &pname, p.str("base_url"), p.opt_str("region"));
-        let endpoint = endpoint_of(&pname);
-        let region = region_of_name(&pname).or_else(|| region_of_base(p.str("base_url")));
-        let base_prov = match pname.as_str() {
-            n if n == "vertex" || n.starts_with("vertex-") && !n.starts_with("vertex-claude") && !n.starts_with("vertex-meta") => "vertex",
-            n if n.starts_with("vertex-claude") => "vertex-claude",
-            n if n.starts_with("vertex-meta") => "vertex-meta",
-            _ => "",
+    for p in db::q("SELECT * FROM providers WHERE via_id IS NULL AND (type='vertex' OR base_url LIKE '%aiplatform%')", &[]) {
+        // Ein früherer Zugang kann nur seine eine Familie.
+        let only = if p.str("type") == "vertex" {
+            None
+        } else {
+            match split_legacy(p.str("base_url")) {
+                Some((_, fam)) => Some(fam),
+                None => continue,
+            }
         };
-        let non_global = matches!(endpoint, Some(Endpoint::MultiRegion) | Some(Endpoint::Region(_)))
-            || region.as_deref().is_some_and(|r| r != "global");
+        let pid = p.i64("id");
+        stamp_geo(pid, p.str("base_url"), p.opt_str("region"));
+        let region = region_of_base(p.str("base_url")).unwrap_or_else(|| "global".into());
+        let mut wanted: Vec<&str> = Vec::new();
         for en in table() {
-            if !base_prov.is_empty() && en.prov != base_prov {
+            if only.is_some_and(|f| f != family(en.up)) {
                 continue;
             }
-            if let (Some(ep), Some(reg)) = (&endpoint, &region) {
-                let _ = ep;
-                if !available(en.slug, reg) {
-                    if let Some(a) = res["unavailable"].as_array_mut() {
-                        let s = format!("{}@{}", en.slug, reg);
-                        if !a.iter().any(|x| x.as_str() == Some(s.as_str())) {
-                            a.push(json!(s));
-                        }
-                    }
-                    continue;
-                }
+            if !available(en.slug, &region) {
+                unavailable.insert(format!("{}@{region}", en.slug));
+                continue;
             }
-            wanted.entry(pid).or_default().push(en.up.to_string());
-            let en = scaled(&en, non_global);
-            let Some(m) = db::q1("SELECT id, enabled FROM models WHERE slug=?", &[&en.slug]) else {
-                if let Some(a) = res["skipped"].as_array_mut() {
-                    a.push(json!(en.slug));
-                }
+            wanted.push(en.up);
+            let en = scaled(&en, region != "global");
+            let Some(mid) = db::q1("SELECT id FROM models WHERE slug=?", &[&en.slug]).map(|m| m.i64("id")) else {
+                skipped.insert(en.slug);
                 continue;
             };
-            let mid = m.i64("id");
+            let rid = db::q1("SELECT id FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?", &[&mid, &pid, &en.up]).map(|r| r.i64("id"));
+            if rid.is_none() && en.on_request {
+                continue;
+            }
             // Kontext/Max-Output vom Modell bzw. einer bestehenden Route übernehmen
-            let ctx = db::q1(
-                "SELECT MIN(context_length) c, MIN(max_output) o FROM routes WHERE model_id=? AND enabled=1 AND context_length>0",
-                &[&mid],
-            );
+            let ctx = db::q1("SELECT MIN(context_length) c, MIN(max_output) o FROM routes WHERE model_id=? AND enabled=1 AND context_length>0", &[&mid]);
             let (cl, mo) = ctx.map(|r| (r.opt_i64("c"), r.opt_i64("o"))).unwrap_or((None, None));
             let (lt, pil, pol, crl, cwl) = match en.long {
                 Some((t, a, b, c, d)) => (Some(t), Some(a), Some(b), c, d),
                 None => (None, None, None, None, None),
             };
-            let api: Option<&str> = (en.prov == "vertex-meta" || pname.starts_with("vertex-meta")).then_some("responses");
-            let vals: [&dyn rusqlite::ToSql; 12] =
-                [&en.pin, &en.pout, &en.cache_read, &en.cache_write, &lt, &pil, &pol, &crl, &cwl, &api, &cl, &mo];
-            if let Some(r) = db::q1("SELECT id, enabled FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?", &[&mid, &pid, &en.up]) {
-                let rid = r.i64("id");
-                db::ex(
-                    "UPDATE routes SET price_in=?, price_out=?, price_cache_read=?, price_cache_write=?, long_threshold=?, price_in_long=?, \
-                     price_out_long=?, price_cache_read_long=?, price_cache_write_long=?, upstream_api=?, \
-                     context_length=COALESCE(context_length, ?), max_output=COALESCE(max_output, ?), \
-                     enabled=CASE WHEN sync_off IS NOT NULL THEN 1 ELSE enabled END, sync_off=NULL WHERE id=?",
-                    &[vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7], vals[8], vals[9], vals[10], vals[11], &rid],
-                );
-                res["updated"] = json!(res["updated"].as_i64().unwrap_or(0) + 1);
-            } else {
-                db::ex(
-                    "INSERT INTO routes(model_id, provider_id, upstream_model, price_in, price_out, price_cache_read, price_cache_write, \
-                     long_threshold, price_in_long, price_out_long, price_cache_read_long, price_cache_write_long, upstream_api, \
-                     context_length, max_output, enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
-                    &[&mid, &pid, &en.up, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7], vals[8], vals[9], vals[10], vals[11]],
-                );
-                res["new"] = json!(res["new"].as_i64().unwrap_or(0) + 1);
-            }
+            let api: Option<&str> = matches!(family(en.up), "meta" | "openai").then_some("responses");
+            let rid = match rid {
+                Some(r) => {
+                    updated += 1;
+                    r
+                }
+                None => {
+                    new += 1;
+                    db::ex("INSERT INTO routes(model_id, provider_id, upstream_model, price_in, price_out, enabled) VALUES(?,?,?,?,?,1)", &[&mid, &pid, &en.up, &en.pin, &en.pout])
+                }
+            };
+            db::ex(
+                "UPDATE routes SET price_in=?, price_out=?, price_cache_read=?, price_cache_write=?, long_threshold=?, price_in_long=?, \
+                 price_out_long=?, price_cache_read_long=?, price_cache_write_long=?, upstream_api=?, price_key=?, \
+                 context_length=COALESCE(context_length, ?), max_output=COALESCE(max_output, ?), \
+                 enabled=CASE WHEN sync_off IS NOT NULL THEN 1 ELSE enabled END, sync_off=NULL WHERE id=?",
+                &[&en.pin, &en.pout, &en.cache_read, &en.cache_write, &lt, &pil, &pol, &crl, &cwl, &api, &SYNCED, &cl, &mo, &rid],
+            );
         }
-    }
-    // nicht (mehr) in der Tabelle bzw. am Endpunkt verfügbar → aus (Admin-Abschaltungen ohne sync_off bleiben unangetastet)
-    for (pid, ups) in &wanted {
-        for r in db::q("SELECT id, upstream_model FROM routes WHERE provider_id=? AND enabled=1", &[pid]) {
-            if !ups.iter().any(|u| u == r.str("upstream_model")) {
+        for r in db::q("SELECT id, upstream_model FROM routes WHERE provider_id=? AND enabled=1 AND price_key=?", &[&pid, &SYNCED]) {
+            if !wanted.contains(&r.str("upstream_model")) {
                 db::ex("UPDATE routes SET enabled=0, sync_off=? WHERE id=?", &[&now, &r.i64("id")]);
-                res["off"] = json!(res["off"].as_i64().unwrap_or(0) + 1);
+                off += 1;
             }
         }
     }
-    if res["new"].as_i64().unwrap_or(0) + res["off"].as_i64().unwrap_or(0) > 0 {
+    let res = json!({"new": new, "updated": updated, "off": off, "skipped": skipped, "unavailable": unavailable});
+    if new + off > 0 {
         db::audit("vertex_sync", &res, None);
     }
     res
 }
 
+/// Beim Start: die drei früheren Anbieter einer Einrichtung zu einem zusammenlegen.
+pub fn migrate(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    const MAIN: &str = "SELECT * FROM providers WHERE via_id IS NULL AND type='openai' AND base_url LIKE '%aiplatform%/endpoints/openapi%'";
+    if db::q_on(c, MAIN, &[])?.is_empty() {
+        return Ok(());
+    }
+    let t = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+    for main in db::q_on(&t, MAIN, &[])? {
+        let Some((base, "")) = split_legacy(main.str("base_url")) else { continue };
+        let parts = siblings(&t, &main, &base, true)?;
+        // Nur wenn alle da sind: Wer Claude oder Muse gelöscht hat, bekommt sie nicht ungefragt zurück.
+        let has = |f: &str| parts.iter().any(|p| split_legacy(p.str("base_url")).is_some_and(|(_, fam)| fam == f));
+        if has("claude") && has("meta") {
+            merge(&t, &main, &base, &parts)?;
+            tracing::info!("Vertex: {} Anbieter zu „{}“ zusammengelegt", parts.len() + 1, main.str("name"));
+        }
+    }
+    t.commit()
+}
+
+/// Claude- und Muse-Zugang derselben Einrichtung, sofern beim Zusammenlegen keine Einstellung verloren geht.
+fn siblings(c: &rusqlite::Connection, main: &Row, base: &str, same_key: bool) -> rusqlite::Result<Vec<Row>> {
+    let text = |r: &Row, k: &str| match r.get(k) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) if matches!(s.trim(), "" | "{}") => String::new(),
+        Some(v) if v.as_f64() == Some(0.0) => String::new(),
+        Some(v) => v.to_string(),
+    };
+    let key = |r: &Row| serde_json::from_str::<Value>(crate::security::decrypt(r.opt_str("api_key_enc")).trim()).map(|v| cache_key(&v)).ok();
+    let same = |r: &Row| {
+        ["owner_user_id", "zdr", "geo", "geo_also", "no_fallback", "pin_first", "fee_pct", "extra_headers", "data_collection", "cache_key", "time_pricing"]
+            .iter()
+            .all(|k| text(r, k) == text(main, k))
+            && (!same_key || (key(r).is_some() && key(r) == key(main)))
+    };
+    let mut out: Vec<Row> = db::q_on(c, "SELECT * FROM providers WHERE via_id IS NULL AND type IN ('openai','anthropic') AND base_url LIKE '%aiplatform%' ORDER BY id", &[])?
+        .into_iter()
+        .filter(|r| r.i64("id") != main.i64("id") && split_legacy(r.str("base_url")).is_some_and(|(b, fam)| b == base && !fam.is_empty()) && same(r))
+        .collect();
+    // Zusätzliche Keys oder eine Konfigurationsdatei hängen am einzelnen Anbieter.
+    let mut ids = vec![main.i64("id")];
+    for r in std::iter::once(main).chain(&out) {
+        let bound = "SELECT 1 FROM provider_keys WHERE provider_id=? UNION ALL SELECT 1 FROM declarative_managed \
+                     WHERE (kind='provider' AND natkey=?) OR (kind='route' AND natkey LIKE '%|' || ? || '|%')";
+        if !db::q_on(c, bound, &[&r.i64("id"), &r.str("name"), &r.str("name")])?.is_empty() {
+            return Ok(Vec::new());
+        }
+    }
+    ids.extend(out.iter().map(|r| r.i64("id")));
+    // Endpoint-Regeln nennen alle oder keinen, sonst würde die Regel weiter oder enger.
+    for ep in db::q_on(c, "SELECT slug, providers_only, providers_ignore FROM endpoints", &[])? {
+        for col in ["providers_only", "providers_ignore"] {
+            let list: Vec<i64> = serde_json::from_str(ep.str(col)).unwrap_or_default();
+            let n = ids.iter().filter(|i| list.contains(i)).count();
+            let managed = n > 0 && !db::q_on(c, "SELECT 1 FROM declarative_managed WHERE kind='endpoint' AND natkey=?", &[&ep.str("slug")])?.is_empty();
+            if managed || (n > 0 && n < ids.len()) {
+                out.clear();
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `parts` in `main` aufgehen lassen: Routen, Statistik, Endpoint-Regeln und alles, was sonst auf sie zeigt.
+fn merge(c: &rusqlite::Connection, main: &Row, base: &str, parts: &[Row]) -> rusqlite::Result<()> {
+    use rusqlite::params;
+    let (id, name) = (main.i64("id"), main.str("name"));
+    let all = || std::iter::once(main).chain(parts);
+    let on = all().any(|r| r.bool("enabled"));
+    for r in all().filter(|r| on && !r.bool("enabled")) {
+        c.execute("UPDATE routes SET enabled=0, sync_off=NULL WHERE provider_id=?", [r.i64("id")])?;
+    }
+    let mut refs: Vec<(String, &str)> = Vec::new();
+    for tb in db::q_on(c, "SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'", &[])? {
+        for col in db::q_on(c, &format!("PRAGMA table_info(\"{}\")", tb.str("name")), &[])? {
+            if let Some(k) = ["provider_id", "provider"].into_iter().find(|k| *k == col.str("name")) {
+                refs.push((tb.str("name").to_string(), k));
+            }
+        }
+    }
+    for p in parts {
+        let pid = p.i64("id");
+        for (table, col) in &refs {
+            if *col == "provider_id" {
+                c.execute(&format!("UPDATE OR IGNORE \"{table}\" SET provider_id=? WHERE provider_id=?"), params![id, pid])?;
+                c.execute(&format!("DELETE FROM \"{table}\" WHERE provider_id=?"), [pid])?;
+            } else {
+                c.execute(&format!("UPDATE OR IGNORE \"{table}\" SET provider=? WHERE provider=?"), params![name, p.str("name")])?;
+            }
+        }
+        for ep in db::q_on(c, "SELECT id, providers_only, providers_ignore FROM endpoints", &[])? {
+            for col in ["providers_only", "providers_ignore"] {
+                let mut list: Vec<i64> = serde_json::from_str(ep.str(col)).unwrap_or_default();
+                if list.contains(&pid) {
+                    list.retain(|i| *i != pid);
+                    c.execute(&format!("UPDATE endpoints SET {col}=? WHERE id=?"), params![json!(list).to_string(), ep.i64("id")])?;
+                }
+            }
+        }
+        c.execute("DELETE FROM providers WHERE id=?", [pid])?;
+    }
+    let tie = all().map(|r| r.i64("tie_prefer")).max().unwrap_or(0);
+    c.execute("UPDATE providers SET type='vertex', base_url=?, enabled=?, tie_prefer=? WHERE id=?", params![base, on, tie, id])?;
+    Ok(())
+}
+
 /// Gemeinsame Einrichtung für CLI (`vertex-setup`) und Admin-UI (`POST /admin/providers/vertex`):
-/// Prüft das Service-Account-JSON, liest `project_id` (falls nicht explizit übergeben), legt die
-/// drei Vertex-Zugänge (`vertex[-region]`, `vertex-claude[-region]`, `vertex-meta[-region]`) an
-/// oder aktualisiert sie (Key verschlüsselt), setzt Region/Geo und synchronisiert den Katalog.
+/// Prüft das Service-Account-JSON, liest `project_id` (falls nicht explizit übergeben), legt den Anbieter
+/// `vertex[-region]` an oder aktualisiert ihn (Key verschlüsselt), setzt Region/Geo und synchronisiert den Katalog.
 pub fn setup_providers(
     project_override: Option<&str>,
     region: &str,
@@ -567,31 +637,34 @@ pub fn setup_providers(
     let enc = crate::security::encrypt(&sa_min);
     let now = crate::core::now_ts();
     let geo = crate::core::geo::geo_of_region(region);
-    let mut names = Vec::new();
-    for (name, label, ptype, base) in bases(project, region) {
-        if let Some(p) = db::q1("SELECT id FROM providers WHERE name=?", &[&name]) {
-            db::ex(
-                "UPDATE providers SET label=?, type=?, base_url=?, api_key_enc=?, owner_user_id=?, region=?, geo=?, enabled=1 WHERE id=?",
-                &[&label, &ptype, &base, &enc, &owner, &region, &geo, &p.i64("id")],
-            );
-        } else {
-            db::ex(
-                "INSERT INTO providers(name, label, type, base_url, api_key_enc, enabled, created_at, owner_user_id, region, geo) VALUES(?,?,?,?,?,1,?,?,?,?)",
-                &[&name, &label, &ptype, &base, &enc, &now, &owner, &region, &geo],
-            );
-        }
-        names.push(name);
+    let (name, url) = (provider_name(region), base(project, region));
+    if let Some(p) = db::q1("SELECT * FROM providers WHERE name=?", &[&name]) {
+        db::ex(
+            "UPDATE providers SET label='Google Vertex AI', type='vertex', base_url=?, api_key_enc=?, owner_user_id=?, region=?, geo=?, enabled=1 WHERE id=?",
+            &[&url, &enc, &owner, &region, &geo, &p.i64("id")],
+        );
+        // Frühere Claude- und Muse-Zugänge derselben Einrichtung gehen darin auf.
+        db::tx(|c| {
+            let Some(main) = db::q_on(c, "SELECT * FROM providers WHERE id=?", &[&p.i64("id")])?.pop() else { return Ok(()) };
+            let parts = siblings(c, &main, &url, false)?;
+            merge(c, &main, &url, &parts)
+        })
+        .map_err(|e| format!("DB: {e}"))?;
+    } else {
+        db::ex(
+            "INSERT INTO providers(name, label, type, base_url, api_key_enc, enabled, created_at, owner_user_id, region, geo) VALUES(?,'Google Vertex AI','vertex',?,?,1,?,?,?,?)",
+            &[&name, &url, &enc, &now, &owner, &region, &geo],
+        );
     }
     db::audit("vertex_setup", json!({"project": project, "region": region, "owner_user_id": owner}), actor_uid);
     let synced = sync();
     crate::proxy::models::invalidate();
     crate::pages::cache::invalidate();
-    Ok(json!({"project": project, "region": region, "geo": geo, "providers": names, "sync": synced}))
+    Ok(json!({"project": project, "region": region, "geo": geo, "provider": name, "sync": synced}))
 }
 
-/// CLI `vertex-setup <projekt> [region=global|eu|us|<region>] [owner_user_id|-]`: Service-Account-JSON von stdin, legt die
-/// drei Zugänge der Einrichtung an bzw. aktualisiert sie (Key verschlüsselt, nie ausgegeben; Namen je Region
-/// s. `bases`, `region`/`geo` werden gesetzt). owner_user_id = privat (nur dieser Nutzer), `-` = für alle.
+/// CLI `vertex-setup <projekt> [region=global|eu|us|<region>] [owner_user_id|-]`: Service-Account-JSON von stdin, legt den
+/// Anbieter der Einrichtung an bzw. aktualisiert ihn (Key verschlüsselt, nie ausgegeben; Name je Region s. `provider_name`). owner_user_id = privat (nur dieser Nutzer), `-` = für alle.
 pub fn setup_cli(args: &[String]) -> i32 {
     let Some(project) = args.first() else {
         eprintln!("usage: vertex-setup <projekt> [region=global] [owner_user_id|-] < service-account.json");

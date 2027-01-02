@@ -125,7 +125,7 @@ fn provider_route(p: &Row, dialect: Option<&str>) -> Route {
     let text = |k: &str| p.opt_str(k).map(str::to_string);
     Route {
         provider_id: p.i64("id"),
-        ptype: dialect.unwrap_or(if kind == "azure" { "openai" } else { &kind }).to_string(),
+        ptype: dialect.unwrap_or(if matches!(kind.as_str(), "azure" | "vertex") { "openai" } else { &kind }).to_string(),
         pkind: kind.clone(),
         pname: p.str("name").to_string(),
         base_url: p.str("base_url").to_string(),

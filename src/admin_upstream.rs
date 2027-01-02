@@ -78,6 +78,9 @@ pub async fn fetch_upstream_models(state: &AppState, p: &Row) -> (Vec<Value>, Op
         let key = crate::security::decrypt(p.opt_str("api_key_enc"));
         return crate::bedrock::list_models(client, &key, &base).await;
     }
+    if ptype == "vertex" {
+        return (crate::vertex::list_models(&base), None); // Vertex hat keine Liste mit Preisen
+    }
     if ptype == "azure" {
         let plain = crate::security::decrypt(p.opt_str("api_key_enc"));
         let region = crate::azure::deployments::provider_region(p);

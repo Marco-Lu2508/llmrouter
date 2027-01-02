@@ -161,7 +161,12 @@ async fn passthrough(
         return err(400, "Ungültiger Pfad");
     }
 
-    let mut url = format!("{}/{}", p.str("base_url").trim_end_matches('/'), path);
+    let mut base = p.str("base_url").trim_end_matches('/').to_string();
+    // Vertex: kurze Pfade wie `chat/completions` meinen die OpenAI-kompatible Schnittstelle.
+    if p.str("type") == "vertex" && !["publishers/", "endpoints/"].iter().any(|s| path.starts_with(s)) {
+        base = crate::vertex::openapi_base(&base);
+    }
+    let mut url = format!("{base}/{path}");
     if let Some(q) = parts.uri.query().filter(|q| !q.is_empty()) {
         url.push('?');
         url.push_str(q);

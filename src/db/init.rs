@@ -66,6 +66,7 @@ pub fn init_db_conn(c: &Connection) -> rusqlite::Result<()> {
         c.execute("INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)", [k, v])?;
     }
     crate::core::features::migrate(c)?; // altes `org_mode` einmalig in die Einzel-Schalter übernehmen
+    crate::vertex::migrate(c)?; // drei frühere Vertex-Anbieter → einer
     crate::core::endpoints::migrate_geo_hosts(c)?; // alte Geo-Hosts → eigene Endpoints
     // MwSt erst ab dem Monat, in dem sie eingeführt wurde – schon gestellte Rechnungen bleiben unverändert
     let ym = chrono::Local::now().format("%Y-%m").to_string();

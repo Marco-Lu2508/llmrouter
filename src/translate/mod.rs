@@ -121,7 +121,8 @@ fn model_kind(upstream_model: &str) -> ModelKind {
     if m.contains("haiku-5-5") || m.contains("haiku-5.5") || m.contains("haiku_5_5") {
         return ModelKind::Haiku55;
     }
-    if m.contains("opus-5-5") || m.contains("opus-5.5") || m.contains("opus_5_5") {
+    // Denken lässt sich nicht abschalten: `disabled` und `between_tools` geben 400 (Migration-Guides 5.6).
+    if ["opus-5-5", "opus-5.5", "opus_5_5", "opus-5-6", "opus-5.6", "opus_5_6", "sonnet-5-6", "sonnet-5.6", "sonnet_5_6"].iter().any(|k| m.contains(k)) {
         return ModelKind::AdaptiveOnly;
     }
     if m.contains("fable-5") || m.contains("mythos-5") || m.contains("fable_5") || m.contains("mythos_5") {

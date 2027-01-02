@@ -493,7 +493,7 @@ pub fn validate(v: &Value) -> Result<(), String> {
 
 /// Erlaubte Anbietertypen: Sprachmodelle und alle Medien-Treiber.
 pub fn provider_types() -> Vec<&'static str> {
-    let mut l = vec!["openai", "anthropic", "bedrock", "kiro", "openrouter", "azure"];
+    let mut l = vec!["openai", "anthropic", "bedrock", "kiro", "openrouter", "azure", "vertex"];
     l.extend(crate::ext::genmedia::driver::known_drivers());
     l
 }

@@ -85,6 +85,12 @@ async fn meta_resp(h: HeaderMap, Json(b): Json<Value>) -> Json<Value> {
         "usage": {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100}}))
 }
 
+async fn openai_resp(h: HeaderMap, Json(b): Json<Value>) -> Json<Value> {
+    let r = meta_resp(h, Json(b)).await;
+    SEEN.lock().calls.last_mut().unwrap().0 = "openai/v1/responses".into();
+    r
+}
+
 async fn meta_chat() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND // wie echt: Muse auf Vertex kann keine Chat Completions
 }
@@ -103,31 +109,34 @@ async fn test_vertex_auth_protocols_and_prices() {
             .route(&format!("{root}/v1/projects/p/locations/global/publishers/anthropic/models/{{m}}"), post(claude))
             .route(&format!("{root}/v1/projects/p/locations/global/publishers/meta/v1/responses"), post(meta_resp))
             .route(&format!("{root}/v1/projects/p/locations/global/publishers/meta/v1/chat/completions"), post(meta_chat))
+            .route(&format!("{root}/v1/projects/p/locations/global/publishers/openai/v1/responses"), post(openai_resp))
             .with_state(()),
     )
     .await;
     let enc = llmrouter::security::encrypt(&sa(&format!("{}/token", up.base)));
-    let mut pids = vec![];
-    for (name, _, ptype, base) in llmrouter::vertex::bases("p", "global") {
-        db::ex("DELETE FROM providers WHERE name=?", &[&name]);
-        let base = base.replace("https://aiplatform.googleapis.com", &format!("{}{root}", up.base));
-        pids.push(db::ex(
-            "INSERT INTO providers(name,label,type,base_url,api_key_enc,enabled,created_at) VALUES(?,?,?,?,?,1,?)",
-            &[&name, &name, &ptype, &base, &enc, &now()],
-        ));
-    }
+    db::ex("DELETE FROM providers WHERE name='vertex'", &[]);
+    let base = llmrouter::vertex::base("p", "global").replace("https://aiplatform.googleapis.com", &format!("{}{root}", up.base));
+    let pid = db::ex("INSERT INTO providers(name,label,type,base_url,api_key_enc,enabled,created_at) VALUES('vertex','V','vertex',?,?,1,?)", &[&base, &enc, &now()]);
     let mk = |slug: &str| {
         db::ex("DELETE FROM models WHERE slug=?", &[&slug]);
         db::ex("INSERT INTO models(slug,name,author,enabled,created_at) VALUES(?,?,'t',1,?)", &[&slug, &slug, &now()])
     };
     let (mg, mc, mm) = (mk("google/gemini-3.5-flash"), mk("anthropic/claude-haiku-5.5"), mk("meta/muse-ember-1.1"));
     // eine fremde, veraltete Route am Vertex-Zugang → der Abgleich schaltet sie ab
-    let stale = db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,'google/gone',1,1,1)", &[&mg, &pids[0]]);
+    let stale = db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled,price_key) VALUES(?,?,'google/gone',1,1,1,'vertex')", &[&mg, &pid]);
+    // von Hand angelegt → bleibt an, auch wenn die Tabelle das Modell nicht kennt
+    let own = mk("test/eigenes-maas");
+    db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,'kimi/eigenes-maas',1,1,1)", &[&own, &pid]);
+    // GPT gibt es nur auf Antrag: nie von selbst, aber nutzbar, sobald der Admin die Route anlegt
+    let gpt = mk("openai/gpt-6.2-sol");
     let res = llmrouter::vertex::sync();
     assert_eq!(res["new"], 3, "{res}");
     assert_eq!(res["off"], 1, "{res}");
     assert_eq!(db::q1("SELECT enabled FROM routes WHERE id=?", &[&stale]).unwrap().i64("enabled"), 0);
     let r = |mid: i64| db::q1("SELECT * FROM routes WHERE model_id=? AND enabled=1", &[&mid]).unwrap();
+    assert_eq!(r(own).str("upstream_model"), "kimi/eigenes-maas");
+    assert!(db::q1("SELECT 1 FROM routes WHERE model_id=?", &[&gpt]).is_none());
+    db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,'gpt-6.2-sol',9,9,1)", &[&gpt, &pid]);
     // regulärer Preis, auch bei Ember 1.1 (bis 15.12. bei Google gratis)
     assert_eq!((r(mm).f64("price_in"), r(mm).f64("price_out"), r(mm).f64("price_cache_read")), (0.07, 0.35, 0.002));
     assert_eq!(r(mm).str("upstream_api"), "responses");
@@ -136,10 +145,12 @@ async fn test_vertex_auth_protocols_and_prices() {
     assert_eq!(h.str("upstream_model"), "claude-haiku-5-5");
     // zweiter Abgleich: nichts neu, Preise idempotent
     assert_eq!(llmrouter::vertex::sync()["new"], 0);
+    assert_eq!((r(gpt).f64("price_in"), r(gpt).i64("long_threshold")), (2.0, 272_000));
 
     let chat = |m: &str| json!({"model": m, "messages": [{"role": "user", "content": "hi"}]});
     for (m, mid, price) in [("google/gemini-3.5-flash", mg, 1000.0 * 1.5 + 100.0 * 9.0), ("anthropic/claude-haiku-5.5", mc, 1000.0 * 0.1 + 100.0 * 0.5),
-        ("meta/muse-ember-1.1", mm, 1000.0 * 0.07 + 100.0 * 0.35)]
+        ("meta/muse-ember-1.1", mm, 1000.0 * 0.07 + 100.0 * 0.35), ("openai/gpt-6.2-sol", gpt, 1000.0 * 2.0 + 100.0 * 10.0),
+        ("test/eigenes-maas", own, 1000.0 + 100.0)]
     {
         let resp = post_json(&app, "/v1/chat/completions", &key, &chat(m)).await;
         let st = resp.status();
@@ -150,21 +161,110 @@ async fn test_vertex_auth_protocols_and_prices() {
         assert_eq!(u.i64("route_id"), r(mid).i64("id"));
         assert!((u.f64("cost") - price / 1e6).abs() < 1e-12, "{m}: {} != {}", u.f64("cost"), price / 1e6);
     }
-    let s = SEEN.lock();
-    assert_eq!(s.token_hits, 1, "Token wird gecacht");
-    assert_eq!(s.calls.len(), 3, "{:?}", s.calls.iter().map(|c| &c.0).collect::<Vec<_>>());
-    assert!(s.calls.iter().all(|c| c.1 == "Bearer ya29.test-token"));
-    let (p0, _, b0) = &s.calls[0];
-    assert_eq!((p0.as_str(), b0["model"].as_str()), ("openapi/chat/completions", Some("google/gemini-3.5-flash")));
-    let (p1, _, b1) = &s.calls[1];
-    assert_eq!(p1, "anthropic/models/claude-haiku-5-5:rawPredict");
-    assert_eq!(b1["anthropic_version"], "vertex-2023-10-16");
-    assert!(b1.get("model").is_none(), "Modell steht bei Vertex in der URL");
-    let (p2, _, b2) = &s.calls[2];
-    assert_eq!((p2.as_str(), b2["model"].as_str()), ("meta/v1/responses", Some("muse-ember-1.1")));
-    drop(s);
-    for id in pids {
-        db::ex("UPDATE providers SET enabled=0 WHERE id=?", &[&id]);
+    {
+        let s = SEEN.lock();
+        assert_eq!(s.token_hits, 1, "Token wird gecacht");
+        assert_eq!(s.calls.len(), 5, "{:?}", s.calls.iter().map(|c| &c.0).collect::<Vec<_>>());
+        assert!(s.calls.iter().all(|c| c.1 == "Bearer ya29.test-token"));
+        let (p0, _, b0) = &s.calls[0];
+        assert_eq!((p0.as_str(), b0["model"].as_str()), ("openapi/chat/completions", Some("google/gemini-3.5-flash")));
+        let (p1, _, b1) = &s.calls[1];
+        assert_eq!(p1, "anthropic/models/claude-haiku-5-5:rawPredict");
+        assert_eq!(b1["anthropic_version"], "vertex-2023-10-16");
+        assert!(b1.get("model").is_none(), "Modell steht bei Vertex in der URL");
+        let (p2, _, b2) = &s.calls[2];
+        assert_eq!((p2.as_str(), b2["model"].as_str()), ("meta/v1/responses", Some("muse-ember-1.1")));
+        let at = |i: usize| (s.calls[i].0.as_str(), s.calls[i].2["model"].as_str());
+        assert_eq!(at(3), ("openai/v1/responses", Some("gpt-6.2-sol")));
+        assert_eq!(at(4), ("openapi/chat/completions", Some("kimi/eigenes-maas")));
+    }
+    // Die früheren Namen gelten in den Anbieter-Wünschen der Clients weiter.
+    let only = |m: &str, p: &str| json!({"model": m, "messages": [{"role": "user", "content": "hi"}], "provider": {"only": [p]}});
+    assert_eq!(post_json(&app, "/v1/chat/completions", &key, &only("anthropic/claude-haiku-5.5", "vertex-claude")).await.status(), 200);
+    assert_eq!(post_json(&app, "/v1/chat/completions", &key, &only("meta/muse-ember-1.1", "vertex-meta")).await.status(), 200);
+    assert_ne!(post_json(&app, "/v1/chat/completions", &key, &only("google/gemini-3.5-flash", "vertex-claude")).await.status(), 200);
+    db::ex("UPDATE providers SET enabled=0 WHERE id=?", &[&pid]);
+}
+
+/// Aus den drei früheren Anbietern wird beim Start einer. Nichts zeigt danach ins Leere.
+#[tokio::test]
+async fn test_three_legacy_providers_become_one() {
+    let _g = serial().await;
+    let root = "https://europe-west9-aiplatform.googleapis.com";
+    let loc = "projects/alt/locations/europe-west9";
+    let (key, key2) = (llmrouter::security::encrypt(&sa("https://oauth2.googleapis.com/token")), llmrouter::security::encrypt(&sa("https://oauth2.googleapis.com/token")));
+    let old = |claude_zdr: i64| -> [i64; 3] {
+        db::ex("DELETE FROM providers WHERE name LIKE 'vertex%-alt'", &[]);
+        let p = |name: &str, ty: &str, url: String, enc: &String, zdr: i64, on: i64| {
+            db::ex("INSERT INTO providers(name,label,type,base_url,api_key_enc,enabled,zdr,created_at) VALUES(?,?,?,?,?,?,?,?)", &[&name, &name, &ty, &url, enc, &on, &zdr, &now()])
+        };
+        [
+            p("vertex-alt", "openai", format!("{root}/v1beta1/{loc}/endpoints/openapi"), &key, 0, 1),
+            p("vertex-claude-alt", "anthropic", format!("{root}/v1/{loc}/publishers/anthropic"), &key2, claude_zdr, 0),
+            p("vertex-meta-alt", "openai", format!("{root}/v1/{loc}/publishers/meta/v1"), &key, 0, 1),
+        ]
+    };
+    let migrate = || db::with_conn(llmrouter::vertex::migrate).expect("migrate");
+    let left = || db::q("SELECT name FROM providers WHERE name LIKE 'vertex%-alt' ORDER BY id", &[]).len();
+    // Andere ZDR-Zusage: bleibt getrennt, sonst ginge die Einstellung verloren.
+    old(1);
+    migrate();
+    assert_eq!(left(), 3);
+    // Endpoint-Regel nennt nur einen der drei: bleibt getrennt, sonst würde die Regel weiter.
+    let ids = old(0);
+    db::ex("DELETE FROM endpoints WHERE slug='vxalt'", &[]);
+    let ep = db::ex("INSERT INTO endpoints(slug,name,host,geo,enabled,public,position,created_at,updated_at,providers_only) VALUES('vxalt','V','','',1,1,0,0,0,?)", &[&json!([ids[1]]).to_string()]);
+    migrate();
+    assert_eq!(left(), 3);
+
+    db::ex("UPDATE endpoints SET providers_only=? WHERE id=?", &[&json!([ids[2], 999_999, ids[0], ids[1]]).to_string(), &ep]);
+    db::ex("INSERT INTO models(slug,name,author,enabled,created_at) VALUES('vx/alt','A','t',1,?) ON CONFLICT DO NOTHING", &[&now()]);
+    let mid = db::q1("SELECT id FROM models WHERE slug='vx/alt'", &[]).unwrap().i64("id");
+    for (pid, up) in [(ids[0], "google/x"), (ids[1], "claude-x"), (ids[2], "muse-x")] {
+        db::ex("INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,?,1,1,1)", &[&mid, &pid, &up]);
+    }
+    db::ex("INSERT INTO usage(ts,month,provider,model) VALUES(?,'2026-12','vertex-meta-alt','vx/alt')", &[&now()]);
+    migrate();
+    let p = db::q("SELECT * FROM providers WHERE name LIKE 'vertex%-alt'", &[]);
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].i64("id"), p[0].str("type"), p[0].str("base_url")), (ids[0], "vertex", format!("{root}/v1/{loc}").as_str()));
+    // Claude war abgeschaltet und bleibt es.
+    let on: Vec<(String, i64)> = db::q("SELECT upstream_model, enabled FROM routes WHERE provider_id=? ORDER BY upstream_model", &[&ids[0]])
+        .iter().map(|r| (r.str("upstream_model").to_string(), r.i64("enabled"))).collect();
+    assert_eq!(on, [("claude-x".to_string(), 0), ("google/x".to_string(), 1), ("muse-x".to_string(), 1)]);
+    assert_eq!(db::q1("SELECT provider FROM usage WHERE model='vx/alt'", &[]).unwrap().str("provider"), "vertex-alt");
+    assert_eq!(db::q1("SELECT providers_only FROM endpoints WHERE id=?", &[&ep]).unwrap().str("providers_only"), format!("[999999,{}]", ids[0]));
+    db::ex("UPDATE routes SET enabled=1 WHERE provider_id=?", &[&ids[0]]);
+    let mut got: Vec<(String, String)> = llmrouter::core::routing::routes_for(mid, None, None).iter().map(|r| (r.ptype.clone(), r.base_url.replace(root, ""))).collect();
+    got.sort();
+    assert_eq!(got, [
+        ("anthropic".to_string(), format!("/v1/{loc}/publishers/anthropic")),
+        ("openai".to_string(), format!("/v1/{loc}/publishers/meta/v1")),
+        ("openai".to_string(), format!("/v1beta1/{loc}/endpoints/openapi")),
+    ]);
+    migrate(); // zweiter Start: nichts mehr zu tun
+    assert_eq!(left(), 1);
+    db::ex("DELETE FROM models WHERE id=?", &[&mid]);
+    db::ex("DELETE FROM usage WHERE model='vx/alt'", &[]);
+    db::ex("DELETE FROM endpoints WHERE id=?", &[&ep]);
+    db::ex("DELETE FROM providers WHERE id=?", &[&ids[0]]);
+}
+
+#[test]
+fn test_vertex_base_url_input() {
+    use llmrouter::vertex::normalize_base as n;
+    let want = Some("https://aiplatform.googleapis.com/v1/projects/p/locations/global".to_string());
+    for u in ["https://aiplatform.googleapis.com/v1/projects/p/locations/global/", "https://aiplatform.googleapis.com/v1beta1/projects/p/locations/global/endpoints/openapi",
+        "https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/anthropic"]
+    {
+        assert_eq!(n(u), want, "{u}");
+    }
+    assert!(n("https://aiplatform.eu.rep.googleapis.com/v1/projects/p/locations/eu").is_some());
+    // Der Service-Account darf nur zu Google.
+    for u in ["https://evil.example/aiplatform.googleapis.com/v1/projects/p/locations/global", "https://aiplatform.googleapis.com.evil.example/v1/projects/p/locations/global",
+        "http://aiplatform.googleapis.com/v1/projects/p/locations/global", "https://aiplatform.googleapis.com", "https://x.rep.googleapis.com/v1/projects/p/locations/eu"]
+    {
+        assert!(n(u).is_none(), "{u}");
     }
 }
 

@@ -236,6 +236,12 @@ pub async fn reprice(State(state): State<AppState>, req: ReqInfo, Path(pid): Pat
             &format!("{routes} Azure-Preise aus der Retail-API geprüft, {changes} geändert"),
         );
     }
+    if p.as_ref().is_some_and(|p| p.str("type") == "vertex") {
+        let res = crate::vertex::sync();
+        let n = res["updated"].as_i64().unwrap_or(0) + res["new"].as_i64().unwrap_or(0);
+        db::audit("provider_reprice", json!({"provider": pid, "routes": n}), Some(u.i64("id")));
+        return ok_go("/admin/providers", &format!("{n} Vertex-Preise nach Googles Preisliste gesetzt"));
+    }
     let ups: Vec<Value> = match &p {
         Some(p) => admin_upstream::fetch_upstream_models(&state, p).await.0,
         None => Vec::new(),

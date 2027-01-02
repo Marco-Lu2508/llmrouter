@@ -205,7 +205,7 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         }
     }
     let mut ty = fget(&f, "type").unwrap_or("openai").to_string();
-    if !matches!(ty.as_str(), "openai" | "anthropic" | "bedrock" | "kiro" | "openrouter" | "azure") {
+    if !matches!(ty.as_str(), "openai" | "anthropic" | "bedrock" | "kiro" | "openrouter" | "azure" | "vertex") {
         ty = "openai".into();
     }
     let mut base_url = base_url;
@@ -245,6 +245,16 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
                 "/admin/providers",
                 "Azure-Base-URL: https://<resource>.services.ai.azure.com oder https://<resource>.openai.azure.com (ohne Pfad)",
             );
+        }
+    }
+    if ty == "vertex" {
+        let Some(b) = crate::vertex::normalize_base(&base_url) else {
+            return err_go("/admin/providers", "Vertex-Base-URL: https://aiplatform.googleapis.com/v1/projects/<projekt>/locations/global");
+        };
+        base_url = b;
+        let key = fstr(&f, "api_key");
+        if !key.trim().is_empty() && !crate::vertex::is_sa(&key) {
+            return err_go("/admin/providers", "Vertex braucht als Key das Service-Account-JSON");
         }
     }
     // Extra-Header: JSON-Objekt, Werte als Strings (Python: json.dumps der str-Werte)
@@ -338,7 +348,10 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         None => None,
     };
     // Region/Geo/geo_also vor jedem UPDATE/INSERT validieren (kein halb-gespeicherter Provider bei Geo-Fehler).
-    let region_in = fstr(&f, "region").trim().to_string();
+    let mut region_in = fstr(&f, "region").trim().to_string();
+    if ty == "vertex" && region_in.is_empty() {
+        region_in = crate::vertex::region_of_base(&base_url).unwrap_or_default();
+    }
     let geo_in = fstr(&f, "geo").trim().to_string();
     let geo_also_in = fstr(&f, "geo_also").trim().to_string();
     let no_fb = fbool(&f, "no_fallback") as i64;
@@ -449,7 +462,7 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
     }
     // Formular enthält geo-Feld? (Edit-Formular immer; API-Posts ohne Feld lassen Bestand unverändert.)
     let form_has_geo = fget(&f, "geo").is_some() || fget(&f, "region").is_some() || fget(&f, "geo_also").is_some();
-    if form_has_geo || ty == "azure" || id == 0 {
+    if form_has_geo || matches!(ty.as_str(), "azure" | "vertex") || id == 0 {
         // Auf CREATE immer schreiben (Auto-local greift); auf Edit nur bei Formular-Feldern
         // (Leeren löscht bewusst, s. region_v/geo_v=None oben).
         if id != 0 || form_has_geo || geo_v.is_some() || geo_also_v.is_some() {
