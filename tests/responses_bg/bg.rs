@@ -682,3 +682,66 @@ async fn test_create_job_window_factor_correct() {
     let _ = body;
     db::ex("DELETE FROM bg_jobs WHERE response_id=?", &[&rid]);
 }
+
+/// Sub-Keys tragen die ID des Eltern-Keys – sehen dürfen sie trotzdem nur, was sie selbst erzeugt haben.
+#[tokio::test]
+async fn sub_keys_only_reach_their_own_answers() {
+    let e = env().await;
+    fake::set_bg_usage(json!({"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}));
+    let sub: Value = e.post("/v1/keys/ephemeral", &json!({"max_requests": 50, "max_cost": 5.0})).await.json().await.unwrap();
+    let sub = sub["key"].as_str().expect("Sub-Key").to_string();
+    let ask = |prev: Option<&str>| {
+        let mut b = json!({"model": "openai/gpt-6.3-astra", "input": "Hallo"});
+        if let Some(p) = prev {
+            b["previous_response_id"] = json!(p);
+        }
+        b
+    };
+    let id = async |r: reqwest::Response| r.json::<Value>().await.unwrap()["id"].as_str().expect("id").to_string();
+    let parents = id(e.post("/v1/responses", &ask(None)).await).await;
+    let own = id(e.post_k("/v1/responses", &ask(None), &sub).await).await;
+    assert_ne!(parents, own);
+
+    assert_eq!(e.get_k(&format!("/v1/responses/{parents}"), &sub).await.status(), 404);
+    assert_eq!(e.post_empty(&format!("/v1/responses/{parents}/cancel"), &sub).await.status(), 404);
+    let r = e.app.client.delete(e.app.url(&format!("/v1/responses/{parents}"))).bearer_auth(&sub).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+    assert_eq!(e.post_k("/v1/responses", &ask(Some(&parents)), &sub).await.status(), 404);
+    assert_eq!(e.post_k("/v1/responses", &ask(Some(&own)), &sub).await.status(), 200, "eigene Kette geht");
+    assert_eq!(e.post("/v1/responses", &ask(Some(&own))).await.status(), 200, "das Konto sieht alles");
+
+    assert_eq!(e.get_k("/v1/conversations/conv_x", &sub).await.status(), 403);
+    assert_eq!(e.get_k("/api/v1/credits", &sub).await.status(), 403);
+}
+
+/// Eine abgeschaltete oder gelöschte Route lässt einen laufenden Job nicht unbezahlt liegen.
+#[tokio::test]
+async fn jobs_are_booked_after_their_route_is_gone() {
+    let e = env().await;
+    fake::set_bg_usage(json!({"input_tokens": 1000, "output_tokens": 500, "total_tokens": 1500}));
+    let start = async || {
+        fake::set_bg_status("queued");
+        let r = e.post("/v1/responses", &json!({"model": "openai/gpt-6.3-astra", "input": "Lang", "background": true})).await;
+        r.json::<Value>().await.unwrap()["id"].as_str().expect("id").to_string()
+    };
+    let cost = |rid: &str| db::q1("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE gen_id=?", &[&rid]).unwrap().f64("c");
+    let off = start().await;
+    let rid = llmrouter::responses::background::job_of(&off).unwrap().i64("route_id");
+    db::ex("UPDATE routes SET enabled=0 WHERE id=?", &[&rid]);
+    core::reset_caches();
+    fake::set_bg_status("completed");
+    llmrouter::responses::background::poll_once(&e.app.state).await;
+    assert!(cost(&off) > 0.0, "abgeschaltete Route");
+
+    db::ex("UPDATE routes SET enabled=1 WHERE id=?", &[&rid]);
+    core::reset_caches();
+    llmrouter::proxy::models::invalidate();
+    let lost = start().await;
+    db::ex("UPDATE bg_jobs SET route_id=999999999 WHERE response_id=?", &[&lost]);
+    llmrouter::responses::background::poll_once(&e.app.state).await;
+    assert_eq!(cost(&lost), 0.0, "noch im Zeitfenster");
+    db::ex("UPDATE bg_jobs SET created_at=created_at-86400 WHERE response_id=?", &[&lost]);
+    llmrouter::responses::background::poll_once(&e.app.state).await;
+    llmrouter::responses::background::poll_once(&e.app.state).await;
+    assert!(cost(&lost) > 0.0 && usage_n(e.uid, &lost) == 1, "gelöschte Route: Schätzung, genau einmal");
+}

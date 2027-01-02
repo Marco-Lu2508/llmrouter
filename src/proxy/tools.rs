@@ -244,6 +244,48 @@ pub fn fix_an_thinking(p: &mut Map<String, Value>, caps: &Value) {
     }
 }
 
+/// Felder anpassen, die das Claude-Modell mit 400 ablehnen würde: Sampling-Werte und erzwungene Tool-Aufrufe.
+/// Läuft nach `fix_an_thinking` über den fertigen Body, also für beide Eingangsformate.
+pub fn fix_an_limits(p: &mut Map<String, Value>, model: &str) {
+    let lim = tr::an_limits(model);
+    let th = p.get("thinking").and_then(|t| t.get("type")).and_then(Value::as_str).unwrap_or("");
+    let manual = th == "enabled";
+    if lim.no_sampling {
+        for k in ["temperature", "top_p", "top_k"] {
+            p.shift_remove(k);
+        }
+    } else if lim.one_sampling {
+        if manual || th == "adaptive" {
+            // Beim Denken sind nur die Standardwerte erlaubt.
+            p.shift_remove("top_k");
+            p.shift_remove("temperature");
+            if p.get("top_p").and_then(Value::as_f64).is_some_and(|v| !(0.95..=1.0).contains(&v)) {
+                p.shift_remove("top_p");
+            }
+        } else if p.contains_key("temperature") {
+            p.shift_remove("top_p");
+        }
+    }
+    let kind = p.get("tool_choice").and_then(|t| t.get("type")).and_then(Value::as_str).unwrap_or("").to_string();
+    if !(lim.no_forced_tool || manual) || !matches!(kind.as_str(), "any" | "tool") {
+        return;
+    }
+    // Statt des Zwangs eine Anweisung, wie es die Doku als Ersatz nennt.
+    let Some(tc) = p.get_mut("tool_choice").and_then(Value::as_object_mut) else { return };
+    let hint = match tc.shift_remove("name") {
+        Some(Value::String(n)) => format!("Use the {n} tool in your response."),
+        _ => "Use one of the provided tools in your response.".to_string(),
+    };
+    tc.insert("type".into(), json!("auto"));
+    match p.get_mut("system") {
+        Some(Value::Array(a)) => a.push(json!({"type": "text", "text": hint})),
+        Some(Value::String(s)) if !s.is_empty() => *s = format!("{s}\n\n{hint}"),
+        _ => {
+            p.insert("system".into(), json!(hint));
+        }
+    }
+}
+
 fn obj_get_str(v: Option<&Value>, k: &str) -> Option<String> {
     v?.get(k).filter(|x| truthy(Some(x))).map(pystr)
 }

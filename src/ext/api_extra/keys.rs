@@ -33,14 +33,14 @@ pub fn key_json(k: &Row) -> Value {
     let usage_for = |period: &str| -> f64 {
         let since = core::key_period_start(period, None);
         db::q1(
-            "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE key_id=? AND ts>=? AND (status<400 OR completion_tokens>0)",
+            "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE key_id=? AND ts>=? AND (status<400 OR completion_tokens>0 OR cost>0)",
             &[&k.i64("id"), &since],
         )
         .map(|r| r.f64("c"))
         .unwrap_or(0.0)
     };
     let usage_all = db::q1(
-        "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE key_id=? AND ts>=0 AND (status<400 OR completion_tokens>0)",
+        "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE key_id=? AND ts>=0 AND (status<400 OR completion_tokens>0 OR cost>0)",
         &[&k.i64("id")],
     )
     .map(|r| r.f64("c"))

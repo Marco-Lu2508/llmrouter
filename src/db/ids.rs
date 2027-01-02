@@ -1,4 +1,4 @@
-//! IDs für Nutzer, API-Keys und Endpoints, die nie ein zweites Mal vergeben werden.
+//! IDs für Nutzer, API-Keys, Teams und Endpoints, die nie ein zweites Mal vergeben werden.
 //!
 //! `INTEGER PRIMARY KEY` nimmt nach dem Löschen der höchsten Zeile dieselbe Zahl noch einmal. Verbrauch, Access Groups,
 //! Budgets und Guardrails hängen aber ohne Fremdschlüssel an der ID – ein neuer Nutzer oder Key würde sie erben.
@@ -12,6 +12,7 @@ pub const SYNTHETIC: i64 = 1_000_000_000;
 pub enum Kind {
     User,
     Key,
+    Team,
     Endpoint,
 }
 
@@ -20,6 +21,7 @@ impl Kind {
         match self {
             Kind::User => "users",
             Kind::Key => "api_keys",
+            Kind::Team => "teams",
             Kind::Endpoint => "endpoints",
         }
     }
@@ -49,6 +51,7 @@ impl Kind {
                 "SELECT CAST(SUBSTR(scope, 5) AS INTEGER) i FROM temp_budget_boosts WHERE scope GLOB 'key:*'",
                 "SELECT CAST(SUBSTR(scope, 5) AS INTEGER) i FROM guardrails WHERE scope GLOB 'key:*'",
             ],
+            Kind::Team => &["SELECT team_id i FROM usage", "SELECT team_id i FROM api_keys", "SELECT team_id i FROM group_maps"],
             Kind::Endpoint => &["SELECT j.value i FROM api_keys k, json_each(COALESCE(k.endpoints, '[]')) j"],
         }
     }
@@ -92,6 +95,8 @@ mod tests {
         assert_eq!(next(&c, Kind::User).unwrap(), 10);
         assert_eq!(next(&c, Kind::User).unwrap(), 11);
         assert_eq!(next(&c, Kind::Key).unwrap(), 32, "auch Zuweisungen ohne Verbrauch zählen, JWT-IDs nicht");
+        c.execute_batch("INSERT INTO teams(id, name, slug) VALUES(4, 't', 't'); INSERT INTO usage(ts, month, team_id) VALUES(1, '2026-01', 7); DELETE FROM teams;").unwrap();
+        assert_eq!(next(&c, Kind::Team).unwrap(), 8, "ein neues Team erbt nie den Verbrauch eines gelöschten");
         c.execute("INSERT INTO users(id, email, pw_hash) VALUES(50, 'b', 'x')", []).unwrap();
         assert_eq!(next(&c, Kind::User).unwrap(), 51);
     }

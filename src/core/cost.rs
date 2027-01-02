@@ -165,6 +165,13 @@ pub fn prepare_usage_row(kw: &mut Row) {
     {
         kw.insert("department_id".into(), Value::from(d));
     }
+    if !kw.contains_key("sub_key_id")
+        && let Some(c) = crate::ext::v3::current_ctx_arc()
+        && let Some(h) = c.lock().ephemeral_key_hash.clone()
+        && let Some(id) = crate::ext::v3::ephemeral::id_of(&h)
+    {
+        kw.insert("sub_key_id".into(), Value::from(id));
+    }
     // Eigener Endpoint des Requests (Streams setzen ihn schon beim Anlegen des Log-Eintrags)
     if !kw.contains_key("endpoint")
         && let Some(e) = crate::core::endpoints::current()

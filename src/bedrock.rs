@@ -79,7 +79,7 @@ type PriceCache = Mutex<HashMap<String, (Instant, Arc<PriceTables>)>>;
 static PRICE_CACHE: LazyLock<PriceCache> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static AN_UT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"_(input|output|cache_read|cache_write)_tokens(_1h)?(_long_ctx)?(_global)?_standard-Units$").expect("regex")
+    Regex::new(r"_(input|output|cache_read|cache_write)_tokens(?:_30m)?(_1h)?(_long_ctx)?(_global)?_standard-Units$").expect("regex")
 });
 static AN_OLD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"_(InputTokenCount|OutputTokenCount|CacheReadInputTokenCount|CacheWriteInputTokenCount|CacheWrite1hInputTokenCount)-Units$")
@@ -511,12 +511,13 @@ pub async fn list_models_via(client: &reqwest::Client, key: &str, base_url: &str
 }
 
 /// Profilname ohne Geo und Hersteller: „EU Anthropic Claude X“ → „Claude X“. Groß-/Kleinschreibung egal.
-fn strip_geo<'a>(name: &'a str, geo: &str) -> &'a str {
-    let after = |s: &'a str, word: &str| {
+fn strip_geo(name: &str) -> &str {
+    fn after<'a>(s: &'a str, word: &str) -> Option<&'a str> {
         let rest = s.get(..word.len()).filter(|p| p.eq_ignore_ascii_case(word)).map(|_| &s[word.len()..])?;
         rest.starts_with(char::is_whitespace).then(|| rest.trim_start())
-    };
-    match after(name, geo).or_else(|| after(name, "global")) {
+    }
+    // Das Wort im Namen ist nicht der Anfang der Region: `ap-northeast-1` heißt dort „APAC“ oder „JP“.
+    match ["EU", "US", "APAC", "JP", "AU", "CA", "US-GOV", "Global"].iter().find_map(|g| after(name, g)) {
         Some(rest) => after(rest, "anthropic").unwrap_or(rest),
         None => name,
     }
@@ -563,7 +564,6 @@ pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url:
     let mut items = Vec::new();
     // Anthropic über Inference-Profile (Geo-Präfix, z. B. eu.anthropic.* / global.anthropic.*).
     // Import-Filter: Heimat-Geo (+ In-Region) immer; global nur mit Option; fremde Geo nie.
-    let geo_word = region.split('-').next().filter(|g| !g.is_empty()).unwrap_or("eu");
     for pr in pd.get("inferenceProfileSummaries").and_then(|v| v.as_array()).into_iter().flatten() {
         let pid = pr.get("inferenceProfileId").and_then(|v| v.as_str()).unwrap_or("");
         let pgeo = geo_of_profile(pid);
@@ -584,7 +584,7 @@ pub async fn list_models_via_opts(client: &reqwest::Client, key: &str, base_url:
             continue;
         }
         let raw = pr.get("inferenceProfileName").and_then(|v| v.as_str()).unwrap_or("");
-        let name = strip_geo(raw, geo_word).trim().to_string();
+        let name = strip_geo(raw).trim().to_string();
         let guess = format!("anthropic/{}", SPACES.replace_all(&name.to_lowercase(), "-"));
         items.push(item(pid, &name, fm, &tables, &guess, pgeo.unwrap_or(home_geo)));
     }
@@ -628,6 +628,10 @@ pub async fn sync_prices_via(client: &reqwest::Client, map: UrlMap<'_>) -> Value
             let Some(k) = rt.opt_str("price_key").filter(|s| !s.is_empty()) else { continue };
             let Some(pr) = entry_for_key(k, &tables.geo, &tables.global) else { continue };
             let mut cols = route_cols(pr);
+            // Fehlt ein Grundpreis in der Liste, gilt der bisherige weiter – nie 0 übernehmen.
+            if cols.iter().any(|(c, v)| matches!(*c, "price_in" | "price_out") && v.unwrap_or(0.0) <= 0.0) {
+                continue;
+            }
             if !rt.bool("long_threshold") {
                 for c in cols.iter_mut().filter(|c| LONG_COLS.contains(&c.0)) {
                     c.1 = None;
@@ -662,15 +666,17 @@ mod tests {
 
     #[test]
     fn profile_names_lose_geo_and_vendor() {
-        for (raw, geo, want) in [
-            ("EU Anthropic Claude X 1", "eu", "Claude X 1"),
-            ("Global  anthropic  Claude X", "eu", "Claude X"),
-            ("US Claude X", "us", "Claude X"),
-            ("Europa Claude", "eu", "Europa Claude"),
-            ("Anthropic Claude X", "eu", "Anthropic Claude X"),
-            ("ü", "eu", "ü"),
+        for (raw, want) in [
+            ("EU Anthropic Claude X 1", "Claude X 1"),
+            ("Global  anthropic  Claude X", "Claude X"),
+            ("US Claude X", "Claude X"),
+            ("APAC Anthropic Claude X", "Claude X"),
+            ("JP Anthropic Claude X", "Claude X"),
+            ("Europa Claude", "Europa Claude"),
+            ("Anthropic Claude X", "Anthropic Claude X"),
+            ("ü", "ü"),
         ] {
-            assert_eq!(strip_geo(raw, geo), want);
+            assert_eq!(strip_geo(raw), want);
         }
     }
 }

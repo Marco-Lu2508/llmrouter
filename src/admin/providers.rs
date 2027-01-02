@@ -119,6 +119,7 @@ pub async fn list(req: ReqInfo) -> Response {
     let mut now_f = Map::new();
     let mut poolinfo = Map::new();
     let mut testinfo = Map::new();
+    let mut entra = Map::new();
     for p in &rows {
         // Multi-Key-Pooling (feat-routing): Pool-Keys (nur Maske/Label/Status) + letztes Testergebnis.
         let keys: Vec<Value> = crate::provider_keys::list_keys(p.i64("id"))
@@ -134,6 +135,17 @@ pub async fn list(req: ReqInfo) -> Response {
         poolinfo.insert(p.i64("id").to_string(), Value::Array(keys));
         if let Some(t) = crate::provider_keys::last_test(p.i64("id")) {
             testinfo.insert(p.i64("id").to_string(), json!({"ok": t.ok, "status": t.status, "latency_ms": t.latency_ms, "models": t.models, "message": t.message}));
+        }
+        if p.str("type") == "azure" {
+            let c = crate::azure::creds::Creds::from_provider(p);
+            if c.is_entra() {
+                let arm = c.arm();
+                entra.insert(
+                    p.i64("id").to_string(),
+                    json!({"tenant_id": c.tenant_id(), "client_id": c.client_id(), "subscription_id": arm.map(|a| &a.subscription_id),
+                           "resource_group": arm.map(|a| &a.resource_group), "account_name": arm.map(|a| &a.account_name)}),
+                );
+            }
         }
         if p.str("type") == "openrouter" {
             let c = db::q1(
@@ -170,6 +182,7 @@ pub async fn list(req: ReqInfo) -> Response {
     c.insert("orinfo".into(), IdMap::from_json(orinfo));
     c.insert("poolinfo".into(), IdMap::from_json(poolinfo));
     c.insert("testinfo".into(), IdMap::from_json(testinfo));
+    c.insert("entra".into(), IdMap::from_json(entra));
     super::helpers::page_v(&req, &u, &s, "admin/providers.html", c)
 }
 
@@ -329,9 +342,15 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
     let k = fstr(&f, "api_key").trim().to_string();
     // Azure-Entra-Formular: tenant/client/secret (+ optional ARM-Felder) → Entra-JSON im Key-Feld.
     let azure_entra = if ty == "azure" && fget(&f, "auth_mode") == Some("entra") {
+        // Beim Bearbeiten heißt ein leeres Secret „behalten“.
+        let old = fget(&f, "id").and_then(|i| i.trim().parse::<i64>().ok()).and_then(|i| db::q1("SELECT api_key_enc FROM providers WHERE id=?", &[&i]));
+        let old = old.map(|p| crate::azure::creds::Creds::from_provider(&p));
         let tenant = fstr(&f, "tenant_id");
         let cid = fstr(&f, "client_id");
-        let secret = fstr(&f, "client_secret");
+        let mut secret = fstr(&f, "client_secret");
+        if secret.is_empty() {
+            secret = old.as_ref().and_then(|c| c.client_secret()).unwrap_or("").to_string();
+        }
         if tenant.trim().is_empty() || cid.trim().is_empty() || secret.is_empty() {
             return err_go("/admin/providers", "Entra: Tenant-ID, Client-ID und Client-Secret nötig (oder Key-Modus wählen)");
         }

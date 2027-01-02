@@ -30,10 +30,33 @@ pub const TARGET: &str = "AmazonCodeWhispererStreamingService.GenerateAssistantR
 pub const ORIGIN: &str = "AI_EDITOR";
 pub const REGIONS: [&str; 2] = ["us-east-1", "eu-central-1"];
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-/// output_config.effort + thinking adaptive.
-pub const ADAPTIVE: [&str; 3] = ["claude-opus-5", "claude-opus-5.5", "claude-sonnet-5"];
-/// reasoning.effort.
-pub const NATIVE_REASONING: [&str; 3] = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"];
+
+/// Wie ein Modell auf Kiro seine Denkstufe bekommt (kiro.dev/docs/models/effort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking {
+    /// Claude: `output_config.effort` + `thinking: adaptive`.
+    Adaptive,
+    /// GPT: `reasoning.effort`.
+    Native,
+}
+
+/// Nach Familie und Version statt nach Liste, damit neue Modelle ohne Update denken können.
+pub fn thinking(model: &str) -> Option<Thinking> {
+    let m = model.to_lowercase();
+    if m.starts_with("claude-") {
+        return (crate::translate::claude_version(&m)? >= (4, 6)).then_some(Thinking::Adaptive);
+    }
+    let v = m.strip_prefix("gpt-")?.split('-').next()?;
+    let (major, minor) = v.split_once('.').unwrap_or((v, "0"));
+    let v: (i64, i64) = (major.parse().ok()?, minor.parse().ok()?);
+    (v >= (5, 6)).then_some(Thinking::Native)
+}
+
+/// Stufen eines Modells: Claude 4.6 kennt `xhigh` nicht.
+pub fn efforts(model: &str) -> Vec<&'static str> {
+    let old = crate::translate::claude_version(&model.to_lowercase()) == Some((4, 6));
+    EFFORTS.into_iter().filter(|e| !(old && *e == "xhigh")).collect()
+}
 pub const MAX_IMAGES: usize = 10;
 pub const MAX_TOOL_DESC: usize = 9000;
 pub(crate) const EMPTY: &str = "Please proceed with the task.";
@@ -100,13 +123,31 @@ pub fn supports_images(model: &str) -> bool {
 /// Reasoning-Stufen für Modellseite/Chat/`/v1/models`; None = kein Reasoning.
 pub fn levels(model: &str) -> Option<Value> {
     let m = model.to_lowercase();
-    if ADAPTIVE.contains(&m.as_str()) {
+    let t = thinking(&m)?;
+    let levels = efforts(&m);
+    if t == Thinking::Adaptive {
         // ohne Felder denkt Claude auf Kiro nicht → abschaltbar
-        return Some(json!({"mode": "effort", "levels": EFFORTS, "can_off": true, "default": null, "always": false}));
+        return Some(json!({"mode": "effort", "levels": levels, "can_off": true, "default": null, "always": false}));
     }
-    if NATIVE_REASONING.contains(&m.as_str()) {
-        // ohne Feld gilt Kiros Standard; „aus“ ist nicht dokumentiert
-        return Some(json!({"mode": "effort", "levels": EFFORTS, "can_off": false, "default": null, "always": true}));
+    // ohne Feld gilt Kiros Standard; „aus“ ist nicht dokumentiert
+    Some(json!({"mode": "effort", "levels": levels, "can_off": false, "default": null, "always": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thinking_follows_family_and_version() {
+        for m in ["claude-opus-4.6", "claude-sonnet-5.6", "claude-haiku-5.5", "claude-opus-5", "claude-fable-5.2"] {
+            assert_eq!(thinking(m), Some(Thinking::Adaptive), "{m}");
+        }
+        for m in ["gpt-5.6-sol", "gpt-6-luna", "gpt-6.2-astra"] {
+            assert_eq!(thinking(m), Some(Thinking::Native), "{m}");
+        }
+        for m in ["claude-sonnet-4.5", "claude-haiku-4.5", "gpt-5.5", "glm-5", "auto", "deepseek-3.2"] {
+            assert_eq!(thinking(m), None, "{m}");
+        }
+        assert!(!efforts("claude-opus-4.6").contains(&"xhigh") && efforts("claude-opus-4.8").contains(&"xhigh"));
     }
-    None
 }

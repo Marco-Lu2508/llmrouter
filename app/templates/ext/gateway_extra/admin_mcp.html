@@ -92,8 +92,8 @@
 <p class="xs mut mt-8">{% if is_en %}Only the JSON-RPC method (with tool name for <code>tools/call</code>), status, and duration are logged – no content.{% else %}Protokolliert werden nur JSON-RPC-Methode (bei <code>tools/call</code> mit Tool-Name), Status und Dauer – keine Inhalte.{% endif %}</p>
 
 <h2>{{ tr('Preise und Freigaben je Werkzeug', 'Prices and approvals per tool') }}</h2>
-<p class="small mut">{% if is_en %}Fixed price or reported by the server (with a cap reserved beforehand). Unknown price = rejected, never free. Approvals: 0 = never ask, 1 = ask when the server suggests it (annotations), 2 = always ask. The newest rule wins.{% else %}Fixpreis oder vom Server gemeldet (mit vorher reservierter Obergrenze). Unbekannter Preis = abgelehnt, nie kostenlos. Freigaben: 0 = nie fragen, 1 = fragen, wenn der Server es vorschlägt (Annotations), 2 = immer fragen. Die jüngste Regel gewinnt.{% endif %}</p>
-<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Server', 'Server') }}</th><th>{{ tr('Muster', 'Pattern') }}</th><th>{{ tr('Preis', 'Price') }}</th></tr></thead><tbody>
+<p class="small mut">{% if is_en %}Fixed price or reported by the server (with a cap reserved beforehand). A server without any price rule is free. As soon as it has one, tools without a matching rule are rejected. Approvals: 0 = never ask, 1 = ask when the server suggests it (annotations), 2 = always ask. The newest rule wins.{% else %}Fixpreis oder vom Server gemeldet (mit vorher reservierter Obergrenze). Ein Server ganz ohne Preisregel ist kostenlos. Hat er eine, werden Werkzeuge ohne passende Regel abgelehnt. Freigaben: 0 = nie fragen, 1 = fragen, wenn der Server es vorschlägt (Annotations), 2 = immer fragen. Die jüngste Regel gewinnt.{% endif %}</p>
+<div class="tbl-card tbl mt-16"><table><thead><tr><th>{{ tr('Server', 'Server') }}</th></tr></thead><tbody>
 {% for r in rows %}
 <tr><td class="small"><b>{{ r.name }}</b>
   <div class="small mt-6">
@@ -110,8 +110,8 @@
       <select name="level"><option value="0">{{ tr('nie fragen', 'never') }}</option><option value="1">{{ tr('nach Vorschlag', 'as suggested') }}</option><option value="2">{{ tr('immer fragen', 'always') }}</option></select>
       <button class="btn sm" type="submit">{{ tr('Regel setzen', 'Set rule') }}</button></form>
   </div>
-  {% if r.prices %}<div class="xs mut mt-6">{% for p in r.prices %}{{ p.pattern }}: {{ p.kind }}{% if p.usd %} {{ p.usd }}{% endif %}{{ ' @ ' ~ p.cost_path if p.cost_path }}<br>{% endfor %}</div>{% endif %}
-  {% if r.rules %}<div class="xs mut mt-6">{% for x in r.rules %}{{ x.pattern }}: {{ x.level }}<br>{% endfor %}</div>{% endif %}
+  {% if r.prices %}<div class="xs mut mt-6">{% for p in r.prices %}<div><span class="mono">{{ p.pattern }}</span>: {{ {'free': tr('kostenlos', 'free'), 'fixed': tr('Fixpreis', 'fixed'), 'reported': tr('gemeldet, höchstens', 'reported, at most')}[p.kind] }}{% if p.usd %} {{ p.usd }} ${% endif %}{{ ' @ ' ~ p.cost_path if p.cost_path }} · <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/price/{{ p.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn" type="submit">{{ tr('entfernen', 'remove') }}</button></form></div>{% endfor %}</div>{% endif %}
+  {% if r.rules %}<div class="xs mut mt-6">{% for x in r.rules %}<div><span class="mono">{{ x.pattern }}</span>: {{ [tr('nie fragen', 'never'), tr('nach Vorschlag', 'as suggested'), tr('immer fragen', 'always')][x.level] }} · <form class="inline" method="post" action="/admin/mcp/{{ r.id }}/rule/{{ x.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn" type="submit">{{ tr('entfernen', 'remove') }}</button></form></div>{% endfor %}</div>{% endif %}
 </td></tr>
 {% endfor %}
 </tbody></table></div>

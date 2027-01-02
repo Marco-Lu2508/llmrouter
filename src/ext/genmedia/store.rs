@@ -52,8 +52,13 @@ pub fn user_storage_bytes(uid: i64) -> i64 {
 
 /// Genügt der Platz für `add_bytes` weitere Bytes beim Nutzer?
 pub fn storage_fits(uid: i64, add_bytes: i64) -> bool {
+    add_bytes.max(0) <= storage_room(uid)
+}
+
+/// Freie Bytes beim Nutzer (ohne Grenze: `i64::MAX`).
+pub fn storage_room(uid: i64) -> i64 {
     let lim = storage_limit_bytes();
-    lim <= 0 || user_storage_bytes(uid) + add_bytes.max(0) <= lim
+    if lim <= 0 { i64::MAX } else { lim - user_storage_bytes(uid) }
 }
 
 /// Dateiname für eine kopierte Ausgabe (sicher, keine Pfadteile aus der URL).

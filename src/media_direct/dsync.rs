@@ -165,7 +165,10 @@ pub async fn sync_deepinfra(client: &reqwest::Client, p: &Row, items: &[Value], 
             Detail::Fresh(j) => (slim_schema(j.get("in_schema").unwrap_or(&Value::Null)), j.get("description").cloned().unwrap_or(Value::Null), false),
         };
         let Some(mut mp) = di_pricing(it, &schema) else {
-            bump(&mut res, "skipped", 1); // 0 Cent / unbekannter Preistyp → nie anbieten
+            bump(&mut res, "skipped", 1); // 0 Cent / unbekannter Preistyp → nie neu anbieten
+            if let Some(pv) = prev {
+                seen.insert(pv.i64("id")); // gibt es noch, nur ohne lesbaren Preis → bisheriger Preis gilt weiter
+            }
             continue;
         };
         let di_ts = if cached { prev.and_then(media::pricing).map(|m| m.get("di_ts").map(numv).filter(|x| *x != 0.0).unwrap_or(t_now)).unwrap_or(t_now) } else { t_now };
@@ -204,6 +207,12 @@ pub async fn sync_deepinfra(client: &reqwest::Client, p: &Row, items: &[Value], 
             seen.insert(id);
         }
         bump(&mut res, kind, 1);
+    }
+    // Fehlt plötzlich mehr als die Hälfte, ist die Liste kaputt und nicht das Angebot weg.
+    let gone = old.values().filter(|r| r.bool("enabled") && !seen.contains(&r.i64("id"))).count();
+    if gone > 3 && gone * 2 > old.values().filter(|r| r.bool("enabled")).count() {
+        tracing::warn!("DeepInfra-Medien: {gone} Routen fehlen in der Liste – nichts abgeschaltet");
+        return res;
     }
     for r in old.values() {
         if !seen.contains(&r.i64("id")) && r.bool("enabled") {

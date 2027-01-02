@@ -22,6 +22,10 @@ static TASK: LazyLock<Mutex<Option<JoinHandle<()>>>> = LazyLock::new(|| Mutex::n
 /// Maximale Dateigröße einer kopierten Ausgabe.
 pub const COPY_LIMIT: usize = 200_000_000;
 
+/// Höchstens so viele Ausgaben je Auftrag: Die Liste kommt vom Anbieter und füllt sonst beliebig viel Platz.
+/// 3D-Aufträge liefern neben dem Modell Texturen und Vorschaubilder, daher deutlich mehr als `n`.
+const MAX_OUTPUTS: usize = 64;
+
 /// Poll-Abstand nach Alter (Sekunden): frisch 5 s, dann 15 s, später 60 s.
 pub fn poll_interval(age_secs: f64) -> f64 {
     if age_secs < 120.0 {
@@ -172,10 +176,10 @@ async fn copy_outputs(job: &Row, route: &Row, upd: &StatusUpdate) -> Result<Vec<
     let uid = job.i64("user_id");
     let job_id = job.str("id").to_string();
     let mut copied: Vec<Row> = Vec::new();
-    // Laufende Summe dieses Jobs: das Kontingent zählt ALLE Dateien des Jobs (Fix2 Punkt 5),
-    // nicht nur die aktuelle, und bereits kopierte Dateien werden mitgezählt.
-    let mut job_bytes: i64 = store::job_storage_bytes(&job_id);
-    for (i, o) in upd.outputs.iter().enumerate() {
+    if upd.outputs.len() > MAX_OUTPUTS {
+        tracing::warn!("genmedia {job_id}: Anbieter meldet {} Ausgaben, übernommen werden {MAX_OUTPUTS}", upd.outputs.len());
+    }
+    for (i, o) in upd.outputs.iter().take(MAX_OUTPUTS).enumerate() {
         let idx = i as i64;
         let dest = store::output_path(&job_id, idx, o.file_name.as_deref().unwrap_or(""));
         if dest.exists() {
@@ -210,6 +214,8 @@ async fn copy_outputs(job: &Row, route: &Row, upd: &StatusUpdate) -> Result<Vec<
         let tmp = dest.with_extension(format!("{:08x}.part", rand::random::<u32>()));
         let mut out = tokio::fs::File::create(&tmp).await.map_err(|_| "Speichern der Ergebnis-Datei fehlgeschlagen".to_string())?;
         let mut total: i64 = 0;
+        // Fertige Dateien dieses Auftrags stehen schon in der Belegung des Nutzers.
+        let room = store::storage_room(uid);
         let mut failed: Option<String> = None;
         loop {
             match resp.chunk().await {
@@ -219,8 +225,7 @@ async fn copy_outputs(job: &Row, route: &Row, upd: &StatusUpdate) -> Result<Vec<
                         failed = Some("Ergebnis-Datei zu groß".into());
                         break;
                     }
-                    // Kontingent: Nutzerbelegung + RESTLICHES dieses Jobs (job_bytes enthält den Job schon).
-                    if !store::storage_fits(uid, total) {
+                    if total > room {
                         failed = Some("Speicher-Kontingent des Nutzers erreicht".into());
                         break;
                     }
@@ -246,11 +251,9 @@ async fn copy_outputs(job: &Row, route: &Row, upd: &StatusUpdate) -> Result<Vec<
         }
         drop(out);
         tokio::fs::rename(&tmp, &dest).await.map_err(|_| "Speichern der Ergebnis-Datei fehlgeschlagen".to_string())?;
-        job_bytes += total;
         let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("ausgabe").to_string();
         store::record_copied(&job_id, idx, &dest.to_string_lossy(), &ct, Some(&fname), total);
         copied.push(db::q1("SELECT * FROM genmedia_outputs WHERE job_id=? AND idx=?", &[&job_id, &idx]).unwrap_or_default());
-        let _ = job_bytes;
     }
     Ok(copied)
 }

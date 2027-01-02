@@ -40,7 +40,7 @@ pub fn secs_of(body: &Value) -> Option<f64> {
     (s != 0.0).then_some(s)
 }
 
-/// Abschluss buchen (Nutzer/Key laden, usage-Zeile, bei Fehlschlag Betrag nachziehen).
+/// Abschluss buchen (Nutzer/Key laden, usage-Zeile; `amount` gilt auch bei einem berechneten Fehlschlag).
 #[allow(clippy::too_many_arguments)]
 pub fn book_done(v: &Row, route: &Row, body: &Value, ok: bool, amount: f64, up: Option<f64>, latency: f64, err: Option<String>, outputs: i64) {
     let Some(user) = db::q1("SELECT * FROM users WHERE id=?", &[&v.i64("user_id")]) else { return };
@@ -56,9 +56,6 @@ pub fn book_done(v: &Row, route: &Row, body: &Value, ok: bool, amount: f64, up: 
     b.error = if ok { None } else { err };
     b.detail = json!({"seconds": secs, "resolution": bget(body, "resolution").clone(), "audio": bget(body, "generate_audio").clone(), "outputs": outputs});
     book(b);
-    if !ok && amount != 0.0 {
-        db::ex("UPDATE usage SET cost=?, cost_output=? WHERE gen_id=?", &[&amount, &amount, &v.str("id")]);
-    }
 }
 
 /// Qwen Token Plan: `GET /api/v1/tasks/{id}`; fertig → Ergebnis-URL + exakte Kosten (Sekunden × Preis der Auflösung).

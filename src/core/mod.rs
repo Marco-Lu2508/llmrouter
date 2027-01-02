@@ -165,7 +165,7 @@ pub fn round2(x: f64) -> f64 {
 pub fn month_bill(user: &Row, month: &str) -> Row {
     let uid = user.i64("id");
     let usd_live = db::q1(
-        "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND month=? AND (status<400 OR completion_tokens>0)",
+        "SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND month=? AND (status<400 OR completion_tokens>0 OR cost>0)",
         &[&uid, &month],
     )
     .map(|r| r.f64("c"))
@@ -276,7 +276,7 @@ pub fn month_usage(user_id: i64, month: Option<&str>) -> Row {
          COALESCE(SUM(cached_tokens),0) cr, COALESCE(SUM(cache_write_tokens),0) cw, \
          COALESCE(SUM(cost_input),0) ci, COALESCE(SUM(cost_cache_read),0) ccr, COALESCE(SUM(cost_cache_write),0) ccw, \
          COALESCE(SUM(cost_output),0) co, COALESCE(SUM(cost),0) cost, COUNT(*) n \
-         FROM usage WHERE user_id=? AND month=? AND (status<400 OR completion_tokens>0)",
+         FROM usage WHERE user_id=? AND month=? AND (status<400 OR completion_tokens>0 OR cost>0)",
         &[&user_id, &m],
     )
     .unwrap_or_default();

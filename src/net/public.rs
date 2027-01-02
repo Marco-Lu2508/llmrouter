@@ -201,6 +201,11 @@ pub fn check_url(u: &url::Url) -> Result<(), String> {
     check_url_lan(u, true)
 }
 
+/// Wie `check_url` für Adressen, die ein Nutzer schickt: Die LAN-Allowlist des Admins gilt für sie nicht.
+pub fn check_foreign_url(u: &url::Url) -> Result<(), String> {
+    check_url_lan(u, false)
+}
+
 fn check_url_lan(u: &url::Url, lan: bool) -> Result<(), String> {
     let host = u.host_str().ok_or("kein Host")?;
     let freed = allow_private() || freed(host, lan);

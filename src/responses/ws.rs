@@ -70,10 +70,6 @@ async fn reject(tx: &ClTx, msg: &str, code: &str, close: u16) {
     }
 }
 
-fn owns_prev(user: &Row, rid: &str) -> bool {
-    !rid.is_empty() && db::q1("SELECT 1 FROM usage WHERE gen_id=? AND user_id=? LIMIT 1", &[&rid, &user.i64("id")]).is_some()
-}
-
 fn native_prev(user: &Row, rid: &str) -> bool {
     if db::q1("SELECT 1 FROM bg_jobs WHERE response_id=? AND user_id=? LIMIT 1", &[&rid, &user.i64("id")]).is_some() {
         return true;
@@ -188,7 +184,7 @@ async fn prepare_turn(
         return Err(bad(w));
     }
     if let Some(p) = b.get("previous_response_id").filter(|v| truthy(Some(v))).map(pystr) {
-        if !owns_prev(user, &p) {
+        if !super::routes::owns(key, user, &p) {
             return Err(bad("previous_response_id unbekannt (oder gehört nicht zu deinem Account)".into()));
         }
         if !native_prev(user, &p) {

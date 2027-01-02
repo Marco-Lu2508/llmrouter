@@ -327,7 +327,7 @@ pub async fn keys_patch(Path(h): Path<String>, req: Request) -> Response {
 
 /// credits_for: postpaid – Gesamtverbrauch vs. bezahlter Verbrauch.
 pub fn credits_for(user: &Row) -> Value {
-    let billed = "(status<400 OR completion_tokens>0)";
+    let billed = "(status<400 OR completion_tokens>0 OR cost>0)";
     let uid = user.i64("id");
     let tot_live = db::q1(&format!("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE user_id=? AND {billed}"), &[&uid])
         .map(|r| r.f64("c"))
@@ -364,14 +364,12 @@ pub async fn credits(req: Request) -> Response {
     let Some((key, user)) = core::key::lookup_key(&crate::proxy::util::raw_key(&rq)) else {
         return err_typed(401, "Ungültiger API-Key", Some("invalid_api_key"));
     };
-    if key.opt_f64("expires_at").is_some_and(|e| db::now() >= e) {
-        return err_typed(401, "API-Key abgelaufen", Some("key_expired"));
+    // Kontostand des ganzen Nutzers: gesperrte Keys und Sub-Keys sehen ihn nicht.
+    if crate::ext::v3::ephemeral::is_ephemeral_key_row(&key) {
+        return err_typed(403, "Ephemeral Keys dürfen den Kontostand nicht abrufen", Some("forbidden"));
     }
-    if let Some(ip) = crate::ext::security_ext::current_ip() {
-        let raw = key.opt_str("ip_allowlist").unwrap_or("");
-        if !raw.trim().is_empty() && !crate::ext::security_ext::ip::allowed(&ip, raw) {
-            return err_typed(403, "IP-Adresse nicht in der Allowlist dieses API-Keys", Some("ip_not_allowed"));
-        }
+    if let Err(d) = core::gate::check(&key, &user, core::gate::Use::Read, None, false) {
+        return err_typed(d.status, &d.why, Some(d.kind));
     }
     axum::Json(json!({"data": credits_for(&user)})).into_response()
 }

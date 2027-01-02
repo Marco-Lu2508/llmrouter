@@ -94,6 +94,7 @@ pub fn http_error_response(req: &ReqInfo, status: u16, detail: &str) -> Response
     }
     let text = if status == 404 { "Seite nicht gefunden.".to_string() } else { detail.to_string() };
     let mut ctx = db::Row::new();
+    ctx.insert("status".into(), status.into());
     ctx.insert("title".into(), format!("Fehler {status}").into());
     ctx.insert("text".into(), text.into());
     ui::render(req, "error.html", None, None, status, ctx)
@@ -396,7 +397,7 @@ fn apply_headers(resp: &mut Response, path: &str) {
     if config::get().secure_cookies {
         set_default(h, "strict-transport-security", "max-age=31536000");
     }
-    let is_html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let is_html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/html"));
     let ct_head = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim();
     let is_json = ct_head == "application/json" || ct_head.ends_with("+json");
     if is_html {

@@ -12,7 +12,7 @@
 </td></tr>{% endfor %}
 </tbody></table>
 {% else %}<p class="mut">{{ tr('Noch keine Raten hinterlegt.', 'No rates stored yet.') }}</p>{% endif %}
-<form class="frm mt-16" method="post" action="/admin/compute/colab/save">
+<form class="card pad mt-16" method="post" action="/admin/compute/colab/save">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="u-cols-1fr-1fr fields">
 <div><label for="colab-acc">{{ tr('Beschleuniger', 'Accelerator') }}</label><input id="colab-acc" name="accelerator" maxlength="60" placeholder="T4"></div>

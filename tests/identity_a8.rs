@@ -284,7 +284,7 @@ async fn http_2fa_csrf_disable_und_gutschein() {
     let page = c.get(app.url("/settings/account")).send().await.unwrap().text().await.unwrap_or_default();
     let tk = csrf_of(&page);
     assert!(!tk.is_empty());
-    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", &tk)]).send().await.unwrap();
+    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", tk.as_str()), ("password", common::PW)]).send().await.unwrap();
     let html = r.text().await.unwrap_or_default();
     // Secret aus der Anzeige ziehen (längster Base32-Block)
     let mut secret = String::new();

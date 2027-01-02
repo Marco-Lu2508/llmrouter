@@ -13,7 +13,7 @@ use crate::db::{self, RowExt};
 
 const TTL: f64 = 5.0;
 /// Abgerechnet werden nur Zeilen mit Status < 400 oder Completion-Tokens (wie core::month_usage).
-pub const OK_ROWS: &str = "(status<400 OR completion_tokens>0)";
+pub const OK_ROWS: &str = "(status<400 OR completion_tokens>0 OR cost>0)";
 
 static INDEX_OK: AtomicBool = AtomicBool::new(false);
 

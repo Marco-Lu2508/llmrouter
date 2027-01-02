@@ -35,7 +35,7 @@ pub fn key_usage(key: &Row) -> Row {
     let since = key_period_start(key.opt_str("limit_reset").unwrap_or("never"), None);
     let r = db::q1(
         "SELECT COALESCE(SUM(cost),0) c, COALESCE(SUM(prompt_tokens+completion_tokens),0) t, COUNT(*) n FROM usage \
-         WHERE key_id=? AND ts>=? AND (status<400 OR completion_tokens>0)",
+         WHERE key_id=? AND ts>=? AND (status<400 OR completion_tokens>0 OR cost>0)",
         &[&key.i64("id"), &since],
     )
     .unwrap_or_default();

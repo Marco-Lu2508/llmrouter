@@ -90,7 +90,7 @@
       <label class="sw-row">
         <span class="sw-text">
           <b>{{ tr('Optionale direkte IdP-JWT-API-Authentifizierung', 'Optional direct IdP JWT API authentication') }}</b>
-          <span>{{ tr('Erlaubt JWTs eines IdP (RS256/384/512, ES256/384, EdDSA) zusätzlich zu sk-lr-Keys (Text-Endpunkte). JWKS-URL, Issuer und Audience weiter unten eintragen.', 'Allows JWTs from an IdP (RS256/384/512, ES256/384, EdDSA) in addition to sk-lr keys (text endpoints). Enter JWKS URL, issuer, and audience further down.') }}</span>
+          <span>{{ tr('Erlaubt JWTs eines IdP (RS256/384/512, ES256/384, EdDSA) zusätzlich zu sk-lr-Keys (Text-Endpunkte). JWKS-URL, Issuer und Audience weiter unten eintragen. Ein JWT ist kein Key: Es gelten die Limits und Regeln des Nutzers, nicht die seiner einzelnen Keys.', 'Allows JWTs from an IdP (RS256/384/512, ES256/384, EdDSA) in addition to sk-lr keys (text endpoints). Enter JWKS URL, issuer, and audience further down. A JWT is not a key: the limits and rules of the user apply, not those of individual keys.') }}</span>
         </span>
         <input class="sw" type="checkbox" name="idp_jwt_api_on" value="1"{% if cfg.idp_jwt_api_on %} checked{% endif %}>
       </label>
@@ -112,6 +112,8 @@
       </label>
     </div>
     <div class="set-grid mt-16">
+      <div class="set-f"><label for="wasm-fuel">{{ tr('WASM-Rechenlimit je Lauf', 'WASM compute limit per run') }}</label><input id="wasm-fuel" name="wasm_max_fuel" inputmode="numeric" value="{{ cfg.wasm_max_fuel }}" placeholder="5000000">
+        <p class="set-hint">{{ tr('1.000 bis 100.000.000, leer = 5.000.000.', '1,000 to 100,000,000, empty = 5,000,000.') }}</p></div>
       <div class="set-f"><span class="lab" id="pv-kinds">{{ tr('PII-Vault ersetzt', 'PII vault replaces') }}</span>
         <div class="chk-grid" role="group" aria-labelledby="pv-kinds"><input type="hidden" name="pii_vault_kinds_set" value="1">{% for k, l in [('email', tr('E-Mail', 'Email')), ('phone', tr('Telefon', 'Phone')), ('iban', 'IBAN'), ('card', tr('Kreditkarte', 'Credit card')), ('secret', tr('API-Keys & Secrets', 'API keys & secrets')), ('ip', tr('IP-Adressen', 'IP addresses'))] %}<label class="chk"><input type="checkbox" name="pii_vault_kind_{{ k }}" value="1"{{ ' checked' if k in cfg.pii_vault_kinds }}> {{ l }}</label>{% endfor %}</div></div>
       <div class="set-f"><label for="pv-terms">{{ tr('Eigene Begriffe für den PII-Vault', 'Custom PII vault terms') }}</label><textarea id="pv-terms" name="pii_vault_terms" rows="3" maxlength="20000" placeholder="{{ tr('Erika Mustermann, Projekt Atlas', 'Jane Doe, Project Atlas') }}">{{ cfg.pii_vault_terms }}</textarea>

@@ -9,7 +9,7 @@ use super::fields::{
     AN_BETAS, bedrock_invoke, cap_max, clean_an, clean_oa, client_betas, header_betas, int_or0, strip_betas,
     EMB_FIELDS,
 };
-use super::tools::fix_an_thinking;
+use super::tools::{fix_an_limits, fix_an_thinking};
 use super::util::{pystr, truthy};
 use crate::core::Route;
 use crate::translate as tr;
@@ -342,6 +342,7 @@ fn build_inner(in_fmt: &str, body: &Value, route: &Route, endpoint: &str) -> Res
             }
             p = as_map(tr::oa_to_an_request(body, &up, default_max, Some(&caps))?);
         }
+        fix_an_limits(&mut p, &crate::azure::real_model(route));
         cap_max(&mut p, route);
         with_val(&mut p, |v| thoughts::inject_an(v, uid_of(body)));
         if in_fmt != "anthropic"

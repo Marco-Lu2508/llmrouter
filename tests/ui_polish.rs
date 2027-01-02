@@ -326,3 +326,75 @@ async fn admin_forms_show_the_stored_rules() {
     assert!(dlg.contains("name=\"geo\" value=\"local\"") && dlg.contains("name=\"geo_also\" value=\"eu\""), "{dlg}");
     assert!(dlg.contains("name=\"no_fallback\" value=\"1\" checked"), "{dlg}");
 }
+
+/// Formulare und Seiten, die nicht taten, was sie versprachen.
+#[tokio::test]
+async fn admin_pages_do_what_they_say() {
+    let _g = serial().await;
+    let (app, _) = world().await;
+    let c = client_for(&app, "ui-admin@example.org").await;
+    let html = text(&c, &app, "/admin/models").await;
+    let csrf = TestApp::csrf_of(&html).expect("csrf");
+    let post = async |path: &str, f: &[(&str, &str)]| {
+        let mut form = vec![("csrf", csrf.as_str())];
+        form.extend_from_slice(f);
+        c.post(app.url(path)).form(&form).send().await.expect("POST")
+    };
+
+    // Modell anlegen: kostenlos nur mit Häkchen
+    assert!(html.contains("name=\"free\""), "Häkchen fehlt");
+    let pid = db::q1("SELECT id FROM providers WHERE via_id IS NULL AND type='openai' LIMIT 1", &[]).unwrap().i64("id").to_string();
+    let made = || db::q1("SELECT COUNT(*) n FROM models WHERE slug='ui/frei'", &[]).unwrap().i64("n");
+    let base = [("slug", "ui/frei"), ("provider_id", pid.as_str()), ("upstream_model", "frei"), ("price_in", ""), ("price_out", "")];
+    post("/admin/models", &base).await;
+    assert_eq!(made(), 0, "ohne Preis und Häkchen abgelehnt");
+    let mut free = base.to_vec();
+    free.push(("free", "1"));
+    post("/admin/models", &free).await;
+    assert_eq!(made(), 1);
+
+    // Adaptive Verteilung: Ungültiges wird genannt, nicht als gespeichert gemeldet
+    db::set_setting("adaptive_explore_pct", "5");
+    let h = post("/admin/routing", &[("adaptive_explore_pct", "99"), ("model_slug", "gibt/es-nicht"), ("model_mode", "off")]).await.text().await.unwrap();
+    assert!(h.contains("Erkundung") && h.contains("gibt/es-nicht") && !h.contains("Gespeichert."), "{h:.0}");
+    assert_eq!(db::get_setting("adaptive_explore_pct"), "5");
+
+    // Enterprise: ein nicht gezeigtes Feld bleibt stehen
+    db::set_setting("wasm_max_fuel", "7000");
+    post("/admin/enterprise", &[]).await;
+    assert_eq!(db::get_setting("wasm_max_fuel"), "7000");
+
+    // MCP-Regeln lassen sich entfernen
+    let price = db::ex("INSERT INTO mcp_prices(srv_id, pattern, kind, usd, cost_path, created_at) VALUES(4711,'*','fixed',0.1,'',1)", &[]);
+    post(&format!("/admin/mcp/4712/price/{price}/delete"), &[]).await;
+    let left = || db::q1("SELECT COUNT(*) n FROM mcp_prices WHERE srv_id=4711", &[]).unwrap().i64("n");
+    assert_eq!(left(), 1, "nur über den eigenen Server");
+    post(&format!("/admin/mcp/4711/price/{price}/delete"), &[]).await;
+    assert_eq!(left(), 0);
+
+    // Kopf und Zeilen der Modelltabelle haben gleich viele Spalten, und der Stern zum Anpinnen ist da
+    let h = text(&c, &app, "/models?view=table").await;
+    let t = &h[h.find("class=\"mtable\"").expect("Tabelle")..];
+    let (head, rest) = t.split_once("</thead>").unwrap();
+    let row = rest.split_once("</tr>").unwrap().0;
+    assert_eq!(head.matches("<th ").count(), row.matches("<td ").count());
+    for view in ["grid", "list"] {
+        assert!(text(&c, &app, &format!("/models?view={view}")).await.contains("data-fav="), "{view}");
+    }
+}
+
+/// Die große Zahl auf der Fehlerseite ist der echte Status.
+#[tokio::test]
+async fn error_page_shows_the_status() {
+    let _g = serial().await;
+    let (app, _) = world().await;
+    let c = client_for(&app, "ui-admin@example.org").await;
+    let csrf = TestApp::csrf_of(&text(&c, &app, "/admin/models").await).expect("csrf");
+    for (r, want) in [(c.post(app.url("/rankings")).header("x-csrf-token", &csrf).form(&[("csrf", &csrf)]).send().await, 405), (c.get(app.url("/gibt/es/nicht")).send().await, 404)] {
+        let r = r.expect("Antwort");
+        let st = r.status().as_u16();
+        let h = r.text().await.unwrap();
+        assert_eq!(st, want, "{h:.200}");
+        assert!(h.contains(&format!("u-c-acc\">{want}<")), "große Zahl fehlt");
+    }
+}

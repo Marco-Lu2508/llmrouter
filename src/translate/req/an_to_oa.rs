@@ -101,7 +101,7 @@ pub fn an_to_oa_request(body: &Value, upstream_model: &str, token_field: &str) -
         let seqs = sget(body, "stop_sequences").cloned().unwrap_or(Value::Null);
         out["stop"] = match seqs {
             Value::Array(a) => Value::Array(a.into_iter().take(4).collect()),
-            Value::String(s) => json!(s.chars().take(4).collect::<String>()),
+            Value::String(s) => json!([s]),
             _ => json!([]),
         };
     }

@@ -102,12 +102,13 @@
   <div class="set-grid g3 mb-16">
     <div><label for="rp">Provider</label><select id="rp" name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.name }} ({{ p.type }})</option>{% endfor %}</select></div>
     <div><label for="ru">Upstream-ID</label><input id="ru" name="upstream_model" value="{{ m.slug.split('/')[-1] }}" required></div>
-    <div><label for="ri">$ In/M</label><input id="ri" name="price_in" value="0"></div>
-    <div><label for="ro">$ Out/M</label><input id="ro" name="price_out" value="0"></div>
+    <div><label for="ri">$ In/M</label><input id="ri" name="price_in" inputmode="decimal" placeholder="0.50"></div>
+    <div><label for="ro">$ Out/M</label><input id="ro" name="price_out" inputmode="decimal" placeholder="0.50"></div>
     <div><label for="rc">{{ tr('Kontext', 'Context') }}</label><input id="rc" name="context_length"></div>
     <div><label for="rm">Max Out</label><input id="rm" name="max_output"></div>
     <div><label for="rpr">{{ tr('Prio', 'Priority') }}</label><input id="rpr" name="priority" type="number" value="0"></div>
   </div>
-  <button class="btn" type="submit">{{ tr('Hinzufügen', 'Add') }}</button>
+  <label class="chk mt-10"><input type="checkbox" name="free" value="1"> {{ tr('Kostenlos (Preise 0, z. B. eigener Server)', 'Free (prices 0, e.g. your own server)') }}</label>
+  <button class="btn mt-10" type="submit">{{ tr('Hinzufügen', 'Add') }}</button>
 </form>
 {% endblock %}

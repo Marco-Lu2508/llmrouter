@@ -430,7 +430,7 @@ async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String,
         });
         let mut b = Response::builder().status(status).header("content-type", &ctype);
         if let Some(h) = b.headers_mut() {
-            h.insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
+            session_headers(h);
         }
         return b.body(body).unwrap_or_else(|_| fail(502, "Antwortfehler"));
     }
@@ -440,9 +440,15 @@ async fn proxy_http(State(_st): State<AppState>, Path((id, rest)): Path<(String,
     };
     let mut b = Response::builder().status(status).header("content-type", &ctype);
     if let Some(h) = b.headers_mut() {
-        h.insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
+        session_headers(h);
     }
     b.body(Body::from(raw)).unwrap_or_else(|_| fail(502, "Antwortfehler"))
+}
+
+/// Was der Dienst einer Sitzung schickt, bestimmt der Mieter: Im Browser darf es nie als Seite des Routers laufen.
+fn session_headers(h: &mut axum::http::HeaderMap) {
+    h.insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
+    h.insert("content-security-policy", axum::http::HeaderValue::from_static("default-src 'none'; sandbox"));
 }
 
 /// `WS /v1/compute/sessions/{id}/proxy/{*rest}` – WebSocket-Weiterleitung (axum-Tungstenit beidseitig).

@@ -578,7 +578,8 @@ async fn admin_mcp_price(Path(sid): Path<i64>, req: ReqInfo, body: Bytes) -> Res
     if !matches!(kind.as_str(), "free" | "fixed" | "reported") {
         return err("Preisart ungültig");
     }
-    let usd: f64 = g("usd").parse().unwrap_or(0.0);
+    let usd_in = g("usd").replace(',', ".");
+    let usd: f64 = if usd_in.is_empty() { 0.0 } else { usd_in.parse().unwrap_or(-1.0) };
     if !usd.is_finite() || usd < 0.0 {
         return err("Betrag ungültig");
     }
@@ -623,6 +624,30 @@ async fn admin_mcp_rule(Path(sid): Path<i64>, req: ReqInfo, body: Bytes) -> Resp
     ui::go("/admin/mcp", Some("Regel gespeichert"), None)
 }
 
+/// Eine Preis- oder Freigabe-Regel entfernen (`table` ist fest, nie aus dem Request).
+fn drop_rule(table: &str, sid: i64, id: i64, req: &ReqInfo, body: &Bytes) -> Response {
+    let f = parse_urlencoded(body);
+    let (u, _s) = match ui::need_user(req, true, Some(fget(&f, "csrf").unwrap_or(""))) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if db::ex_count(&format!("DELETE FROM {table} WHERE id=? AND srv_id=?"), &[&id, &sid]) == 0 {
+        return ui::go("/admin/mcp", None, Some("Regel nicht gefunden"));
+    }
+    db::audit("mcp_rule_delete", json!({"sid": sid, "table": table, "id": id}), Some(u.i64("id")));
+    ui::go("/admin/mcp", Some("Regel entfernt"), None)
+}
+
+/// POST /admin/mcp/{sid}/price/{id}/delete
+async fn admin_mcp_price_delete(Path((sid, id)): Path<(i64, i64)>, req: ReqInfo, body: Bytes) -> Response {
+    drop_rule("mcp_prices", sid, id, &req, &body)
+}
+
+/// POST /admin/mcp/{sid}/rule/{id}/delete
+async fn admin_mcp_rule_delete(Path((sid, id)): Path<(i64, i64)>, req: ReqInfo, body: Bytes) -> Response {
+    drop_rule("mcp_tool_rules", sid, id, &req, &body)
+}
+
 /// GET /settings/mcp
 async fn settings_mcp(req: ReqInfo) -> Response {
     let (u, s) = match ui::need_user(&req, false, None) {
@@ -660,5 +685,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/mcp/{sid}/test", post(admin_mcp_test))
         .route("/admin/mcp/{sid}/price", post(admin_mcp_price))
         .route("/admin/mcp/{sid}/rule", post(admin_mcp_rule))
+        .route("/admin/mcp/{sid}/price/{id}/delete", post(admin_mcp_price_delete))
+        .route("/admin/mcp/{sid}/rule/{id}/delete", post(admin_mcp_rule_delete))
         .route("/settings/mcp", get(settings_mcp))
 }

@@ -541,3 +541,63 @@ async fn test_fixba_open_batches_keep_their_reservation_after_restart() {
     llmrouter::batch::create::release_finished();
     assert_eq!(llmrouter::ext::v3::ledger::inflight(&sub), 0.0);
 }
+
+/// Offene Batches sind zugesagtes Geld: Der Chat darf dasselbe Limit nicht noch einmal ausgeben.
+#[tokio::test]
+async fn open_batches_count_against_chat_and_media_limits() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let _up = ba_scenario().await;
+    set_batch_api("anthropic", "local", 1.0);
+    core::reset_caches();
+    let (uid, kid, key) = paid_user("fixba-held@example.org", true);
+    let row = |t: &str, id: i64| db::q1(&format!("SELECT * FROM {t} WHERE id=?"), &[&id]).unwrap();
+    let chat = || {
+        let (ok, why, t) = core::limits::reserve(&row("users", uid), &json!({"messages": [], "max_tokens": 10}), None, Some(&row("api_keys", kid)));
+        core::release(t);
+        (ok, why)
+    };
+    let body = json!({"requests": [an_item("r1", an_params("anthropic/claude-opus-5-5", json!({"max_tokens": 10000})))]});
+    let (st, b) = post_j(&app, "/v1/messages/batches", an_hdr(&key), &body).await;
+    assert_eq!(st, 200, "{b}");
+    db::ex("UPDATE api_keys SET limit_cost=0.2 WHERE id=?", &[&kid]); // der Batch hält rund 0,25 $
+    let (ok, why) = chat();
+    assert!(!ok && why.contains("offene Batches"), "{why}");
+    let (ok, why, _) = llmrouter::media_api::bill::reserve(&row("users", uid), &row("api_keys", kid), 0.0001);
+    assert!(!ok, "{why}");
+    db::ex("UPDATE api_keys SET limit_cost=5 WHERE id=?", &[&kid]);
+    assert!(chat().0, "mit Luft im Limit läuft der Chat weiter");
+    db::ex("UPDATE api_keys SET limit_cost=0.2 WHERE id=?", &[&kid]);
+    db::ex("UPDATE batches SET status='cancelled' WHERE user_id=?", &[&uid]);
+    assert!(chat().0, "nach dem Ende des Batches ist das Limit wieder frei");
+}
+
+/// Fällt die günstige Route aus, darf die teurere nur einspringen, wenn ihr Aufschlag noch ins Limit passt.
+#[tokio::test]
+async fn pricier_fallback_needs_room_in_the_budget() {
+    let _g = serial().await;
+    let app = TestApp::spawn().await;
+    let up = ba_scenario().await;
+    crate::fake2::clear();
+    let cheap = provider("fixba-cheap", "openai", "http://127.0.0.1:1/v1", "sk-cheap-test");
+    let dear = provider("fixba-dear", "openai", &format!("{}/oaB/v1", up.base), "sk-dear-test");
+    let mid = model("acme/fixba-price", "FixBA Price", "acme");
+    db::ex("UPDATE models SET output_modalities='text' WHERE id=?", &[&mid]);
+    db::ex("DELETE FROM routes WHERE model_id=?", &[&mid]);
+    route(mid, cheap, "gp-up", 0.1, 0.2);
+    route(mid, dear, "gp-up", 100.0, 1000.0); // 100 Tokens Ausgabe ≈ 0,10 $
+    set_batch_api("fixba-cheap", "local", 1.0);
+    set_batch_api("fixba-dear", "local", 1.0);
+    core::reset_caches();
+    llmrouter::proxy::models::invalidate();
+    let (_uid, kid, key) = paid_user("fixba-dear@example.org", true);
+    for (limit, served) in [(0.05, 0), (5.0, 1)] {
+        db::ex("UPDATE api_keys SET limit_cost=? WHERE id=?", &[&limit, &kid]);
+        let body = json!({"requests": [an_item("p1", an_params("acme/fixba-price", json!({})))]});
+        let (st, b) = post_j(&app, "/v1/messages/batches", an_hdr(&key), &body).await;
+        assert_eq!(st, 200, "{b}");
+        pump(&app, 3).await;
+        let rows = usage_rows(b["id"].as_str().unwrap());
+        assert_eq!(rows.len(), served, "Limit {limit}: {rows:?}");
+    }
+}

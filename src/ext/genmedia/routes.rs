@@ -452,6 +452,7 @@ pub async fn generation_content(Path((id, n)): Path<(String, i64)>, req: Request
         }
     } else {
         match authenticate_check(&rq, FMT) {
+            Ok((k, _)) if crate::ext::v3::ephemeral::is_ephemeral_key_row(&k) => return err(404, "Job nicht gefunden"),
             Ok(a) => a.1,
             Err(e) => return e.into_response(),
         }
@@ -538,6 +539,7 @@ static STREAMS: crate::core::slots::Slots = crate::core::slots::Slots::new(64);
 pub async fn generation_events(State(_st): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let rq = Rq { headers: req.headers().clone(), path: req.uri().path().to_string(), query: crate::ui::req::parse_urlencoded(req.uri().query().unwrap_or("").as_bytes()) };
     let (_key, user) = match authenticate_check(&rq, FMT) {
+        Ok((k, _)) if crate::ext::v3::ephemeral::is_ephemeral_key_row(&k) => return err(404, "Job nicht gefunden"),
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

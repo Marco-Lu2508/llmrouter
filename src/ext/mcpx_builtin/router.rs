@@ -465,11 +465,9 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
             } else if let Some(u) = args.get("url").and_then(Value::as_str).filter(|x| !x.trim().is_empty()) {
                 let u = u.trim().to_string();
                 let parsed = match url::Url::parse(&u) { Ok(p) => p, Err(_) => return err(400, "url ist keine gültige Adresse") };
-                if crate::net::public::check_url(&parsed).is_err() { return err(403, "Nur öffentliche https-Adressen erlaubt"); }
-                let client = crate::net::public::client();
-                let resp = match client.get(parsed.clone()).timeout(std::time::Duration::from_secs(30)).send().await {
-                    Ok(r) => r,
-                    Err(_) => return err(502, "Audio-URL nicht erreichbar"),
+                if crate::net::public::check_foreign_url(&parsed).is_err() { return err(403, "Nur öffentliche https-Adressen erlaubt"); }
+                let Some(resp) = crate::net::public::get_checked(crate::net::public::Source::Foreign, &parsed, &[]).await else {
+                    return err(502, "Audio-URL nicht erreichbar");
                 };
                 if !resp.status().is_success() { return err(502, format!("Audio-URL antwortete mit HTTP {}", resp.status().as_u16())); }
                 let bytes = match crate::proxy::util::read_limited(resp, MAX_AUDIO).await {

@@ -240,14 +240,35 @@ pub fn release_finished() {
 
 /// Reservierte (Kosten, Tokens) offener Batches.
 #[derive(Default)]
-struct Open {
-    user: (f64, f64),
-    key: (f64, f64),
-    team: (f64, f64),
-    depts: HashMap<i64, (f64, f64)>,
+pub struct Open {
+    pub user: (f64, f64),
+    pub key: (f64, f64),
+    pub team: (f64, f64),
+    pub depts: HashMap<i64, (f64, f64)>,
 }
 
-fn open_batch_totals(uid: i64, kid: i64, tid: i64) -> Open {
+/// Team-Grenzen samt Verbrauch: (Kosten-Limit, Token-Limit, Kosten, Tokens).
+type TeamLim = (Option<f64>, Option<i64>, f64, i64);
+
+impl Open {
+    /// Offene Batches wie schon verbrauchtes Budget des Teams behandeln.
+    pub fn add_team(&self, lim: Option<TeamLim>) -> Option<TeamLim> {
+        lim.map(|(lc, lt, c, t)| (lc, lt, c + self.team.0, t + self.team.1 as i64))
+    }
+
+    /// Dasselbe für die Abteilung und alle übergeordneten.
+    pub fn add_depts(&self, lims: &mut [crate::core::limits::DeptLimTuple]) {
+        for (id, _, _, _, c, t) in lims {
+            if let Some((bc, bt)) = self.depts.get(id) {
+                *c += bc;
+                *t += *bt as i64;
+            }
+        }
+    }
+}
+
+/// Summe aller offenen Batch-Reservierungen dieses Nutzers, Keys, Teams und je Abteilung.
+pub fn open_batch_totals(uid: i64, kid: i64, tid: i64) -> Open {
     release_finished();
     let map = BATCH_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
     let mut o = Open::default();

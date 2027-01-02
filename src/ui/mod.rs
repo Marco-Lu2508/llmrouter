@@ -77,10 +77,7 @@ fn build_env() -> Environment<'static> {
     env.set_formatter(formatter);
     env.set_unknown_method_callback(unknown_method);
     env.set_loader(|name| {
-        Ok(Templates::get(name).map(|f| {
-            let src = String::from_utf8_lossy(&f.data).into_owned();
-            if name == "_macros.html" { isolate_macros(&src) } else { src }
-        }))
+        Ok(Templates::get(name).map(|f| String::from_utf8_lossy(&f.data).into_owned()))
     });
     globals::register(&mut env);
     env
@@ -90,13 +87,6 @@ static ENV: LazyLock<Environment<'static>> = LazyLock::new(build_env);
 
 pub fn env() -> &'static Environment<'static> {
     &ENV
-}
-
-/// Jinja2: `{% from "_macros.html" import … %}` (ohne `with context`) sieht nur Globals + Argumente – `site` und `me`
-/// sind dort undefiniert (Titel „… über “ leer, kein Anpinnen-Stern). minijinja reicht den Kontext immer durch →
-/// die beiden freien Variablen in den Makros werden hier wie „undefined“ festgeschrieben.
-fn isolate_macros(src: &str) -> String {
-    src.replace("{{ site }}", "").replace("{% if me %}", "{% if false %}")
 }
 
 /// Alle eingebetteten Templates kompilieren (nicht rendern) → Liste (Name, Fehlertext) der fehlgeschlagenen.
@@ -162,6 +152,7 @@ pub fn render_v(req: &ReqInfo, tpl: &str, user: Option<&Row>, sess: Option<&Sess
     // personal_billing = private Rechnungen/Gebühren/MwSt sind erlaubt (keine Kostenstellen-Abrechnung).
     // costs_visible = einzelne Nutzerkosten dürfen in Admin-Listen gezeigt werden (kein Kosten-Datenschutz).
     // codes_on = Einlösecodes eingeschaltet und nutzbar.
+    set(&mut ctx, "billing_mode", Value::from(crate::core::billing_mode()));
     set(&mut ctx, "personal_billing", Value::from(crate::core::features::personal_billing()));
     set(&mut ctx, "codes_on", Value::from(crate::core::features::codes_enabled()));
     set(&mut ctx, "costs_visible", Value::from(!crate::ext::org::strict_cost_privacy()));

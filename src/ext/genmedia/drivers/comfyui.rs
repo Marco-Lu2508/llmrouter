@@ -175,36 +175,9 @@ async fn fetch_input_bytes(url: &str) -> Result<(Vec<u8>, String, String), Drive
         }
         return Err(DriverError::bad_request("Eingabe-Verweis ungültig"));
     }
-    let u = url::Url::parse(url).map_err(|_| DriverError::bad_request("Eingabe ist keine gültige URL"))?;
-    crate::net::public::check_url(&u).map_err(|_| DriverError::bad_request("Eingabe-URL nicht erlaubt (nur öffentliche https-Adressen)"))?;
-    let mut cur = u.clone();
-    for hop in 0..=5u32 {
-        if crate::net::public::check_url(&cur).is_err() {
-            return Err(DriverError::bad_request("Eingabe-URL nicht erlaubt"));
-        }
-        let resp = crate::net::public::client().get(cur.clone()).timeout(std::time::Duration::from_secs(60)).send().await;
-        let resp = match resp {
-            Ok(r) => r,
-            Err(_) => return Err(DriverError::upstream(502, "Eingabe-Datei konnte nicht geladen werden")),
-        };
-        if resp.status().is_redirection() {
-            if hop == 5 {
-                return Err(DriverError::upstream(502, "Eingabe-Datei: zu viele Umleitungen"));
-            }
-            let loc = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
-            let Some(loc) = loc else { return Err(DriverError::upstream(502, "Eingabe-Datei: Umleitung ohne Ziel")) };
-            cur = cur.join(&loc).map_err(|_| DriverError::upstream(502, "Eingabe-Datei: ungültige Umleitung"))?;
-            continue;
-        }
-        if !resp.status().is_success() {
-            return Err(DriverError::upstream(502, "Eingabe-Datei konnte nicht geladen werden"));
-        }
-        let bytes = crate::proxy::util::read_limited(resp, MAX_UPLOAD).await.map_err(|_| DriverError::bad_request("Eingabe-Datei zu groß oder nicht lesbar"))?;
-        let name = cur.path_segments().and_then(|mut s| s.next_back()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| "eingabe".into());
-        let ct = ct_for_name(&name);
-        return Ok((bytes, name, ct));
-    }
-    Err(DriverError::upstream(502, "Eingabe-Datei konnte nicht geladen werden"))
+    let (bytes, name) = crate::ext::genmedia::driver::fetch_user_input(url, MAX_UPLOAD).await?;
+    let ct = ct_for_name(&name);
+    Ok((bytes, name, ct))
 }
 
 fn ct_for_name(name: &str) -> String {

@@ -46,6 +46,11 @@ pub fn tier_entry(e: &Value, f: Dec) -> Value {
            "cache_read": g("price_cache_read"), "cache_write": g("price_cache_write")})
 }
 
+/// Preis angegeben und nicht negativ?
+fn known_price(v: Option<&Value>) -> bool {
+    super::values::dec_of(v).is_some_and(|d| d.is_pos() || d.is_zero())
+}
+
 /// Route anlegen oder aktualisieren; ein vom Sync abgeschalteter Eintrag kommt wieder an. → Route-ID.
 pub fn write_route(model_id: i64, child_id: i64, up: &str, v: &Map<String, Value>, res: &mut Map<String, Value>) -> i64 {
     let vals: Vec<Box<dyn ToSql>> = ROUTE_COLS.iter().map(|c| sqlv(v.get(*c).unwrap_or(&Value::Null))).collect();
@@ -179,6 +184,11 @@ pub fn text_routes(
                 let n = o.get("models").and_then(Value::as_i64).unwrap_or(0);
                 o.insert("models".into(), Value::from(n + 1));
             }
+            // Preis fehlt oder ist negativ („variabel“): nie als kostenlos übernehmen. 0 heißt dagegen wirklich gratis.
+            if only_lt.is_none() && !["prompt", "completion"].iter().all(|k| known_price(e.get("pricing").and_then(|p| p.get(*k)))) {
+                bump(res, "no_price", 1);
+                continue;
+            }
             let up = format!("{mid}@{}", tag_of(e).unwrap_or_default());
             let mut v = route_values(e, f);
             match only_lt {
@@ -199,4 +209,17 @@ pub fn text_routes(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_prices_are_not_free() {
+        for (v, ok) in [(json!("0"), true), (json!("0.000003"), true), (json!("-1"), false), (json!(null), false), (json!("x"), false)] {
+            assert_eq!(known_price(Some(&v)), ok, "{v}");
+        }
+        assert!(!known_price(None));
+    }
 }

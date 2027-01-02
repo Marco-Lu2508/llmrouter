@@ -407,9 +407,10 @@ fn apply_inner(c: &Connection, v: &Value, items: &dyn Fn(&str) -> Vec<Value>, no
         match existing {
             None => {
                 let name = if has(&t, "name") && !s(&t, "name").is_empty() { s(&t, "name") } else { slug.clone() };
+                let tid = crate::db::ids::next(c, crate::db::ids::Kind::Team)?;
                 c.execute(
-                    "INSERT INTO teams(name,slug,monthly_cost_limit,monthly_token_limit,created_at) VALUES(?,?,?,?,?)",
-                    params![name, slug, fnum(&t, "monthly_cost_limit"), t.get("monthly_token_limit").and_then(Value::as_i64), now],
+                    "INSERT INTO teams(id,name,slug,monthly_cost_limit,monthly_token_limit,created_at) VALUES(?,?,?,?,?,?)",
+                    params![tid, name, slug, fnum(&t, "monthly_cost_limit"), t.get("monthly_token_limit").and_then(Value::as_i64), now],
                 )?;
                 bump("team", "created", 1);
             }

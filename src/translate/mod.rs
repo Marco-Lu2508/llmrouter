@@ -101,6 +101,31 @@ pub fn an_caps(upstream_model: &str, caps_json: Option<&str>) -> Value {
     json!({"enabled": true, "adaptive": false, "disabled": true, "between_tools": false, "efforts": []})
 }
 
+/// Was ein Claude-Modell außer dem Denken noch ablehnt (Thinking-Referenz „Sampling parameters“, Tool-Doku „Forced tool use“).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AnLimits {
+    /// Keine freien Sampling-Werte (ab 4.7).
+    pub no_sampling: bool,
+    /// `temperature` und `top_p` nie zusammen (ab 4.5).
+    pub one_sampling: bool,
+    /// Ein Tool-Aufruf lässt sich nicht erzwingen: `tool_choice` nur `auto`/`none`.
+    pub no_forced_tool: bool,
+}
+
+/// Grenzen eines Modells; fremde Modelle mit Anthropic-Schnittstelle haben keine.
+pub fn an_limits(model: &str) -> AnLimits {
+    let m = model.to_lowercase().replace(['.', '_'], "-");
+    let named = ["fable-", "mythos-"].iter().any(|k| m.contains(k));
+    let Some(v) = parse_claude_version(&m) else {
+        return AnLimits { no_sampling: named, one_sampling: named, no_forced_tool: false };
+    };
+    AnLimits {
+        no_sampling: named || v >= (4, 7),
+        one_sampling: named || v >= (4, 5),
+        no_forced_tool: if named { v >= (5, 1) } else { v >= (5, 5) && !m.contains("haiku") },
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ModelKind {
     Sonnet55,
@@ -135,6 +160,11 @@ fn model_kind(upstream_model: &str) -> ModelKind {
         return ModelKind::Sonnet5;
     }
     ModelKind::Other
+}
+
+/// Version eines Claude-Modells, auch mit Punkt geschrieben (`claude-opus-5.6`).
+pub fn claude_version(model: &str) -> Option<(i64, i64)> {
+    parse_claude_version(&model.replace('.', "-"))
 }
 
 /// Port von `re.search(r"claude-(?:[a-z]+-)?(\d+)(?:-(\d))?(?:-|$)", model)`.

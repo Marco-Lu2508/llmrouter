@@ -61,10 +61,12 @@ pub fn reasoning_caps_from(m: &Value) -> Option<String> {
         .collect();
     let b = |x: bool| if x { "true" } else { "false" };
     Some(format!(
-        "{{\"enabled\": {}, \"adaptive\": {}, \"disabled\": {}, \"efforts\": [{}]}}",
+        "{{\"enabled\": {}, \"adaptive\": {}, \"disabled\": {}, {}\"efforts\": [{}]}}",
         b(ok(&ty, "enabled")),
         b(ok(&ty, "adaptive")),
         b(ok(&ty, "disabled")),
+        // Nennt die API den Typ nicht, ergänzt ihn `an_caps` nach der Modellversion.
+        if ty.get("between_tools").is_some() { format!("\"between_tools\": {}, ", b(ok(&ty, "between_tools"))) } else { String::new() },
         efforts.join(", ")
     ))
 }

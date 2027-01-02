@@ -46,6 +46,26 @@ pub fn bill_tokens(route: &Route, got_usage: bool, mpt: i64, mct: i64, chars: i6
     (pt_est, out, "est")
 }
 
+/// Der Anbieter hat mit 200 geantwortet, die Antwort kam aber nicht vollständig an. Erzeugt und berechnet hat er sie
+/// trotzdem: Wir buchen wie bei einem Stream-Abbruch den Prompt und holen die echten Kosten nach, wo es geht.
+pub fn book_unread(route: &Route, mut log: Row, gen_id: &str, up_id: Option<&str>, prompt: Option<&Value>, t0: f64, why: &str) {
+    let (pt, ct, src) = bill_tokens(route, false, 0, 0, 0, 499, up_id, prompt);
+    let b = crate::core::cost::cost_breakdown_r(route, pt, ct, 0, 0, 0, Some(t0), false, None);
+    if src == "pending" {
+        db::ex(
+            "INSERT OR IGNORE INTO cost_checks(gen_id, upstream_gen, route_id, charged, created_at) VALUES(?,?,?,?,?)",
+            &[&gen_id, &up_id, &route.route_id, &b.total, &db::now()],
+        );
+    }
+    log.insert("status".into(), json!(599));
+    log.insert("prompt_tokens".into(), json!(pt));
+    log.insert("cost_src".into(), json!(src));
+    log.extend(cost_cols(&b));
+    log.insert("latency_ms".into(), json!(((db::now() - t0) * 1000.0) as i64));
+    log.insert("error".into(), json!(why));
+    crate::core::record_usage(log);
+}
+
 /// Token-Schätzung ohne usage (Text ≈ 4 Zeichen/Token, Bilder pauschal).
 pub fn estimate(obj: Option<&Value>) -> i64 {
     match obj {

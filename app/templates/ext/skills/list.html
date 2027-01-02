@@ -8,14 +8,14 @@
 {% for r in rows %}
 <tr><td><b>{{ r.name }}</b><div class="xs mut">{{ r.description or '–' }}</div></td>
   <td class="mono small">{{ r.slug }}</td>
-  <td><span class="pill">{{ r.visibility }}</span></td>
+  <td><span class="pill">{{ {'private': tr('Privat', 'Private'), 'team': 'Team', 'all': tr('Alle', 'Everyone')}.get(r.visibility, r.visibility) }}</span></td>
   <td class="small">v{{ r.version or '–' }}<div class="xs mut">{{ tr('aktuell', 'active') }} · {{ tr('neueste', 'latest') }} v{{ r.latest_version }}</div></td>
   <td class="r nowrap">
-    <a class="btn sm" href="/v1/skills/{{ r.slug }}/export">{{ tr('Export (ZIP)', 'Export (ZIP)') }}</a>
-    {% if r.can_write %}<button class="btn sm danger" type="button" data-skill-delete="{{ r.slug }}">{{ tr('Löschen', 'Delete') }}</button>{% endif %}
+    <a class="btn sm" href="/skills/{{ r.slug }}/export">{{ tr('Export (ZIP)', 'Export (ZIP)') }}</a>
+    {% if r.can_write %}<form class="inline" method="post" action="/skills/{{ r.slug }}/delete" data-confirm="{{ tr('Skill wirklich löschen? Alle Fassungen gehen verloren.', 'Really delete this skill? All versions will be lost.') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger" type="submit">{{ tr('Löschen', 'Delete') }}</button></form>{% endif %}
   </td></tr>
 {% else %}
-<tr><td colspan="5" class="mut">{{ tr('Noch keine Skills. Lege oben einen an oder importiere ein SKILL.md-ZIP über die API (POST /v1/skills/import).', 'No skills yet. Create one below or import a SKILL.md ZIP via the API (POST /v1/skills/import).') }}</td></tr>
+<tr><td colspan="5" class="mut">{{ tr('Noch keine Skills. Lege unten einen an oder importiere ein SKILL.md-ZIP über die API (POST /v1/skills/import).', 'No skills yet. Create one below or import a SKILL.md ZIP via the API (POST /v1/skills/import).') }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 

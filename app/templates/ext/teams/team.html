@@ -4,7 +4,7 @@
 {% block settings %}
 <p class="small m-0 mb-6"><a class="link" href="/settings/teams">{{ tr('← Alle Teams', '← All teams') }}</a></p>
 <div class="row between wrap"><div><h1>{{ t.name }}</h1>
-  <p class="lead"><span class="mono">{{ t.slug }}</span> · {{ members|length }} {{ tr('Mitglied', 'member') }}{{ 'er' if members|length != 1 }}{% if role %} {{ tr('· deine Rolle:', '· your role:') }} <b>{{ roles[role] }}</b>{% elif me.role == 'admin' %} · <span class="pill acc">{{ tr('Admin-Ansicht', 'Admin view') }}</span>{% endif %}</p></div>
+  <p class="lead"><span class="mono">{{ t.slug }}</span> · {{ members|length }} {{ tr('Mitglied', 'member') if members|length == 1 else tr('Mitglieder', 'members') }}{% if role %} {{ tr('· deine Rolle:', '· your role:') }} <b>{{ roles[role] }}</b>{% elif me.role == 'admin' %} · <span class="pill acc">{{ tr('Admin-Ansicht', 'Admin view') }}</span>{% endif %}</p></div>
   {% if role %}<button class="btn pri" type="button" data-open-dialog="tknew">{% if is_en %}{{ icon('plus','s14') }} Create team key{% else %}{{ icon('plus','s14') }} Team-Key erstellen{% endif %}</button>
   <dialog id="tknew" class="dlg dlg-w-sm">
     <form method="post" action="/settings/teams/{{ t.id }}/keys" data-keyform>

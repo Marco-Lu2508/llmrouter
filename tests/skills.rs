@@ -995,6 +995,14 @@ async fn skill_page_and_save_form_csrf() {
     assert!(r.status().is_success() || r.status().as_u16() == 303, "{}", r.status());
     let html2 = app.get_text("/skills").await;
     assert!(html2.contains("seiten-skill"), "gespeicherter Skill muss auf der Seite stehen");
+    // Die Knöpfe der Seite gehen mit der Sitzung, nicht nur mit einem API-Key.
+    let r = app.get("/skills/seiten-skill/export").await;
+    assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap()), (200, "application/zip"));
+    app.post_form("/skills/seiten-skill/delete", &[("csrf", "falsch")]).await;
+    let left = || db::q1("SELECT COUNT(*) n FROM skills WHERE slug='seiten-skill'", &[]).unwrap().i64("n");
+    assert_eq!(left(), 1, "ohne gültiges CSRF-Token passiert nichts");
+    app.post_form("/skills/seiten-skill/delete", &[("csrf", &csrf)]).await;
+    assert_eq!(left(), 0);
 }
 
 /// Gesperrter Key beendet den Lauf sofort. Eine zu große Datei wird vor der Prüfung abgelehnt, nicht erst nach dem Lesen.

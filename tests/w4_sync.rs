@@ -79,6 +79,10 @@ fn test_reasoning_caps_from_anthropic() {
     assert_eq!(v["enabled"], json!(true));
     assert_eq!(v["disabled"], json!(false));
     assert_eq!(v["efforts"], json!(["low", "high"]));
+    assert!(v.get("between_tools").is_none(), "nicht genannt → an_caps ergänzt nach Version");
+    let m = json!({"capabilities": {"thinking": {"types": {"between_tools": {"supported": true}}}}});
+    let v: serde_json::Value = serde_json::from_str(&reasoning_caps_from(&m).unwrap()).unwrap();
+    assert_eq!(v["between_tools"], json!(true));
     assert!(reasoning_caps_from(&json!({})).is_none());
 }
 

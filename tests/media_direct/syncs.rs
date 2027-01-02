@@ -148,7 +148,12 @@ pub async fn scenario_ok(sid: &str) -> usize {
         }
         md::set_di_api(Some(format!("{}/di", fake.base)));
         let res = run_step(st, &ids, &client).await;
-        let exp = &sc["expect"][i];
+        let mut exp = sc["expect"][i].clone();
+        // Anders als früher: Eine leere Liste ist ein Fehler beim Anbieter und schaltet nicht alle Routen ab.
+        if st["fn"] == "deepinfra" && st["items"].as_array().is_none_or(Vec::is_empty) {
+            exp["res"]["off"] = Value::from(0);
+            exp["db"] = sc["expect"][i - 1]["db"].clone();
+        }
         assert_eq!(dump(&Value::Object(res)), dump(&exp["res"]), "{sid} Schritt {i}: Ergebnis-Zähler");
         let got = dump_db();
         for k in ["models", "routes"] {

@@ -28,7 +28,7 @@ pub fn prune_old(now: f64) -> usize {
         let archived = tx.execute(
             "INSERT INTO usage_archive_monthly(user_id, key_id, month, cost, prompt_tokens, completion_tokens, requests) \
              SELECT COALESCE(user_id, 0), COALESCE(key_id, 0), COALESCE(month, ''), \
-                    COALESCE(SUM(CASE WHEN (status<400 OR completion_tokens>0) THEN cost ELSE 0 END), 0), \
+                    COALESCE(SUM(CASE WHEN (status<400 OR completion_tokens>0 OR cost>0) THEN cost ELSE 0 END), 0), \
                     COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), COUNT(*) \
              FROM usage WHERE ts < ? GROUP BY COALESCE(user_id, 0), COALESCE(key_id, 0), COALESCE(month, '') \
              ON CONFLICT(user_id, key_id, month) DO UPDATE SET \

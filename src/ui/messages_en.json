@@ -2050,6 +2050,16 @@
 ["Vertex braucht als Key das Service-Account-JSON", "Vertex needs the service account JSON as its key"],
 ["Route gespeichert. Dein Preis bleibt, der automatische Abgleich ändert ihn nicht mehr.", "Route saved. Your price stays, the automatic sync no longer changes it."],
 ["Rabatt: Zahl von 0 bis unter 100", "Discount: number from 0 to below 100"],
-["Google-Preise werden geladen – das dauert ein bis zwei Minuten", "Loading Google prices – this takes one to two minutes"]
+["Google-Preise werden geladen – das dauert ein bis zwei Minuten", "Loading Google prices – this takes one to two minutes"],
+["Ephemeral Keys dürfen den Kontostand nicht abrufen", "Ephemeral keys may not read the account balance"],
+["Ephemeral Keys dürfen keine Conversations nutzen", "Ephemeral keys may not use conversations"],
+["Key-Limit ist durch offene Batches ausgeschöpft", "The key limit is used up by open batches"],
+["Dein Limit ist durch offene Batches ausgeschöpft", "Your limit is used up by open batches"],
+["Upstream konnte die Antwort nicht erzeugen", "Upstream could not generate the response"],
+["Skill gelöscht", "Skill deleted"],
+["Nur der Besitzer darf löschen", "Only the owner may delete"],
+["Regel nicht gefunden", "Rule not found"],
+["Regel entfernt", "Rule removed"],
+["Gültigkeit in Tagen: Zahl größer als 0 oder leer", "Validity in days: number greater than 0 or empty"]
 ]
 }

@@ -6,7 +6,9 @@
         'Learned weights per route and provider key from latency, throughput, error rate, and 429s. Off by default; hard rules (geo, ZDR, endpoint, pins, no-fallback, price limits) and cache affinity always come first.') }}
 </p>
 
-{% if msg %}<p class="pill ok" role="status">{{ msg }}</p>{% endif %}
+{% if msg %}<div class="flash ok mb-16" role="status">{{ msg|tmsg }}</div>{% endif %}
+{% if bad %}<div class="flash bad mb-16" role="alert">{{ tr('Nicht gespeichert, Wert außerhalb des Bereichs:', 'Not saved, value out of range:') }} {% for k in bad %}{{ {'adaptive_price_tolerance': tr('Preis-Toleranz', 'Price tolerance'), 'adaptive_explore_pct': tr('Erkundung', 'Exploration'), 'adaptive_half_life_s': tr('Halbwertszeit', 'Half-life'), 'adaptive_min_samples': tr('Mindest-Beobachtungen', 'Minimum samples'), 'rcache_max_ttl_s': tr('Max. Lebensdauer', 'Max TTL'), 'rcache_min_threshold': tr('Min. Ähnlichkeit', 'Min similarity')}[k] }}{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% if bad_model %}<div class="flash bad mb-16" role="alert">{{ tr('Dieses Modell gibt es nicht:', 'This model does not exist:') }} <span class="mono">{{ bad_model }}</span></div>{% endif %}
 
 <form method="post" action="/admin/routing" class="set-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -15,11 +17,11 @@
       <h2>{{ tr('Schalter', 'Switches') }}</h2>
       <p>{{ tr('Globaler Modus für die adaptive Verteilung. Aktuell wirksam: ', 'Global adaptive-routing mode. Currently effective: ') }}{{ mode }}</p>
     </div>
-    <div class="set-g">
+    <div class="set-grid">
       <div class="set-f">
         <label for="rt-mode">{{ tr('Modus', 'Mode') }}</label>
         <select id="rt-mode" name="routing_mode">
-          <option value="off"{% if cfg.routing_mode == 'off' or not cfg.routing_mode or cfg.routing_mode == 'default' %} selected{% endif %}>{{ tr('Aus (Standard wie heute)', 'Off (default, as today)') }}</option>
+          <option value="off"{% if cfg.routing_mode == 'off' or not cfg.routing_mode or cfg.routing_mode == 'default' %} selected{% endif %}>{{ tr('Aus (Standard)', 'Off (default)') }}</option>
           <option value="adaptive"{% if cfg.routing_mode == 'adaptive' %} selected{% endif %}>{{ tr('Nur Routen', 'Routes only') }}</option>
           <option value="keys"{% if cfg.routing_mode == 'keys' %} selected{% endif %}>{{ tr('Nur Anbieter-Schlüssel', 'Provider keys only') }}</option>
           <option value="both"{% if cfg.routing_mode == 'both' %} selected{% endif %}>{{ tr('Routen + Schlüssel', 'Routes + keys') }}</option>
@@ -31,23 +33,23 @@
         <p class="set-hint">{{ tr('0 = nie teurer als die günstigste Route. Bis 100 möglich.', '0 = never pricier than the cheapest route. Up to 100.') }}</p>
       </div>
       <div class="set-f">
-        <label for="rt-exp">{{ tr('Erkundung (%)', 'Exploration (%)') }}</label>
+        <label for="rt-exp">{{ tr('Erkundung (%)', 'Exploration (%)') }} <span class="mut">0–50</span></label>
         <input id="rt-exp" type="text" name="adaptive_explore_pct" value="{{ cfg.adaptive_explore_pct }}">
       </div>
       <div class="set-f">
-        <label for="rt-hl">{{ tr('Vergessens-Halbwertszeit (s)', 'Forgetting half-life (s)') }}</label>
+        <label for="rt-hl">{{ tr('Vergessens-Halbwertszeit (s)', 'Forgetting half-life (s)') }} <span class="mut">30–86400</span></label>
         <input id="rt-hl" type="text" name="adaptive_half_life_s" value="{{ cfg.adaptive_half_life_s }}">
       </div>
       <div class="set-f">
-        <label for="rt-min">{{ tr('Mindest-Beobachtungen', 'Minimum samples') }}</label>
+        <label for="rt-min">{{ tr('Mindest-Beobachtungen', 'Minimum samples') }} <span class="mut">1–10000</span></label>
         <input id="rt-min" type="text" name="adaptive_min_samples" value="{{ cfg.adaptive_min_samples }}">
       </div>
       <div class="set-f">
-        <label for="rt-cttl">{{ tr('Cache: max. Lebensdauer (s)', 'Cache: max TTL (s)') }}</label>
+        <label for="rt-cttl">{{ tr('Cache: max. Lebensdauer (s)', 'Cache: max TTL (s)') }} <span class="mut">10–2592000</span></label>
         <input id="rt-cttl" type="text" name="rcache_max_ttl_s" value="{{ cfg.rcache_max_ttl_s }}">
       </div>
       <div class="set-f">
-        <label for="rt-cthr">{{ tr('Cache: min. Ähnlichkeit', 'Cache: min similarity') }}</label>
+        <label for="rt-cthr">{{ tr('Cache: min. Ähnlichkeit', 'Cache: min similarity') }} <span class="mut">0.8–0.9999</span></label>
         <input id="rt-cthr" type="text" name="rcache_min_threshold" value="{{ cfg.rcache_min_threshold }}">
         <p class="set-hint">{{ tr('Nutzer dürfen die Schwelle nie unter diesen Wert senken.', 'Users can never lower the threshold below this value.') }}</p>
       </div>

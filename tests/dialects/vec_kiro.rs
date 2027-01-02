@@ -15,7 +15,21 @@ pub fn build(vec: &Value, d: &mut Diffs) {
         let rspec = if c["rspec"].is_null() { None } else { Some(&c["rspec"]) };
         let arn = c["profile_arn"].as_str();
         let got = K::build_request(&c["oa"], c["model"].as_str().unwrap_or(""), opt_i64(&c["max_output"]), rspec, arn, c["images_ok"].as_bool());
-        d.eq(&format!("build_request[{}]", c["name"].as_str().unwrap_or("?")), &mask(&got), &mask(&c["out"]));
+        let name = c["name"].as_str().unwrap_or("?");
+        // Seit den Vektoren: Claude ab 4.7 nimmt keine Sampling-Werte, 4.5/4.6 nur einen davon.
+        let mut want = c["out"].clone();
+        let gone: &[&str] = match name {
+            "think_opus_none" | "think_opus_empty" | "think_off" | "think_noeffort_dict" => &["temperature", "topP"],
+            "think_non_adaptive" => &["topP"],
+            _ => &[],
+        };
+        if let Some(inf) = want.get_mut("inferenceConfig").and_then(Value::as_object_mut) {
+            inf.retain(|k, _| !gone.contains(&k.as_str()));
+            if !gone.is_empty() && inf.is_empty() {
+                want.as_object_mut().unwrap().remove("inferenceConfig");
+            }
+        }
+        d.eq(&format!("build_request[{name}]"), &mask(&got), &mask(&want));
     }
 }
 

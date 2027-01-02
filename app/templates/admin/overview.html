@@ -116,17 +116,20 @@
   <tbody id="lr" data-hide-user="{{ '1' if strict_cost_privacy else '0' }}"><tr><td colspan="{{ 6 if strict_cost_privacy else 7 }}" class="mut">–</td></tr></tbody></table></div>
 </div>
 
-<div class="grid {{ 'g2' if not personal_billing else 'g4' }} mt-14">
-  {% if not personal_billing %}
+<div class="grid {{ 'g3' if personal_billing else 'g2' }} mt-14">
+  {% if strict_cost_privacy %}
   <div class="card pad na-card"><div class="row between"><b>{{ tr('Kosten nach Abteilung', 'Spend by department') }}</b><a class="link small" href="/org">{{ tr('alle', 'all') }} {{ icon('chevr','s14') }}</a></div>
     <p class="u-m-4-0-8 xs mut">{{ tr('Kosten-Datenschutz ist an: nur Abteilungs- und Gesamtkosten, keine Einzelpersonen.', 'Cost privacy is on: per-department and total spend only, no individuals.') }}</p>
     <div class="tbl"><table><thead><tr><th>{{ tr('Abteilung', 'Department') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
     {% for r in dept_costs %}<tr><td>{% if r.id %}<a class="link" href="/org/d/{{ r.id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.cc %}<div class="xs mut mono">{{ r.cc }}</div>{% endif %}</td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div></div>
-  {% else %}
+  {% endif %}
+  {% if personal_billing %}
   <div class="card pad na-card"><div class="row between"><b>{{ tr('Offene Rechnungen', 'Open invoices') }}</b><a class="link small" href="/admin/payments">{{ tr('alle', 'all') }} {{ icon('chevr','s14') }}</a></div>
     <div class="tbl"><table><tbody>{% for o in unpaid %}<tr><td><a class="link" href="/admin/users/{{ o.u.id }}">{{ o.u.name or o.u.email }}</a><div class="xs mut">{{ o.month|month }}</div></td><td class="num">{{ o.bill.total|fee }}</td>
       <td class="num"><form class="inline" method="post" action="/admin/payments/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ o.u.id }}"><input type="hidden" name="month" value="{{ o.month }}"><input type="hidden" name="back" value="/admin"><button class="btn pri sm" type="submit" data-confirm="{{ o.u.name or o.u.email }}: {{ o.month|month }} ({{ o.bill.total|fee }}) {{ tr('bezahlt?', 'paid?') }}">{{ tr('Bezahlt', 'Paid') }}</button></form></td></tr>
     {% else %}<tr><td class="mut">{{ tr('Nichts offen', 'All settled') }}</td></tr>{% endfor %}</tbody></table></div></div>
+  {% endif %}
+  {% if not strict_cost_privacy %}
   <div class="card pad na-card"><b>{{ tr('Top-Nutzer', 'Top users') }}</b><div class="tbl"><table><thead><tr><th>{{ tr('Nutzer', 'User') }}</th><th class="num">Tokens</th><th class="num">{{ tr('Kosten', 'Spend') }}</th></tr></thead><tbody>
     {% for r in top %}<tr><td><a class="link" href="/admin/users/{{ r.id }}">{{ r.name or r.email }}</a></td><td class="num">{{ r.t|short }}</td><td class="num">{{ r.c|cost }}</td></tr>{% else %}<tr><td colspan="3" class="mut">–</td></tr>{% endfor %}</tbody></table></div></div>
   {% endif %}

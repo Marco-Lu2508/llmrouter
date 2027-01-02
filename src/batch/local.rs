@@ -112,7 +112,23 @@ async fn run_local_inner(app: &AppState, b: &Row, it: &Row, u: &Row, k: &Row) {
         routes
     };
     let mut last = json!({"type": "api_error", "message": "kein Provider erreichbar"});
+    // Reserviert ist der Preis der bei der Annahme gewählten Route.
+    let item_body = req_body_of(it);
+    let price = |r: &Route| crate::core::limits::est_request(&item_body, Some(r)).0;
+    let held = routes.iter().find(|r| r.route_id == it.i64("route_id")).or(routes.first()).map_or(0.0, price);
     for route in routes {
+        // Teurere Ausweichroute: Der Aufschlag muss noch ins Budget passen und bleibt bis zur Buchung reserviert.
+        let extra = price(&route) - held;
+        let _extra = if extra > 0.0 {
+            let (ok, why, guard) = crate::media_api::bill::reserve(u, k, extra);
+            if !ok {
+                last = json!({"type": "rate_limit_error", "message": crate::brand::msg(&why)});
+                continue;
+            }
+            guard
+        } else {
+            None
+        };
         let Some((url, mut payload, extra_hdrs)) = upstream_body_hdrs(&api, &endpoint, it, &route) else { continue };
         let mut hdr = crate::proxy::credentials::fixed_headers(&route, None).await;
         hdr.extend(extra_hdrs);

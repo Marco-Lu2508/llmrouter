@@ -163,11 +163,11 @@
     {% elif view == 'table' %}
     <div class="tbl-card tbl mt-12"><table class="mtable">
       {% macro sh(k, l, cls='r') %}<th class="{{ cls }}"><a class="thsort {{ 'on' if sort == k }}" href="{{ qstr(keep, q=q, view='table', sort=k) }}">{{ l }}{% if sort == k %} <span class="sortarr" aria-hidden="true">{{ icon('sort','s12') }}</span>{% endif %}</a></th>{% endmacro %}
-      <thead><tr>{{ sh('popular', tr('Modell', 'Model'), '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}{{ sh('eff_low', tr('Effektiv $/M', 'Effective $/M')) }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', tr('Effizienz', 'Efficiency')) }}{{ sh('context', tr('Kontext', 'Context')) }}{{ sh('throughput', tr('Durchsatz', 'Throughput')) }}{{ sh('latency', tr('Latenz', 'Latency')) }}</tr></thead>
+      <thead><tr>{{ sh('popular', tr('Modell', 'Model'), '') }}{{ sh('price_low', 'Input $/M') }}{{ sh('out_low', 'Output $/M') }}<th class="r">Cache $/M</th>{{ sh('eff_low', tr('Effektiv $/M', 'Effective $/M')) }}{{ sh('intel', 'AA-Index') }}{{ sh('task_cost', '$/Task') }}{{ sh('value', tr('Effizienz', 'Efficiency')) }}{{ sh('context', tr('Kontext', 'Context')) }}{{ sh('throughput', tr('Durchsatz', 'Throughput')) }}{{ sh('latency', tr('Latenz', 'Latency')) }}</tr></thead>
       <tbody>{% for r in rows %}<tr class="u-cur-pointer" data-href="/{{ r.slug }}">
         <td class="mt-name"><div class="row">{{ alogo(r.author, 18) }}<div class="u-minw-0"><a class="u-fw-500 ell" href="/{{ r.slug }}" title="{{ r.name }}">{{ r.name }}</a><div class="xs mut mono ell" title="{{ r.slug }}">{{ r.slug }}</div>{% if r.geo %}<span class="pill mini {{ 'local' if r.geo == 'local' else '' }}">{{ r.geo }}</span> {% endif %}</div></div></td>
-        {% if r.media_unit is defined %}<td class="num r" colspan="3">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">{{ tr('nach Verbrauch', 'by usage') }}</span>{% endif %}</td><td class="num r">–</td>
-        {% else %}<td class="num r" data-price-unit-txt>{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r" data-price-unit-txt>{{ r.price_out|pm }}</td><td class="num r" data-price-unit-txt>{{ (r.price_cache_read or r.price_cache_write or 0)|pm }}</td>{% endif %}
+        {% if r.media_unit is defined %}<td class="num r" colspan="3">{% if r.media_price is not none %}{{ r.media_price|mprice }} <span class="xs mut">/ {{ r.media_unit }}</span>{% else %}<span class="xs mut">{{ tr('nach Verbrauch', 'by usage') }}</span>{% endif %}</td>
+        {% else %}<td class="num r" data-price-unit-txt>{{ r.price_in|pm }}{% if r.price_notes %}<span class="xs mut" title="{{ r.price_notes|map(attribute='t')|join(', ') }}"> *</span>{% endif %}</td><td class="num r" data-price-unit-txt>{{ r.price_out|pm }}</td><td class="num r" data-price-unit-txt>{{ r.price_cache_read|pm if r.price_cache_read else '–' }}</td>{% endif %}
         <td class="num r"><b>{{ r.eff|round(4)|price if r.eff is not none else '–' }}</b></td>
         <td class="num r">{{ '%.1f'|format(r.aa) if r.aa is not none else '–' }}{% if r.slug in front %} <span class="pill ok xs" title="{{ tr('Pareto-effizient: kein anderes Modell ist klüger und zugleich pro Task günstiger', 'Pareto-efficient: no other model is smarter and cheaper per task at the same time') }}">{{ tr('effizient', 'efficient') }}</span>{% endif %}</td>
         <td class="num r">{{ '$%.2f'|format(r.aa_cost) if r.aa_cost else '–' }}</td>
@@ -177,7 +177,7 @@
       {% else %}<tr><td colspan="11" class="empty">{{ tr('Keine Modelle gefunden.', 'No models found.') }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}
     <div class="mt-12">
-      {% for r in rows %}{{ modelcard(r) }}{% else %}
+      {% for r in rows %}{{ modelcard(r, me) }}{% else %}
       <div class="card empty mt-8">{{ tr('Keine Modelle gefunden.', 'No models found.') }}{% if active or q %} <a class="link" href="/models">{{ tr('Filter zurücksetzen', 'Reset filters') }}</a>{% endif %}</div>
       {% endfor %}
     </div>

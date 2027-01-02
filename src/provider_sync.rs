@@ -262,11 +262,15 @@ pub async fn sync_deepinfra(state: &AppState) -> Value {
             if ty != "tokens" && ty != "input_tokens" {
                 continue;
             }
-            let Some(pin) = c2d(pr.get("cents_per_input_token")) else { continue };
+            // 0 oder fehlend ist ein Fehler in der Liste, kein Gratis-Angebot: dann gilt der bisherige Preis weiter.
+            let Some(pin) = c2d(pr.get("cents_per_input_token")).filter(|p| *p > 0.0) else { continue };
             let pout = if ty == "input_tokens" || rt.str("om") == "embeddings" {
                 Some(0.0)
             } else {
-                c2d(pr.get("cents_per_output_token"))
+                match c2d(pr.get("cents_per_output_token")).filter(|p| *p > 0.0) {
+                    Some(p) => Some(p),
+                    None => continue,
+                }
             };
             let pcr = pr.get("rate_per_input_token_cached").and_then(Value::as_f64).map(|rc| pin * rc);
             let d = discount_of(&pr);

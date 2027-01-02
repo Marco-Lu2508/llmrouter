@@ -68,10 +68,9 @@ impl<'a> Book<'a> {
 
 /// usage-Zeile schreiben; bei geschätzter Abrechnung zusätzlich cost_checks (Nachprüfung über /generation).
 pub fn book(b: Book<'_>) {
-    let ok = b.status == 200;
-    let amount = if ok { b.amount } else { 0.0 };
+    let amount = b.amount;
     core::record_usage(book_row(&b));
-    if ok && !b.exact && let Some(ug) = b.upstream_gen.as_deref().filter(|s| !s.is_empty()) {
+    if b.status == 200 && !b.exact && let Some(ug) = b.upstream_gen.as_deref().filter(|s| !s.is_empty()) {
         db::ex(
             "INSERT OR IGNORE INTO cost_checks(gen_id, upstream_gen, route_id, charged, created_at) VALUES(?,?,?,?,?)",
             &[&b.gen_id, &ug, &b.route.i64("route_id"), &amount, &db::now()],
@@ -82,8 +81,8 @@ pub fn book(b: Book<'_>) {
 /// Spalten für eine usage-Zeile aus einem `Book` bauen (gemeinsam für `book` und
 /// Transaktions-Buchungen wie genmedia `finalize_tx` — eine Quelle, kein Duplikat).
 pub fn book_row(b: &Book<'_>) -> Row {
-    let ok = b.status == 200;
-    let amount = if ok { b.amount } else { 0.0 };
+    // Auch ein Fehlschlag kostet, wenn der Anbieter ihn berechnet hat – dann trägt `amount` seinen Preis.
+    let amount = b.amount;
     let detail: String = crate::pyjson::dumps(&b.detail).chars().take(1000).collect();
     let mut kw = Row::new();
     let mut put = |k: &str, v: Value| {
@@ -185,7 +184,8 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
             return (true, String::new(), eph_guard.map(ReserveGuard::Eph));
         };
         let uid = user.i64("id");
-        let used = core::key_usage(key).f64("cost") + open_videos_cost(uid) + open_compute_cost(uid);
+        let held = crate::batch::create::open_batch_totals(uid, key.i64("id"), key.i64("team_id")).key.0;
+        let used = core::key_usage(key).f64("cost") + held + open_videos_cost(uid) + open_compute_cost(uid);
         return match core::limits::try_media_reserve_full(uid, true, est_cost, None, None, &[], &[], |media_in, chat_in| {
             if used + media_in + chat_in + est_cost.max(0.0) > lc {
                 return Err(format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"));
@@ -197,20 +197,22 @@ pub fn reserve(user: &Row, key: &Row, est_cost: f64) -> (bool, String, Option<Re
         };
     }
     let uid = user.i64("id");
+    let batches = crate::batch::create::open_batch_totals(uid, key.i64("id"), key.i64("team_id"));
     let pend = open_videos_cost(uid) + open_compute_cost(uid);
     let mcl = user.f64("monthly_cost_limit");
     let mu_cost = if mcl != 0.0 { core::month_usage(uid, None).f64("cost") } else { 0.0 };
     let lc = key.f64("limit_cost");
     let ku_cost = if lc != 0.0 { core::key_usage(key).f64("cost") } else { 0.0 };
     let tid = Some(key.i64("team_id")).filter(|t| *t > 0);
-    let team_lim = tid.and_then(crate::ext::teams::check::team_limits);
-    let (dept_anc, dept_lims) = core::limits::load_dept_lims(user.opt_i64("department_id"));
+    let team_lim = batches.add_team(tid.and_then(crate::ext::teams::check::team_limits));
+    let (dept_anc, mut dept_lims) = core::limits::load_dept_lims(user.opt_i64("department_id"));
+    batches.add_depts(&mut dept_lims);
     match core::limits::try_media_reserve_full(uid, false, est_cost, tid, team_lim, &dept_anc, &dept_lims, |media_in, chat_in| {
         let inflight = media_in + chat_in + pend;
-        if mcl != 0.0 && mu_cost + inflight + est_cost > mcl {
+        if mcl != 0.0 && mu_cost + batches.user.0 + inflight + est_cost > mcl {
             return Err(format!("Würde dein Kosten-Limit überschreiten (geschätzt bis {est_cost:.4} $)"));
         }
-        if lc != 0.0 && ku_cost + inflight + est_cost > lc {
+        if lc != 0.0 && ku_cost + batches.key.0 + inflight + est_cost > lc {
             return Err(format!("Würde das Limit dieses Keys überschreiten (geschätzt bis {est_cost:.4} $)"));
         }
         Ok(())

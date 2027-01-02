@@ -181,7 +181,9 @@ pub async fn toggle(req: ReqInfo, body: Bytes) -> Response {
     }
     let amount_in = fstr(&f, "amount");
     let amt = if amount_in.trim().is_empty() {
-        core::month_bill(&x, &month).f64("total")
+        let b = core::month_bill(&x, &month);
+        // Vorkasse gibt den Monat zum festen Beitrag frei, so steht es auch auf der Seite und beim Nutzer.
+        if core::billing_mode() == "prepaid" { b.f64("fee") } else { b.f64("total") }
     } else {
         match opt_float(&amount_in) {
             Some(a) => a,

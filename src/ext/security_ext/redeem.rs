@@ -256,7 +256,14 @@ pub async fn codes_create(req: ReqInfo, body: Bytes) -> Response {
     let now = db::now();
     let expires_at: Option<f64> = {
         let d = f.s("expires_days").trim().to_string();
-        if d.is_empty() { None } else { d.parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0).map(|x| now + x * 86400.0) }
+        if d.is_empty() {
+            None
+        } else {
+            match d.replace(',', ".").parse::<f64>() {
+                Ok(x) if x > 0.0 && x <= 36_500.0 => Some(now + x * 86400.0),
+                _ => return ui::go("/admin/payments", None, Some("Gültigkeit in Tagen: Zahl größer als 0 oder leer")),
+            }
+        }
     };
     let mut plains: Vec<String> = Vec::new();
     for _ in 0..count {

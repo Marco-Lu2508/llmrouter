@@ -81,6 +81,13 @@ impl Creds {
         }
     }
 
+    pub fn client_secret(&self) -> Option<&str> {
+        match self {
+            Creds::Entra { client_secret, .. } => Some(client_secret),
+            _ => None,
+        }
+    }
+
     /// ARM-Ziel (subscription/resource_group/account), falls alle drei vorliegen.
     pub fn arm(&self) -> Option<&ArmTarget> {
         match self {

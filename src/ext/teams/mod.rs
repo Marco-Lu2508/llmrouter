@@ -54,7 +54,7 @@ pub const DOCS: &[(&str, &str, &str, &str)] = &[("ext/teams/docs.html", "teams",
 pub const ROLES: &[(&str, &str)] = &[("owner", "Owner"), ("admin", "Admin"), ("member", "Mitglied")];
 
 /// Abgerechnet werden nur Zeilen mit Status < 400 oder Completion-Tokens (wie core.month_usage).
-pub const OK_ROWS: &str = "(status<400 OR completion_tokens>0)";
+pub const OK_ROWS: &str = "(status<400 OR completion_tokens>0 OR cost>0)";
 /// Zeilen eines Teams: direkt getaggt oder über einen Team-Key.
 pub const TEAM_ROWS: &str = "(team_id=? OR key_id IN (SELECT id FROM api_keys WHERE team_id=?))";
 pub const MAX_TEAMS_PER_USER: i64 = 20;

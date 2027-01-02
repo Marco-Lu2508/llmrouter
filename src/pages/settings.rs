@@ -140,7 +140,7 @@ pub async fn activity(req: ReqInfo) -> Response {
         vec![Box::new(per), Box::new(off)],
     );
     let total = q(&format!("SELECT COUNT(*) n FROM usage WHERE {w}"), vec![]).first().map(|r| r.i64("n")).unwrap_or(0);
-    let billed = "(status<400 OR completion_tokens>0)";
+    let billed = "(status<400 OR completion_tokens>0 OR cost>0)";
     let sums = "COUNT(*) n, COALESCE(SUM(prompt_tokens),0) pt, COALESCE(SUM(completion_tokens),0) ct, COALESCE(SUM(cost),0) c, \
                 COALESCE(SUM(cached_tokens),0) cr, COALESCE(SUM(cache_write_tokens),0) cw, \
                 COALESCE(SUM(cost_input),0) ci, COALESCE(SUM(cost_cache_read),0) ccr, COALESCE(SUM(cost_cache_write),0) ccw, \

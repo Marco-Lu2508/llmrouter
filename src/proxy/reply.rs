@@ -42,6 +42,10 @@ fn parse_upstream(route: &Route, body: &Value, slug: &str, raw: &[u8], via_resp:
         return kiro::collect(raw, slug, route.context_length, route.powner.is_none(), est).map_err(|e| e.to_string());
     }
     match serde_json::from_slice::<Value>(raw) {
+        // Die Responses-API meldet Fehlschläge mit HTTP 200: nie als leere, erfolgreiche Antwort weitergeben.
+        Ok(v) if via_resp && v.get("status").and_then(Value::as_str) == Some("failed") => {
+            Err(v.pointer("/error/message").and_then(Value::as_str).unwrap_or("Upstream konnte die Antwort nicht erzeugen").to_string())
+        }
         Ok(v) if v.is_object() && via_resp => Ok(crate::responses::responses_to_chat(&v, &route.upstream_model)),
         Ok(v) if v.is_object() => Ok(v),
         _ => Err("Upstream lieferte kein JSON".to_string()),

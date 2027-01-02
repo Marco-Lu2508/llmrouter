@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::models::{str_of, truthy};
 use super::request::{Turn, assistant_turn, cap_images, images_of, merge_into, spec, text_of, tool_result};
-use super::{ADAPTIVE, EFFORTS, EMPTY, NATIVE_REASONING, ORIGIN, TOOL, supports_images};
+use super::{EFFORTS, EMPTY, ORIGIN, TOOL, Thinking, supports_images};
 
 /// Python `int(x)` für Token-Limits: Zahl oder numerischer String, sonst None.
 fn int_of(v: &Value) -> Option<i64> {
@@ -246,9 +246,12 @@ pub fn build_request(
         inf.insert("maxTokens".into(), json!(m));
     }
 
-    let lower = model.to_lowercase();
-    let eff = effort_of(rspec);
-    if let (Some(e), true) = (eff.as_ref(), ADAPTIVE.contains(&lower.as_str())) {
+    let think = super::thinking(model);
+    let eff = effort_of(rspec).and_then(|e| {
+        let have: Vec<String> = super::efforts(model).into_iter().map(String::from).collect();
+        crate::translate::clamp_effort(Some(&e), &have)
+    });
+    if let (Some(e), Some(Thinking::Adaptive)) = (eff.as_ref(), think) {
         let mut f = json!({
             "output_config": {"effort": e},
             "thinking": {"type": "adaptive", "display": "summarized"},
@@ -257,14 +260,16 @@ pub fn build_request(
             f["max_tokens"] = json!(m);
         }
         body["additionalModelRequestFields"] = f;
-    } else if let (Some(e), true) = (eff.as_ref(), NATIVE_REASONING.contains(&lower.as_str())) {
+    } else if let (Some(e), Some(Thinking::Native)) = (eff.as_ref(), think) {
         body["additionalModelRequestFields"] = json!({"reasoning": {"effort": e}});
     } else {
-        // Sampling nur ohne Denk-Modus (Claude mit adaptive thinking lehnt temperature/top_p ab)
-        if let Some(t) = num_of(oa.get("temperature")) {
+        // Sampling nur ohne Denk-Modus und nur, wo das Modell es annimmt.
+        let lim = crate::translate::an_limits(model);
+        let t = num_of(oa.get("temperature")).filter(|_| !lim.no_sampling);
+        if let Some(t) = t {
             inf.insert("temperature".into(), json!(t));
         }
-        if let Some(p) = num_of(oa.get("top_p")) {
+        if let Some(p) = num_of(oa.get("top_p")).filter(|_| !lim.no_sampling && !(lim.one_sampling && t.is_some())) {
             inf.insert("topP".into(), json!(p));
         }
     }

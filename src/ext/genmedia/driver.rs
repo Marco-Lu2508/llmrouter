@@ -132,6 +132,21 @@ impl DriverError {
     }
 }
 
+/// Eingabe-Datei von einer Adresse des Nutzers holen → (Inhalt, Dateiname). Solche Adressen sind fremd: Freigaben für das
+/// eigene Netz gelten hier nicht, jede Umleitung wird neu geprüft.
+pub async fn fetch_user_input(url: &str, max: usize) -> Result<(Vec<u8>, String), DriverError> {
+    use crate::net::public;
+    let u = url::Url::parse(url).map_err(|_| DriverError::bad_request("Eingabe ist keine gültige URL"))?;
+    public::check_foreign_url(&u).map_err(|_| DriverError::bad_request("Eingabe-URL nicht erlaubt (nur öffentliche https-Adressen)"))?;
+    let resp = public::get_checked(public::Source::Foreign, &u, &[])
+        .await
+        .filter(|r| r.status().is_success())
+        .ok_or_else(|| DriverError::upstream(502, "Eingabe-Datei konnte nicht geladen werden"))?;
+    let name = resp.url().path_segments().and_then(|mut s| s.next_back()).filter(|s| !s.is_empty()).unwrap_or("eingabe").to_string();
+    let bytes = crate::proxy::util::read_limited(resp, max).await.map_err(|_| DriverError::bad_request("Eingabe-Datei zu groß oder nicht lesbar"))?;
+    Ok((bytes, name))
+}
+
 /// Geprüfter Webhook: Ereignis-Kennung (Dedupe) + einheitliches Update.
 #[derive(Debug, Clone)]
 pub struct ParsedWebhook {

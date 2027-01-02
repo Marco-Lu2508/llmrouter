@@ -50,6 +50,8 @@ pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
     if password != password2 {
         return go("/signup", None, Some("Passwörter stimmen nicht überein"));
     }
+    // Auch Fehlversuche zählen: sonst ließe sich unbegrenzt prüfen, welche E-Mails registriert sind.
+    hit(&format!("signup:{ip}"));
     let pw_hash = match hash_password_async(password.to_string()).await {
         Ok(h) => h,
         Err(m) => return go("/signup", None, Some(m)),
@@ -89,7 +91,6 @@ pub async fn signup(req: &ReqInfo, f: &Form) -> Response {
             return crate::web::http_error_response(req, 500, "Internal Server Error");
         }
     };
-    hit(&format!("signup:{ip}"));
     let Some(u) = db::q1("SELECT * FROM users WHERE id=?", &[&uid]) else {
         return crate::web::http_error_response(req, 500, "Internal Server Error");
     };

@@ -7,6 +7,7 @@
 {% if ep and ep.managed %}<div class="flash bad" role="alert">{{ tr('Dieser Endpoint wird von der deklarativen Konfiguration (LR_CONFIG_FILE) verwaltet und kann hier nicht geändert werden.', 'This endpoint is managed by the declarative configuration (LR_CONFIG_FILE) and cannot be changed here.') }}</div>{% endif %}
 <form id="epform" method="post" action="/admin/endpoints{{ '/' ~ ep_id if ep_id }}" data-pb="{{ pb }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset class="plain"{{ ' disabled' if ep and ep.managed }}>
   <div class="ep-form-grid">
     <div class="ep-form-main">
 
@@ -104,12 +105,13 @@
       </div>
     </aside>
   </div>
+  </fieldset>
 
   <div class="savebar">
-    {% if ep_id %}<button class="btn danger" type="submit" form="epdel">{{ tr('Löschen', 'Delete') }}</button>{% endif %}
+    {% if ep_id and not ep.managed %}<button class="btn danger" type="submit" form="epdel">{{ tr('Löschen', 'Delete') }}</button>{% endif %}
     <span class="savebar-gap"></span>
-    <a class="btn" href="/admin/endpoints">{{ tr('Abbrechen', 'Cancel') }}</a>
-    <button class="btn pri" type="submit">{{ tr('Speichern', 'Save') if ep_id else tr('Endpoint anlegen', 'Create endpoint') }}</button>
+    <a class="btn" href="/admin/endpoints">{{ tr('Abbrechen', 'Cancel') if not (ep and ep.managed) else tr('Zurück', 'Back') }}</a>
+    {% if not (ep and ep.managed) %}<button class="btn pri" type="submit">{{ tr('Speichern', 'Save') if ep_id else tr('Endpoint anlegen', 'Create endpoint') }}</button>{% endif %}
   </div>
 </form>
 {% if ep_id %}<form id="epdel" method="post" action="/admin/endpoints/{{ ep_id }}/delete" hidden data-confirm="{{ tr('Endpoint wirklich löschen? Clients mit dieser Adresse bekommen danach 404.', 'Really delete this endpoint? Clients using this address will get 404 afterwards.') }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>{% endif %}

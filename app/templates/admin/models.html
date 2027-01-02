@@ -32,10 +32,11 @@
     <div><label for="mn">Name</label><input id="mn" name="name" placeholder="GPT-5"></div>
     <div><label for="mp">Provider</label><select id="mp" name="provider_id"><option value="0">{{ tr('– später –', '– later –') }}</option>{% for p in providers %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
     <div><label for="mu">Upstream-ID</label><input id="mu" name="upstream_model" placeholder="gpt-5"></div>
-    <div><label for="mi">$ In / 1M</label><input id="mi" name="price_in" value="0"></div>
-    <div><label for="mo">$ Out / 1M</label><input id="mo" name="price_out" value="0"></div>
+    <div><label for="mi">$ In / 1M</label><input id="mi" name="price_in" inputmode="decimal" placeholder="0.50"></div>
+    <div><label for="mo">$ Out / 1M</label><input id="mo" name="price_out" inputmode="decimal" placeholder="0.50"></div>
     <div><label for="mc">{{ tr('Kontext', 'Context') }}</label><input id="mc" name="context_length"></div>
   </div>
-  <button class="btn" type="submit">{{ tr('Anlegen', 'Create') }}</button>
+  <label class="chk mt-10"><input type="checkbox" name="free" value="1"> {{ tr('Kostenlos (Preise 0, z. B. eigener Server)', 'Free (prices 0, e.g. your own server)') }}</label>
+  <button class="btn mt-10" type="submit">{{ tr('Anlegen', 'Create') }}</button>
 </form></details>
 {% endblock %}

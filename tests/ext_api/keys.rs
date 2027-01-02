@@ -178,20 +178,21 @@ async fn test_credits() {
     let prev = if core::month_of(Some(now - 40.0 * 86400.0)) != core::month_of(None) { now - 40.0 * 86400.0 } else { now - 70.0 * 86400.0 };
     usage(uid, prev, 2.0, 200, 10);
     usage(uid, now, 1.5, 200, 10);
-    usage(uid, now, 9.0, 500, 0); // Fehler ohne Tokens → nicht abgerechnet
+    usage(uid, now, 0.0, 500, 0); // Fehler ohne Kosten → nicht abgerechnet
+    usage(uid, now, 0.25, 499, 0); // abgebrochen, aber vom Anbieter berechnet → zählt
     crate::ins("payments", &[("user_id", uid.into()), ("month", core::month_of(Some(prev)).into()), ("amount", 2.5.into()), ("created_at", now.into())]);
     let r = get_k(&app, "/api/v1/credits", Some(&k)).await;
     assert_eq!(st(&r), 200);
     let rj = js(r).await;
     let d = &rj["data"];
     let f = |k: &str| d[k].as_f64().unwrap();
-    assert!((f("total_usage") - 3.5).abs() < 1e-9 && (f("total_credits") - 2.0).abs() < 1e-9);
-    assert!((f("open_usage") - 1.5).abs() < 1e-9 && (f("paid_eur") - 2.5).abs() < 1e-9);
+    assert!((f("total_usage") - 3.75).abs() < 1e-9 && (f("total_credits") - 2.0).abs() < 1e-9);
+    assert!((f("open_usage") - 1.75).abs() < 1e-9 && (f("paid_eur") - 2.5).abs() < 1e-9);
     assert!(["postpaid", "prepaid"].contains(&d["billing_mode"].as_str().unwrap()));
     assert_eq!(js(get_k(&app, "/v1/credits", Some(&k)).await).await, rj);
     assert_eq!(st(&get_k(&app, "/api/v1/credits", None).await), 401);
     let m = js(get_k(&app, "/api/v1/credits", Some(&mk)).await).await;
-    assert!((m["data"]["total_usage"].as_f64().unwrap() - 3.5).abs() < 1e-9);
+    assert!((m["data"]["total_usage"].as_f64().unwrap() - 3.75).abs() < 1e-9);
 }
 
 #[tokio::test]

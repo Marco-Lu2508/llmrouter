@@ -107,14 +107,17 @@ pub async fn speech_body(st: &AppState, rq: &Rq, (key, user): Auth, body: Body) 
     let mut ctype = r.ctype().unwrap_or_else(|| "application/octet-stream".into());
     let api = md::api_of(&route);
     let rf = bget(&body, "response_format");
+    let up_gen = r.header("x-generation-id");
     let no_audio = |usage: Value| {
-        let (amount, up, _) = charge(&route, Some(&usage), 0.0);
+        let (amount, up, exact) = charge(&route, Some(&usage), 0.0);
         let mut b = Book::new(&user, Some(&key), &mslug, &route, "speech", gen_id("gen-tts-"));
         b.amount = amount;
         b.upstream = up;
         b.latency = lat;
         b.detail = json!({"chars": chars});
         b.app_name = app.clone();
+        b.upstream_gen = up_gen.clone();
+        b.exact = exact;
         book(b);
         err(502, "Provider hat kein Audio geliefert")
     };

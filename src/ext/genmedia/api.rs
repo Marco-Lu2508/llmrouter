@@ -354,7 +354,7 @@ pub fn check_input_urls(user_id: i64, inputs: &[(String, String)]) -> Result<Vec
             return Err((400, format!("Eingabe '{role}': data:-URLs nur für Bild/Video/Audio bis 10 MB"), "invalid_request_error".into()));
         }
         let parsed = url::Url::parse(u).map_err(|_| (400, format!("Eingabe '{role}' ist keine gültige URL: {u}"), "invalid_request_error".into()))?;
-        if crate::net::public::check_url(&parsed).is_err() {
+        if crate::net::public::check_foreign_url(&parsed).is_err() {
             return Err((400, format!("Eingabe '{role}' ist nicht erlaubt (nur öffentliche https-Adressen)"), "invalid_request_error".into()));
         }
         out.push((role.clone(), u.to_string()));

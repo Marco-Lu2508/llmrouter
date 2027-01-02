@@ -139,7 +139,7 @@ async fn totp_setup_confirm_login_replay_und_backup() {
     let page = get_text(&c, &app, "/settings/account").await;
     let tk = csrf(&page);
     assert!(!tk.is_empty(), "CSRF auf Account-Seite fehlt");
-    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", &tk)]).send().await.expect("2fa start");
+    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", tk.as_str()), ("password", common::PW)]).send().await.expect("2fa start");
     let html = r.text().await.unwrap_or_default();
     assert!(html.contains("otpauth://"), "otpauth-URL fehlt: {html:.300}");
     // manuelle Base32-Schlüssel-Anzeige (Secret) herausziehen: 32 Zeichen Base32
@@ -242,7 +242,7 @@ async fn totp_pending_cookie_parallel_replay_blocked() {
     let c = login_client(&app, email).await;
     let page = get_text(&c, &app, "/settings/account").await;
     let tk = csrf(&page);
-    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", &tk)]).send().await.expect("2fa start");
+    let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", tk.as_str()), ("password", common::PW)]).send().await.expect("2fa start");
     let secret_b32 = extract_secret(&r.text().await.unwrap_or_default());
     let secret_bytes = totp::base32_decode(&secret_b32).expect("Base32");
     let good = totp::code_at(&secret_bytes, db::now() as i64);
@@ -736,4 +736,20 @@ async fn pagecache_enforces_ip_allowlist_on_cached_models() {
         .await
         .expect("denied models");
     assert_eq!(st(&denied), 403, "gesperrte IP darf keinen gecachten /v1/models-Eintrag erhalten");
+}
+
+/// Wer nur eine fremde Sitzung hat, darf den Besitzer nicht mit eigener 2FA aussperren.
+#[tokio::test]
+async fn totp_setup_needs_the_password() {
+    init_env();
+    let app = common::TestApp::spawn().await;
+    let email = "totp-pw@example.org";
+    mkuser(email, "user");
+    let c = login_client(&app, email).await;
+    let tk = csrf(&get_text(&c, &app, "/settings/account").await);
+    for pw in ["", "falsch-falsch"] {
+        let r = c.post(app.url("/settings/account/2fa/start")).form(&[("csrf", tk.as_str()), ("password", pw)]).send().await.expect("start");
+        assert_eq!(r.status().as_u16(), 303);
+        assert!(!r.text().await.unwrap_or_default().contains("otpauth://"));
+    }
 }

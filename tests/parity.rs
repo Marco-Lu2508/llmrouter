@@ -180,7 +180,7 @@ async fn test_parity_csv_tps_trailing_zeros_and_activity_cost_ints() {
 }
 
 #[tokio::test]
-async fn test_parity_macros_have_no_site_or_me() {
+async fn model_cards_show_site_and_pin() {
     let _g = fix::serial().await;
     let app = TestApp::spawn().await;
     let _sc = scenario().await;
@@ -190,9 +190,11 @@ async fn test_parity_macros_have_no_site_or_me() {
     let c = client_for(&app, "par-macro@example.org").await;
     let (st, html) = page(&c, &app, "/models?view=list").await;
     assert_eq!(st, 200);
-    // Jinja2: importierte Makros sehen weder `site` noch `me` (Titel leer, kein Anpinnen-Stern)
-    assert!(html.contains("Tokens der letzten 7 Tage über \""), "Titel mit Seitenname?");
-    assert!(!html.contains("data-fav="), "Stern in Modellkarte");
+    // Der Titel nennt die Seite, angemeldete Nutzer bekommen den Stern zum Anpinnen, Gäste nicht.
+    assert!(html.contains("Tokens der letzten 7 Tage über ") && !html.contains("Tokens der letzten 7 Tage über \""), "Titel ohne Seitenname");
+    assert!(html.contains("data-fav="), "Stern fehlt");
+    let (st, html) = page(&app.client, &app, "/models?view=list").await;
+    assert!(st == 200 && !html.contains("data-fav="), "Stern für Gäste");
 }
 
 #[tokio::test]

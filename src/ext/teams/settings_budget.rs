@@ -31,6 +31,7 @@ pub fn delete_team(tid: i64) {
     let _ = db::tx(|c| {
         c.execute("UPDATE api_keys SET active=0, team_disabled=1 WHERE team_id=?", [tid])?;
         c.execute("DELETE FROM team_members WHERE team_id=?", [tid])?;
+        c.execute("UPDATE group_maps SET team_id=NULL WHERE team_id=?", [tid])?;
         c.execute("DELETE FROM teams WHERE id=?", [tid])?;
         Ok(())
     });

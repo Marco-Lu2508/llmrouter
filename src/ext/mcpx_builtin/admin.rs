@@ -443,8 +443,8 @@ async fn call_tool(ctx: Ctx, tool: &str, args: Value) -> ToolOutcome {
                     slug = format!("{base}-{i}");
                     i += 1;
                 }
-                t.execute("INSERT INTO teams(name, slug, created_by, created_at) VALUES(?,?,?,?)", rusqlite::params![name, slug, uid, now])?;
-                let tid = t.last_insert_rowid();
+                let tid = db::ids::next(t, db::ids::Kind::Team)?;
+                t.execute("INSERT INTO teams(id, name, slug, created_by, created_at) VALUES(?,?,?,?,?)", rusqlite::params![tid, name, slug, uid, now])?;
                 t.execute("INSERT INTO team_members(team_id, user_id, role, added_at) VALUES(?,?,'owner',?)", rusqlite::params![tid, uid, now])?;
                 Ok::<(i64, String), rusqlite::Error>((tid, slug))
             });

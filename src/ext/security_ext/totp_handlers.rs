@@ -361,6 +361,16 @@ pub async fn start_handler(req: ReqInfo, body: Bytes) -> Response {
     if db::q1("SELECT enabled FROM user_totp WHERE user_id=?", &[&uid]).is_some_and(|r| r.bool("enabled")) {
         return go("/settings/account", None, Some("Zwei-Faktor ist bereits aktiv – zum Ändern erst deaktivieren"));
     }
+    // Wie bei Passkeys: Wer nur eine fremde Sitzung hat, soll den Besitzer nicht per eigener 2FA aussperren.
+    let bucket = format!("2fa-start:{uid}");
+    if throttled(&bucket, 10, 900.0) {
+        return go("/settings/account", None, Some("Zu viele Fehlversuche – später nochmal"));
+    }
+    let pw = f.s("password").to_string();
+    if pw.len() > security::MAX_PW_BYTES || !security::verify_password_async(pw, Some(u.str("pw_hash").to_string())).await {
+        hit(&bucket);
+        return go("/settings/account", None, Some("Passwort falsch"));
+    }
     let secret = totp::new_secret();
     let b32 = totp::base32_encode(&secret);
     let enc = security::encrypt(&b32);

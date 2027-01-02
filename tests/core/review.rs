@@ -82,3 +82,25 @@ fn image_tokens_counted_at_image_rate() {
     assert_eq!(f.image_out_tokens, 800);
     assert!((f.total - 800.0 * 30.0 / 1e6).abs() < 1e-9, "Bildgebühr {} != 0.024", f.total);
 }
+
+/// Ein gescheiterter Auftrag, den der Anbieter trotzdem berechnet, steht auf der Rechnung und zählt gegen Limits.
+#[test]
+fn billed_failures_are_charged() {
+    use llmrouter::db::{self, RowExt};
+    crate::common::init_env();
+    let _g = crate::fix::serial();
+    let uid = db::ex("INSERT INTO users(email,pw_hash,role,active,created_at) VALUES('review-fail@example.org','x','user',1,1)", &[]);
+    let kid = db::ex("INSERT INTO api_keys(user_id,name,prefix,key_hash,active,created_at) VALUES(?,'t','t','review-fail',1,1)", &[&uid]);
+    let (user, key) = (db::q1("SELECT * FROM users WHERE id=?", &[&uid]).unwrap(), db::q1("SELECT * FROM api_keys WHERE id=?", &[&kid]).unwrap());
+    let route = llmrouter::db::Row::new();
+    for (i, amount) in [0.4, 0.0].into_iter().enumerate() {
+        let mut b = llmrouter::media_api::bill::Book::new(&user, Some(&key), "a/video", &route, "video", format!("review-fail-{i}"));
+        b.status = 502;
+        b.amount = amount;
+        llmrouter::media_api::bill::book(b);
+    }
+    let month = llmrouter::core::month_of(None);
+    assert!((llmrouter::core::month_bill(&user, &month).f64("usd") - 0.4).abs() < 1e-9);
+    assert!((llmrouter::core::month_usage(uid, None).f64("cost") - 0.4).abs() < 1e-9);
+    assert!((llmrouter::core::key::key_usage(&key).f64("cost") - 0.4).abs() < 1e-9);
+}

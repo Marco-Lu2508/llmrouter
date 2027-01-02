@@ -65,7 +65,7 @@
       <button class="btn danger mt-10" type="submit" data-confirm="{{ tr('Zwei-Faktor deaktivieren?', 'Disable two-factor authentication?') }}">{{ tr('2FA deaktivieren', 'Disable 2FA') }}</button>
     </form>
   {% else %}
-    <p class="small m-0 mb-10">{{ tr('Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:', 'Not active. Set up two-factor authentication to add extra protection to your account:') }}</p>
+    {% if has_password %}<p class="small m-0 mb-10">{{ tr('Nicht aktiv. Richte die Zwei-Faktor-Anmeldung ein, um dein Konto zusätzlich zu schützen:', 'Not active. Set up two-factor authentication to add extra protection to your account:') }}</p>{% endif %}
     {% if totp_otpauth is defined and totp_otpauth %}
       <p class="small">{{ tr('Öffne diese Adresse in deiner Authenticator-App oder gib den Schlüssel von Hand ein:', 'Open this address in your authenticator app or enter the key manually:') }}</p>
       <p class="u-wb-break-all mono small">{{ totp_otpauth }}</p>
@@ -80,7 +80,8 @@
     {% else %}
       <form method="post" action="/settings/account/2fa/start">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn" type="submit">{{ tr('Einrichten starten', 'Start setup') }}</button>
+        <div class="set-f"><label for="tfa-start-pw">{{ tr('Aktuelles Passwort', 'Current password') }}</label><input id="tfa-start-pw" type="password" name="password" autocomplete="current-password" required></div>
+        <button class="btn mt-10" type="submit">{{ tr('Einrichten starten', 'Start setup') }}</button>
       </form>
     {% endif %}
   {% endif %}

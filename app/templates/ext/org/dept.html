@@ -53,8 +53,8 @@
   {% for r in model_rules %}
   <p class="small mt-12 mb-0"><b>{{ r.name }}</b>{% if r.id == d.id %} <span class="pill">{{ tr('diese Abteilung', 'this department') }}</span>{% endif %}<br>
   {% if r.allowed %}{{ tr('Nur diese Modelle:', 'Only these models:') }} <span class="mono">{{ r.allowed|join(', ') }}</span><br>{% endif %}
-  {% if r.blocked %}Gesperrt: <span class="mono">{{ r.blocked|join(', ') }}</span><br>{% endif %}
-  {% if r.tiers %}Service-Tiers: <span class="mono">{{ r.tiers|join(', ') }}</span><br>{% endif %}
+  {% if r.blocked %}{{ tr('Gesperrt:', 'Blocked:') }} <span class="mono">{{ r.blocked|join(', ') }}</span><br>{% endif %}
+  {% if r.tiers %}{{ tr('Service-Tiers:', 'Service tiers:') }} <span class="mono">{{ r.tiers|join(', ') }}</span><br>{% endif %}
   {% if r.required_geo %}{{ tr('Datenresidenz: nur', 'Data residency: only') }} <b>{{ r.required_geo|upper }}</b> {{ tr('(gilt auch für Unterabteilungen)', '(also applies to sub-departments)') }}<br>{% endif %}
   {% if r.keys_self_service or r.max_keys %}{{ tr('Keys selbst anlegen:', 'Create keys themselves:') }} {% if r.keys_self_service == '0' %}{{ tr('verboten', 'forbidden') }}{% elif r.keys_self_service == '1' %}{{ tr('erlaubt', 'allowed') }}{% endif %}{% if r.max_keys %} · max. {{ r.max_keys }} {{ tr('pro Nutzer', 'per user') }}{% endif %}<br>{% endif %}
   {% if not r.allowed and not r.blocked and not r.tiers and not r.required_geo %}<span class="mut">{{ tr('keine Einschränkung', 'no restriction') }}</span>{% endif %}</p>

@@ -2,7 +2,7 @@
 {% block title %}{{ title }} · {{ site }}{% endblock %}
 {% block content %}
 <div class="u-ta-center u-p-80-0">
-  <div class="u-fs-64 u-fw-700 u-ls-neg2 u-c-acc">{{ request.scope.get('status', '') or '404' }}</div>
+  <div class="u-fs-64 u-fw-700 u-ls-neg2 u-c-acc">{{ status or 404 }}</div>
   <h1>{{ title }}</h1>
   <p class="fg2">{{ text }}</p>
   <p class="u-jc-center u-mt-20 row">{% if is_en %}<a class="btn" href="/">Home</a><a class="btn pri" href="/models">Go to models</a>{% else %}<a class="btn" href="/">Startseite</a><a class="btn pri" href="/models">Zu den Modellen</a>{% endif %}</p>

@@ -44,6 +44,11 @@ pub fn is_ephemeral_key_row(k: &Row) -> bool {
     k.str("prefix").starts_with("sk-lr-e-") || k.opt_i64("parent_key_id").is_some_and(|x| x > 0)
 }
 
+/// `ephemeral_keys.id` zu einem Sub-Key-Hash – seine Zeile trägt sonst nur die ID des Eltern-Keys.
+pub fn id_of(key_hash: &str) -> Option<i64> {
+    db::q1("SELECT id FROM ephemeral_keys WHERE key_hash=?", &[&key_hash]).map(|r| r.i64("id"))
+}
+
 /// Parst `api_keys.allowed_models` (JSON-Array, Legacy-CSV-Fallback).
 pub fn key_models_of(k: &Row) -> Option<Vec<String>> {
     let raw = k.opt_str("allowed_models").unwrap_or("").trim();

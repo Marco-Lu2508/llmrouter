@@ -520,3 +520,35 @@ fn test_meta_media_only_in_user() {
     let other = Route { pname: "openai".into(), base_url: "https://api.openai.com/v1".into(), ptype: "openai".into(), upstream_model: "gpt-x".into(), ..Route::default() };
     assert_eq!(p_of("openai", body.clone(), &other)["messages"], body["messages"]);
 }
+
+/// Felder, die neue Claude-Modelle mit 400 ablehnen, gehen gar nicht erst raus.
+#[test]
+fn claude_never_gets_fields_it_rejects() {
+    let f = json!({"type": "function", "function": {"name": "wetter", "parameters": {"type": "object", "properties": {}}}});
+    let build = |up: &str, extra: Value| {
+        let mut b = json!({"model": "x", "messages": [{"role": "user", "content": "Hallo"}], "tools": [f.clone()]});
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        bu("openai", &b, &rt("anthropic", up, None), "chat", None).unwrap().1
+    };
+    let p = build("claude-opus-5-6", json!({"temperature": 0.7, "top_p": 0.9, "top_k": 5, "tool_choice": "required"}));
+    assert!(["temperature", "top_p", "top_k"].iter().all(|k| p.get(*k).is_none()), "{p}");
+    assert_eq!(p["tool_choice"], json!({"type": "auto"}));
+    assert!(p["system"].to_string().contains("one of the provided tools"), "{p}");
+    let named = json!({"tool_choice": {"type": "function", "function": {"name": "wetter"}}, "parallel_tool_calls": false});
+    let p = build("claude-sonnet-5-5", named.clone());
+    assert_eq!(p["tool_choice"], json!({"type": "auto", "disable_parallel_tool_use": true}));
+    assert!(p["system"].to_string().contains("Use the wetter tool"), "{p}");
+    // Wer es kann, behält den Zwang; 4.5/4.6 nehmen nur einen der beiden Sampling-Werte.
+    let p = build("claude-opus-5", named.clone());
+    assert_eq!(p["tool_choice"]["name"], "wetter");
+    let p = build("claude-sonnet-4-5", json!({"temperature": 0.7, "top_p": 0.9}));
+    assert_eq!((&p["temperature"], p.get("top_p")), (&json!(0.7), None));
+    // Anthropic-Format und fremde Modelle
+    let b = json!({"model": "x", "max_tokens": 9, "messages": [{"role": "user", "content": "Hallo"}], "system": "Kurz.", "temperature": 0.2,
+                   "tools": [{"name": "wetter", "input_schema": {"type": "object"}}], "tool_choice": {"type": "tool", "name": "wetter"}});
+    let p = bu("anthropic", &b, &rt("anthropic", "claude-fable-5-2", None), "chat", None).unwrap().1;
+    assert_eq!((&p["tool_choice"], p.get("temperature")), (&json!({"type": "auto"}), None));
+    assert!(p["system"].to_string().contains("Kurz.") && p["system"].to_string().contains("wetter"), "{p}");
+    let p = bu("anthropic", &b, &rt("anthropic", "MiniMax-M3", None), "chat", None).unwrap().1;
+    assert_eq!((&p["tool_choice"]["type"], &p["temperature"]), (&json!("tool"), &json!(0.2)));
+}

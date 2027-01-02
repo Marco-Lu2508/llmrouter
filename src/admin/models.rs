@@ -42,7 +42,7 @@ fn parse_route_price(f: &Form, k: &str) -> Result<Option<f64>, String> {
 fn priced_or_error(pin: Option<f64>, pout: Option<f64>, free_ok: bool) -> Result<(f64, f64), String> {
     match (pin, pout) {
         (Some(a), Some(b)) if a > 0.0 && b > 0.0 => Ok((a, b)),
-        (Some(0.0), Some(0.0)) if free_ok => Ok((0.0, 0.0)),
+        (None | Some(0.0), None | Some(0.0)) if free_ok => Ok((0.0, 0.0)),
         _ => Err(
             "Preise fehlen oder sind 0 – bitte Input-/Output-Preis > 0 eintragen \
              (0 nur für OR-Free-Endpoints bzw. mit Häkchen „kostenlos“)"

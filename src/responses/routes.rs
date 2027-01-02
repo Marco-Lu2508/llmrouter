@@ -92,8 +92,24 @@ async fn guard(st: &AppState, key: &Row, user: &Row, body: Value) -> Result<Valu
     Ok(body)
 }
 
-fn owns(user: &Row, rid: &str) -> bool {
-    !rid.is_empty() && db::q1("SELECT 1 FROM usage WHERE gen_id=? AND user_id=? LIMIT 1", &[&rid, &user.i64("id")]).is_some()
+/// Darf dieser Key die Antwort `rid` weiterverwenden? Normale Keys: alles vom eigenen Konto. Sub-Keys: nur, was sie selbst
+/// erzeugt haben – sonst läse eine weitergegebene Sitzung die Verläufe des ganzen Kontos.
+pub(super) fn owns(key: &Row, user: &Row, rid: &str) -> bool {
+    use crate::ext::v3::ephemeral;
+    if rid.is_empty() {
+        return false;
+    }
+    let uid = user.i64("id");
+    if ephemeral::is_ephemeral_key_row(key) {
+        return ephemeral::id_of(key.str("key_hash"))
+            .is_some_and(|sub| db::q1("SELECT 1 FROM usage WHERE gen_id=? AND user_id=? AND sub_key_id=? LIMIT 1", &[&rid, &uid, &sub]).is_some());
+    }
+    db::q1("SELECT 1 FROM usage WHERE gen_id=? AND user_id=? LIMIT 1", &[&rid, &uid]).is_some()
+}
+
+/// Sub-Keys erreichen gespeicherte Antworten und Background-Jobs des Kontos nicht.
+fn hidden_from(key: &Row, user: &Row, rid: &str) -> bool {
+    crate::ext::v3::ephemeral::is_ephemeral_key_row(key) && !owns(key, user, rid)
 }
 
 const MAX_SSE_BYTES: usize = 16 * 1024 * 1024;
@@ -287,7 +303,7 @@ async fn create_or_substitute(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: 
 async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: Option<String>) -> Rsp {
     let prev = b.get("previous_response_id").filter(|v| truthy(Some(v))).map(pystr);
     if let Some(p) = &prev {
-        if !owns(user, p) {
+        if !owns(key, user, p) {
             return bad(404, "previous_response_id unbekannt (oder gehört nicht zu deinem Account)");
         }
         if !native_id(user, p) {
@@ -359,6 +375,9 @@ async fn create(st: &AppState, rq: &Rq, key: &Row, user: &Row, b: Value, note: O
     // `conversation` (ent-conv): eigener Besitz (404 sonst, nie upstream) und gleiches
     // Anbieter-Konto wie die gewählte Route (400 sonst) – nur dann nativ durchreichen.
     let conv_id = b.get("conversation").filter(|v| truthy(Some(v))).map(pystr);
+    if conv_id.is_some() && crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+        return bad(403, "Ephemeral Keys dürfen keine Conversations nutzen");
+    }
     if let Some(cid) = &conv_id {
         match crate::oai_conv::conversation_check(user.i64("id"), cid, &routes) {
             Ok(pid) => {
@@ -1090,6 +1109,9 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if hidden_from(&key, &user, rid) {
+        return bad(404, "Response nicht gefunden").into_response();
+    }
     // N2: DELETE einer Background-Response ueber die Job-Route + Terminalbuchung.
     if method == reqwest::Method::DELETE && suffix.is_empty()
         && db::q1("SELECT 1 FROM bg_jobs WHERE response_id=? LIMIT 1", &[&rid]).is_some()
@@ -1147,7 +1169,7 @@ async fn stored(st: &AppState, rq: &Rq, rid: &str, method: reqwest::Method, suff
         }
         return bad(404, "Response nicht gefunden").into_response();
     }
-    if !owns(&user, rid) && !background::owns_job(&user, rid) {
+    if !owns(&key, &user, rid) && !background::owns_job(&user, rid) {
         return bad(404, "Response nicht gefunden").into_response();
     }
     if !native_id(&user, rid) {
@@ -1252,6 +1274,9 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    if hidden_from(&key, &user, &rid) {
+        return bad(404, "Response nicht gefunden").into_response();
+    }
     // Background-Job zuerst (nur Ersteller), sonst gespeicherte native ID.
     if let Some(job) = background::job_of(&rid) {
         if job.i64("user_id") != user.i64("id") {
@@ -1279,7 +1304,7 @@ async fn cancel_response(State(st): State<AppState>, Path(rid): Path<String>, re
             Err(_) => err("openai", 502, "Upstream-Antwort zu groß oder fehlerhaft", None).into_response(),
         };
     }
-    if !owns(&user, &rid) {
+    if !owns(&key, &user, &rid) {
         return bad(404, "Response nicht gefunden").into_response();
     }
     if !native_id(&user, &rid) {
@@ -1359,7 +1384,7 @@ async fn input_tokens(State(st): State<AppState>, req: Request) -> Response {
     let model_name = b.get("model").map(pystr).unwrap_or_default();
     let prev = b.get("previous_response_id").filter(|v| truthy(Some(v))).map(pystr);
     if let Some(p) = &prev {
-        if !owns(&user, p) {
+        if !owns(&key, &user, p) {
             return bad(404, "previous_response_id unbekannt (oder gehört nicht zu deinem Account)").into_response();
         }
         if !native_id(&user, p) {

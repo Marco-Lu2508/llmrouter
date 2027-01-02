@@ -93,26 +93,26 @@ pub fn fstr(f: &[(String, String)], k: &str) -> String {
     fget(f, k).unwrap_or("").to_string()
 }
 
-/// Kosten-Limit aus dem Formular: leer → None (kein Limit), sonst 0..=max. Komma erlaubt.
+/// Kosten-Limit aus dem Formular: leer oder 0 → None (kein Limit, so zählt es auch die Prüfung), sonst bis max. Komma erlaubt.
 pub fn opt_cost(s: &str, max: f64) -> Result<Option<f64>, String> {
     let t = s.trim();
     if t.is_empty() {
         return Ok(None);
     }
     match t.replace(',', ".").parse::<f64>() {
-        Ok(v) if v.is_finite() && (0.0..=max).contains(&v) => Ok(Some(v)),
+        Ok(v) if v.is_finite() && (0.0..=max).contains(&v) => Ok(Some(v).filter(|v| *v > 0.0)),
         _ => Err("Kosten-Limit ungültig".into()),
     }
 }
 
-/// Token-Limit aus dem Formular: leer → None, sonst 0..=max.
+/// Token-Limit aus dem Formular: leer oder 0 → None, sonst bis max.
 pub fn opt_tokens(s: &str, max: i64) -> Result<Option<i64>, String> {
     let t = s.trim();
     if t.is_empty() {
         return Ok(None);
     }
     match t.parse::<i64>() {
-        Ok(v) if (0..=max).contains(&v) => Ok(Some(v)),
+        Ok(v) if (0..=max).contains(&v) => Ok(Some(v).filter(|v| *v > 0)),
         _ => Err("Token-Limit ungültig".into()),
     }
 }
@@ -155,4 +155,16 @@ pub fn delta_pct(cost: f64, prev: f64) -> Option<f64> {
 
 pub fn arr(rows: Vec<Row>) -> Value {
     Value::Array(rows.into_iter().map(Value::Object).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0 heißt in der Prüfung „kein Limit“ und muss deshalb auch hier als entfernt gelten.
+    #[test]
+    fn zero_is_no_limit() {
+        assert_eq!((opt_cost("0", 10.0), opt_cost("0,5", 10.0), opt_cost("", 10.0)), (Ok(None), Ok(Some(0.5)), Ok(None)));
+        assert_eq!((opt_tokens("0", 10), opt_tokens("7", 10)), (Ok(None), Ok(Some(7))));
+    }
 }

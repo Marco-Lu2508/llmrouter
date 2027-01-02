@@ -760,6 +760,7 @@ main.auth{max-width:420px;width:100%;margin:0 auto;padding:7vh 16px 48px;display
 footer.foot{border-top:1px solid var(--line);background:transparent;color:var(--mut);font-size:13px}
 footer.foot a:hover,.linkbtn:hover{color:var(--fg)}
 footer.foot .lrmark{width:20px;height:20px}
+fieldset.plain{border:0;margin:0;padding:0;min-width:0}
 .linkbtn{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
 .wm{white-space:nowrap}
 /* ==== Startseite ============================================================================================== */

@@ -324,7 +324,9 @@ pub async fn save(req: Request) -> Response {
     if let Some(h) = oauth_hosts.iter().flatten().find(|h| h.contains(['/', ':', '@']) || h.contains(char::is_whitespace) || h.len() > 253) {
         return refuse(&info, &u, &s, &format!("OAuth-Domains: „{h}“ ist kein Hostname (nur z. B. app.example.com oder *.example.com)"));
     }
-    db::set_setting("wasm_max_fuel", fuel);
+    if pairs.contains_key("wasm_max_fuel") {
+        db::set_setting("wasm_max_fuel", fuel);
+    }
     if pairs.contains_key("cascade_models") {
         db::set_setting("cascade_models", &cascade);
     }

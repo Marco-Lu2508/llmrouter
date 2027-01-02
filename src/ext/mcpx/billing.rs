@@ -1,7 +1,7 @@
 //! Preise je MCP-Server und Werkzeug: kostenlos, Fixpreis oder vom Server gemeldet.
 //!
-//! Der Betreiber zahlt nie mehr, als der Nutzer zahlt: Unbekannter Preis bedeutet
-//! Ablehnung, nicht „kostenlos“. Beim Modus „gemeldet“ wird die Obergrenze vorher
+//! Ein Server ganz ohne Preisregel ist kostenlos (die meisten sind es). Sobald eine Regel existiert, bedeutet ein
+//! Werkzeug ohne passende Regel Ablehnung, damit der Betreiber nie draufzahlt. Beim Modus „gemeldet“ wird die Obergrenze vorher
 //! reserviert und der gemeldete Wert (Pfad im Ergebnis) aufgerundet gebucht – über der
 //! Obergrenze wird nicht ausgeführt. Gebucht wird nur bei Erfolg (`isError` und
 //! JSON-RPC-Fehler kosten nichts); Name im Verbrauch: `mcp/ALIAS/TOOL`.

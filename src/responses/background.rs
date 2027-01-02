@@ -138,6 +138,7 @@ pub fn owns_job(user: &Row, rid: &str) -> bool {
 
 /// Route für einen Job rekonstruieren – NUR exakte route_id, kein Fallback ueber
 /// `upstream_model` auf fremde Routen (N2/ACCESS). None = Job nicht abrufbar.
+/// Eine inzwischen abgeschaltete Route zählt weiter: Der Anbieter berechnet den laufenden Job trotzdem.
 pub fn route_of_job(job: &Row) -> Option<Route> {
     let rid = job.i64("route_id");
     if rid == 0 {
@@ -151,7 +152,7 @@ pub fn route_of_job(job: &Row) -> Option<Route> {
     };
     let user_row = db::q1("SELECT * FROM users WHERE id=?", &[&job.i64("user_id")]);
     let routes = core::routing::routes_for(mid, None, user_row.as_ref());
-    routes.into_iter().find(|r| r.route_id == rid)
+    routes.into_iter().find(|r| r.route_id == rid).or_else(|| crate::oai_store::common::route_by_id(rid))
 }
 
 /// Upstream-GET auf eine Response (Job-Poller + Router-GET bei Background).
@@ -369,12 +370,22 @@ fn release_ticket(job: &Row) {
     core::release(Some(core::limits::Ticket::from_parts(uid, cost, toks, team_id, dept_anc)));
 }
 
+/// So lange darf ein Job ohne Route offen bleiben (das längste Zeitfenster ist 8 h).
+const LOST_AFTER: f64 = 9.0 * 3600.0;
+
 /// Ein Poller-Durchlauf: alle offenen Jobs pollen, Terminal buchen. Rückgabe: Anzahl Buchungen.
 pub async fn poll_once(state: &AppState) -> usize {
     let jobs = db::q("SELECT * FROM bg_jobs WHERE booked=0 ORDER BY created_at ASC LIMIT 100", &[]);
     let mut n = 0usize;
     for job in jobs {
-        let Some(route) = route_of_job(&job) else { continue };
+        let Some(route) = route_of_job(&job) else {
+            // Route gelöscht: Das Ergebnis ist nicht mehr abrufbar, bezahlt ist es trotzdem.
+            if now() - job.f64("created_at") > LOST_AFTER && book_estimate(&job, "failed") {
+                release_ticket(&job);
+                n += 1;
+            }
+            continue;
+        };
         if !is_native(&route) {
             continue;
         }

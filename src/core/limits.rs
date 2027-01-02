@@ -285,7 +285,8 @@ pub fn est_request_candidates(body: &Value, routes: Option<&[Route]>) -> (f64, i
     if crate::core::fees::geo_us_factor_of(body) == Some(crate::core::fees::GEO_US_FACTOR) {
         cost *= crate::core::fees::GEO_US_FACTOR;
     }
-    let t = crate::tiers::parse(body, "openai");
+    // „anthropic“ liest `service_tier` und zusätzlich `speed: "fast"`.
+    let t = crate::tiers::parse(body, "anthropic");
     if let Some(t) = t.as_deref().filter(|t| *t != "standard" && *t != "invalid")
         && let Some(f) = crate::tiers::factors(r, t, None) {
             let m = f.in_.max(f.out).max(f.cache_read).max(f.cache_write);
@@ -331,14 +332,16 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     let mcl = user.opt_f64("monthly_cost_limit").filter(|x| *x != 0.0);
     let mtl = user.opt_i64("monthly_token_limit").filter(|x| *x != 0);
     let mu = if mcl.is_some() || mtl.is_some() { Some(month_usage(uid, None)) } else { None };
+    // Offene Batches sind zugesagtes Geld: Ohne sie ließe sich dasselbe Limit per Chat ein zweites Mal ausgeben.
+    let batches = crate::batch::create::open_batch_totals(uid, key.map_or(0, |k| k.i64("id")), key.map_or(0, |k| k.i64("team_id")));
     let cap = max_parallel();
     let tid = key.map(|k| k.i64("team_id")).filter(|t| *t > 0);
     let dept = if !is_admin { user.opt_i64("department_id").filter(|d| *d > 0) } else { None };
-    let team_lim = tid.and_then(crate::ext::teams::check::team_limits);
+    let team_lim = batches.add_team(tid.and_then(crate::ext::teams::check::team_limits));
     // Abteilungs-Limits und bisherige Monatsnutzung VOR dem Lock laden (kein SQL unter Mutex).
     let dept_anc: Vec<i64> = dept.map(crate::ext::org::model::ancestors).unwrap_or_default();
     type DeptLim = (i64, String, Option<f64>, Option<i64>, f64, i64);
-    let dept_lims: Vec<DeptLim> = if !dept_anc.is_empty() {
+    let mut dept_lims: Vec<DeptLim> = if !dept_anc.is_empty() {
         let month = crate::core::month_of(None);
         dept_anc
             .iter()
@@ -356,6 +359,21 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     } else {
         Vec::new()
     };
+    batches.add_depts(&mut dept_lims);
+    // Auch der erste Request startet nicht mehr, wenn die Batches das Limit schon ausschöpfen.
+    let full = |lim: Option<f64>, used: f64, held: f64| held > 0.0 && lim.is_some_and(|l| l != 0.0 && used + held >= l);
+    if let (Some(k), Some(ku)) = (key, ku.as_ref())
+        && (full(k.opt_f64("limit_cost"), ku.f64("cost"), batches.key.0)
+            || full(k.opt_i64("limit_tokens").map(|t| t as f64), ku.i64("tokens") as f64, batches.key.1))
+    {
+        return (false, "Key-Limit ist durch offene Batches ausgeschöpft".into(), None);
+    }
+    if !is_admin
+        && let Some(u) = mu.as_ref()
+        && (full(mcl, u.f64("cost"), batches.user.0) || full(mtl.map(|t| t as f64), u.i64("tokens") as f64, batches.user.1))
+    {
+        return (false, "Dein Limit ist durch offene Batches ausgeschöpft".into(), None);
+    }
     let mut g = INFLIGHT.lock();
     let cur = g.get(&uid).cloned().unwrap_or_default();
     if !is_admin && cur.n >= cap {
@@ -368,11 +386,11 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
     let concurrent = cur.n > 0 || media_in > 0.0;
     if concurrent && let (Some(key), Some(ku)) = (key, ku.as_ref()) {
         if let Some(lc) = key.opt_f64("limit_cost").filter(|x| *x != 0.0)
-            && ku.f64("cost") + cur.cost + media_in + cost > lc {
+            && ku.f64("cost") + batches.key.0 + cur.cost + media_in + cost > lc {
                 return (false, "Key-Limit wäre mit laufenden Requests überschritten".into(), None);
             }
         if let Some(lt) = key.opt_i64("limit_tokens").filter(|x| *x != 0)
-            && ku.i64("tokens") + cur.tok + toks > lt {
+            && ku.i64("tokens") + batches.key.1 as i64 + cur.tok + toks > lt {
                 return (false, "Key-Token-Limit wäre mit laufenden Requests überschritten".into(), None);
             }
     }
@@ -380,11 +398,11 @@ pub fn reserve_candidates(user: &Row, body: &Value, routes: Option<&[Route]>, ke
         && concurrent
         && let Some(u) = mu.as_ref() {
             if let Some(c) = mcl
-                && u.f64("cost") + cur.cost + media_in + cost > c {
+                && u.f64("cost") + batches.user.0 + cur.cost + media_in + cost > c {
                     return (false, "Kosten-Limit wäre mit laufenden Requests überschritten".into(), None);
                 }
             if let Some(t) = mtl
-                && u.i64("tokens") + cur.tok + toks > t {
+                && u.i64("tokens") + batches.user.1 as i64 + cur.tok + toks > t {
                     return (false, "Token-Limit wäre mit laufenden Requests überschritten".into(), None);
                 }
         }

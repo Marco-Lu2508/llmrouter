@@ -188,7 +188,12 @@ pub async fn export_handler(Path(slug): Path<String>, req: Request) -> Response 
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    let (sk, v) = match registry::get_version(&user, &slug, None) {
+    pack_response(&user, &slug)
+}
+
+/// Skill als ZIP-Download (gemeinsam für API und Seite).
+fn pack_response(user: &Row, slug: &str) -> Response {
+    let (sk, v) = match registry::get_version(user, slug, None) {
         Ok(x) => x,
         Err(e) => return err_skill(&e),
     };
@@ -419,6 +424,30 @@ async fn skills_save(req: crate::ui::ReqInfo, body: Bytes) -> Response {
     }
 }
 
+/// GET /skills/{slug}/export — Download von der Seite (Sitzung statt Key).
+async fn skills_export(req: crate::ui::ReqInfo, Path(slug): Path<String>) -> Response {
+    match crate::ui::need_user(&req, false, None) {
+        Ok((u, _)) => pack_response(&u, &slug),
+        Err(e) => e,
+    }
+}
+
+/// POST /skills/{slug}/delete — Löschen von der Seite.
+async fn skills_delete(req: crate::ui::ReqInfo, Path(slug): Path<String>, body: Bytes) -> Response {
+    let f = crate::ui::req::parse_urlencoded(&body);
+    let (u, _s) = match crate::ui::need_user(&req, false, Some(form_get(&f, "csrf"))) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    match registry::delete_skill(&u, &slug) {
+        Ok(()) => {
+            db::audit("skill_delete_page", json!({"slug": slug}), Some(u.i64("id")));
+            crate::ui::go("/skills", Some("Skill gelöscht"), None)
+        }
+        Err(e) => crate::ui::go("/skills", None, Some(&e.1)),
+    }
+}
+
 /// POST /v1/media/pipelines/{id}/confirm — Bestätigung vor der Endfassung.
 pub async fn pipeline_confirm(State(st): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
@@ -464,6 +493,8 @@ pub fn router() -> axum::Router<AppState> {
         .route("/v1/media/pipelines/{id}/cancel", post(pipeline_cancel))
         .route("/skills", get(skills_page))
         .route("/skills/save", post(skills_save))
+        .route("/skills/{slug}/export", get(skills_export))
+        .route("/skills/{slug}/delete", post(skills_delete))
 }
 
 

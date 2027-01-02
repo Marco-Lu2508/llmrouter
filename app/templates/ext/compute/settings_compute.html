@@ -8,7 +8,7 @@
 {% for t in templates %}
 <div class="card pad mb-12">
   <div class="row between wrap"><div><b>{{ t.label or t.name }}</b> <span class="xs mut mono">{{ t.provider }} · {{ t.gpu }}</span></div>
-  <div class="small mut">{{ tr('max.', 'max.') }} {{ t.max_price_per_hour }} $/h · {{ t.max_seconds }} s</div></div>
+  <div class="small mut">{% if t.max_price_per_hour %}max. {{ t.max_price_per_hour }} $/h{% else %}{{ tr('ohne Preisgrenze', 'no price cap') }}{% endif %} · {% if t.max_seconds %}max. {{ t.max_seconds }} s{% else %}{{ tr('ohne Zeitgrenze', 'no time limit') }}{% endif %}</div></div>
   <form class="inline mt-10" method="post" action="/settings/compute/start">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="template_id" value="{{ t.id }}">
     <button class="btn pri sm" type="submit">{{ tr('Starten', 'Start') }}</button>

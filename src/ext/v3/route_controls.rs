@@ -197,35 +197,41 @@ pub async fn save(req: Request) -> Response {
     {
         save_setting("routing_mode", &rm, &mut changed);
     }
-    let num = |k: &str, lo: f64, hi: f64, changed: &mut Vec<Value>| {
-        if let Some(raw) = get(k)
-            && let Ok(v) = raw.parse::<f64>()
-            && v.is_finite() && (lo..=hi).contains(&v)
-        {
-            save_setting(k, &raw, changed);
+    // Ungültiges nie still verwerfen: Der alte Wert bleibt, und die Seite nennt das Feld.
+    let mut bad: Vec<Value> = Vec::new();
+    let mut bad_model = String::new();
+    for (k, lo, hi) in [
+        ("adaptive_price_tolerance", 0.0, 100.0),
+        ("adaptive_explore_pct", 0.0, 50.0),
+        ("adaptive_half_life_s", 30.0, 86_400.0),
+        ("adaptive_min_samples", 1.0, 10_000.0),
+        ("rcache_min_threshold", 0.8, 0.9999),
+        ("rcache_max_ttl_s", 10.0, 2_592_000.0),
+    ] {
+        let Some(raw) = get(k).map(|r| r.replace(',', ".")) else { continue };
+        let whole = !matches!(k, "adaptive_min_samples" | "rcache_max_ttl_s") || raw.parse::<i64>().is_ok();
+        match raw.parse::<f64>() {
+            Ok(v) if whole && (lo..=hi).contains(&v) => save_setting(k, &raw, &mut changed),
+            _ => bad.push(json!(k)),
         }
-    };
-    num("adaptive_price_tolerance", 0.0, 100.0, &mut changed);
-    num("adaptive_explore_pct", 0.0, 50.0, &mut changed);
-    num("adaptive_half_life_s", 30.0, 86_400.0, &mut changed);
-    num("adaptive_min_samples", 1.0, 10_000.0, &mut changed);
-    num("rcache_min_threshold", 0.8, 0.9999, &mut changed);
-    if let Some(raw) = get("rcache_max_ttl_s")
-        && let Ok(v) = raw.parse::<i64>()
-        && (10..=2_592_000).contains(&v)
-    {
-        save_setting("rcache_max_ttl_s", &raw, &mut changed);
     }
     // Schalter je Modell: slug + Modus (leer = global zurücksetzen).
-    if let (Some(slug), Some(mmode)) = (get("model_slug"), get("model_mode"))
+    if let (Some(slug), Some(mmode)) = (get("model_slug").filter(|s| !s.is_empty()), get("model_mode"))
         && matches!(mmode.as_str(), "" | "off" | "adaptive" | "keys" | "both")
     {
         let v: Option<String> = (!mmode.is_empty()).then(|| mmode.clone());
-        db::ex("UPDATE models SET adaptive_mode=? WHERE slug=?", &[&v, &slug]);
-        changed.push(json!(format!("model:{slug}")));
+        if db::ex_count("UPDATE models SET adaptive_mode=? WHERE slug=?", &[&v, &slug]) == 0 {
+            bad_model = slug.clone();
+        } else {
+            changed.push(json!(format!("model:{slug}")));
+        }
     }
     db::audit("adaptive_routing_save", json!({ "fields": changed }), Some(u.i64("id")));
     let mut c = ctx(&info);
-    c.insert("msg".into(), json!("Gespeichert."));
+    if bad.is_empty() && bad_model.is_empty() {
+        c.insert("msg".into(), json!("Gespeichert."));
+    }
+    c.insert("bad".into(), json!(bad));
+    c.insert("bad_model".into(), json!(bad_model));
     ui::render(&info, "ext/v3/routing.html", Some(&u), Some(&s), 200, c)
 }

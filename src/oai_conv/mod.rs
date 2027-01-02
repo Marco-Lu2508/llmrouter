@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::db::{self, Row, RowExt};
 use crate::proxy::util::{Rsp, err, forward_query, now, pystr, truthy};
-use crate::proxy::{MAX_BODY, authenticate};
+use crate::proxy::MAX_BODY;
 use crate::state::AppState;
 
 fn bad(status: u16, msg: &str) -> Rsp {
@@ -95,7 +95,14 @@ fn base_of(p: &Row) -> String {
 
 /// Authentifizierung wie bei Responses (Inferenz-Klasse).
 fn auth(rq: &crate::proxy::util::Rq) -> Result<(Row, Row), Response> {
-    authenticate(rq, "openai").map_err(|e| e.into_response())
+    crate::proxy::handle::authenticate_with(rq, "openai", |key, user| {
+        // Conversations gehören dem Nutzer und überdauern den Sub-Key: dessen Verläufe gehen ihn nichts an.
+        if crate::ext::v3::ephemeral::is_ephemeral_key_row(key) {
+            return Err(crate::core::gate::Deny { status: 403, why: "Ephemeral Keys dürfen keine Conversations nutzen".into(), kind: "forbidden" });
+        }
+        crate::core::gate::gate(key, user, crate::core::gate::Use::Infer, None, true)
+    })
+    .map_err(|e| e.into_response())
 }
 
 async fn upstream(

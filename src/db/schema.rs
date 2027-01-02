@@ -414,6 +414,7 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("users", "no_fallback", "INTEGER NOT NULL DEFAULT 0"),
     // Eigene Endpoints: über welchen Endpoint (Slug) ein Request kam – NULL = Standard-Adresse.
     ("usage", "endpoint", "TEXT"),
+    ("usage", "sub_key_id", "INTEGER"), // ephemeral_keys.id: key_id ist dort der Eltern-Key
     // Vom Admin gesperrte Keys: Nutzer und Team-Admins dürfen sie nicht selbst reaktivieren.
     ("api_keys", "admin_disabled", "INTEGER NOT NULL DEFAULT 0"),
 ];

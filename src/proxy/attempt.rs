@@ -508,11 +508,7 @@ pub async fn handle_routes(c: &Call<'_>, body: &Value, model: &Row, routes: Vec<
             Err(ex) => {
                 last_err = (502, format!("{}: {}", route.pname, ex));
                 core::live::live_end(&gen_id, rec(vec![("status", json!(502))]));
-                let mut kw = log;
-                kw.insert("status".into(), json!(599));
-                kw.insert("latency_ms".into(), json!(((now() - t0) * 1000.0) as i64));
-                kw.insert("error".into(), json!(last_err.1));
-                core::record_usage(kw);
+                super::billing::book_unread(route, log, &gen_id, up_id.as_deref(), prompt_obj(body).as_ref(), t0, &last_err.1);
                 continue;
             }
         };

@@ -20,7 +20,9 @@
 </div>
 
 <h2 class="mt-32">Limits</h2>
-{% if can_manage %}
+{% if x.role == 'admin' %}
+<div class="card pad mut">{{ tr('Admins haben keine Monatslimits.', 'Admins have no monthly limits.') }}</div>
+{% elif can_manage %}
 <form method="post" action="/org/u/{{ x.id }}/limits" class="card pad">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
   <div class="fields">
