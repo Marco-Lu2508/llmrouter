@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::ui::req::{ReqInfo, parse_urlencoded};
 
 /// POST /admin/providers/vertex – Google Vertex AI (GCP Service-Account) im UI einrichten (klar getrennt von Google AI Studio).
-pub async fn vertex_setup(req: ReqInfo, body: Bytes) -> Response {
+pub async fn vertex_setup(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> Response {
     let f = parse_urlencoded(&body);
     let (u, _s) = match admin(&req, Some(&f)) {
         Ok(x) => x,
@@ -26,6 +26,7 @@ pub async fn vertex_setup(req: ReqInfo, body: Bytes) -> Response {
     let proj_opt = if project.trim().is_empty() { None } else { Some(project.as_str()) };
     match crate::vertex::setup_providers(proj_opt, &region, &sa_json, owner, Some(u.i64("id"))) {
         Ok(res) => {
+            crate::vertex::prices::refresh_soon(&state.0.client);
             let new_n = res.get("sync").and_then(|s| s.get("new")).and_then(Value::as_i64).unwrap_or(0);
             let reg = res.get("region").and_then(Value::as_str).unwrap_or("global");
             ok_go("/admin/providers", &format!("Google Vertex AI ({reg}) eingerichtet – {new_n} neue Routen synchronisiert"))
@@ -256,6 +257,11 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         if !key.trim().is_empty() && !crate::vertex::is_sa(&key) {
             return err_go("/admin/providers", "Vertex braucht als Key das Service-Account-JSON");
         }
+    }
+    let disc_raw = fstr(&f, "price_discount").replace(',', ".");
+    let discount = parse_float(&disc_raw);
+    if ty == "vertex" && !disc_raw.trim().is_empty() && !discount.is_some_and(|d| (0.0..100.0).contains(&d)) {
+        return err_go("/admin/providers", "Rabatt: Zahl von 0 bis unter 100");
     }
     // Extra-Header: JSON-Objekt, Werte als Strings (Python: json.dumps der str-Werte)
     let eh = fstr(&f, "extra_headers");
@@ -498,6 +504,15 @@ pub async fn save(State(state): State<AppState>, req: ReqInfo, body: Bytes) -> R
         }
         db::audit("provider_save", json!({"name": name, "key_changed": !k.is_empty(), "type": "openrouter"}), Some(u.i64("id")));
         return ok_go(&format!("/admin/providers/{id}/openrouter"), "Gespeichert – Abgleich mit OpenRouter läuft (≈ 1 Minute)");
+    }
+    if ty == "vertex" {
+        if fget(&f, "price_discount").is_some() {
+            db::ex("UPDATE providers SET price_discount=? WHERE id=?", &[&discount, &id]);
+        }
+        crate::vertex::sync();
+        if !k.is_empty() {
+            crate::vertex::prices::refresh_soon(&state.0.client); // anderes Konto, andere Preise
+        }
     }
     db::audit("provider_save", json!({"name": name, "key_changed": !k.is_empty(), "private": private}), Some(u.i64("id")));
     ok_go(&format!("/admin/providers/{id}/import"), &format!("Provider '{name}' gespeichert – jetzt Modelle auswählen"))

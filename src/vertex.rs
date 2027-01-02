@@ -7,14 +7,17 @@
 //!   - `claude-…` – Anthropic Messages über `…/publishers/anthropic/models/<m>:streamRawPredict`
 //!   - `muse-…` und `gpt-…` – Responses-API unter `…/publishers/{meta,openai}/v1` (Chat Completions gibt es dort nicht)
 //!   - alles andere – OpenAI-kompatibel über `…/endpoints/openapi`: Gemini, Grok und offene Modelle (MaaS)
-//! - **Preise:** Vertex hat keine Preis-API → feste Tabelle nach der offiziellen Preisseite (Stand 02.01.2027).
-//!   Aktionspreise werden NICHT weitergegeben (wir zahlen nie mehr als der Nutzer). Wo Audio-Input teurer ist als Text,
-//!   gilt der höhere Preis für alles. Non-global-Endpunkte kosten für Gemini, Claude und GPT **+10 %**.
+//! - **Preise:** laufend aus der Cloud-Billing-API, mit eigenen Vertragspreisen (`prices`). Die Tabelle unten (Stand
+//!   02.01.2027) bestimmt die Modelle und springt ein, wo Google nichts liefert. Gratis-Aktionen werden NICHT
+//!   weitergegeben (wir zahlen nie mehr als der Nutzer). Wo Audio-Input teurer ist als Text, gilt der höhere Preis für
+//!   alles. Non-global-Endpunkte kosten für Gemini, Claude und GPT **+10 %**.
 //! - **Mehrere Einrichtungen nebeneinander:** je Region ein Anbieter, `vertex` für global, sonst `vertex-<region>`.
 //! - **Verfügbarkeit:** `sync` legt nur Routen an, wo das Modell laut Locations-Doc angeboten wird; der Rest steht im
 //!   Ergebnis unter `unavailable`. Modelle, die Google erst auf Antrag freischaltet (GPT), legt nur der Admin an.
 //! - **Altbestand:** Früher waren es drei Anbieter (`vertex`, `vertex-claude`, `vertex-meta`). `migrate` legt sie zusammen;
 //!   wo das nicht geht, arbeiten sie weiter wie bisher.
+
+pub mod prices;
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -426,6 +429,7 @@ pub fn list_models(base_url: &str) -> Vec<Value> {
 /// abschalten. → {new, updated, off, skipped, unavailable}
 pub fn sync() -> Value {
     let (mut new, mut updated, mut off) = (0i64, 0i64, 0i64);
+    let mut changes: Vec<Value> = Vec::new();
     let (mut skipped, mut unavailable) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
     let now = crate::core::now_ts();
     for p in db::q("SELECT * FROM providers WHERE via_id IS NULL AND (type='vertex' OR base_url LIKE '%aiplatform%')", &[]) {
@@ -441,6 +445,7 @@ pub fn sync() -> Value {
         let pid = p.i64("id");
         stamp_geo(pid, p.str("base_url"), p.opt_str("region"));
         let region = region_of_base(p.str("base_url")).unwrap_or_else(|| "global".into());
+        let (feed, discount) = (prices::feed_of(&p), p.opt_f64("price_discount"));
         let mut wanted: Vec<&str> = Vec::new();
         for en in table() {
             if only.is_some_and(|f| f != family(en.up)) {
@@ -451,12 +456,16 @@ pub fn sync() -> Value {
                 continue;
             }
             wanted.push(en.up);
-            let en = scaled(&en, region != "global");
+            let en = prices::apply(scaled(&en, region != "global"), &feed, discount);
             let Some(mid) = db::q1("SELECT id FROM models WHERE slug=?", &[&en.slug]).map(|m| m.i64("id")) else {
                 skipped.insert(en.slug);
                 continue;
             };
-            let rid = db::q1("SELECT id FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?", &[&mid, &pid, &en.up]).map(|r| r.i64("id"));
+            let old = db::q1("SELECT * FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?", &[&mid, &pid, &en.up]);
+            let rid = old.as_ref().map(|r| r.i64("id"));
+            if let Some(r) = old.filter(|r| r.i64("price_lock") == 0 && ((r.f64("price_in") - en.pin).abs() > 1e-9 || (r.f64("price_out") - en.pout).abs() > 1e-9)) {
+                changes.push(json!({"model": en.slug, "provider": p.str("name"), "old": [r.f64("price_in"), r.f64("price_out")], "new": [en.pin, en.pout]}));
+            }
             if rid.is_none() && en.on_request {
                 continue;
             }
@@ -493,8 +502,8 @@ pub fn sync() -> Value {
             }
         }
     }
-    let res = json!({"new": new, "updated": updated, "off": off, "skipped": skipped, "unavailable": unavailable});
-    if new + off > 0 {
+    let res = json!({"new": new, "updated": updated, "off": off, "price_changes": changes, "skipped": skipped, "unavailable": unavailable});
+    if new + off > 0 || !changes.is_empty() {
         db::audit("vertex_sync", &res, None);
     }
     res

@@ -367,7 +367,9 @@ pub async fn run_once(state: &AppState) {
         let _ = crate::direct_sync::sync(&st).await;
     })
     .await;
+    let c = client.clone();
     guarded("vertex_sync_error", Some("vertex"), async move {
+        crate::vertex::prices::refresh(&c, false).await;
         let _ = crate::vertex::sync();
     })
     .await;

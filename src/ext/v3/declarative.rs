@@ -305,7 +305,7 @@ pub fn validate(v: &Value) -> Result<(), String> {
     // Routen
     for (i, it) in items("routes").iter().enumerate() {
         let io = it.as_object().ok_or_else(|| err(format!("routes[{i}] muss ein Objekt sein")))?;
-        check_fields("routes", io, &["model", "provider", "upstream_model", "price_in", "price_out", "enabled", "media"], i)?;
+        check_fields("routes", io, &["model", "provider", "upstream_model", "price_in", "price_out", "price_lock", "enabled", "media"], i)?;
         for f in ["model", "provider", "upstream_model"] {
             if io.get(f).and_then(Value::as_str).is_none_or(|x| x.trim().is_empty()) {
                 return Err(err(format!("routes[{i}].{f} fehlt")));
@@ -317,6 +317,9 @@ pub fn validate(v: &Value) -> Result<(), String> {
             {
                 return Err(err(format!("routes[{i}].{f} muss eine nicht-negative Zahl sein")));
             }
+        }
+        if io.get("price_lock").is_some_and(|x| !x.is_boolean()) {
+            return Err(err(format!("routes[{i}].price_lock muss true oder false sein")));
         }
         if let Some(m) = io.get("media") {
             check_media(m).map_err(|e| err(format!("routes[{i}].media: {e}")))?;

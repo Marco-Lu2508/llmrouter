@@ -237,10 +237,9 @@ pub async fn reprice(State(state): State<AppState>, req: ReqInfo, Path(pid): Pat
         );
     }
     if p.as_ref().is_some_and(|p| p.str("type") == "vertex") {
-        let res = crate::vertex::sync();
-        let n = res["updated"].as_i64().unwrap_or(0) + res["new"].as_i64().unwrap_or(0);
-        db::audit("provider_reprice", json!({"provider": pid, "routes": n}), Some(u.i64("id")));
-        return ok_go("/admin/providers", &format!("{n} Vertex-Preise nach Googles Preisliste gesetzt"));
+        crate::vertex::prices::refresh_soon(&state.0.client);
+        db::audit("provider_reprice", json!({"provider": pid}), Some(u.i64("id")));
+        return ok_go("/admin/providers", "Google-Preise werden geladen – das dauert ein bis zwei Minuten");
     }
     let ups: Vec<Value> = match &p {
         Some(p) => admin_upstream::fetch_upstream_models(&state, p).await.0,

@@ -50,6 +50,7 @@
           "upstream_model": {"type": "string"},
           "price_in": {"type": "number", "minimum": 0},
           "price_out": {"type": "number", "minimum": 0},
+          "price_lock": {"type": "boolean", "description": "Keep these prices: the automatic price sync never changes them."},
           "enabled": {"type": "boolean", "default": true},
           "media": {
             "type": "object",

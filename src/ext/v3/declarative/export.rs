@@ -34,13 +34,16 @@ pub fn export() -> Value {
     }
     let mut routes = Vec::new();
     for r in rows(
-        "SELECT m.slug AS model, p.name AS provider, r.upstream_model, r.price_in, r.price_out, r.enabled, r.media_pricing \
+        "SELECT m.slug AS model, p.name AS provider, r.upstream_model, r.price_in, r.price_out, r.price_lock, r.enabled, r.media_pricing \
          FROM routes r JOIN models m ON m.id=r.model_id JOIN providers p ON p.id=r.provider_id ORDER BY m.slug,p.name,r.upstream_model",
     ) {
         let mut o = json!({
             "model": r.str("model"), "provider": r.str("provider"), "upstream_model": r.str("upstream_model"),
             "price_in": r.f64("price_in"), "price_out": r.f64("price_out"), "enabled": r.i64("enabled") != 0
         });
+        if r.i64("price_lock") != 0 {
+            o["price_lock"] = json!(true);
+        }
         if let Some(m) = r.opt_str("media_pricing").and_then(super::media_of_column) {
             o["media"] = m;
         }

@@ -329,7 +329,7 @@ The admin creates providers under *Admin → Providers* (main key encrypted, nev
 | Anthropic Messages | Native Claude API | Thinking, prompt caching, fast mode 1:1 |
 | OpenRouter | Real providers behind OpenRouter | Own reconciliation under *Providers & Reconciliation* |
 | Azure / Microsoft Foundry (`type=azure`) | Foundry/Azure OpenAI resource | Base = resource host without path; dialect per route (`azure-openai`/`azure-anthropic`/`azure-responses`); `model` = deployment name; prices from the Azure Retail Prices API (no price = no import; PTU and Claude in Foundry manually) |
-| Vertex AI (Google) | `llmrouter vertex-setup <project> [global\|eu\|us\|<region>] < service-account.json` | One provider for Gemini, Claude, Muse, GPT, Grok and open models; non-global: Gemini, Claude and GPT +10% |
+| Vertex AI (Google) | `llmrouter vertex-setup <project> [global\|eu\|us\|<region>] < service-account.json` | One provider for Gemini, Claude, Muse, GPT, Grok and open models; non-global: Gemini, Claude and GPT +10%. Prices come from Google Cloud Billing, including your contract prices, and can be overridden |
 | AWS Bedrock | AWS Bedrock via API key | Checkbox "Import global profiles" (default off = EU `eu.` only) |
 | Kiro | Kiro via API key (`ksk_...`), base = region (`q.us-east-1`/`q.eu-central-1`) | Models are named `kiro/<model>` |
 | OpenAI-compatible (own) | Local servers such as Ollama/shims | `LR_PLAIN_UPSTREAMS` for plain-text upstreams |

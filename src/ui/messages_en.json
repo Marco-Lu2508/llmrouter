@@ -2048,6 +2048,8 @@
 ["template_id fehlt", "template_id is missing"],
 ["Vertex-Base-URL: https://aiplatform.googleapis.com/v1/projects/<projekt>/locations/global", "Vertex base URL: https://aiplatform.googleapis.com/v1/projects/<project>/locations/global"],
 ["Vertex braucht als Key das Service-Account-JSON", "Vertex needs the service account JSON as its key"],
-["{} Vertex-Preise nach Googles Preisliste gesetzt", "{} Vertex prices set from Google's price list", 1]
+["Route gespeichert. Dein Preis bleibt, der automatische Abgleich ändert ihn nicht mehr.", "Route saved. Your price stays, the automatic sync no longer changes it."],
+["Rabatt: Zahl von 0 bis unter 100", "Discount: number from 0 to below 100"],
+["Google-Preise werden geladen – das dauert ein bis zwei Minuten", "Loading Google prices – this takes one to two minutes"]
 ]
 }

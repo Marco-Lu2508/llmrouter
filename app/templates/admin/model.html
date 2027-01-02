@@ -46,7 +46,7 @@
 <tbody>
 {% for r in routes %}{% set st = stats[r.id] %}
 <tr>
-  <td><b>{{ r.pname }}</b>{% if not r.penabled %} <span class="pill">{{ tr('Provider aus', 'Provider off') }}</span>{% endif %}<div class="small mut">{{ r.ptype }}</div></td>
+  <td><b>{{ r.pname }}</b>{% if not r.penabled %} <span class="pill">{{ tr('Provider aus', 'Provider off') }}</span>{% endif %}<div class="small mut">{{ r.ptype }}</div>{% if r.price_lock %}<span class="pill acc">{{ tr('eigener Preis', 'custom price') }}</span>{% endif %}</td>
   <td><input form="rf{{ r.id }}" name="upstream_model" value="{{ r.upstream_model }}" class="mono" aria-label="Upstream-ID"></td>
   <td><input form="rf{{ r.id }}" name="price_in" value="{{ '%g'|format(r.price_in) }}" class="w-num" inputmode="decimal" aria-label="{{ tr('Preis Input', 'Input price') }}"></td>
   <td><input form="rf{{ r.id }}" name="price_out" value="{{ '%g'|format(r.price_out) }}" class="w-num" inputmode="decimal" aria-label="{{ tr('Preis Output', 'Output price') }}"></td>
@@ -82,6 +82,8 @@
     <div class="set-f"><label for="model-price_cache_read_long-{{ r.id }}">Cache-Read ($/M)</label><input id="model-price_cache_read_long-{{ r.id }}" form="rf{{ r.id }}" name="price_cache_read_long" value="{{ '%g'|format(r.price_cache_read_long) if r.price_cache_read_long is not none else '' }}"></div>
     <div class="set-f"><label for="model-price_cache_write_long-{{ r.id }}">Cache-Write ($/M)</label><input id="model-price_cache_write_long-{{ r.id }}" form="rf{{ r.id }}" name="price_cache_write_long" value="{{ '%g'|format(r.price_cache_write_long) if r.price_cache_write_long is not none else '' }}"></div>
   </div>
+  <input type="hidden" form="rf{{ r.id }}" name="price_lock_form" value="1">
+  <div class="sw-list mt-16"><label class="sw-row"><span class="sw-text"><b>{{ tr('Eigener Preis', 'Custom price') }}</b><span>{{ tr('Der automatische Abgleich lässt die Preise dieser Route in Ruhe. Geht von selbst an, wenn du einen Preis änderst.', 'The automatic sync leaves the prices of this route alone. Switches on by itself when you change a price.') }}</span></span><input class="sw" type="checkbox" form="rf{{ r.id }}" name="price_lock" value="1" {{ 'checked' if r.price_lock }}></label></div>
   <h3 class="sub-h">{{ tr('Geplante Preisänderung (ab 00:00 UTC)', 'Scheduled price change (from 00:00 UTC)') }}</h3>
   <div class="set-grid g2">
     <div class="set-f col-full"><label for="model-price_change_date-{{ r.id }}">{{ tr('Ab Datum', 'From date') }}</label><input id="model-price_change_date-{{ r.id }}" form="rf{{ r.id }}" name="price_change_date" type="date" value="{{ r.price_change_at|isodate if r.price_change_at else '' }}"></div>

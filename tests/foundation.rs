@@ -203,6 +203,7 @@ fn init_db_schema_identical_to_python() {
     let got: BTreeSet<(String, String, String)> = db::q("SELECT type, name, COALESCE(sql, '') sql, tbl_name FROM sqlite_master", &[])
         .iter()
         .filter(|r| !r.str("name").starts_with("h_t") && !r.str("name").starts_with("mig_t")) // Probe-Tabellen anderer Tests
+        .filter(|r| r.str("name") != "route_price_lock") // eigene Preise vor dem Abgleich schützen
         .filter(|r| !ENTERPRISE.contains(&r.str("tbl_name")) && !r.str("tbl_name").starts_with("scim_"))
         .map(|r| {
             let mut sql = r.str("sql").to_string();

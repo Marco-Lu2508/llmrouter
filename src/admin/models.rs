@@ -17,6 +17,12 @@ fn is_or_free(upstream: &str, ptype: &str) -> bool {
     ptype == "openrouter" && crate::openrouter::free::is_free_up(upstream)
 }
 
+/// Spalten, die `price_lock` schützt (wie im Trigger `route_price_lock`).
+const PRICE_COLS: [&str; 9] = [
+    "price_in", "price_out", "price_cache_read", "price_cache_write", "long_threshold", "price_in_long", "price_out_long", "price_cache_read_long",
+    "price_cache_write_long",
+];
+
 /// Preis-Eingabe einer Route lesen: `Ok(None)` = Feld leer (nicht angegeben), `Ok(Some(v))` =
 /// gültige Zahl, `Err` = ungültige Eingabe. Leere/ungültige Preise dürfen NIE still zu 0 werden.
 fn parse_route_price(f: &Form, k: &str) -> Result<Option<f64>, String> {
@@ -387,6 +393,7 @@ pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
     } else {
         (pin_eff.max(0.0), pout_eff.max(0.0))
     };
+    db::ex("UPDATE routes SET price_lock=0 WHERE id=?", &[&rid]); // sonst hielte der Trigger den alten Preis fest
     db::ex(
         "UPDATE routes SET upstream_model=?, price_in=?, price_out=?, context_length=?, max_output=?, priority=?, enabled=? WHERE id=?",
         &[
@@ -408,6 +415,18 @@ pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
             &lg("price_cache_read_long"), &lg("price_cache_write_long"), &rid,
         ],
     );
+    // Ein geänderter Preis ist ein eigener Preis. Das Formular zeigt nur sechs Stellen: Rundung ist keine Änderung.
+    let after = db::q1("SELECT * FROM routes WHERE id=?", &[&rid]).unwrap_or_default();
+    let own = PRICE_COLS.iter().any(|c| {
+        let (a, b) = (r.opt_f64(c).unwrap_or(0.0), after.opt_f64(c).unwrap_or(0.0));
+        (a - b).abs() > 1e-5 * a.abs().max(b.abs())
+    });
+    let keep = if fget(&f, "price_lock_form").is_some() { super::helpers::fbool(&f, "price_lock") } else { r.i64("price_lock") != 0 };
+    if own || keep {
+        db::ex("UPDATE routes SET price_lock=1, discount=NULL WHERE id=?", &[&rid]);
+    } else if ptype == "vertex" {
+        crate::vertex::sync(); // gleich wieder Googles Preis
+    }
     let change_raw = fstr(&f, "price_change_date");
     let at: Option<f64> = if change_raw.trim().is_empty() {
         None
@@ -425,7 +444,7 @@ pub async fn route_update(req: ReqInfo, Path(rid): Path<i64>, body: Bytes) -> Re
         "UPDATE routes SET price_change_at=?, price_in_next=?, price_out_next=?, price_cache_read_next=?, price_cache_write_next=? WHERE id=?",
         &[&if nin.is_some() { at } else { None }, &nin, &nout, &ncr, &ncw, &rid],
     );
-    ok_go(&here, "Route gespeichert")
+    ok_go(&here, if own { "Route gespeichert. Dein Preis bleibt, der automatische Abgleich ändert ihn nicht mehr." } else { "Route gespeichert" })
 }
 
 /// POST /admin/routes/{rid}/delete

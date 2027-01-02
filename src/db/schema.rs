@@ -390,6 +390,11 @@ pub const GEO_MIGRATIONS: &[(&str, &str, &str)] = &[
     ("providers", "region", "TEXT"),
     ("providers", "geo", "TEXT"),
     ("routes", "geo", "TEXT"),
+    // Eigener Preis des Admins: kein Abgleich überschreibt ihn (Trigger route_price_lock)
+    ("routes", "price_lock", "INTEGER NOT NULL DEFAULT 0"),
+    // Vertex: laufende Preise der Billing-API (JSON) und eigener Rabatt auf den Listenpreis in %
+    ("providers", "price_feed", "TEXT"),
+    ("providers", "price_discount", "REAL"),
     ("api_keys", "required_geo", "TEXT"),
     ("users", "required_geo", "TEXT"),
     // feat-security: IP-Allowlist je API-Key (eigene Liste wie GEO_MIGRATIONS, damit der

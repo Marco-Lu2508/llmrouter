@@ -92,3 +92,43 @@ async fn test_tie_prefer_on_equal_price() {
     post(&c, &app, "/admin/providers", &fl).await;
     assert_eq!(db::q1("SELECT tie_prefer FROM providers WHERE id=?", &[&t]).unwrap().i64("tie_prefer"), 0);
 }
+
+/// Ein geänderter Preis wird zum eigenen Preis; ohne den Schalter kommt Googles Preis zurück. Rabatt je Anbieter ebenso.
+#[tokio::test]
+async fn test_own_price_and_discount_in_the_ui() {
+    let _g = fix::serial().await;
+    let app = TestApp::spawn().await;
+    reset_db();
+    let (c, _t) = admin(&app).await;
+    let base = llmrouter::vertex::base("p", "global");
+    let pid = db::ex("INSERT INTO providers(name,label,type,base_url,enabled,created_at) VALUES('vertex','V','vertex',?,1,?)", &[&base, &db::now()]);
+    let mid = db::ex("INSERT INTO models(slug,name,enabled,created_at) VALUES('google/gemini-helium','H',1,?)", &[&db::now()]);
+    llmrouter::vertex::sync();
+    let row = || db::q1("SELECT * FROM routes WHERE model_id=?", &[&mid]).expect("Route");
+    let rid = row().i64("id");
+    let page = format!("/admin/models/{mid}");
+    let save = async |pin: &str, lock: Option<&str>| {
+        let t = csrf(&text(&c, &app, &page).await);
+        let mut f = vec![("csrf", t.as_str()), ("upstream_model", "google/gemini-helium"), ("price_in", pin), ("price_out", "7.5"), ("price_cache_read", "0.075"), ("enabled", "1"), ("price_lock_form", "1")];
+        f.extend(lock.map(|l| ("price_lock", l)));
+        loc(&post(&c, &app, &format!("/admin/routes/{rid}"), &f).await)
+    };
+    assert!(save("1.5", None).await.contains("msg=") && row().i64("price_lock") == 0, "unverändert: kein eigener Preis");
+    assert!(save("1.2", None).await.contains("msg=") && row().i64("price_lock") == 1);
+    llmrouter::vertex::sync();
+    assert_eq!(row().f64("price_in"), 1.2);
+    assert!(text(&c, &app, &page).await.contains("eigener Preis"));
+    save("1.1", Some("1")).await;
+    assert_eq!((row().f64("price_in"), row().i64("price_lock")), (1.1, 1), "eigener Preis bleibt änderbar");
+    save("1.1", None).await;
+    assert_eq!((row().f64("price_in"), row().i64("price_lock")), (1.5, 0));
+
+    let t = csrf(&text(&c, &app, "/admin/providers").await);
+    let id = pid.to_string();
+    let prov = async |d: &str| loc(&post(&c, &app, "/admin/providers", &[("csrf", &t), ("id", &id), ("name", "vertex"), ("type", "vertex"), ("base_url", &base), ("enabled", "1"), ("price_discount", d)]).await);
+    assert!(prov("120").await.contains("err="));
+    assert!(!prov("20").await.contains("err="));
+    assert!((row().f64("price_in") - 1.2).abs() < 1e-9);
+    assert!(!prov("").await.contains("err="));
+    assert_eq!(row().f64("price_in"), 1.5);
+}

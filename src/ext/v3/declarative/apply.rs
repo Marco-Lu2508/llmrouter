@@ -347,27 +347,29 @@ fn apply_inner(c: &Connection, v: &Value, items: &dyn Fn(&str) -> Vec<Value>, no
         let pid: i64 = c.query_row("SELECT id FROM providers WHERE name=?", params![provider], |x| x.get(0))?;
         let pin = fnum(&r, "price_in");
         let pout = fnum(&r, "price_out");
-        let existing: Option<(i64, f64, f64, i64)> = c
+        let existing: Option<(i64, f64, f64, i64, i64)> = c
             .query_row(
-                "SELECT id,price_in,price_out,enabled FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?",
+                "SELECT id,price_in,price_out,enabled,price_lock FROM routes WHERE model_id=? AND provider_id=? AND upstream_model=?",
                 params![mid, pid, up],
-                |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)),
+                |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?)),
             )
             .optional()?;
         match existing {
             None => {
                 c.execute(
-                    "INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled) VALUES(?,?,?,?,?,?)",
-                    params![mid, pid, up, pin.unwrap_or(0.0), pout.unwrap_or(0.0), i64::from(b(&r, "enabled", true))],
+                    "INSERT INTO routes(model_id,provider_id,upstream_model,price_in,price_out,enabled,price_lock) VALUES(?,?,?,?,?,?,?)",
+                    params![mid, pid, up, pin.unwrap_or(0.0), pout.unwrap_or(0.0), i64::from(b(&r, "enabled", true)), i64::from(b(&r, "price_lock", false))],
                 )?;
                 bump("route", "created", 1);
             }
-            Some((id, cpin, cpout, ce)) => {
+            Some((id, cpin, cpout, ce, cl)) => {
                 let npin = pin.unwrap_or(cpin);
                 let npout = pout.unwrap_or(cpout);
                 let enabled = if has(&r, "enabled") { i64::from(b(&r, "enabled", true)) } else { ce };
-                if (npin - cpin).abs() > 1e-12 || (npout - cpout).abs() > 1e-12 || ce != enabled {
-                    c.execute("UPDATE routes SET price_in=?,price_out=?,enabled=? WHERE id=?", params![npin, npout, enabled, id])?;
+                let lock = if has(&r, "price_lock") { i64::from(b(&r, "price_lock", false)) } else { cl };
+                if (npin - cpin).abs() > 1e-12 || (npout - cpout).abs() > 1e-12 || ce != enabled || cl != lock {
+                    c.execute("UPDATE routes SET price_lock=0 WHERE id=?", params![id])?; // sonst hielte der Trigger den alten Preis fest
+                    c.execute("UPDATE routes SET price_in=?,price_out=?,enabled=?,price_lock=? WHERE id=?", params![npin, npout, enabled, lock, id])?;
                     bump("route", "updated", 1);
                 } else {
                     bump("route", "unchanged", 1);

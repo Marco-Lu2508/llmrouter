@@ -3,8 +3,9 @@
 use std::sync::LazyLock;
 
 use axum::extract::Path;
-use axum::http::HeaderMap;
-use axum::{Json, Router, routing::post};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::{Json, Router, routing::get, routing::post};
 use llmrouter::db::{self, RowExt};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -283,4 +284,87 @@ fn test_vertex_sa_detection_and_jwt() {
     let t = llmrouter::vertex::table();
     let f = t.iter().find(|e| e.slug == "google/gemini-3.8-flash").unwrap();
     assert_eq!((f.pin, f.pout), (1.5, 7.5));
+}
+
+/// Preise kommen aus der Google-Abrechnung; eigener Rabatt und eigene Preise gehen vor und überstehen jeden Abgleich.
+#[tokio::test]
+async fn test_prices_from_google_billing_and_own_deals() {
+    use axum::extract::RawQuery;
+    let _g = serial().await;
+    static MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mode = || MODE.load(std::sync::atomic::Ordering::SeqCst);
+    MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+    let sku = |id: &str, d: &str| json!({"name": format!("billingAccounts/A/skus/{id}"), "displayName": d});
+    let up = FakeUpstream::spawn(
+        Router::new()
+            .route("/token", post(token))
+            .route("/v1/projects/p/billingInfo", get(move || async move {
+                match mode() {
+                    0 => Json(json!({"billingAccountName": "billingAccounts/A"})).into_response(),
+                    1 => (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "keine Rolle"}}))).into_response(),
+                    _ => (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "weg"}}))).into_response(),
+                }
+            }))
+            .route("/v1beta/billingAccounts/A/services", get(|| async {
+                Json(json!({"billingAccountServices": [{"name": "billingAccounts/A/services/V", "displayName": "Vertex AI"}, {"name": "billingAccounts/A/services/X", "displayName": "Cloud Storage"}]}))
+            }))
+            .route("/v1beta/billingAccounts/A/skus", get(move |RawQuery(q): RawQuery| async move {
+                assert!(q.unwrap_or_default().contains("services%2FV"), "nur passende Dienste abfragen");
+                Json(json!({"billingAccountSkus": [
+                    sku("in", "Gemini Helium Global Multimodal Input - Online Predictions"), sku("out", "Gemini Helium Global Text Output - Online Predictions"),
+                    sku("batch", "Gemini Helium Global Text Output - Batch Predictions"), sku("hin", "Gemini 4 Hydrogen Global Text Input - Online Predictions")]}))
+            }))
+            .route("/v1beta/billingAccounts/A/skus/{id}/price", get(|Path(id): Path<String>| async move {
+                let (l, o) = match id.as_str() { "in" | "hin" => (2, 1), "out" => (8, 6), other => panic!("unnötiger Abruf {other}") };
+                let m = |u: i32| json!({"currencyCode": "USD", "units": u.to_string()});
+                Json(json!({"currencyCode": "USD", "rate": {"unitInfo": {"unitQuantity": {"value": "1000000"}}, "tiers": [{"listPrice": m(l), "contractPrice": m(o)}]}}))
+            }))
+            .route("/v1/services/{id}/skus", get(|| async {
+                let s = |d: &str, nanos: i64| json!({"description": d, "pricingInfo": [{"pricingExpression": {"usageUnit": "count", "tieredRates": [{"unitPrice": {"units": "0", "nanos": nanos}}]}}]});
+                Json(json!({"skus": [s("Gemini Helium Global Multimodal Input - Online Predictions", 3000), s("Gemini Helium Global Text Output - Online Predictions", 9000)]}))
+            })),
+    )
+    .await;
+    db::ex("UPDATE providers SET enabled=0 WHERE type='vertex'", &[]);
+    db::ex("DELETE FROM providers WHERE name='vertex'", &[]);
+    let enc = llmrouter::security::encrypt(&sa(&format!("{}/token", up.base)));
+    let pid = db::ex("INSERT INTO providers(name,label,type,base_url,api_key_enc,enabled,created_at) VALUES('vertex','V','vertex',?,?,1,?)", &[&llmrouter::vertex::base("p", "global"), &enc, &now()]);
+    for s in ["google/gemini-helium", "google/gemini-4-hydrogen"] {
+        db::ex("INSERT INTO models(slug,name,author,enabled,created_at) VALUES(?,?,'t',1,?) ON CONFLICT DO NOTHING", &[&s, &s, &now()]);
+    }
+    let http = reqwest::Client::new();
+    let base = up.base.clone();
+    let map = move |u: &str| u.replace("https://cloudbilling.googleapis.com", &base);
+    let price = |up: &str| db::q1("SELECT * FROM routes WHERE provider_id=? AND upstream_model=?", &[&pid, &up]).map(|r| (r.f64("price_in"), r.f64("price_out"))).expect("Route");
+    let helium = "google/gemini-helium";
+    let run = async || {
+        llmrouter::vertex::prices::refresh_via(&http, true, &map).await;
+        llmrouter::vertex::sync();
+    };
+    // Vertragspreis statt Liste; ohne vollständige Angaben gilt die Tabelle.
+    run().await;
+    assert_eq!(price(helium), (1.0, 6.0));
+    assert_eq!(price("google/gemini-4-hydrogen"), (1.5, 7.5));
+    // Störung: letzter Stand bleibt. Rolle entzogen: öffentliche Listenpreise.
+    MODE.store(2, std::sync::atomic::Ordering::SeqCst);
+    run().await;
+    assert_eq!(price(helium), (1.0, 6.0));
+    MODE.store(1, std::sync::atomic::Ordering::SeqCst);
+    run().await;
+    assert_eq!(price(helium), (3.0, 9.0));
+    MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+    run().await;
+    // Eigener Rabatt gilt auf die Liste, auch für Modelle aus der Tabelle.
+    db::ex("UPDATE providers SET price_discount=50 WHERE id=?", &[&pid]);
+    llmrouter::vertex::sync();
+    assert_eq!((price(helium), price("google/gemini-4-hydrogen")), ((1.0, 4.0), (0.75, 3.75)));
+    // Fester Preis an der Route: kein Abgleich ändert ihn, der Rest der Route bleibt änderbar.
+    db::ex("UPDATE routes SET price_in=0.5, price_out=2, price_lock=1 WHERE provider_id=? AND upstream_model=?", &[&pid, &helium]);
+    run().await;
+    db::ex("UPDATE routes SET price_in=99, price_out=99, context_length=1234 WHERE provider_id=? AND upstream_model=?", &[&pid, &helium]);
+    assert_eq!(price(helium), (0.5, 2.0));
+    assert_eq!(db::q1("SELECT context_length c FROM routes WHERE provider_id=? AND upstream_model=?", &[&pid, &helium]).unwrap().i64("c"), 1234);
+    db::ex("DELETE FROM routes WHERE provider_id=?", &[&pid]);
+    db::ex("DELETE FROM providers WHERE id=?", &[&pid]);
+    db::ex("DELETE FROM models WHERE slug IN ('google/gemini-helium','google/gemini-4-hydrogen')", &[]);
 }

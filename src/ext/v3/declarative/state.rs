@@ -23,7 +23,7 @@ fn current_state(c: &Connection, kind: &str, natkey: &str) -> Option<Value> {
             let mut parts = natkey.splitn(3, '|');
             let (model, provider, up) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
             q(
-                "SELECT m.slug AS model, p.name AS provider, r.upstream_model, r.price_in, r.price_out, r.enabled, r.media_pricing AS media \
+                "SELECT m.slug AS model, p.name AS provider, r.upstream_model, r.price_in, r.price_out, r.price_lock, r.enabled, r.media_pricing AS media \
                  FROM routes r JOIN models m ON m.id=r.model_id JOIN providers p ON p.id=r.provider_id \
                  WHERE m.slug=? AND p.name=? AND r.upstream_model=?",
                 &[&model, &provider, &up],
@@ -122,6 +122,7 @@ pub fn desired_map(v: &Value) -> BTreeMap<(String, String), Value> {
         o.insert("upstream_model".into(), json!(s(&r, "upstream_model")));
         if has(&r, "price_in") { o.insert("price_in".into(), json!(fnum(&r, "price_in"))); }
         if has(&r, "price_out") { o.insert("price_out".into(), json!(fnum(&r, "price_out"))); }
+        if has(&r, "price_lock") { o.insert("price_lock".into(), json!(b(&r, "price_lock", false))); }
         if has(&r, "enabled") { o.insert("enabled".into(), json!(b(&r, "enabled", true))); }
         if let Some(m) = r.get("media").and_then(|m| media_norm(m.get("capabilities")?, m.get("price"))) { o.insert("media".into(), m); }
         out.insert(("route".into(), key), Value::Object(o));

@@ -53,6 +53,14 @@ pub fn init_db_conn(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(LR_INDEXES)?; // nur Geschwindigkeit: additive lr_-Indizes (Python kennt sie nicht, ignoriert sie)
     add_missing_columns(c, EXTRA_MIGRATIONS)?;
     add_missing_columns(c, super::schema::GEO_MIGRATIONS)?;
+    // Eigene Preise an einer Stelle schützen statt in jedem der vielen Abgleiche. Wer sie ändern will, nimmt erst price_lock weg.
+    c.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS route_price_lock AFTER UPDATE OF price_in, price_out, price_cache_read, price_cache_write, long_threshold, \
+         price_in_long, price_out_long, price_cache_read_long, price_cache_write_long, discount ON routes \
+         WHEN OLD.price_lock=1 AND NEW.price_lock=1 BEGIN \
+         UPDATE routes SET price_in=OLD.price_in, price_out=OLD.price_out, price_cache_read=OLD.price_cache_read, price_cache_write=OLD.price_cache_write, long_threshold=OLD.long_threshold, \
+         price_in_long=OLD.price_in_long, price_out_long=OLD.price_out_long, price_cache_read_long=OLD.price_cache_read_long, price_cache_write_long=OLD.price_cache_write_long, discount=OLD.discount WHERE id=NEW.id; END",
+    )?;
     // Nutzung je Endpoint (Admin → Endpoints); nur Zeilen mit Endpoint, damit normale Requests nichts kosten
     c.execute_batch("CREATE INDEX IF NOT EXISTS lr_usage_endpoint_ts ON usage(endpoint, ts) WHERE endpoint IS NOT NULL")?;
     add_missing_columns(c, super::schema::FEES_MIGRATIONS)?;
